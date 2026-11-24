@@ -15,12 +15,9 @@ export function publicKeyFrom(raw: string): KeyObject {
 }
 // ---- the roles policy's keys ------------------------------------------------------------------------------------------
 
-/** Public half of the development and test policy key (Step 4S). Its private half lives only in git-ignored .env files
- *  (AGENTKUBEAPP_POLICY_SIGNING_KEY); the compiled-in default (policy-default.ts) is signed with it. */
-export const POLICY_DEV_PUBLIC_KEY = 'utYRleqbEdeSXN70SK6UatwmCHZ00gVS_tYZJSAHDL0';
-/** The production policy key, baked in once the founder runs the runbook AgentKube.app's private service. Empty until
- *  then: production runtimes need AGENTKUBEAPP_POLICY_PUBLIC_KEY, else only the compiled-in default applies. */
-export const POLICY_PROD_PUBLIC_KEY = '';
+// The two keys live in keys.ts (browser-safe: Gallery templates are checked with the same key).
+import { POLICY_DEV_PUBLIC_KEY, POLICY_PROD_PUBLIC_KEY } from './keys.js';
+export { POLICY_DEV_PUBLIC_KEY, POLICY_PROD_PUBLIC_KEY };
 
 /** The key policies are checked with: AGENTKUBEAPP_POLICY_PUBLIC_KEY (`dev` names the development key), else the baked
  *  production key in production and the development key elsewhere; '' when production has none. */

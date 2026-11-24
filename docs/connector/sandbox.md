@@ -120,6 +120,51 @@ conversation.
 - `/data` must accept POSIX ACLs (ext4, xfs and Docker volumes do). Where it does not, the gateway logs
   `no per-conversation users` and open sandboxes share the tools user, as in older images.
 
+## Limits of one tool call (memory, video)
+
+Each call runs with these limits (the Connector page's sandbox settings change the first two):
+
+- **Memory: `callMemoryMb`, default 1024 MB.** This is the resident memory of the call's whole process tree, checked
+  every 0.4 s; a call over it is stopped with "the tool used more than … MB of memory".
+- **Time: `callSeconds`, default 300 s.**
+- **Data size (address space reserved): 4 × the memory limit, at least 4 GB, at most 32 GB** (`prlimit --data`). It is
+  only a backstop against a runaway allocation. It used to equal the memory limit, which counts reserved address space,
+  not memory in use: x264 encoding 1080×1920 with its default threads reserves well over 1 GB while using about 700 MB,
+  and every short video failed with `x264 [error]: malloc … failed` (Initial demos, sv-21).
+  The caveat: the resident check runs every 0.4 s, so a call that allocates very fast can go past `callMemoryMb` for up
+  to that long before it is stopped, as far as the data-size limit (4 × the memory limit) allows. Size the gateway's own
+  memory (and `budgetPct`) with that burst in mind.
+- **File size 200 MB, 256 processes**, no core files.
+
+Video tools: a 15-second 1080×1920 captioned slideshow (5 slides, 3 s each) encodes within the default limits with
+x264's defaults (about 700 MB resident on a 10-core host; more cores mean more threads and more memory). For headroom,
+encode with `-preset veryfast -threads 2 -tune stillimage` (about 240 MB, the same 9 s). Checked live in the image as
+`--user 12345:0`: `sh containers/gateway/checks/video.sh` (before and after the data-size change).
+
+## State that outlives a conversation
+
+A tool finds its agent's own folder in **`AGENTKUBEAPP_STATE_DIR`** (`/data/state/<project>/<agent>/`, the project's
+slug and the agent's name; `default` for the default project). It is kept across all of that agent's conversations (a
+bookings ledger, the counter for booking numbers), unlike the conversation's work folder, which is new for each
+conversation. Agents of the same name in two projects get two folders. Every conversation of that agent may write there
+(group `tools`); a sealed sandbox binds that agent's folder only, read-write, so a tool never sees another agent's state.
+In weak mode (no namespaces) the folders are not hidden from each other in the same way: every sandbox user is in the
+group `tools`. Change it only with the atomic helper, which holds a lock on the file while it changes:
+
+    agentkube-block state next bookings --prefix TB- --start 1001     # {"value": "TB-1001"}, then TB-1002, … never repeated
+    echo '{"id": "TB-1001", "name": "Ana"}' | agentkube-block state append bookings
+    agentkube-block state read bookings --last 20
+
+A tool's own helper files (`tools/<name>/render.py`) are copied, as installed now, to **`AGENTKUBEAPP_TOOL_DIR`** for
+each run (under the work folder's `.tmp/`, removed after the run), so a tool calls `python3 "$AGENTKUBEAPP_TOOL_DIR/render.py"`.
+
+A gateway started as an arbitrary user id that is not in the group `tools` (for example `docker run --user 12345:0`)
+cannot hand a conversation's folder to the tools user, so it cannot run tools as a separate user. By default every tool
+run is then refused with a message that says so (`tools cannot run: this gateway runs as user id …`). Run the image's own
+user (the default; the akv3 compose does), or opt in with **`AGENTKUBEAPP_SANDBOX_SAME_UID=1`**: tools then run as the
+gateway's own user (weak, logged as `this user is not in the group tools`), which means **a tool can read everything that
+user can, including the connector's keys and secrets under `/data`**. Use it only where every tool is trusted.
+
 ## The strongest isolation: gVisor or sysbox
 
 For customers who need isolation close to a virtual machine, run the whole gateway under a different container runtime

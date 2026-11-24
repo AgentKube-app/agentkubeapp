@@ -15,9 +15,9 @@ describe('feature flags', () => {
   it('starts every v3 feature in the state the plan gives it', () => {
     const d = defaultFlags();
     // on: existing features remapped
-    for (const k of ['agent.build', 'agent.steps', 'agent.knowledge', 'agent.try', 'conversations', 'tests.suite', 'deploy', 'golive', 'monitor', 'repository', 'team', 'inbox', 'gallery', 'settings.mcp', 'settings.skills', 'settings.models', 'shell.docs', 'repository.editor', 'team.projectRoles', 'settings.groups', 'projects.multiple', 'requirements', 'gallery.newProject'] as const) expect(d[k]).toBe('on'); // projects for real
+    for (const k of ['agent.build', 'agent.steps', 'agent.knowledge', 'agent.try', 'conversations', 'tests.suite', 'deploy', 'golive', 'monitor', 'repository', 'team', 'inbox', 'gallery', 'settings.mcp', 'settings.skills', 'settings.models', 'shell.docs', 'repository.editor', 'team.projectRoles', 'settings.groups', 'projects.multiple', 'requirements', 'gallery.newProject', 'gallery.templates'] as const) expect(d[k]).toBe('on'); // projects for real; templates
     // preview: shown as Coming soon
-    for (const k of ['requirements.chat', 'deploy.promote', 'deploy.rollback', 'deploy.pipelines', 'deploy.chat', 'golive.widgetDesigner', 'gallery.templates', 'gallery.import', 'gallery.connect', 'settings.channels', 'settings.alm', 'settings.appearance', 'settings.sso', 'team.audit', 'engine.cards'] as const) expect(d[k]).toBe('preview');
+    for (const k of ['requirements.chat', 'deploy.promote', 'deploy.rollback', 'deploy.pipelines', 'deploy.chat', 'golive.widgetDesigner', 'gallery.import', 'gallery.connect', 'settings.channels', 'settings.alm', 'settings.appearance', 'settings.sso', 'team.audit', 'engine.cards'] as const) expect(d[k]).toBe('preview');
     // off: not shown at all
     for (const k of ['chat.startCard', 'steps.approvalNotify', 'monitor.seats', 'settings.linkedAccounts', 'inbox.twoApprover', 'settings.planUsage', 'shell.rolePreview', 'shell.support'] as const) expect(d[k]).toBe('off'); // shell.support off until AKA's docs agent exists
   });

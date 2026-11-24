@@ -295,6 +295,36 @@ describe('item 1 (cost plan): prompt caching', () => {
     const res = await adapter().complete({ model: 'claude-sonnet-5-5', messages: [{ role: 'user', content: 'x' }] });
     expect(res.usage).toEqual({ promptTokens: 150, completionTokens: 2, totalTokens: 152, cachedTokens: 100, cacheWriteTokens: 40 });
   });
+  // a tool loop's next call starts with exactly the bytes of the call before (tools, system, messages), so the cache is read.
+  it('a tool loop: call 2 repeats call 1 byte for byte before its new messages; tools keep their order; at most 4 cache points', () => {
+    const tools = [{ name: 'b_tool', description: 'b', parameters: { type: 'object' } }, { name: 'a_tool', description: 'a', parameters: { type: 'object' } }];
+    const call1 = messages.slice(0, 3);
+    const strip = (v: unknown) => JSON.parse(JSON.stringify(v, (k, x) => (k === 'cache_control' ? undefined : x)));
+    const b1 = adapter().buildBody({ model: 'claude-sonnet-5-5', messages: call1, tools, cache: true }, true) as Record<string, unknown>;
+    const b2 = adapter().buildBody({ model: 'claude-sonnet-5-5', messages, tools, cache: true }, true) as Record<string, unknown>;
+    expect((b1.tools as Array<{ name: string }>).map((t) => t.name)).toEqual(['b_tool', 'a_tool']);
+    expect(b2.tools).toEqual(b1.tools);
+    expect(b2.system).toEqual(b1.system);
+    const w1 = strip(b1.messages) as unknown[]; const w2 = strip(b2.messages) as unknown[];
+    expect(w2.slice(0, w1.length)).toEqual(w1);
+    const points = (JSON.stringify(b2).match(/cache_control/g) ?? []).length;
+    expect(points).toBeGreaterThan(1);
+    expect(points).toBeLessThanOrEqual(4);
+  });
+  it('streamed usage: cache reads and writes from message_start are reported and counted as input', async () => {
+    const ev = (o: unknown) => `event: x\ndata: ${JSON.stringify(o)}\n\n`;
+    stubFetch([sseResponse([
+      { type: 'message_start', message: { usage: { input_tokens: 7, cache_read_input_tokens: 900, cache_creation_input_tokens: 60 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hi' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 3 } },
+      { type: 'message_stop' },
+    ].map(ev).join(''))]);
+    const out: StreamDelta[] = [];
+    for await (const d of adapter().stream({ model: 'claude-sonnet-5-5', messages: [{ role: 'user', content: 'x' }] })) out.push(d);
+    expect(out.find((d) => d.type === 'usage')).toEqual({ type: 'usage', usage: { promptTokens: 967, completionTokens: 3, totalTokens: 970, cachedTokens: 900, cacheWriteTokens: 60 } });
+  });
 });
 
 describe('item 1 (cost plan): a refused forced tool_choice with caching on', () => {

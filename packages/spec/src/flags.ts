@@ -61,7 +61,7 @@ export const FEATURE_FLAGS = [
   { key: 'inbox', area: 'inbox', description: 'Inbox: hand-off items, reply, decisions', state: 'on' },
   { key: 'inbox.twoApprover', area: 'inbox', description: 'Two-approver production approvals', state: 'off' },
   { key: 'gallery', area: 'gallery', description: 'Gallery: describe an agent → Build chat; suggestion chips', state: 'on' },
-  { key: 'gallery.templates', area: 'gallery', description: 'Templates: filters, Verified, Preview, Create', state: 'preview' },
+  { key: 'gallery.templates', area: 'gallery', description: 'Templates: published agents with their tools: filters, Verified, Preview, Create this agent; Publish to Gallery through approval', state: 'on' },
   { key: 'gallery.newProject', area: 'gallery', description: 'New project (requirements, step, workflow, prompt, task based; Empty or Example): projects/<slug>/ and its first agent', state: 'on' },
   { key: 'gallery.import', area: 'gallery', description: 'Import an existing agent (OpenClaw, Hermes, Bedrock Agents, CrewAI, LangChain/LangGraph, Copilot Studio)', state: 'preview' },
   { key: 'gallery.connect', area: 'gallery', description: 'Connect an existing agent (Copilot Studio, Azure AI Foundry, Bedrock, Vertex, Agentforce, Rovo, LangGraph Platform)', state: 'preview' },
