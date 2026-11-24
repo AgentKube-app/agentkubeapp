@@ -1,0 +1,24 @@
+{
+  "name": "agentkubeapp-public",
+  "private": true,
+  "packageManager": "npm@10.5.0",
+  "description": "AgentKubeApp, the open-source parts: spec, client, gateway, providers, console, widget and the connector image.",
+  "license": "Apache-2.0",
+  "workspaces": [
+    "packages/*",
+    "packages/gateway/connector",
+    "apps/*"
+  ],
+  "scripts": {
+    "prebuild": "npm run boundary",
+    "build": "npm run build -w @agentkubeapp/spec && npm run build -w @agentkubeapp/licence-check && npm run build -w @agentkubeapp/providers && npm run build -w @agentkubeapp/gateway && npm run build -w @agentkubeapp/engine-api && npm run build -w @agentkubeapp/engine-basic && npm run build -w @agentkubeapp/run && npm run build -w @agentkubeapp/api && npm run build -w @agentkubeapp/connector && npm run build -w @agentkubeapp/widget && npm run build -w @agentkubeapp/ui",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "boundary": "node scripts/boundary/check.mjs --fail",
+    "dev:ui": "npm run dev -w @agentkubeapp/ui",
+    "test:boundary": "node --test scripts/boundary/check.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

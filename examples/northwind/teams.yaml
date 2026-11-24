@@ -1,0 +1,18 @@
+# Teams that receive handoffs. A person only sees the queues of the teams they belong to.
+# Members are emails; the Inbox page's "Who are you" selector lists them (no sign-in in Phase 2).
+# channels: chat puts the conversation in the Inbox queue; email also mails the context packet to `email`
+# through the `email:` block in providers.yaml (no block means the item records emailed: false).
+teams:
+  on-call-nurses:
+    name: On-call nurses
+    members: [priya@northwind.health, marco@northwind.health]
+    channels: [chat]
+    hours: "Mon-Sun 07:00-22:00 America/Chicago"
+    pick: queue
+  billing:
+    name: Billing
+    members: [jo@northwind.health]
+    channels: [chat, email]
+    email: billing@northwind.health
+    hours: "Mon-Fri 09:00-17:00 America/Chicago"
+    pick: queue

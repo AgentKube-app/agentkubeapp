@@ -1,0 +1,8 @@
+# Runtime settings for this folder. docs/public/reference/runtime-api.md "runtime.yaml".
+
+org:
+  id: northwind
+  name: Northwind Health
+access:
+  allowed_origins: [ https://northwind.health, https://*.northwind.health ]
+  keys: []

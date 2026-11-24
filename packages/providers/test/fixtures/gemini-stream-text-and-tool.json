@@ -1,0 +1,4 @@
+{
+  "description": "SSE body from streamGenerateContent?alt=sse: two text chunks, one chunk carrying a whole functionCall, then a trailing chunk with finishReason STOP and usageMetadata.",
+  "sse": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Looking \"}]},\"index\":0}],\"modelVersion\":\"gemini-2.5-flash\"}\n\ndata: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"that up.\"}]},\"index\":0}]}\n\ndata: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"lookup_order\",\"args\":{\"order_id\":\"A-1001\",\"include_items\":true}}}]},\"index\":0}]}\n\ndata: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":40,\"candidatesTokenCount\":22,\"totalTokenCount\":62}}\n\n"
+}

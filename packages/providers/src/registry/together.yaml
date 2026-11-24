@@ -1,0 +1,7 @@
+name: Together AI
+protocol: openai-chat
+base_url: https://api.together.xyz/v1
+api_key_env: TOGETHER_API_KEY
+capabilities: { tools: true, json_schema: false, streaming: true }
+note: |
+  Open-weight models served by Together. Keys at api.together.xyz/settings/api-keys. Model ids look like meta-llama/Llama-3.3-70B-Instruct-Turbo.

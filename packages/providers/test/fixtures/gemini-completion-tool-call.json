@@ -1,0 +1,14 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [{ "functionCall": { "name": "lookup_order", "args": { "order_id": "A-1001", "include_items": true } } }]
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": { "promptTokenCount": 40, "candidatesTokenCount": 22, "totalTokenCount": 62 },
+  "modelVersion": "gemini-2.5-flash"
+}

@@ -1,0 +1,7 @@
+name: Ollama (local)
+protocol: openai-chat
+base_url: http://localhost:11434/v1
+capabilities: { tools: true, json_schema: false, streaming: true }
+note: |
+  Models running on this machine through Ollama's OpenAI-compatible endpoint. No key needed. Pull a model first (ollama pull llama3.2);
+  tool support depends on the model.

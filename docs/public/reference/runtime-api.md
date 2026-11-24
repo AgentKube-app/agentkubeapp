@@ -1,0 +1,245 @@
+# Gateway HTTP API
+
+Served by the runtime on `http://localhost:4000`. JSON unless noted. All paths are relative to the mounted agent folder. Sign-in: see "Console sign-in" below.
+
+**CORS.** Routes are same-origin except `/api/sessions` and `/api/sessions/*`, which answer any origin (`Access-Control-Allow-Origin: *`, methods GET, POST, OPTIONS, headers `content-type`, `accept`) so the chat widget works on the customer's website. See `widget.md`.
+
+## Folder and files
+- `GET /api/folder` → `{ root, tree: [{ path, kind: 'file'|'dir', children? }] }`
+- `GET /api/files/{path}` → `{ path, content, mtime }`
+- `PUT /api/files/{path}` body `{ content, message? }` → `{ path, mtime, diagnostics }` (validates agent files before writing; writes anyway, returns diagnostics)
+- `POST /api/files/apply` body `{ path, diff?, content?, message? }` → applies a unified diff or replaces content; returns `{ path, content, diagnostics }`
+- `DELETE /api/files/{path}`
+
+## Agents
+- `GET /api/agents` → `[{ name, path, description, type, steps, diagnostics, mtime }]`
+- `GET /api/agents/{name}` → `{ parsed: AgentFile, diagnostics, raw }`
+
+## Projects
+An organization has several projects, each a folder `projects/<slug>/` with `project.yaml` and `requirements.md`; the default project (`default`) holds every agent no other project lists. A call names its project with the `x-agentkubeapp-project` header (or `?project=`); lists then show only that project's items, and an item of another project answers 404. Without it, lists show every project the caller sees.
+- `GET /api/projects` → `{ projects: [{ slug, name, type, requireApproval, default, created, agents, environments, channels, files }], default, canCreate }`: the projects the caller sees (a project role shows that project; an organization role that reads project work shows all). The first call writes the default project's files when they are missing.
+- `GET /api/projects/{slug}` → `{ project }`
+- `POST /api/projects` `{ name, type: requirements|steps|workflow|prompt|task, requireApproval?, agent, start?: empty|example }` → 201 `{ project, files, open: requirements|build, agent }`: writes `project.yaml`, `requirements.md` and the first agent's file. The organization's Owner or Admin only.
+- `PATCH /api/projects/{slug}` `{ name?, type?, requireApproval?, environments?, agents?, repo? }` → `{ project }`: Team write on that project (a Project manager runs theirs).
+
+## Sessions (talk to a customer agent, used by the Test tab and the widget)
+- `POST /api/sessions` body `{ agent, source? }` → `{ id, agent, step: 1, captured: {}, source? }`. `source` names where the session came from (`widget`, `chat`, `preview`); see the Go live section.
+- `GET /api/sessions/{id}` → `{ id, agent, step, captured, source?, status: 'active'|'waiting_human'|'ended'|'resolved', transcript: Message[], trail: Hop[], workers, waitingWorker }`
+- `POST /api/sessions/{id}/messages` body `{ text }` → `text/event-stream` of Events (below). While the session is `waiting_human` the text is appended to the transcript for the person handling it and the stream returns only `state` and `done`; no model call is made.
+- `GET /api/sessions/{id}/events` → a long-lived `text/event-stream` subscription (keepalive comment every 10 s, closes when the client disconnects) that receives `human` and `handback` events while a person handles the session.
+- `POST /api/sessions/{id}/stop` → `{ ok: true, wasRunning: boolean }`. Aborts the session's in-flight turn: the model request is cancelled through the adapter's signal and the open stream ends with `stopped`, `turn_summary`, `state`, `done`. No routing is applied. `wasRunning: false` when no turn was in flight.
+- `POST /api/sessions/{id}/reset` body `{ step? }`. Clears facts, transcript, trail and worker state; the session's worker sessions are deleted.
+
+Worker sessions (children with `parentId`) are deleted when the parent ends or resolves. They are not listed by the sessions routes.
+
+`Message` is `{ role: 'user'|'assistant'|'human', text, agent?, name?, ts }`. `human` turns are replies a person wrote from the Inbox; `name` is their display name (derived from the email). The engine shows the model a human turn on the agent's side of the history, labelled as a person's words.
+
+## Inbox (handoffs waiting for a person)
+
+Without console sign-in, identity is a `?as=<email>` query, a body field `as`, or the `X-AgentKubeApp-User` header, matched against team membership in `teams.yaml`. A person sees the queues of their teams plus the `unassigned` queue (handoffs whose agent names no team, or a team that is not in the file). Real sign-in is Phase 3.
+
+- `GET /api/inbox?as=<email>` → `{ as, name, teams: string[], items: InboxItem[] }`. `teams` are the ids this person belongs to (empty when the address is in no team; then `items` is empty too). Items are ordered waiting first, then picked, returned, closed; oldest first within a status.
+- `GET /api/inbox/{id}?as=<email>` → `{ item: InboxItem, session }` with the session as `GET /api/sessions/{id}` returns it (the live transcript). 403 when the person is not in the item's team.
+- `POST /api/inbox/{id}/pick` body `{ as }` → `{ item }`. 409 when someone else has it or it is returned or closed.
+- `POST /api/inbox/{id}/messages` body `{ as, text }` → `{ ok, message, delivered }`. Only the person who picked it may reply (409 before a pick, 403 for someone else). The text is appended to the session transcript as `{ role: 'human', name, text }` and delivered as a `human` event to every open subscription of that session; `delivered` is how many there were.
+- `POST /api/inbox/{id}/handback` body `{ as, step? }` → `{ item, session }`. The session becomes `active` at `step` (default: the step it stopped on; 400 for a step the agent does not have), the item becomes `returned`, and the subscription receives `handback { step }` then `state`.
+- `POST /api/inbox/{id}/close` body `{ as }` → `{ item }`. The item becomes `closed`; a session still waiting is `ended`.
+
+```ts
+interface InboxItem {
+  id: string; session: string; agent: string;
+  team: string;            // team id from the agent's builder.handoff.team, or 'unassigned'
+  teamName?: string; reason: string; packet: Packet;
+  status: 'waiting' | 'picked' | 'returned' | 'closed';
+  createdAt: string; updatedAt: string;
+  pickedBy?: string; pickedByName?: string; pickedAt?: string;
+  returnedAt?: string; returnedStep?: number; closedAt?: string; closedBy?: string;
+  emailed?: boolean;       // teams with the email channel: whether the packet went out through providers.yaml `email:`
+  notice?: string;         // why not, or that the team was unknown
+}
+```
+
+Storage: Postgres table `agentkube_inbox(id text primary key, data jsonb, updated_at)` when `DATABASE_URL` is set, otherwise `.agentkubeapp/inbox.json` in the folder.
+
+## Teams
+- `GET /api/teams` → `{ teams: Team[], members: string[], yaml: string | null, diagnostics }`. `members` is every email across teams (the Inbox's "Who are you" list); `yaml` is the raw file, null when absent.
+- `PUT /api/teams` body `{ yaml }` writes `teams.yaml` (422 with `diagnostics` when it has errors; warnings are returned and the file is written). Agents whose `builder.handoff.team` names no team re-validate on the write.
+
+`Team` is `{ id, name, members: string[], channels: ('chat'|'email')[], email?, hours?, pick: 'queue'|'round-robin' }`. See docs/public/reference/agent-file.md "teams.yaml".
+
+## Build chat
+
+The console's **Build** chat uses `/api/builder/sessions` (create, send a message and read the `text/event-stream` reply, stop, read, mark seen). These routes serve AgentKubeApp's agent-building service; their messages and events are not a stable public contract and may change without notice.
+
+## Providers
+- `GET /api/providers` → `{ default, builder, embedding, providers: [{ id, protocol, base_url, hasKey, models?, region?, note?, capabilities? }] }` (`hasKey` is true for Bedrock when AWS credentials are present; `builder` and `embedding` are the `<provider>/<model>` refs from providers.yaml or null). The Models cards call `GET /api/providers/{id}/models` once per keyed provider as the live check: answered means Connected.
+- `POST /api/providers/test` body `{ model }` → `{ ok, latencyMs, reply?, error? }`
+- `PUT /api/providers` body `{ yaml }` writes providers.yaml
+- `GET /api/providers/registry` → `{ entries: [{ id, name, protocol, base_url, api_key_env?, auth?, headers?, capabilities?, region?, models?, note?, yaml }] }` — the shipped entries (anthropic, bedrock, openrouter, azure-openai, groq, together, ollama); `yaml` is a providers.yaml snippet
+- `GET /api/providers/{id}/models` → `{ provider, models: [{ id, capabilities? }], cached }` through the adapter's `listModels`, cached 60 s per provider; 404 for an unknown provider, 502 when the listing fails
+- `POST /api/providers/openrouter/connect/start` → `{ url, state }` — the OpenRouter PKCE authorize URL; open it in a popup
+- `GET /api/providers/openrouter/callback?code&state` — exchanges the code, writes `OPENROUTER_KEY` to `.env`, adds `openrouter` to providers.yaml, reloads, and redirects (302) to `/#/settings/models?connected=openrouter` or `…&error=<message>`. See `providers.md` "Connect OpenRouter".
+
+- `POST /api/providers/{id}/key` `{ key, registry?, base_url?, region? }` → `{ ok, provider, env, envFile, added }` (docs/public/reference/providers.md "Add key"); `GET /api/providers/signin` → `{ flows }`; `POST /api/providers/openai/connect/start`, `GET /api/providers/openai/callback` when "Sign in with ChatGPT" is enabled
+
+## Skills and actions (workspace pages)
+- `GET /api/skills` → `{ skills: [{ name, path, description, body, usedBy: string[], diagnostics }] }` — every `skills/<name>/SKILL.md`; `usedBy` lists agents whose frontmatter `skills:` names it
+- `POST /api/skills` body `{ name, description, body? }` → 201 `{ ok, path }` — writes `skills/<slug>/SKILL.md` with the frontmatter and a starter body; 400 without a name or description, 409 when the folder exists
+- `GET /api/actions` → `{ servers: [{ name, kind: 'http' | 'stdio', target, status: 'ok' | 'error', error?, tools: [{ name, description? }] }], usedBy: { [tool]: string[] }, configured, diagnostics }` — the MCP servers in `.mcp.json`, each connected lazily to list its tools; a server that does not answer is reported with its error. `.mcp.json` itself is edited through the file routes.
+
+## Agents
+- `DELETE /api/agents/{name}[?keepMemory=1]` → `{ ok, keptMemory }` — removes `agents/<name>.md` and `agents/<name>/` (instructions, memory); with `keepMemory=1` the `memory/` folder (or the agent's rows in the memory database) stays. Pending memory proposals for the agent are dismissed. 404 for an unknown agent.
+
+## Organization, domain restrictions, API keys
+- `GET /api/access`, `PUT /api/org`, `PUT /api/access/origins`, `POST /api/access/keys`, `DELETE /api/access/keys/{key}` — see `widget.md` "Access". `POST /api/sessions` with `source: widget | chat` takes `org` and `key` and answers 403 when the workspace's access rules refuse them.
+
+## Tools, MCP servers and deploy components
+- `GET /api/tools` → `{ tools: [{ name, path, tool, schema, usedBy, diagnostics }], dir }`; `POST /api/tools` (a ToolFile) writes `tools/<name>/TOOL.md`; `POST /api/tools/{name}/test` `{ args }` → `{ ok, result | error, ms }`. See `tools.md`.
+- `POST /api/actions/reconnect` → `{ servers }` — closes every MCP connection and connects again; same shape as `GET /api/actions`.
+- The MCP servers are separate processes (`agentkube mcp`, `agentkube mcp --demo`): `/mcp` and `GET /api/health` → `{ ok, role: 'mcp', mode: 'business' | 'demo', data, tools, toolsDir }`. The runtime no longer serves an MCP endpoint itself.
+- `GET /api/deploy/components` and `GET /api/deploy/{target}?components=…`; see `deploy.md`.
+
+## Go live (`widget.md`)
+- `GET /w.js` → the chat widget script (`text/javascript`, from `apps/widget/dist`; 404 with a hint when not built)
+- `GET /chat/{agent}` → `text/html`, the hosted chat page: the widget inline for that agent, `<title>` = the agent's name. 404 for an unknown agent. `?preview=1` renders the Go live preview: query params `accent`, `position`, `welcome`, `name`, `avatar` map to the widget's `data-*` attributes, `inline=1` picks the inline variant, `nobrand=1` hides the brand line; sessions from it carry `source: 'preview'`.
+- `GET /builder.js` → the embeddable builder script (from `apps/console/dist`)
+- `GET /embed-preview.html?accent=&agent=&theme=` → a page with one `<agent-builder runtime="/">`, for Settings → Embed the builder
+- `GET /api/reachability` → `{ mode: 'cloud'|'local', publicUrl?, reachable: boolean, checkedAt?, error? }`. `mode` is `cloud` when `AGENTKUBEAPP_PUBLIC_URL` is set (the customer exposed the runtime or runs it in their cloud): the runtime fetches `<publicUrl>/api/health` with a 5 s timeout and caches the result for 60 s; `?refresh=1` probes again. `local` means the variable is unset: not reachable from the internet, and the Go live tab shows the two options (relay: decision pending, not built; expose it yourself).
+- `GET /api/stats` → `{ agents: { [name]: { sessions, lastSessionAt, sources: { widget?, chat? } } } }` from `.agentkubeapp/stats.json`
+
+## Knowledge (docs/public/reference/agent-file.md "Knowledge")
+- `GET /api/knowledge` → `{ sources: Source[], store: 'postgres'|'files', embedding: { provider, model: string|null } | null, embeddingError?, diagnostics }`. `Source` is the `knowledge.yaml` entry plus `{ name, status: 'new'|'indexed'|'indexing'|'failed'|'stale', chunks, documents, lastIndexed?, error?, job?, changed?, nextRefresh?, usedBy: [{ agent, step? }] }`. `model: null` means the provider's default embedding model. `changed` counts files added, changed or removed since the last index (folder and uploads sources). 503 when the runtime has no knowledge service.
+- `POST /api/knowledge/sources` body `{ id, kind: 'website'|'folder'|'uploads', url?, include?, path?, refresh?, name?, index?: boolean }` → 201 `{ source, job?, diagnostics }`. Writes `knowledge.yaml` and starts indexing unless `index: false`. 422 with `diagnostics` on an invalid or duplicate source.
+- `PUT /api/knowledge/sources/{id}` body `{ refresh?, url?, include?, path?, name? }` → `{ source, diagnostics }` (kind and id cannot change).
+- `DELETE /api/knowledge/sources/{id}` → `{ ok: true }`. Removes the source from `knowledge.yaml` and its chunks from the index.
+- `POST /api/knowledge/sources/{id}/index` → 202 `{ job }`. Starts a background job (returns the running one when one is in flight).
+- `GET /api/knowledge/jobs/{id}` → `{ id, source, status: 'running'|'done'|'failed', phase: 'fetching'|'embedding', done, total?, lastItem?, error?, startedAt, finishedAt? }`. `total` is unknown while a website is being crawled. Poll it for the progress line.
+- `POST /api/knowledge/uploads` multipart/form-data with one or more `file` fields → 201 `{ files: string[], skipped: string[], source, job? }`. Files are saved under `knowledge/uploads/` (basename only, unsafe characters replaced); an `uploads` source is added to `knowledge.yaml` when none exists, and indexed. Files of other types are listed in `skipped`.
+- `POST /api/knowledge/test` body `{ query, sources?: string[], k? }` → `{ passages: [{ source, path, locator, text, score }] }`. What an agent would be given for that message. 502 when embedding fails.
+
+## Memory
+- `GET /api/memory/{agent}` → `{ index, files: [{ path, title, type, learned, body }], proposed: [{ id, text, type, session }] }`
+- `POST /api/memory/{agent}/proposals/{id}` body `{ action: 'accept'|'dismiss' }`
+
+## Health, version, deploy (docs/public/reference/deploy.md)
+- `GET /api/health` → `{ ok, agents, builder, license: { required, state, org?, expires? }, workspace, environment, runtimeId }`; `environment` is this deployment's tag (`AGENTKUBEAPP_ENVIRONMENT`, `local` when unset; shown as a pill in the console header, highlighted for prod-like names) and `runtimeId` the runtime's id, derived from its public key and kept in `.agentkubeapp/runtime.json` (the private key is in the operator's secret store); `workspace` is the first H1 of `AGENTS.md`, else the folder basename; `license.state` is `ok`, `not required`, or why the token fails (`missing`, `expired`, `bad signature`, `malformed`, `not yet valid`)
+- `GET /api/version` → `{ version, build, node, mode: 'postgres'|'files', folder }`; `build` is `AGENTKUBEAPP_BUILD` from the image (null in a dev checkout)
+- `GET /api/deploy/targets` → `[{ id, name, note, status: 'ready'|'placeholder', mono }]` (docker, cloudrun, appservice, aws)
+- `GET /api/deploy/{target}?image=&port=&databaseUrl=` → `{ target, files: [{ name, content }], commands: string[], steps: string[], envKeys: string[] }`; defaults `agentkubeapp/runtime:dev`, `4000`; `envKeys` are the `${VAR}` names in the folder's providers.yaml; 404 for an unknown target
+- `GET /api/deploy/latest` → `{ version }` from `packages/gateway/deploy/latest.json`
+
+## Events (server-sent, `data:` JSON per line)
+```ts
+type Event =
+  | { type: 'message_start'; id: string; role: 'assistant'; agent: string }
+  | { type: 'text'; delta: string }
+  | { type: 'block'; block: Block }           // a structured block in the reply
+  | { type: 'routing'; from: number; to: Target; via: 'specific'|'model'|'else'|'stay'; agent: string }
+  | { type: 'action'; skill: string; args: Record<string,string>; result?: unknown; error?: string }
+  | { type: 'transfer'; from: string; to: string; packet: Packet }
+  | { type: 'handoff'; packet: Packet }
+  // Inbox: right after `handoff`, the queue item created for the team. Not emitted for worker sessions (they ask the customer instead).
+  | { type: 'inbox_item'; id: string; team: string }
+  // On the session's event subscription only (GET /api/sessions/{id}/events): a person's reply, and the hand-back to the agent.
+  | { type: 'human'; name: string; text: string }
+  | { type: 'handback'; step: number }
+  | { type: 'memory_proposed'; id: string; text: string }
+  | { type: 'guardrail'; mustSay: string; appended: boolean }
+  // Knowledge retrieval ran for this reply (the step or agent lists sources): the passages the model was given, in rank order.
+  // Emitted right after message_start and before the first text delta. The UI shows "From: <source> › <path>" that expands to the passages.
+  | { type: 'sources'; passages: [{ source: string; path: string; locator: string; text: string }] }
+  | { type: 'state'; step: number; captured: Record<string,string>; status: string }
+  | { type: 'error'; message: string }
+  // Progress while a turn runs.
+  | { type: 'status'; phase: 'thinking'|'writing'|'validating'|'retrying'|'waiting_tool'; detail?: string; attempt?: number; of?: number; model?: string }
+  | { type: 'tool_call_start'; id: string; name: string }
+  | { type: 'tool_call_delta'; id: string; delta: string }          // argument text (JSON) for live rendering
+  | { type: 'tool_call_end'; id: string; name: string; args: unknown; result: unknown; ok: boolean }
+  | { type: 'usage'; promptTokens: number; completionTokens: number; model: string }
+  // The turn was stopped through the stop route. Always followed by turn_summary, state, done.
+  | { type: 'stopped' }
+  // Orchestration (steps with `run` rows, docs/public/reference/agent-file.md "Run rows: semantics"): one lane per worker.
+  | { type: 'worker_start'; id: string; agent: string; item?: string; index: number; of: number }
+  | { type: 'worker_update'; id: string; step: number; finding?: string; status: 'running'|'waiting'|'done'|'failed' }
+  | { type: 'worker_question'; id: string; agent: string; question: string; options: string[] }   // next message goes to this worker
+  | { type: 'worker_end'; id: string; ok: boolean; collected?: Record<string,string>; error?: string }
+  | { type: 'collect'; into: string; count: number }  // the parent's fact `into` now holds a JSON list of `count` entries
+  // Right before `state` on every turn : model calls made, wall time, how the turn ended.
+  | { type: 'turn_summary'; calls: number; ms: number; outcome: 'completed'|'stopped'|'timeout'|'error' }
+  | { type: 'done' };
+```
+
+Every turn closes with `turn_summary`, `state`, `done`. `calls` counts model calls including a timeout retry, so the UI can show "· 3 calls"; `outcome` is `stopped` after a stop, `timeout` when a model call timed out twice, `error` when an `error` event was emitted, otherwise `completed`. A stopped turn emits, in this order: `stopped`, `turn_summary`, `state`, `done`. Nothing else is emitted after the stop fires: no text, block, tool event or error.
+
+### Event order around a handoff
+
+A customer message that routes to `handoff`: `message_start`, `text` (the agent's closing line, must-say phrases enforced), `routing { to: handoff }`, `handoff { packet }`, `inbox_item { id, team }`, `turn_summary`, `state { status: 'waiting_human' }`, `done`. The packet is also mailed when the team lists the `email` channel and `providers.yaml` has an `email:` block (the item records `emailed`). From then on the customer's messages return only `state`, `done`; the person's replies and the hand-back arrive on `GET /api/sessions/{id}/events`. After `handback`, the next customer message runs the agent again at the chosen step, with the human turns in its history.
+
+### Event order in an orchestrating turn
+
+A customer message that enters a step with `run agents [a, b] together -> step 3` and `collect: result -> results`:
+
+```
+routing                       the parent moved to the orchestrating step
+message_start, text           the step's own opening line
+worker_start (a), worker_start (b)
+worker_update (a, status: done, finding), worker_end (a, ok, collected)
+worker_update (b, status: done, finding), worker_end (b, ok, collected)
+collect { into: 'results', count: 2 }
+message_start, text           step 3's opening line
+turn_summary, state, done     state.step is 3; turn_summary.calls includes the workers' model calls
+```
+
+`worker_update` is emitted after every worker turn with the worker's step and the first line of its reply as `finding`; the last one carries the terminal status. A worker that reaches `handoff` emits `worker_update { status: 'waiting' }` then `worker_question` instead of `worker_end`; the turn then closes with the parent still on its step and `waitingWorker` set, and the customer's next message is routed to that worker: the stream carries that worker's `worker_update`/`worker_end` (or another `worker_question`), then `collect` and the next step's opening once no lane waits. A failed worker emits `worker_update { status: 'failed' }` and `worker_end { ok: false, error }`; under `on failure: wait` a `worker_question` with options `['Retry', 'Skip']` follows and the next message is routed the same way. A stop during a run ends the stream with `stopped`, `turn_summary`, `state`, `done` and marks running lanes failed with `stopped`.
+
+## Console sign-in
+
+On whenever a control plane is configured (`AGENTKUBEAPP_CONTROL_URL`), or by `AGENTKUBEAPP_AUTH=on|off`. When on, every `/api/*` route needs a session cookie or `Authorization: Bearer <api-scope key>` (Settings › API keys), except the public set: `/api/health`, `/api/version`, `/api/auth/*`, `/api/license/callback`, `/api/sessions` and `/api/sessions/*` (the widget and hosted page, gated by API keys and domain restrictions), `/api/reachability`, and everything outside `/api` (the console files, `/w.js`, `/builder.js`, `/chat/*`). A refused call answers `401 { error: 'sign in required', signin: '/api/auth/start' }`.
+
+- `GET /api/auth/me` → `{ enabled, control, user: { uid, email, org, role } | null }`.
+- `GET /api/auth/start` → 302 to the control plane's `/signin?return=<origin>/api/auth/callback&runtime=<workspace>&purpose=session`.
+- `GET /api/auth/callback?code=` → the runtime exchanges the code server to server, checks that the person belongs to this runtime's organization (the licence's org, else `org.id` in runtime.yaml), sets the `ak_session` cookie (HttpOnly, SameSite=Lax, Secure on https, 12 hours, HMAC-signed with the session secret from the secret store: `AGENTKUBEAPP_SESSION_SECRET` or `AGENTKUBEAPP_SECRETS_DIR/session-secret`) and goes to `/`; a stranger is sent to `/#/signin?error=…` with no cookie. An owner signing in to a runtime that has no licence yet is sent on through `/api/license/connect`.
+- `POST /api/auth/logout` clears the cookie.
+
+The console shows a Sign in page until there is a session and the signed-in email with Sign out in the sidebar. The embedded builder (`<agent-builder key="…">`) passes an api-scope key instead, sent as a bearer on every call. The runtime never sees a password: identity is the control plane's.
+
+## Onboarding in the console
+
+`GET /start` serves the onboarding page in console mode: Create an account is already done, New environment, Download and run, Connect, and in Advanced mode the first version; Skip onboarding goes to the console. It calls `PUT /api/org/environments/{name}`, `POST /api/org/bundles` (proxied to the account server with the licence, naming the signed-in owner; the zip and its `X-Bundle` metadata pass through) and `GET /api/org/onboarding/{env}` (progress). Reached from the account menu's **Get started**.
+
+## Empty folder
+
+A runtime started on an empty folder (no `AGENTS.md`, no `agents/`) without `AGENTKUBEAPP_DEMO=1` writes the starter files: `AGENTS.md`, `README.md`, `providers.yaml` (no keys), `runtime.yaml` with the org id from `AGENTKUBEAPP_LICENSE` when there is one, `.mcp.json`, `.gitignore`, and empty `agents/`, `skills/`, `tools/`. The same files the onboarding bundle's "Start empty" ships, so a folder born either way looks the same.
+
+## Organization: members, environments, runtimes
+
+Proxied to the control plane with the runtime's licence, naming the signed-in person (owners change, members read): `GET /api/org/members`, `POST /api/org/members { email, role }`, `DELETE /api/org/members/{email}`, `GET|PUT /api/org/environments` (tags), `GET /api/org/environments/defined`, `PUT|DELETE /api/org/environments/{name}` (environments as objects: tags, target, components, image, URLs), `GET /api/org/runtimes`. The runtime checks in with the control plane every minute (`AGENTKUBEAPP_CHECKIN_INTERVAL_MS`) with its version and the URLs of its services (console, widget from `AGENTKUBEAPP_PUBLIC_URL`, the `url` MCP servers in `.mcp.json`); Deploy › Environments shows them and whether each environment's runtime is connected. Shown under Settings › General as Members and Environments; the Deploy page offers the environment tags and stamps the chosen one into the rendered deployment (`GET /api/deploy/{target}?environment=qa2`, `{{environment}}` in the templates; docker defaults to `local`, cloud targets to `prod`).
+
+## Licence
+
+A licence is required on a self-hosted runtime connected to AgentKube.app, or when `AGENTKUBEAPP_LICENSE_REQUIRED=1`. The token in `AGENTKUBEAPP_LICENSE` is `akl1.<payload>.<signature>` (base64url; payload `{ v: 1, org, iat, exp }`; Ed25519 signature over `akl1.<payload>`), verified offline against the embedded public key or `AGENTKUBEAPP_PUBLIC_KEY`. When required and not valid:
+
+- `PUT /api/files/agents/<name>.md` and `POST /api/files/apply` with `content` for a path that is not yet an agent → `402 { error, license }`. Editing an existing agent, skills, tools, knowledge and every other file are unaffected.
+- Starting or continuing a Build chat → `402 { error, license }`, before any model call.
+- Customer sessions, the widget, the inbox and every other route keep working: a lapsed licence never stops a live agent.
+
+Activation and renewal (`/api/license`, `/api/license/connect`, `/api/license/callback`): see `docs/guides/self-hosted.md`.
+
+The verifying key: `AGENTKUBEAPP_PUBLIC_KEY` (`dev` names the development key), else the baked production key in production images, else the development key in a checkout. A production image with no key reports `license.state: 'no public key'` and verifies nothing.
+
+## Diagnostics
+
+The runtime appends JSON lines to `<folder>/.agentkubeapp/runtime.log` (ignored by git). When the file passes 5 MB it is renamed to `runtime.log.1`; one rotated file is kept.
+
+```ts
+// one per model call
+{ ts, kind: 'call', session, agent, step?: number, model, toolsOffered: number, toolCalled?: string,
+  ms, promptTokens?, completionTokens?, finish?: 'stop'|'length'|'tool_calls'|'content_filter'|'other',
+  outcome: 'ok'|'retry'|'timeout'|'error'|'stopped', error?: string }
+// one per turn
+{ ts, kind: 'turn', session, agent, calls: number, ms: number, outcome: 'completed'|'stopped'|'timeout'|'error' }
+```
+
+Agent calls carry `step`. `toolCalled` lists the tool names the model called, comma-separated. A call that timed out and was retried is logged with `outcome: 'retry'`, followed by the retry's own line.
+
+`agentkube diagnose --folder <path> [--last 20]` prints the last N turns from `runtime.log.1` and `runtime.log`, each followed by its calls indented: time, agent, step, call count, duration, outcome; per call model, tool, duration, outcome, tokens and the error when there is one. Read it when a chat hangs and the browser is not available.

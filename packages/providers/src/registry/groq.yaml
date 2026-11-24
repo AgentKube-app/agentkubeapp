@@ -1,0 +1,7 @@
+name: Groq
+protocol: openai-chat
+base_url: https://api.groq.com/openai/v1
+api_key_env: GROQ_API_KEY
+capabilities: { tools: true, json_schema: false, streaming: true }
+note: |
+  Fast open-weight models (Llama, Mixtral, Gemma). Keys at console.groq.com. JSON schema mode is limited, so the prompted fallback is used.

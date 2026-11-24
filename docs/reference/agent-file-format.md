@@ -1,0 +1,97 @@
+# Agent file format
+
+An agent is one markdown file: YAML frontmatter plus a body of headings. Standard keys follow the subagent convention
+other hosts read; everything AgentKubeApp adds lives under `builder:`, which other hosts ignore. The parser is
+`@agentkubeapp/spec` ([`packages/spec`](../../packages/spec)).
+
+**On this page**
+
+- [Example](#example)
+- [Frontmatter](#frontmatter)
+- [Steps](#steps)
+- [Guardrails](#guardrails)
+- [Parse it from code](#parse-it-from-code)
+- [Related](#related)
+
+## Example
+
+```markdown
+---
+name: intake-desk
+description: Greets new patients and books a first visit
+model: default
+tools: [find-patient, book-appointment]
+skills: [collect-visit-details]
+builder:
+  type: intake
+  handoff:
+    team: front-desk
+---
+
+# Guardrails
+- Never give medical advice.
+- Must say: "A team member will confirm by email." before ending.
+
+# Step 1: Greet
+mode: scripted
+Say exactly: "Hello! How can we help today?"
+- capture: reason
+- if like "appointment" -> step 2
+- else -> handoff
+
+# Step 2: Book
+mode: guided
+Ask for their email, then book the first free slot.
+- capture: email
+- do find-patient(email={email})
+- else -> handoff
+```
+
+## Frontmatter
+
+| Key | Required | Meaning |
+|---|---|---|
+| `name` | yes | The file name without `.md` |
+| `description` | yes | One line |
+| `model` | | `default` or `provider/model` from `providers.yaml` |
+| `tools` | | MCP tool names |
+| `skills` | | Folders under `skills/` |
+| `knowledge` | | Source ids from `knowledge.yaml` |
+| `builder.type` | | `intake`, `support`, `scheduler`, `sales` or `custom` |
+| `builder.handoff.team` | | A team in `teams.yaml` |
+
+## Steps
+
+`# Step N: Name`, numbered from 1 with no gaps. Each step has a `mode` (`scripted`, `guided` or `autonomous`), prose,
+and rows:
+
+| Row | Meaning |
+|---|---|
+| `capture: a, b` | Facts to collect |
+| `do tool(arg=value)` | Call a tool, with `{fact}` placeholders |
+| `if like "..." -> step N` | Go to a step when the message means this |
+| `if specific "..." -> step N` | Go to a step on an exact answer |
+| `handoff` | Pause for a person in the hand-off team's Inbox |
+| `knowledge: a, b` | Answer from these sources in this step |
+| `run agents [a, b] together -> step N` | Run other agents in parallel, then continue |
+| `else -> step N` | The fallback |
+
+## Guardrails
+
+`# Guardrails` holds bullet lines for every reply. A `Must say: "..."` line is enforced in code before a reply is sent.
+Everything else is an instruction to the model.
+
+## Parse it from code
+
+```ts
+import { parseAgent, validate, serializeAgent } from '@agentkubeapp/spec';
+```
+
+The full specification, with run rows, knowledge, memory and hand-off semantics:
+[`public/reference/agent-file.md`](../public/reference/agent-file.md).
+
+## Related
+
+- [Projects and agents](../concepts/projects-and-agents.md)
+- [Files and repository](../concepts/files-and-repository.md)
+- [CLI](cli.md)

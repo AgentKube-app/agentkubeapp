@@ -1,0 +1,9 @@
+name: OpenAI
+protocol: openai-chat
+base_url: https://api.openai.com/v1
+api_key_env: OPENAI_API_KEY
+capabilities: { tools: true, json_schema: true, streaming: true, vision: true }
+models: [gpt-4.1, gpt-4.1-mini]
+note: |
+  OpenAI's own API (for Azure, use Azure OpenAI). Create a key at platform.openai.com/api-keys and put it in .env as OPENAI_API_KEY.
+  The model list on the card comes live from OpenAI once the key is set.

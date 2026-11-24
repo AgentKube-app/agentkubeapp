@@ -1,0 +1,5 @@
+{
+  "status": 429,
+  "headers": { "retry-after": "2", "content-type": "application/json" },
+  "body": { "error": { "message": "Rate limit exceeded: free-models-per-min", "code": 429 } }
+}

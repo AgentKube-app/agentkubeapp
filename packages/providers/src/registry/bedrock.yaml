@@ -1,0 +1,14 @@
+name: Amazon Bedrock
+protocol: bedrock-converse
+base_url: ""
+region: us-east-1
+capabilities: { tools: true, json_schema: false, streaming: true }
+models:
+  - anthropic.claude-sonnet-4-5-20250929-v1:0
+  - anthropic.claude-haiku-4-5-20251001-v1:0
+  - amazon.nova-pro-v1:0
+  - meta.llama3-3-70b-instruct-v1:0
+  - mistral.mistral-large-2407-v1:0
+note: |
+  Converse API signed with SigV4. Credentials come from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and optional AWS_SESSION_TOKEN
+  in the environment or .env; set region: to the region where the models are enabled. The endpoint is derived from the region, so base_url can stay empty.

@@ -1,0 +1,25 @@
+node_modules/
+dist/
+dist-console/
+bundle/
+coverage/
+.DS_Store
+*.local
+*.zip
+
+# Secrets and local state never go in the repository: keys stay in .env or a vault, licences and runtime state in the
+# container (.agentkubeapp/ holds them; only its runtime.json, licence and policy/ belong to an agent folder's repository).
+.env
+.env.*
+!.env.example
+.agentkubeapp/
+.agentkube/
+.agentfile/
+.saas-data/
+.eval/
+*.key
+*.pem
+
+# Local assistant settings stay on the machine, never in the repository.
+.claude/
+CLAUDE.md

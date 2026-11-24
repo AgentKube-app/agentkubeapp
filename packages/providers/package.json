@@ -1,0 +1,53 @@
+{
+  "name": "@agentkubeapp/providers",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "AgentKubeApp model adapters (Anthropic, OpenAI-compatible, Gemini, Bedrock) and the provider registry.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentKube-app/agentkubeapp.git",
+    "directory": "packages/providers"
+  },
+  "homepage": "https://github.com/AgentKube-app/agentkubeapp#readme",
+  "bugs": {
+    "url": "https://github.com/AgentKube-app/agentkubeapp/issues"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./*": {
+      "agentkube-source": "./src/*.ts",
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "!dist/**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && mkdir -p dist/registry && cp src/registry/*.yaml dist/registry/",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@agentkubeapp/spec": "^0.1.0",
+    "yaml": "^2.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  }
+}

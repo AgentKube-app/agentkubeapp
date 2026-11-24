@@ -1,0 +1,34 @@
+# agentkubeapp/connector:slim — the Node-only connector, about 60 MB, for owners who want the minimum. Not offered on the
+# Connector page; the default is the standard image (Containerfile). The customer-run connector. Shipped: customers
+# run it on their own machine; it calls out to AgentKubeApp over HTTPS and listens on no port.
+# Build from the repository root: docker build -f containers/gateway/Containerfile.slim . (Containerfile.slim.dockerignore beside
+# it decides what enters the build; Podman: add --ignorefile containers/gateway/Containerfile.slim.dockerignore).
+FROM node:24-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json* ./
+COPY packages/spec/package.json packages/spec/
+COPY packages/licence-check/package.json packages/licence-check/
+COPY packages/providers/package.json packages/providers/
+COPY packages/gateway/package.json packages/gateway/
+COPY packages/gateway/connector/package.json packages/gateway/connector/
+RUN npm ci --ignore-scripts
+COPY tsconfig.base.json ./
+COPY packages/spec ./packages/spec
+COPY packages/gateway ./packages/gateway
+COPY packages/gateway/connector ./packages/gateway/connector
+# One minified file with no source map or comments, then the no-IP check over everything the final stage will hold.
+RUN npm run bundle -w @agentkubeapp/connector \
+ && mkdir /out && cp packages/gateway/connector/bundle/connector.mjs /out/ \
+ && node packages/gateway/connector/scripts/no-ip-check.mjs /out
+
+FROM node:24-alpine
+WORKDIR /app
+ENV NODE_ENV=production AGENTKUBEAPP_DATA=/data AGENTKUBEAPP_FLAVOUR=slim
+# The bundle only: no source, no node_modules, no maps.
+COPY --from=build /out/connector.mjs /app/connector.mjs
+# Never root: user 1001. /data, its only writable place, belongs to group 0 with group write, so rootless Podman and
+# OpenShift's arbitrary user ids work too. No capabilities, no port.
+RUN mkdir -p /data && chown 1001:0 /data && chmod u=rwx,g=u,o= /data
+USER 1001
+VOLUME ["/data"]
+CMD ["node", "/app/connector.mjs"]

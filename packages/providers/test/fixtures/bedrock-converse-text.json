@@ -1,0 +1,6 @@
+{
+  "output": { "message": { "role": "assistant", "content": [{ "text": "AgentKubeApp is a plain-text spec for agents." }] } },
+  "stopReason": "end_turn",
+  "usage": { "inputTokens": 21, "outputTokens": 11, "totalTokens": 32 },
+  "metrics": { "latencyMs": 812 }
+}

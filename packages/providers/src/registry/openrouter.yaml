@@ -1,0 +1,9 @@
+name: OpenRouter
+protocol: openai-chat
+base_url: https://openrouter.ai/api/v1
+api_key_env: OPENROUTER_KEY
+headers: { HTTP-Referer: http://localhost:4000, X-Title: AgentKubeApp }
+capabilities: { tools: true, json_schema: true, streaming: true }
+note: |
+  One key for hundreds of models. Use "Connect OpenRouter" on the Models page to get a key without leaving the app,
+  or paste one from openrouter.ai/keys into .env as OPENROUTER_KEY. Model ids look like openrouter/anthropic/claude-sonnet-4.5.
