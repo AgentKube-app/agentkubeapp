@@ -1,0 +1,8 @@
+name: Azure OpenAI
+protocol: openai-chat
+base_url: https://<resource>.openai.azure.com/openai/v1
+api_key_env: AZURE_OPENAI_KEY
+auth: { type: header, name: api-key }
+capabilities: { tools: true, json_schema: true, streaming: true }
+note: |
+  Azure's v1 OpenAI-compatible endpoint. Replace <resource> with your Azure OpenAI resource name; the model id is your deployment name.

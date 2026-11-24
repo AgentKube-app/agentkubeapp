@@ -1,0 +1,8 @@
+{
+  "output": { "message": { "role": "assistant", "content": [
+    { "text": "I'll look that up." },
+    { "toolUse": { "toolUseId": "tooluse_abc", "name": "lookup_order", "input": { "id": "42" } } }
+  ] } },
+  "stopReason": "tool_use",
+  "usage": { "inputTokens": 40, "outputTokens": 30, "totalTokens": 70 }
+}

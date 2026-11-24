@@ -1,0 +1,28 @@
+{
+  "about": "The three-repository split. Each top folder of the working folder is one repository; scripts/boundary/check.mjs fails when a file in agentkubeapp/ imports anything from the private ones, by path or by package name.",
+  "folders": {
+    "agentkubeapp": "public",
+    "agentkubeapp-cloud": "cloud",
+    "agentkubeapp-internal": "internal"
+  },
+  "sides": {
+    "public": "agentkubeapp (Apache-2.0)",
+    "cloud": "agentkubeapp-cloud (private)",
+    "internal": "agentkubeapp-internal (private, never published)"
+  },
+  "privatePackages": [
+    "@agentkubeapp/engine",
+    "@agentkubeapp/engine-pro",
+    "@agentkubeapp/saas",
+    "@agentkubeapp/control",
+    "@agentkubeapp/frontend",
+    "@agentkubeapp/site",
+    "@agentkubeapp/fn-accounts",
+    "@agentkubeapp/fn-bundles",
+    "@agentkubeapp/fn-checkin",
+    "@agentkubeapp/fn-email",
+    "@agentkubeapp/fn-heartbeat",
+    "@agentkubeapp/fn-licensing",
+    "@agentkubeapp/fn-registry"
+  ]
+}

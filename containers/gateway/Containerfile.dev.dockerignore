@@ -1,0 +1,2 @@
+# The dev tag adds only to the standard image (FROM ${BASE}); it needs nothing from the repository.
+*

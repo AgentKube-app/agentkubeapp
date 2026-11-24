@@ -1,0 +1,9 @@
+name: Anthropic
+protocol: anthropic-messages
+base_url: https://api.anthropic.com
+api_key_env: ANTHROPIC_API_KEY
+capabilities: { tools: true, json_schema: false, streaming: true, vision: true }
+models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5]
+note: |
+  Claude through the Messages API. Create a key at console.anthropic.com and put it in .env as ANTHROPIC_API_KEY.
+  Structured output uses the prompted-JSON fallback (no response_format on this API).

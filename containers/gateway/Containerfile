@@ -1,0 +1,128 @@
+# agentkubeapp/connector (the standard tag, the default; ): the customer's MCP server, ready to run the tools
+# from the examples with nothing installed later. It runs on the customer's machine, calls out to AgentKubeApp over HTTPS and
+# listens on no port.
+#   APIs (Twilio, Gmail, any REST): Node 24, Python 3 with requests, curl, jq
+#   Websites, pages built by JavaScript: Chromium (read_page renders with it, B4)
+#   Flyers and design: Python Pillow and CairoSVG, Chromium for HTML/CSS to PNG and PDF, Noto fonts with Arabic and Urdu, Amiri
+#   Word, Excel, PDF: python-docx, openpyxl, pypdf, reportlab; Node docx, exceljs, pdf-lib; PDFs are written directly or
+#   printed from HTML by Chromium. No LibreOffice: large, and a document parser with a long security history; an
+#   owner who needs exact Word-to-PDF adds it in their own image (docs/connector/images.md).
+#   Charts: matplotlib and numpy
+#   Power BI and Microsoft APIs: Python msal and requests
+#   Gateway blocks: agentkube-block (html-to-image, docs, zip, read-page), reported to AgentKubeApp as `blocks`
+#   The conversation sandbox (item 6a): bubblewrap, socat, the tools user (1002) and akc-drop; the installer's npm in
+#   /opt/installer (not on PATH) for tools.prepare
+# App development and the cloud CLIs are the dev tag (Containerfile.dev). Today's Node-only image is the slim tag.
+# Build from the repository root:  docker build -f containers/gateway/Containerfile -t agentkubeapp/connector .
+#                                  podman build -f containers/gateway/Containerfile --ignorefile containers/gateway/Containerfile.dockerignore -t agentkubeapp/connector .
+# Never root: user 1001, writable only /data. Still no IP: our part is the one minified bundle, checked below;
+# everything else is third-party open source, listed in THIRD-PARTY-NOTICES.md inside the image.
+
+# ---- build: the bundle and the no-IP check (same as the slim tag) ------------------------------------------------------
+FROM node:24-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json* ./
+COPY packages/spec/package.json packages/spec/
+COPY packages/licence-check/package.json packages/licence-check/
+COPY packages/providers/package.json packages/providers/
+COPY packages/gateway/package.json packages/gateway/
+COPY packages/gateway/connector/package.json packages/gateway/connector/
+RUN npm ci --ignore-scripts
+COPY tsconfig.base.json ./
+COPY packages/spec ./packages/spec
+COPY packages/gateway ./packages/gateway
+COPY packages/gateway/connector ./packages/gateway/connector
+RUN npm run bundle -w @agentkubeapp/connector \
+ && mkdir /out && cp packages/gateway/connector/bundle/connector.mjs /out/ \
+ && node packages/gateway/connector/scripts/no-ip-check.mjs /out
+
+# ---- akc-drop: the one helper that switches to the tools user (item 6a), built from its 30-line source ----------------
+FROM node:24-trixie-slim AS drop
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+COPY containers/gateway/akc-drop.c /src/akc-drop.c
+RUN cc -O2 -Wall -Werror -o /out-akc-drop /src/akc-drop.c && strip /out-akc-drop
+
+# ---- the libraries tools may use, installed once, read-only at run time ------------------------------------------------
+FROM node:24-trixie-slim AS standard
+ARG DEBIAN_FRONTEND=noninteractive
+# Debian 13 (trixie), glibc: the Python wheels and Chromium need it (D2); newer system libraries than Debian 12, with far
+# fewer open security issues. Every RUN upgrades the base packages to the latest security fixes.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
+      ca-certificates curl jq git tini \
+      bubblewrap socat acl \
+      python3 python3-venv \
+      libcairo2 libpango-1.0-0 libpangocairo-1.0-0 \
+      fonts-noto-core fonts-noto-extra fonts-noto-ui-core fonts-hosny-amiri fonts-dejavu-core fontconfig \
+ && fc-cache -f \
+ && rm -rf /var/lib/apt/lists/*
+# Chromium: Google's headless shell at the version Playwright pins, current with Chrome's security fixes (Debian's own
+# Chromium lags them; ), with only the system libraries it needs. On PATH as `chromium`.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN npx -y playwright@1.65.1 install --with-deps --only-shell chromium \
+ && ln -s "$(ls -d /opt/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux-*/chrome-headless-shell | head -1)" /usr/local/bin/chromium \
+ && chromium --version \
+ && apt-get purge -y xvfb xserver-common && apt-get autoremove -y \
+ && rm -rf /opt/ms-playwright/ffmpeg-* /var/lib/apt/lists/* /root/.npm /tmp/*
+# Python: one virtual environment, versions pinned to releases with no known HIGH or CRITICAL issues (Trivy, ).
+RUN python3 -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+ && /opt/venv/bin/pip install --no-cache-dir \
+      requests==2.34.2 urllib3==2.8.0 pillow==13.0.0 cairosvg==2.9.1 \
+      python-docx==1.2.0 openpyxl==3.1.5 pypdf==7.1.0 reportlab==5.1.0 \
+      msal==1.39.0 cryptography==50.0.2 \
+      matplotlib==3.11.2 numpy==2.5.4 \
+ && /opt/venv/bin/pip uninstall -y setuptools
+# Node libraries for tools that write documents, versions pinned; scripts find them through NODE_PATH.
+# The installer's npm (item 6a, tools.prepare): pinned, under /opt/installer, on no PATH; only the connector calls it, with
+# --ignore-scripts, to install a tool's declared packages into /data/tools/<hash>.
+RUN mkdir -p /opt/node-libs && cd /opt/node-libs && npm init -y >/dev/null \
+ && npm install --no-audit --no-fund --omit=dev docx@9.15.4 exceljs@4.4.0 pdf-lib@1.17.1 \
+ && npm install -g --no-audit --no-fund --prefix /opt/installer npm@11.21.3 && /opt/installer/bin/npm --version \
+ && npm cache clean --force \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /root/.npm
+# npm is gone from the standard image: tools never install packages at run time, and npm's own dependencies were its only
+# Node security findings. The dev tag brings a current npm back for app development.
+WORKDIR /app
+ENV NODE_ENV=production \
+    AGENTKUBEAPP_DATA=/data \
+    AGENTKUBEAPP_FLAVOUR=standard \
+    AGENTKUBEAPP_CHROMIUM=/usr/local/bin/chromium \
+    PATH=/opt/venv/bin:$PATH \
+    NODE_PATH=/opt/node-libs/node_modules \
+    HOME=/data/work \
+    PYTHONDONTWRITEBYTECODE=1
+COPY --from=build /out/connector.mjs /app/connector.mjs
+# The gateway blocks (harness v2, W4): one command tools call, `agentkube-block html-to-image | docs | zip | read-page`, with
+# Chromium and the Python libraries above. Root's, read-only and run by user 1001 like every library here; a plain readable
+# script with no AgentKubeApp logic in it (the engine stays out of the image).
+COPY --chmod=755 packages/gateway/connector/blocks/agentkube-block /usr/local/bin/agentkube-block
+COPY containers/gateway/THIRD-PARTY-NOTICES.md /usr/share/doc/agentkubeapp/THIRD-PARTY-NOTICES.md
+# The gateway's seccomp profile (F5 C), inside the image so owners can save it next to their run command:
+#   docker run --rm --entrypoint cat agentkubeapp/connector /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json
+COPY containers/gateway/seccomp.json /usr/share/agentkubeapp/seccomp.json
+# Libraries belong to root and are read-only for the connector's user. /data (group 0, group write) is the only writable
+# place, so rootless Podman and OpenShift's arbitrary user ids work; tools work in /data/work and /data/sessions.
+# A named account for user 1001 (`connector`, group 0): some tools need one, .NET among them.
+# The conversation sandbox (item 6a): tool code runs as `tools` (uid 1002, group tools), never as the connector. The
+# connector is in group tools, so it can hand a conversation's folder to its sandbox and adopt what the tools make. akc-drop
+# switches to 1002 and to nothing else: it carries the setuid/setgid file capabilities only, no setuid-root bit. bubblewrap
+# (namespaces, when the host allows them) and socat (the network bridge to the connector's proxy) come from Debian above.
+# Weak mode (F5 D, docs/connector/sandbox.md): each open sandbox runs as its own user from the pool 20000-20999 (akc-drop
+# --uid=N accepts only these), named akc20000..akc20999 so tools that look their user up find one; the connector opens a
+# conversation's folder to that user alone with an ACL (setfacl, from the acl package above).
+COPY --from=drop /out-akc-drop /usr/local/bin/akc-drop
+RUN groupadd --gid 1002 tools \
+ && useradd --uid 1002 --gid 1002 --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin tools \
+ && useradd --uid 1001 --gid 0 --groups tools --home-dir /data/work --no-create-home --shell /usr/sbin/nologin connector \
+ && for n in $(seq 20000 20999); do echo "akc$n:x:$n:$n:conversation sandbox:/nonexistent:/usr/sbin/nologin" >> /etc/passwd; echo "akc$n:x:$n:" >> /etc/group; done \
+ && apt-get update && apt-get install -y --no-install-recommends libcap2-bin \
+ && chown root:root /usr/local/bin/akc-drop && chmod 0755 /usr/local/bin/akc-drop \
+ && setcap cap_setuid,cap_setgid=ep /usr/local/bin/akc-drop && getcap /usr/local/bin/akc-drop \
+ && apt-get purge -y libcap2-bin && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /data/work /data/sessions && chown -R 1001:0 /data && chmod -R u=rwx,g=u,o= /data
+USER 1001
+VOLUME ["/data"]
+# tini reaps the processes tools start (a build, a render, Chromium), so Stop leaves nothing behind.
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["node", "/app/connector.mjs"]

@@ -1,0 +1,80 @@
+# Configuration
+
+Settings files in the agent folder, and environment variables for the runtime and the connector.
+
+**On this page**
+
+- [Settings files](#settings-files)
+- [runtime.yaml](#runtimeyaml)
+- [Runtime environment](#runtime-environment)
+- [Connector environment](#connector-environment)
+- [Related](#related)
+
+## Settings files
+
+| File | What it sets | Reference |
+|---|---|---|
+| `providers.yaml` | Models, providers, embeddings, search and email | [`providers.md`](../public/reference/providers.md) |
+| `runtime.yaml` | Organization, access, limits, files, features | below |
+| `teams.yaml` | Hand-off teams | [`agent-file.md`](../public/reference/agent-file.md#teamsyaml-and-handoff) |
+| `knowledge.yaml` | Knowledge sources | [`agent-file.md`](../public/reference/agent-file.md#knowledge) |
+| `.mcp.json` | MCP servers, standard format | |
+| `.env` | Keys as `KEY=value`, never committed | [Keys and secrets](../guides/keys-and-secrets.md) |
+
+## runtime.yaml
+
+```yaml
+org:
+  id: northwind
+  name: Northwind Health
+access:
+  allowed_origins: [https://northwind.health, https://*.northwind.health]
+  enforce_origins: true
+  keys: []                     # API keys: widget, mcp or api scope
+orchestration:
+  max_workers_at_once: 4
+  max_workers_per_conversation: 20
+  worker_step_budget: 12
+telemetry:
+  share_agent_names: false
+files:
+  keep_days: 0                 # 0 keeps conversation files until the conversation is deleted
+features:
+  deploy.rollback: off         # flags may only be turned off
+```
+
+The values shown for `orchestration`, `telemetry` and `files` are the defaults.
+
+## Runtime environment
+
+For the self-hosted runtime image. The connector ignores these.
+
+| Variable | Meaning |
+|---|---|
+| `PORT` | HTTP port, `4000` in the image |
+| `AGENTKUBEAPP_FOLDER` | The agent folder, `/data` in the image |
+| `AGENTKUBEAPP_DATA_DIR` | The runtime's own state, `/var/lib/agentkubeapp` in the image |
+| `AGENTKUBEAPP_SECRETS_DIR` | A mounted folder holding `runtime-private-key` and `session-secret` |
+| `AGENTKUBEAPP_RUNTIME_PRIVATE_KEY`, `AGENTKUBEAPP_SESSION_SECRET` | The same two secrets, from your vault |
+| `AGENTKUBEAPP_CONTROL_URL` | The AgentKube.app address for sign-in, activation and check-in |
+| `AGENTKUBEAPP_PUBLIC_URL` | This runtime's public address, reported at check-in |
+| `AGENTKUBEAPP_ENVIRONMENT` | This deployment's environment tag, `local` when unset |
+| `AGENTKUBEAPP_AUTH` | `on` or `off`; console sign-in. On by default when a control URL is set |
+| `AGENTKUBEAPP_LICENSE` | An offline licence token, for air-gapped installs |
+| `AGENTKUBEAPP_LICENSE_REQUIRED` | `1` requires a licence even without a control URL |
+| `AGENTKUBEAPP_DEMO` | `1` copies the Northwind example into an empty folder on first start |
+| `DATABASE_URL`, `MEMORY_DATABASE_URL` | Postgres for runtime state and for memory; files when unset |
+
+A `.env` in the agent folder never sets the trust settings above: the control URL, `AGENTKUBEAPP_AUTH`, the data and
+secrets folders, the two secrets, and `AGENTKUBEAPP_LICENSE_REQUIRED`. They come only from the container's environment
+or your vault.
+
+## Connector environment
+
+See [Container types](../concepts/container-types.md#ports-env-and-volumes): `AGENTKUBEAPP_PAIR`, `AGENTKUBEAPP_URL`,
+`AGENTKUBEAPP_SANDBOX`, `AGENTKUBEAPP_FILES_KEEP_DAYS`, `AGENTKUBEAPP_NPM_REGISTRY`, `AGENTKUBEAPP_PIP_INDEX`.
+
+## Related
+
+- [Feature flags](../concepts/feature-flags.md)
+- [Keys and secrets](../guides/keys-and-secrets.md)

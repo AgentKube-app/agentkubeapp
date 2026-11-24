@@ -1,0 +1,6 @@
+# Knowledge sources the agents answer from. docs/public/reference/agent-file.md "knowledge.yaml".
+# Index: Postgres (pgvector) when DATABASE_URL is set, else .agentkubeapp/knowledge/. Embeddings through providers.yaml (`embedding:`, else the default provider).
+sources:
+  - id: policies
+    kind: folder
+    path: knowledge/policies

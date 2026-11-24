@@ -1,0 +1,15 @@
+{
+  "_comment": "northwind-tools is the business MCP (your tools from tools/, the mcp service in the compose). northwind-demo is the demo MCP (find-patient, lookup-invoice, list-appointments, book-appointment over the demo database, the demo-mcp service). Add your own servers beside them; keys go in .env and are referenced as ${VAR}. agentfile: true marks our servers: the runtime sends them the workspace API key (mcp scope) as a bearer.",
+  "mcpServers": {
+    "northwind-tools": {
+      "type": "streamable-http",
+      "url": "http://mcp:3999/mcp",
+      "agentkube": true
+    },
+    "northwind-demo": {
+      "type": "streamable-http",
+      "url": "http://demo-mcp:3998/mcp",
+      "agentkube": true
+    }
+  }
+}

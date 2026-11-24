@@ -1,0 +1,9 @@
+name: Google Gemini
+protocol: gemini
+base_url: https://generativelanguage.googleapis.com/v1beta
+api_key_env: GEMINI_API_KEY
+capabilities: { tools: true, json_schema: true, streaming: true, vision: true }
+models: [gemini-3.8-flash, gemini-2.5-flash, gemini-2.5-pro]
+note: |
+  Gemini through Google's Generative Language API. Create a key at aistudio.google.com/apikey and put it in .env as GEMINI_API_KEY.
+  The model list on the card comes live from Google once the key is set.

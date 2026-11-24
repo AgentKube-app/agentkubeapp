@@ -1,0 +1,53 @@
+# agentkubeapp/connector:dev: everything in the standard tag plus app development and the cloud CLIs, chosen
+# as "Standard + app development" on the Connector page. One container either way: this is a bigger build of the same
+# image, not a second container. Switching tags keeps the /data volume, so the connector reconnects as itself.
+#   App development (React, Node, .NET): npm and pnpm (corepack), git, the .NET 8 SDK, Python, build tools
+#   Cloud CLIs: Google Cloud CLI, AWS CLI v2, Azure CLI
+# Build the standard tag first, then from the repository root:
+#   docker build -f containers/gateway/Containerfile.dev --build-arg BASE=agentkubeapp/connector -t agentkubeapp/connector:dev .
+# Never root at run time; still no IP: nothing of ours is added here.
+ARG BASE=agentkubeapp/connector:latest
+# .NET 8 SDK from Microsoft's own image: the same files on Intel (amd64) and ARM (arm64); Microsoft's Debian package
+# repository has no ARM build.
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS dotnet
+FROM node:24-trixie-slim AS node
+FROM ${BASE}
+USER root
+# Build steps keep their caches in root's home, never in /data (the connector's own volume, owned by user 1001).
+ENV HOME=/root
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
+      build-essential pkg-config unzip gnupg apt-transport-https lsb-release libicu76 \
+ && rm -rf /var/lib/apt/lists/*
+# Google Cloud CLI from Google's apt repository (signed key).
+RUN curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg \
+ && echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" > /etc/apt/sources.list.d/google-cloud-sdk.list \
+ && apt-get update && apt-get install -y --no-install-recommends google-cloud-cli \
+ && rm -rf /var/lib/apt/lists/*
+# Azure CLI with pip in its own environment, pinned: Microsoft has no apt repository for Debian 13 yet.
+RUN python3 -m venv /opt/azure-cli && /opt/azure-cli/bin/pip install --no-cache-dir azure-cli==2.92.0 \
+ && ln -s /opt/azure-cli/bin/az /usr/local/bin/az
+# .NET 8 (needs ICU, installed above).
+COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
+RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet && DOTNET_CLI_HOME=/tmp dotnet --info >/dev/null && rm -rf /tmp/.dotnet
+# npm and pnpm for app development: the standard tag removes npm, so a current npm comes from Node's own image.
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=node /usr/local/lib/node_modules/corepack /usr/local/lib/node_modules/corepack
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
+ && npm install -g --no-audit --no-fund npm@11 && npm cache clean --force && rm -rf /root/.npm
+# AWS CLI v2, from AWS's own installer.
+RUN arch=$(uname -m) && curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-${arch}.zip" -o /tmp/awscli.zip \
+ && unzip -q /tmp/awscli.zip -d /tmp && /tmp/aws/install && rm -rf /tmp/aws /tmp/awscli.zip
+# pnpm through corepack (ships with Node), prepared for the connector's user.
+RUN corepack enable && corepack prepare pnpm@9.12.3 --activate
+ENV AGENTKUBEAPP_FLAVOUR=dev \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_CLI_HOME=/data/work \
+    NPM_CONFIG_CACHE=/data/work/.npm \
+    CLOUDSDK_CONFIG=/data/work/.gcloud
+# /data stays the connector user's alone (anything a build step left there is removed).
+RUN rm -rf /data/work/.npm /data/work/.cache /data/work/.dotnet /data/work/.local /root/.npm /root/.cache \
+ && chown -R 1001:0 /data && chmod -R u=rwx,g=u,o= /data
+ENV HOME=/data/work
+USER 1001

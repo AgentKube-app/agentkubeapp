@@ -1,0 +1,729 @@
+# The public Platform API contract. AgentKubeApp generates its hosted API gateway configuration from this file, so the
+# two cannot drift apart.
+openapi: 3.1.0
+info:
+  title: AgentKubeApp Platform API
+  version: 1.0.0
+  description: "The /v1 platform calls runtimes, surfaces and the hosted frontend make: sign-in, organizations, environments, licences, check-in and heartbeats. Every call carries a token, and runtimes a licence."
+servers:
+  - url: https://api.agentkube.app
+paths:
+  /v1/signin:
+    post:
+      operationId: post_v1_signin
+      responses:
+        default:
+          description: The service answer.
+  /v1/me:
+    get:
+      operationId: get_v1_me
+      responses:
+        default:
+          description: The service answer.
+  /v1/leads:
+    post:
+      operationId: post_v1_leads
+      responses:
+        default:
+          description: The service answer.
+  /v1/connect/exchange:
+    post:
+      operationId: post_v1_connect_exchange
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/environments:
+    get:
+      operationId: get_v1_orgs_id_environments
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    put:
+      operationId: put_v1_orgs_id_environments
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/environments/defined:
+    get:
+      operationId: get_v1_orgs_id_environments_defined
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/environments/{name}:
+    put:
+      operationId: put_v1_orgs_id_environments_name
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    delete:
+      operationId: delete_v1_orgs_id_environments_name
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/members:
+    get:
+      operationId: get_v1_orgs_id_members
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    post:
+      operationId: post_v1_orgs_id_members
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/members/{email}:
+    delete:
+      operationId: delete_v1_orgs_id_members_email
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: email
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    patch:
+      operationId: patch_v1_orgs_id_members_email
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: email
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/access/me:
+    get:
+      operationId: get_v1_orgs_id_access_me
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/roles:
+    get:
+      operationId: get_v1_orgs_id_roles
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/groups:
+    get:
+      operationId: get_v1_orgs_id_groups
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    post:
+      operationId: post_v1_orgs_id_groups
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/groups/{gid}:
+    get:
+      operationId: get_v1_orgs_id_groups_gid
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: gid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    patch:
+      operationId: patch_v1_orgs_id_groups_gid
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: gid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    delete:
+      operationId: delete_v1_orgs_id_groups_gid
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: gid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/projects/{project}/roles:
+    get:
+      operationId: get_v1_orgs_id_projects_project_roles
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    put:
+      operationId: put_v1_orgs_id_projects_project_roles
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/projects/{project}/roles/{type}/{subject}:
+    delete:
+      operationId: delete_v1_orgs_id_projects_project_roles_type_subject
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: type
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: subject
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/claim-mappings:
+    get:
+      operationId: get_v1_orgs_id_claim_mappings
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    post:
+      operationId: post_v1_orgs_id_claim_mappings
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/claim-mappings/{mid}:
+    patch:
+      operationId: patch_v1_orgs_id_claim_mappings_mid
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: mid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    delete:
+      operationId: delete_v1_orgs_id_claim_mappings_mid
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: mid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/plan-request:
+    post:
+      operationId: post_v1_orgs_id_plan_request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/requests:
+    get:
+      operationId: get_v1_orgs_id_requests
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    post:
+      operationId: post_v1_orgs_id_requests
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/requests/{rid}/cancel:
+    post:
+      operationId: post_v1_orgs_id_requests_rid_cancel
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: rid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/restore:
+    post:
+      operationId: post_v1_orgs_id_restore
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/revoke:
+    post:
+      operationId: post_v1_orgs_id_revoke
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/status:
+    get:
+      operationId: get_v1_orgs_id_status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/hold:
+    post:
+      operationId: post_v1_orgs_id_hold
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/hosted-heartbeat:
+    post:
+      operationId: post_v1_orgs_id_hosted_heartbeat
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy:
+    get:
+      operationId: get_v1_orgs_id_policy
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy/sync:
+    post:
+      operationId: post_v1_orgs_id_policy_sync
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy/import:
+    post:
+      operationId: post_v1_orgs_id_policy_import
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy/pending:
+    get:
+      operationId: get_v1_orgs_id_policy_pending
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy/pending/{pid}/approve:
+    post:
+      operationId: post_v1_orgs_id_policy_pending_pid_approve
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: pid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy/pending/{pid}/reject:
+    post:
+      operationId: post_v1_orgs_id_policy_pending_pid_reject
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: pid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy/repo:
+    post:
+      operationId: post_v1_orgs_id_policy_repo
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/recovery:
+    get:
+      operationId: get_v1_orgs_id_recovery
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    put:
+      operationId: put_v1_orgs_id_recovery
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy/recover:
+    post:
+      operationId: post_v1_orgs_id_policy_recover
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy/recover/end:
+    post:
+      operationId: post_v1_orgs_id_policy_recover_end
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy/scheduled:
+    get:
+      operationId: get_v1_orgs_id_policy_scheduled
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/policy/scheduled/{sid}/cancel:
+    post:
+      operationId: post_v1_orgs_id_policy_scheduled_sid_cancel
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/runtimes:
+    get:
+      operationId: get_v1_orgs_id_runtimes
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/checkin:
+    post:
+      operationId: post_v1_checkin
+      responses:
+        default:
+          description: The service answer.
+  /v1/runtime/challenge:
+    post:
+      operationId: post_v1_runtime_challenge
+      responses:
+        default:
+          description: The service answer.
+  /v1/activation/register:
+    post:
+      operationId: post_v1_activation_register
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/runtimes/activate:
+    post:
+      operationId: post_v1_orgs_id_runtimes_activate
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/heartbeat:
+    post:
+      operationId: post_v1_heartbeat
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/bundles:
+    post:
+      operationId: post_v1_orgs_id_bundles
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/onboarding/{env}:
+    get:
+      operationId: get_v1_orgs_id_onboarding_env
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: env
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.

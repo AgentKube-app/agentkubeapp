@@ -1,0 +1,7 @@
+builder: gemini/gemini-3.8-flash   # the model that builds agents; default is what agents talk with
+default: gemini/gemini-3.8-flash          # flash-lite drops or garbles captured facts under structured output; keep 3.8 for agents with captures
+providers:
+  gemini:
+    protocol: gemini
+    base_url: https://generativelanguage.googleapis.com/v1beta
+    api_key: ${GEMINI_API_KEY}

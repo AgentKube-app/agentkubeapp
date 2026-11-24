@@ -1,0 +1,14 @@
+{
+  "id": "gen-001",
+  "object": "chat.completion",
+  "created": 1759000000,
+  "model": "meta-llama/llama-3.3-70b-instruct:free",
+  "choices": [
+    {
+      "index": 0,
+      "message": { "role": "assistant", "content": "AgentKubeApp is a plain-text spec for agents." },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": { "prompt_tokens": 21, "completion_tokens": 11, "total_tokens": 32, "prompt_tokens_details": { "cached_tokens": 5 } }
+}

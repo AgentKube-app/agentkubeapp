@@ -1,0 +1,105 @@
+// Canonical model request/response shared by every protocol adapter. The engine never sees a provider shape.
+
+export type Role = 'system' | 'user' | 'assistant' | 'tool';
+
+export type ContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; url: string; mediaType?: string }
+  /** A PDF the person shared (files in chat, hosted). Anthropic, Bedrock and Gemini read it natively; other adapters send a
+   *  note that the model cannot read PDFs. `data` is base64. */
+  | { type: 'document'; mediaType: 'application/pdf'; data: string; name?: string };
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>; // JSON schema
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  /** Provider-specific data that must be echoed back when the call is replayed (e.g. Gemini thoughtSignature). */
+  providerMeta?: Record<string, unknown>;
+}
+
+export type Message =
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string | ContentPart[] }
+  | { role: 'assistant'; content: string; toolCalls?: ToolCall[] }
+  | { role: 'tool'; toolCallId: string; content: string };
+
+export interface CompletionRequest {
+  model: string;                       // provider-specific model id (without the provider prefix)
+  messages: Message[];
+  tools?: ToolDefinition[];
+  /** Force a tool: the model must call this tool ('required': any of them). Customer turns use it for the structured reply. */
+  toolChoice?: 'auto' | 'required' | { name: string };
+  responseFormat?: { type: 'json_schema'; name: string; schema: Record<string, unknown> } | { type: 'text' };
+  temperature?: number;
+  maxTokens?: number;
+  /** Per-request timeout; overrides the adapter's default (the builder uses 60 s, customer agents 180 s). */
+  timeoutMs?: number;
+  /** Harness v2: how hard the model should think (the conversation's Complexity). Anthropic maps it to effort and thinking;
+   *  other adapters ignore it. */
+  effort?: 'low' | 'standard' | 'high';
+  /** Item 1 (cost plan): mark the stable start of the request as cacheable (Anthropic cache_control). Hosted only. */
+  cache?: boolean;
+  extra?: Record<string, unknown>;     // provider-specific passthrough (e.g. OpenRouter `models` fallback list)
+}
+
+export type FinishReason = 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other';
+
+/** promptTokens is ALL input, cached or not; cachedTokens is the part read from the provider's cache; cacheWriteTokens the part
+ *  written to it this call (Anthropic bills it at 1.25x). */
+export interface Usage { promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens?: number; cacheWriteTokens?: number }
+
+export interface CompletionResponse {
+  text: string;
+  toolCalls: ToolCall[];
+  finishReason: FinishReason;
+  usage?: Usage;
+  raw?: unknown;
+}
+
+export type StreamDelta =
+  | { type: 'text'; delta: string }
+  | { type: 'tool_call'; call: ToolCall }        // emitted once, complete, after buffering partial arguments
+  | { type: 'usage'; usage: Usage }
+  | { type: 'stop'; finishReason: FinishReason };
+
+export type ProviderErrorKind = 'rate_limited' | 'overloaded' | 'invalid_request' | 'auth' | 'context_too_long' | 'not_found' | 'network' | 'unknown';
+
+export class ProviderError extends Error {
+  constructor(public kind: ProviderErrorKind, message: string, public status?: number, public retryAfterMs?: number) { super(message); }
+}
+
+export interface ModelInfo { id: string; capabilities?: { tools?: boolean; json_schema?: boolean; streaming?: boolean; vision?: boolean } }
+
+export interface ProviderAdapter {
+  readonly id: string;
+  complete(req: CompletionRequest, signal?: AbortSignal): Promise<CompletionResponse>;
+  stream(req: CompletionRequest, signal?: AbortSignal): AsyncIterable<StreamDelta>;
+  listModels(): Promise<ModelInfo[]>;
+  countTokens(messages: Message[]): Promise<{ count: number; estimated: boolean }>;
+  /** Embed texts for knowledge retrieval, one vector per text in order. `model` overrides the provider's `embedding_model` or its default.
+   *  Adapters whose protocol has no embeddings throw ProviderError('invalid_request', 'no embeddings'). */
+  embed(texts: string[], model?: string): Promise<number[][]>;
+}
+
+// ---- model resolution (was in engine/turn.ts and api/server.ts; the gateway and the engine both use it) ---------------
+
+export interface ProviderCapabilities { tools?: boolean; json_schema?: boolean; streaming?: boolean }
+
+export interface ResolvedModel { adapter: ProviderAdapter; model: string; capabilities?: ProviderCapabilities }
+
+export interface ModelResolver {
+  /** `ctx.agent`: the agent asking, so a resolver can pick per agent (the hosted builder's judgment and routine models, ). */
+  resolve(ref?: string, ctx?: { agent?: string }): ResolvedModel | null;
+}
+
+/** The providers a runtime has loaded (providers.yaml): the resolver plus the parsed file and the adapters by id. */
+export interface ProviderRegistry extends ModelResolver {
+  file?: import('@agentkubeapp/spec').ProvidersFile | null;
+  adapters?: Map<string, ProviderAdapter>;
+}

@@ -1,0 +1,11 @@
+{
+  "candidates": [
+    {
+      "content": { "role": "model", "parts": [{ "text": "AgentKubeApp is a plain-text spec for agents." }] },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": { "promptTokenCount": 21, "candidatesTokenCount": 11, "totalTokenCount": 32, "cachedContentTokenCount": 5 },
+  "modelVersion": "gemini-2.5-flash-lite"
+}
