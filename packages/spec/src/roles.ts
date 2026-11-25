@@ -278,6 +278,8 @@ export const ROUTE_TABLE: readonly Rule[] = [
   ['*', /^\/api\/auth(\/|$)/, null],
   // the roles policy: any member reads it; sync, import and pending carry their own Owner / Admin checks
   ['*', /^\/api\/policy(\/|$)/, null],
+  // Gallery: the snapshot and Create check the caller's roles on the agent's own project and the target project
+  ['POST', /^\/api\/catalog\/(snapshot|create)$/, null],
   ['*', /^\/api\/inbox(\/|$)/, null],
   ['GET', /^\/api\/(health|version|features|services|runtime-config|folder|models)$/, null],
   // projects: anyone lists and opens the projects they can see (filtered by the server); creating one is the organization's

@@ -1,5 +1,5 @@
 // Bundles sandbox-harness.ts for the Docker check (sandbox.sh): Node's own module resolution (not a Yarn PnP manifest
-// above the checkout), the spec from source, pg left out. Usage: node sandbox-bundle.mjs <outfile>
+// above the checkout), the spec from source, pg left out. Usage: node sandbox-bundle.mjs <outfile> [entry, default sandbox-harness.ts]
 import { build } from 'esbuild';
 import { builtinModules, createRequire } from 'node:module';
 import path from 'node:path';
@@ -9,7 +9,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..', '..');
 await build({
   absWorkingDir: ROOT,
-  entryPoints: [path.join(HERE, 'sandbox-harness.ts')],
+  entryPoints: [path.join(HERE, process.argv[3] ?? 'sandbox-harness.ts')],
   outfile: process.argv[2],
   bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'warning',
   external: ['pg', 'pg-native'],

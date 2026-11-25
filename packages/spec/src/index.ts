@@ -30,6 +30,15 @@ export {
   currentSettingName, adoptOldSettingNames, withOldSettingNames, currentHeaderName, adoptOldHeaderNames, oldHeaderNames, adoptOldStorageKeys,
   REPO_STATE_ENTRIES, STATE_DIR_GITIGNORE, isLocalStatePath, runtimeProofHeaders,
 } from './rename.js';
+export { POLICY_DEV_PUBLIC_KEY, POLICY_PROD_PUBLIC_KEY, catalogPublicKey } from './keys.js';
+export { NAME_RE as CATALOG_NAME_RE, initialPlan, renameAgentFile, renameNamedFile, checkPlan, planFiles, type CreatePlan, type NameState, type PlanCheck } from './catalog-create.js';
+export { entropy, unnamedToken, plainAddresses } from './scan.js';
+export {
+  SECRET_NAME, secretRefs, CATALOG_CATEGORIES, CATALOG_CATEGORY_LABELS, CATALOG_SCOPES, CATALOG_SCOPE_LABELS, CATALOG_LIMITS, CATALOG_SIGNING_DOMAIN,
+  stableJson, catalogSigningPayload, agentFilePath, toolFilePath, skillFilePath, catalogPathKind, handoffTeams, buildSnapshot, literalSecrets, personalEmails,
+  snapshotRefusal, listingRefusal, catalogKeyId, verifyCatalogTemplate, catalogVerified,
+  type CatalogCategory, type CatalogScope, type CatalogFile, type CatalogSnapshot, type CatalogTemplateBody, type SignedCatalogTemplate, type CatalogFinding, type CatalogCheck,
+} from './catalog.js';
 export {
   PROJECT_TYPES, PROJECT_HEADER, PROJECT_SLUG, PROJECTS_DIR, PROJECT_FILE, REQUIREMENTS_FILE, projectRoot, projectPaths, normalizePath, projectOfPath, agentOfPath, slugify, isProjectType,
   parseProjectYaml, renderProjectYaml, projectOfAgent, agentConflicts, CONFLICT_PROJECT, canSeeProject, explicitProject, requirementsTemplate, firstAgentFile, defaultProject,

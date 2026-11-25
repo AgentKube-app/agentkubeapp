@@ -662,6 +662,109 @@ paths:
       responses:
         default:
           description: The service answer.
+  /v1/orgs/{id}/catalog/submissions:
+    get:
+      operationId: get_v1_orgs_id_catalog_submissions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+    post:
+      operationId: post_v1_orgs_id_catalog_submissions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/catalog/submissions/{sid}:
+    get:
+      operationId: get_v1_orgs_id_catalog_submissions_sid
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/catalog/submissions/{sid}/approve:
+    post:
+      operationId: post_v1_orgs_id_catalog_submissions_sid_approve
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/catalog/submissions/{sid}/reject:
+    post:
+      operationId: post_v1_orgs_id_catalog_submissions_sid_reject
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/catalog/templates:
+    get:
+      operationId: get_v1_orgs_id_catalog_templates
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/catalog/templates/{tid}:
+    get:
+      operationId: get_v1_orgs_id_catalog_templates_tid
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: tid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
   /v1/checkin:
     post:
       operationId: post_v1_checkin
