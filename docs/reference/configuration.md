@@ -39,11 +39,14 @@ telemetry:
   share_agent_names: false
 files:
   keep_days: 0                 # 0 keeps conversation files until the conversation is deleted
+memory:
+  keep_daily_days: 90          # days of agents/<name>/memory/daily/ digests kept; facts and docs are always kept
+  digest_hour: 23              # optional, 0–23 UTC: write the day's digest at this hour; absent: after the day is over
 features:
   deploy.rollback: off         # flags may only be turned off
 ```
 
-The values shown for `orchestration`, `telemetry` and `files` are the defaults.
+The values shown for `orchestration`, `telemetry`, `files` and `memory.keep_daily_days` are the defaults. Digests are written only for agents with `builder.memoryDaily: true` (see the agent file reference, "Memory").
 
 ## Runtime environment
 

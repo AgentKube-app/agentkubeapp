@@ -38,8 +38,8 @@ Worker sessions (children with `parentId`) are deleted when the parent ends or r
 
 Without console sign-in, identity is a `?as=<email>` query, a body field `as`, or the `X-AgentKubeApp-User` header, matched against team membership in `teams.yaml`. A person sees the queues of their teams plus the `unassigned` queue (handoffs whose agent names no team, or a team that is not in the file). Real sign-in is Phase 3.
 
-- `GET /api/inbox?as=<email>` → `{ as, name, teams: string[], items: InboxItem[] }`. `teams` are the ids this person belongs to (empty when the address is in no team; then `items` is empty too). Items are ordered waiting first, then picked, returned, closed; oldest first within a status.
-- `GET /api/inbox/{id}?as=<email>` → `{ item: InboxItem, session }` with the session as `GET /api/sessions/{id}` returns it (the live transcript). 403 when the person is not in the item's team.
+- `GET /api/inbox?as=<email>[&q=][&state=][&tag=][&sort=newest]` → `{ as, name, teams: string[], items: InboxItem[] }`. `teams` are the ids this person belongs to (empty when the address is in no team; then `items` is empty too). `q` searches the agent, the team's name, the reason, the packet's summary and facts and the customer's name (never the transcript). `state=todo,in_progress,done` keeps items in any of those states; `tag=<tag>` keeps items with every tag given (both repeatable or comma-separated; they combine with `q`, within what the person may see). Items are ordered customers waiting first, then `todo`, `in_progress`, `done`, the newest first within each; `sort=newest` orders by the newest only. Each item has `priority: 'high'|'normal'`, `waitingSince?` (ISO: when the customer's unanswered message was sent) and `followUps?: { since, first?, second? }` (the automatic follow-ups sent in that wait); see docs/public/reference/agent-file.md "Waiting customers".
+- `GET /api/inbox/{id}?as=<email>` → `{ item: InboxItem, session }` (the item with `priority` and `waitingSince` as in the list) with the session as `GET /api/sessions/{id}` returns it (the live transcript). 403 when the person is not in the item's team.
 - `POST /api/inbox/{id}/pick` body `{ as }` → `{ item }`. 409 when someone else has it or it is returned or closed.
 - `POST /api/inbox/{id}/messages` body `{ as, text }` → `{ ok, message, delivered }`. Only the person who picked it may reply (409 before a pick, 403 for someone else). The text is appended to the session transcript as `{ role: 'human', name, text }` and delivered as a `human` event to every open subscription of that session; `delivered` is how many there were.
 - `POST /api/inbox/{id}/handback` body `{ as, step? }` → `{ item, session }`. The session becomes `active` at `step` (default: the step it stopped on; 400 for a step the agent does not have), the item becomes `returned`, and the subscription receives `handback { step }` then `state`.
@@ -56,6 +56,10 @@ interface InboxItem {
   returnedAt?: string; returnedStep?: number; closedAt?: string; closedBy?: string;
   emailed?: boolean;       // teams with the email channel: whether the packet went out through providers.yaml `email:`
   notice?: string;         // why not, or that the team was unknown
+  // computed on every answer, never stored:
+  state: 'todo' | 'in_progress' | 'done';  // waiting and nobody has it | picked up | handed back, decided or closed
+  type: 'approval' | 'handoff' | 'schedule';
+  tags: string[];          // in order: 'customer_waiting'?, 'for_me' | 'team' (for the person asking), 'approval' | 'handoff' | 'scheduled', 'team:<team id>'
 }
 ```
 
@@ -65,7 +69,7 @@ Storage: Postgres table `agentkube_inbox(id text primary key, data jsonb, update
 - `GET /api/teams` → `{ teams: Team[], members: string[], yaml: string | null, diagnostics }`. `members` is every email across teams (the Inbox's "Who are you" list); `yaml` is the raw file, null when absent.
 - `PUT /api/teams` body `{ yaml }` writes `teams.yaml` (422 with `diagnostics` when it has errors; warnings are returned and the file is written). Agents whose `builder.handoff.team` names no team re-validate on the write.
 
-`Team` is `{ id, name, members: string[], channels: ('chat'|'email')[], email?, hours?, pick: 'queue'|'round-robin' }`. See docs/public/reference/agent-file.md "teams.yaml".
+`Team` is `{ id, name, members: string[], channels: ('chat'|'email')[], email?, hours?, pick: 'queue'|'round-robin', wait?: { off?, first?, second?, messages? } }`. See docs/public/reference/agent-file.md "teams.yaml".
 
 ## Build chat
 
@@ -88,7 +92,7 @@ The console's **Build** chat uses `/api/builder/sessions` (create, send a messag
 - `GET /api/actions` → `{ servers: [{ name, kind: 'http' | 'stdio', target, status: 'ok' | 'error', error?, tools: [{ name, description? }] }], usedBy: { [tool]: string[] }, configured, diagnostics }` — the MCP servers in `.mcp.json`, each connected lazily to list its tools; a server that does not answer is reported with its error. `.mcp.json` itself is edited through the file routes.
 
 ## Agents
-- `DELETE /api/agents/{name}[?keepMemory=1]` → `{ ok, keptMemory }` — removes `agents/<name>.md` and `agents/<name>/` (instructions, memory); with `keepMemory=1` the `memory/` folder (or the agent's rows in the memory database) stays. Pending memory proposals for the agent are dismissed. 404 for an unknown agent.
+- `DELETE /api/agents/{name}[?keepMemory=1]` → `{ ok, keptMemory }` — removes `agents/<name>.md` and `agents/<name>/` (instructions, memory); with `keepMemory=1` the memory (the `memory/` folder, or the agent's rows in the memory database) is archived under `<name>@deleted-<time>` (returned as `memoryArchive`), so a new agent with the same name starts empty. There is no restore route; the archive stays in the memory store under that key. Pending memory proposals for the agent are dismissed. 404 for an unknown agent.
 
 ## Organization, domain restrictions, API keys
 - `GET /api/access`, `PUT /api/org`, `PUT /api/access/origins`, `POST /api/access/keys`, `DELETE /api/access/keys/{key}` — see `widget.md` "Access". `POST /api/sessions` with `source: widget | chat` takes `org` and `key` and answers 403 when the workspace's access rules refuse them.
@@ -141,8 +145,11 @@ type Event =
   // Inbox: right after `handoff`, the queue item created for the team. Not emitted for worker sessions (they ask the customer instead).
   | { type: 'inbox_item'; id: string; team: string }
   // On the session's event subscription only (GET /api/sessions/{id}/events): a person's reply, and the hand-back to the agent.
-  | { type: 'human'; name: string; text: string }
+  | { type: 'human'; name: string; text: string; team?: string } // team: the team's display name (absent for the unassigned queue)
   | { type: 'handback'; step: number }
+  // An automatic follow-up while the customer waits for the team: message_start { auto: true }, text, follow_up, done.
+  // Fixed text, no model call; in the transcript as { role: 'assistant', auto: true }.
+  | { type: 'follow_up'; which: 'first'|'second'; text: string }
   | { type: 'memory_proposed'; id: string; text: string }
   | { type: 'guardrail'; mustSay: string; appended: boolean }
   // Knowledge retrieval ran for this reply (the step or agent lists sources): the passages the model was given, in rank order.

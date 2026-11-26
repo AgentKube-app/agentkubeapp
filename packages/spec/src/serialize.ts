@@ -1,5 +1,6 @@
 import YAML from 'yaml';
 import type { AgentFile, DoAction, Sequence, Step, Target } from './types.js';
+import { waitToString } from './wait.js';
 
 export function targetToString(t: Target): string {
   switch (t.kind) {
@@ -39,6 +40,7 @@ export function stepToMarkdown(s: Step): string {
   if (s.knowledge?.length) out.push(`- knowledge: ${s.knowledge.join(', ')}`);
   if (s.onFailure) out.push(`- on failure: ${s.onFailure}`);
   if (s.handoff) out.push(`- handoff: ${s.handoff}`);
+  if (s.wait) out.push(`- wait: ${waitToString(s.wait)}`);
   if (s.decisions?.approved) out.push(`- if approved -> ${sequenceToString(s.decisions.approved)}`);
   if (s.decisions?.changes) out.push(`- if changes -> ${sequenceToString(s.decisions.changes)}`);
   if (s.else) out.push(`- else -> ${sequenceToString(s.else)}`);
