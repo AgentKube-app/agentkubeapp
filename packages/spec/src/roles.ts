@@ -221,6 +221,7 @@ function resolvePath(path: string | null | undefined): string | null {
  *   tests/**                                    Tests
  *   requirements/**, REQUIREMENTS.md             Requirements
  *   projects/<slug>/requirements.md             Requirements; projects/<slug>/project.yaml: Team
+ *   projects/<slug>/environments/, golive/, channels.yaml   Deploy, Go live, Channels (R4: the project's own)
  *   environments/<name>.yaml or /<name>/**, deploy/**   Deploy (production by the environment's name)
  *   channels/**, channels.yaml                   Channels
  *   widget.yaml, golive/**                       Go live
@@ -243,6 +244,15 @@ export function fileArea(path: string | null | undefined): { area: Area; env?: s
   // a project's folder (projects.ts): its requirements, its project.yaml (Team: who and what is in the project), the rest
   if (/^projects\/[^/]+\/requirements\.md$/i.test(p)) return { area: 'requirements' };
   if (/^projects\/[^/]+\/project\.ya?ml$/i.test(p)) return { area: 'team' };
+  // R4: a project's own environments, go-live and channels (projects/<slug>/…, its repository's root) are Deploy, Go live
+  // and Channels exactly as the organization's are
+  const own = /^projects\/[^/]+\/(.+)$/.exec(p)?.[1];
+  if (own !== undefined) {
+    const penv = /^environments\/([^/]+?)(\.ya?ml)?(\/|$)/.exec(own);
+    if (penv) return { area: 'deploy', env: penv[1] };
+    if (/^channels\//.test(own) || own === 'channels.yaml') return { area: 'channels' };
+    if (/^golive\//.test(own) || own === 'widget.yaml') return { area: 'golive' };
+  }
   if (/^requirements\//.test(p) || p === 'requirements.md') return { area: 'requirements' };
   const env = /^environments\/([^/]+?)(\.ya?ml)?(\/|$)/.exec(p);
   if (env) return { area: 'deploy', env: env[1] };
@@ -253,14 +263,20 @@ export function fileArea(path: string | null | undefined): { area: Area; env?: s
   return { area: 'repository' };
 }
 /** What writing (PUT, apply) or deleting a file needs. */
-export function fileNeed(path: string | null | undefined, op: Op): Need {
+export function fileNeed(path: string | null | undefined, op: Op, content?: string): Need {
   const f = fileArea(path);
-  return f.env !== undefined ? deployNeed(f.env, op) : { area: f.area, op };
+  if (f.env === undefined) return { area: f.area, op };
+  // JR45 (R4): a project environment that `uses:` a production shared target runs in production, whatever its own name
+  // (`content`: the file as written, or the diff that adds the line)
+  const uses = typeof content === 'string' ? /^[+ ]?uses:[ \t]*["']?([^\s"'#]+)/m.exec(content)?.[1] : undefined;
+  return uses && isProdEnvironment(uses) ? { area: 'deploy', op, prod: true } : deployNeed(f.env, op);
 }
 
 /** Routes whose body names what they act on, so the engine reads it before deciding. */
 export function needsBody(method: string, path: string): boolean {
-  return method.toUpperCase() === 'POST' && (path === '/api/files/apply' || path === '/api/org/bundles');
+  const m = method.toUpperCase();
+  // JR45: a project environment file's write is read too (its `uses:` may name a production target)
+  return (m === 'POST' && (path === '/api/files/apply' || path === '/api/org/bundles')) || (m === 'PUT' && /^\/api\/files\/.*environments/i.test(path));
 }
 
 type Rule = [methods: string, pattern: RegExp, need: Need | null | ((m: RegExpExecArray, body: Record<string, unknown>, method: string) => Need | null)];
@@ -284,13 +300,19 @@ export const ROUTE_TABLE: readonly Rule[] = [
   ['GET', /^\/api\/(health|version|features|services|runtime-config|folder|models)$/, null],
   // projects: anyone lists and opens the projects they can see (filtered by the server); creating one is the organization's
   // Owner or Admin (checked in the route too), changing one is Team write on that project (a Project manager runs theirs)
+  // R1: where a project is kept (its own repository's pointer): Repository read; changing it is Repository write on that
+  // project, and the route itself allows only a Project manager or Developer of the project, or the organization's Owner or Admin
+  ['GET', /^\/api\/projects\/[^/]+\/repo$/, R('repository')],
+  // R2: the repositories a project may be connected to (the route itself also needs Project manager or Developer)
+  ['GET', /^\/api\/projects\/[^/]+\/repo\/choices$/, R('repository')],
+  ['*', /^\/api\/projects\/[^/]+\/repo$/, W('repository')],
   ['GET', /^\/api\/projects(\/[^/]+)?$/, null],
   ['POST', /^\/api\/projects$/, W('team')],
   ['PATCH', /^\/api\/projects\/[^/]+$/, W('team')],
   // files: by path
-  ['POST', /^\/api\/files\/apply$/, (_m, b) => fileNeed(typeof b.path === 'string' ? b.path : '', 'write')],
+  ['POST', /^\/api\/files\/apply$/, (_m, b) => fileNeed(typeof b.path === 'string' ? b.path : '', 'write', typeof b.content === 'string' ? b.content : typeof b.diff === 'string' ? b.diff : undefined)],
   ['GET', /^\/api\/files\/(.+)$/, (m) => ({ area: fileArea(dec(m[1])).area, op: 'read' })],
-  ['PUT', /^\/api\/files\/(.+)$/, (m) => fileNeed(dec(m[1]), 'write')],
+  ['PUT', /^\/api\/files\/(.+)$/, (m, b) => fileNeed(dec(m[1]), 'write', typeof b.content === 'string' ? b.content : undefined)],
   ['DELETE', /^\/api\/files\/(.+)$/, (m) => fileNeed(dec(m[1]), 'delete')],
   ['GET', /^\/api\/files$/, R('repository')],
   // agents, the builder, schedules, packages
@@ -309,6 +331,11 @@ export const ROUTE_TABLE: readonly Rule[] = [
   // tests
   ['DELETE', /^\/api\/tests(\/|$)/, D('tests')],
   ['*', /^\/api\/tests(\/|$)/, (_m, _b, method) => (method === 'GET' ? R('tests') : W('tests'))],
+  // R3: copies of the organization's shared skills (Skills), tools (MCP) and steps (Agents) in a project's own repository:
+  // reading a copy's status and changes needs read, Copy into project / Take org update / Keep mine need write, on the
+  // project the request names
+  ['GET', /^\/api\/shared$/, R('agents')],
+  ['*', /^\/api\/shared\/(skill|tool|step)\/[^/]+\/(copy|changes|take|keep)$/, (m, _b, method) => ({ area: m[1] === 'skill' ? 'skills' : m[1] === 'tool' ? 'mcp' : 'agents', op: method === 'GET' ? 'read' : 'write' })],
   // skills, MCP and tools
   ['*', /^\/api\/skills(\/|$)/, (_m, _b, method) => (method === 'GET' ? R('skills') : method === 'DELETE' ? D('skills') : W('skills'))],
   ['*', /^\/api\/(tools|actions)(\/|$)/, (_m, _b, method) => (method === 'GET' ? R('mcp') : method === 'DELETE' ? D('mcp') : W('mcp'))],

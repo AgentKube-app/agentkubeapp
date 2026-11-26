@@ -43,6 +43,47 @@ Non-secret, verified state that must survive a reinstall:
 The files API cannot write there. A hand edit fails verification, or waits as a pending change for an Owner. Runtime
 logs and stats are also written under `.agentkubeapp/` but are ignored by git.
 
+## Shared skills, tools and steps in a project's own repository
+
+A project that keeps its own repository gets a **copy** of each organization skill, tool or shared step
+(`agents/steps/<topic>.md`) its agents use. The organization's original is never changed from a project.
+
+- **When a copy is made.** When the project connects its own repository (the move copies the organization items its agents
+  share with other agents; items only its agents use move, as before), when one of its agents starts using an organization
+  item (the agent file is saved from the builder or the API), when someone in the project edits an organization item
+  (copy-on-write: the copy and the edit are one commit), or with **Copy into project**. A project kept in the organization
+  repository uses the organization's items themselves, as before.
+- **Provenance.** Each copy has one small file beside it, written only by AgentKube.app:
+
+  | Copy | Provenance file |
+  |---|---|
+  | `skills/<s>/` | `skills/<s>/.agentkubeapp/origin.yaml` |
+  | `tools/<t>/` | `tools/<t>/.agentkubeapp/origin.yaml` |
+  | `agents/steps/<topic>.md` | `agents/steps/.agentkubeapp/<topic>.origin.yaml` |
+
+  ```yaml
+  kind: tool                          # skill | tool | step
+  from: github:acme-co/org-agents@main  # the organization repository ("organization folder" without Git)
+  path: tools/claim-lookup            # the same path in both repositories
+  commit: 5e7fa37c…                   # the organization commit the copy started from (null without Git)
+  hash: sha256:…                      # the organization's files of the item at that commit
+  copied: 2026-11-26T09:28:00.000Z
+  ```
+
+  The content hash covers the item's files and never the provenance file. A copy whose files hash to `hash` is **up to
+  date**; otherwise it was **edited in this project**. When the organization's current files hash to something else,
+  the lists show **Update available**.
+- **See changes** compares three ways: the organization's files at the recorded commit (the base), the organization's
+  current files and the project's copy. It shows the organization's changes, the project's changes (kept) and the
+  conflicts. **Take org update** applies the merge as one commit and moves the provenance to the organization's current
+  commit; with conflicts nothing is applied until each one is resolved (the project's lines or the organization's).
+  **Keep mine** keeps the project's files and records the organization's current version as seen.
+- **Never rewrite the organization repository's history.** The recorded commit is the merge base. If it is missing, See
+  changes says so and compares two ways (a side per file). A self-hosted organization folder without Git keeps the copied
+  version in the runtime's local state (`.agentkubeapp/shared-bases/`) for the same purpose.
+- **Runs keep their version.** A conversation turn pins the agent's tools, skills and shared steps when it starts; an edit
+  made meanwhile is used from the next turn.
+
 ## What never goes in the repository
 
 - `.env`: model keys and tool secrets. Ignored by git.
