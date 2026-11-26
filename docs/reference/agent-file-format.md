@@ -59,6 +59,9 @@ Ask for their email, then book the first free slot.
 | `knowledge` | | Source ids from `knowledge.yaml` |
 | `builder.type` | | `intake`, `support`, `scheduler`, `sales` or `custom` |
 | `builder.handoff.team` | | A team in `teams.yaml` |
+| `builder.memory` | | `local` or `cloud`: the agent remembers accepted facts (absent: no memory) |
+| `builder.memoryProject` | | `true`: also read its own project's shared memory, `projects/<slug>/memory/` (default `false`) |
+| `builder.memoryDaily` | | `true`: write one digest a day under `memory/daily/` with the default model (default `false`) |
 
 ## Steps
 

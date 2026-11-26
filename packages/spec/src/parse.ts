@@ -1,5 +1,6 @@
 import YAML from 'yaml';
 import { checkSchedules } from './schedules.js';
+import { parseWait } from './wait.js';
 import type {
   AgentFile, Branch, Diagnostic, DoAction, Frontmatter, Guardrail, ParseResult,
   RunRow, Sequence, Step, StepMode, Target, ToolRule,
@@ -199,6 +200,15 @@ export function parseAgent(src: string): ParseResult {
     }
   }
 
+  // builder.handoff.wait: the waits before the automatic follow-ups. Bad values are warnings and are dropped.
+  const ho = (frontmatter.builder as { handoff?: unknown } | undefined)?.handoff;
+  if (ho && typeof ho === 'object' && !Array.isArray(ho) && (ho as { wait?: unknown }).wait !== undefined) {
+    const h = ho as { wait?: unknown };
+    const { wait, errors } = parseWait(h.wait);
+    for (const e of errors) diagnostics.push({ level: 'warning', message: `builder.handoff.wait: ${e}; the team's or the default waits apply`, line: 2 });
+    if (wait) h.wait = wait; else delete h.wait;
+  }
+
   // scheduled runs. Bad entries are errors; the clean list replaces the raw one.
   if (frontmatter.schedules !== undefined) {
     const { schedules, errors } = checkSchedules(frontmatter.schedules);
@@ -284,6 +294,16 @@ export function parseAgent(src: string): ParseResult {
         if (step.handoff) diagnostics.push({ level: 'error', message: 'only one handoff per step', line });
         step.handoff = team; return;
       }
+      if ((m = rule.match(/^wait:\s*(.*)$/i))) {
+        if (step.wait) diagnostics.push({ level: 'warning', message: 'only one "wait" per step; the first is used', line });
+        else {
+          const { wait, errors } = parseWait(m[1].trim() || undefined);
+          for (const e of errors) diagnostics.push({ level: 'warning', message: `wait: ${e}; the team's or the default waits apply`, line });
+          if (!m[1].trim()) diagnostics.push({ level: 'warning', message: 'wait needs durations, for example "- wait: 60s - 180s", or off', line });
+          if (wait) step.wait = wait;
+        }
+        return;
+      }
       if ((m = rule.match(/^if\s+(approved|changes)\s*->\s*(.+)$/i))) {
         const which = m[1].toLowerCase() as 'approved' | 'changes';
         const { seq, error } = parseSequence(m[2]);
@@ -327,6 +347,12 @@ export function parseAgent(src: string): ParseResult {
   return { agent: hasError ? null : agent, diagnostics };
 }
 
+/** does any of the step's rules route to a hand-off (`-> handoff`)? */
+function stepHandsOff(s: Step): boolean {
+  const seqs = [...s.branches.map((b) => b.then), ...(s.else ? [s.else] : []), ...(s.decisions?.approved ? [s.decisions.approved] : []), ...(s.decisions?.changes ? [s.decisions.changes] : [])];
+  return seqs.some((q) => q.target.kind === 'handoff');
+}
+
 export function validate(agent: AgentFile): Diagnostic[] {
   const out: Diagnostic[] = [];
   const { steps } = agent;
@@ -350,6 +376,7 @@ export function validate(agent: AgentFile): Diagnostic[] {
     const decisionSeqs: Sequence[] = [s.decisions?.approved, s.decisions?.changes].filter((x): x is Sequence => !!x);
     const seqs: Sequence[] = [...s.branches.map((b) => b.then), ...(s.else ? [s.else] : []), ...decisionSeqs];
     if (decisionSeqs.length && !s.handoff) out.push({ level: 'warning', message: `step ${s.n} has "if approved" or "if changes" but no "- handoff: <team>"; the rules apply only after a team's decision`, line: s.line });
+    if (s.wait && !s.handoff && !stepHandsOff(s)) out.push({ level: 'warning', message: `step ${s.n} has "- wait:" but never hands off; the wait applies only to a hand-off`, line: s.line });
     if (s.handoff && s.runs.length) out.push({ level: 'error', message: `step ${s.n} cannot both hand off and run workers`, line: s.line });
     for (const seq of seqs) {
       const tgt = seq.target;

@@ -44,3 +44,5 @@ export {
   parseProjectYaml, renderProjectYaml, projectOfAgent, agentConflicts, CONFLICT_PROJECT, canSeeProject, explicitProject, requirementsTemplate, firstAgentFile, defaultProject,
   type ProjectType, type Project, type ChannelBinding,
 } from './projects.js';
+export { DEFAULT_WAIT, DEFAULT_WAIT_MESSAGES, MIN_WAIT_SECONDS, MAX_WAIT_SECONDS, MAX_WAIT_MESSAGE, waitSeconds, parseWait, resolveWait, waitToString, type WaitSetting, type ResolvedWait } from './wait.js';
+export { SHARED_STEPS_DIR, isMemoryPath, memoryOwner, containsMemoryFolder, instructionsFilePath, memorySettings, type InstructionsPath, type MemorySettings } from './memory-paths.js';

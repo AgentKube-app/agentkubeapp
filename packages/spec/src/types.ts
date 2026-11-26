@@ -23,8 +23,14 @@ export interface Frontmatter {
   builder?: {
     type?: AgentType | string;
     memory?: 'local' | 'cloud';
+    /** M2: also read the project's shared memory (projects/<slug>/memory/). Default false. See memorySettings. */
+    memoryProject?: boolean;
+    /** M2: write one digest a day under memory/daily/ (the org's default model). Default false. */
+    memoryDaily?: boolean;
     channels?: string[];
-    handoff?: { team?: string; via?: string[] };
+    /** `wait` is how long the agent waits before each automatic follow-up while the customer waits for the team
+     *  ("60s - 180s", { first, second } or off); parsed into a WaitSetting. */
+    handoff?: { team?: string; via?: string[]; wait?: import('./wait.js').WaitSetting };
     stats?: string[];
     [k: string]: unknown;
   };
@@ -90,6 +96,9 @@ export interface Step {
   onFailure?: 'wait' | 'continue';
   /** Harness v2: `- handoff: <team>`: arriving at this step hands the conversation to that team (Inbox, packet and files) and waits. */
   handoff?: string;
+  /** `- wait: 30s - 2m` (or off): the waits before the automatic follow-ups when this step hands off. Beats the
+   *  frontmatter's `builder.handoff.wait` and the team's. */
+  wait?: import('./wait.js').WaitSetting;
   /** Harness v2: where the team's Inbox decision goes (`- if approved -> …` / `- if changes -> …`), matched in code, not by the model. */
   decisions?: { approved?: Sequence; changes?: Sequence };
   guardrails: Guardrail[];
