@@ -1,5 +1,4 @@
 // OpenAI Chat Completions protocol adapter (OpenAI, OpenRouter, Azure OpenAI v1, vLLM, Ollama, …).
-import { createHash } from 'node:crypto';
 import type { ProviderConfig } from '@agentkubeapp/spec';
 import { errorFromResponse, keyRejected, networkError, withRetry, type RetryOptions, fetchWithTimeout } from './errors.js';
 import {
@@ -51,6 +50,7 @@ export const OPENAI_DEFAULT_EMBEDDING_MODEL = 'text-embedding-3-small';
 
 export class OpenAIChatAdapter implements ProviderAdapter {
   readonly id: string;
+  readonly protocol = 'openai-chat' as const;
   private readonly config: ProviderConfig;
   private readonly retry: RetryOptions;
   private readonly fetchImpl?: typeof fetch;
@@ -212,12 +212,9 @@ export class OpenAIChatAdapter implements ProviderAdapter {
       body.stream = true;
       body.stream_options = { include_usage: true };
     }
-    // Item 1 (cost plan): OpenAI caches long prefixes automatically; a cache key routes requests that share the stable prompt to
-    // the same cache. Only OpenAI itself gets the field: other OpenAI-compatible endpoints may reject unknown fields.
-    if (req.cache && this.isOpenAI()) {
-      const key = promptCacheKey(req.messages);
-      if (key) body.prompt_cache_key = key;
-    }
+    // A cache-routing key the request carries. Only OpenAI itself gets the field: other OpenAI-compatible endpoints may reject
+    // unknown fields.
+    if (req.cacheMarks?.key && this.isOpenAI()) body.prompt_cache_key = req.cacheMarks.key;
     if (req.extra) Object.assign(body, req.extra);
     return body;
   }
@@ -329,14 +326,6 @@ function mapUsage(u: WireUsage | null | undefined): Usage | undefined {
   const cached = u.prompt_tokens_details?.cached_tokens;
   if (typeof cached === 'number') out.cachedTokens = cached;
   return out;
-}
-
-/** A stable cache-routing key: a hash of the first system message (the stable prompt), so requests sharing that prefix land
- *  on the same OpenAI cache. No system message → no key. */
-export function promptCacheKey(messages: Message[]): string | undefined {
-  const first = messages.find((m) => m.role === 'system');
-  if (!first || typeof first.content !== 'string' || !first.content) return undefined;
-  return `ak-${createHash('sha256').update(first.content).digest('hex').slice(0, 32)}`;
 }
 
 function jsonFallbackInstruction(name: string, schema: Record<string, unknown>): string {

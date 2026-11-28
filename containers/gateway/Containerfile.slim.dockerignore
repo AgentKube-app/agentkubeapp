@@ -1,5 +1,5 @@
 # The connector image (shipped to customers). An allow-list: nothing enters the build unless named here. The build stage
-# needs the connector, the spec and the runtime's source (three of its files are bundled; the scripts folder holds the
+# needs the connector, the spec and the tools package's source (bundled; the connector's scripts folder holds the
 # no-IP check); the final stage holds only the bundle.
 # Build from the repository root:  docker build -f containers/gateway/Containerfile .
 #                                  podman build -f containers/gateway/Containerfile --ignorefile containers/gateway/Containerfile.slim.dockerignore .
@@ -11,12 +11,12 @@
 !packages/spec/src
 !packages/licence-check/package.json
 !packages/providers/package.json
-!packages/gateway/package.json
-!packages/gateway/src
-!packages/gateway/demo
-!packages/gateway/connector/package.json
-!packages/gateway/connector/src
-!packages/gateway/connector/scripts
+!packages/tools/package.json
+!packages/tools/src
+!packages/tools/demo
+!packages/connector/package.json
+!packages/connector/src
+!packages/connector/scripts
 # Never, inside anything allowed above: libraries and build output (the image installs and builds its own), local state,
 # secrets, keys, source maps, editor and OS litter.
 **/node_modules

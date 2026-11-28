@@ -80,20 +80,21 @@ export function refusedParam(err: unknown, body: Record<string, unknown>): strin
   return SAMPLING_PARAMS.find((p) => p in body && new RegExp(`\\b${p}\\b`, 'i').test(err.message));
 }
 
+/** Request bodies whose model takes a system message mid-conversation (the request's cacheMarks.midSystem). */
+const midSystemBodies = new WeakSet<Record<string, unknown>>();
+
 /** Leave a refused setting out. A forced tool becomes an instruction, so the model still answers through the tool. */
 function dropSetting(body: Record<string, unknown>, p: string): void {
   if (p === 'tool_choice') {
     const choice = body.tool_choice as { type?: string; name?: string } | undefined;
     delete body.tool_choice;
     const ask = choice?.type === 'tool' && choice.name ? `Answer by calling the \`${choice.name}\` tool, never in plain text.` : 'Answer by calling one of the tools, never in plain text.';
-    // Item 1 (cost plan): a cached system prompt is a list of blocks; the instruction goes in its own block after the cached one,
-    // so the cached start stays the same whichever tool is forced.
-    // The note goes at the very end (it differs between "call a tool" and "now reply"), so neither the system prompt nor the
-    // conversation before it changes.
+    // A cached system prompt is a list of blocks; the instruction goes at the very end (it differs between "call a tool" and
+    // "now reply"), so neither the system prompt nor the conversation before it changes.
     if (Array.isArray(body.system)) {
       const wire = body.messages as WireMessage[];
       const last = wire[wire.length - 1];
-      if (last?.role === 'user' && supportsMidSystem(String(body.model))) wire.push({ role: 'system', content: [{ type: 'text', text: ask }] });
+      if (last?.role === 'user' && midSystemBodies.has(body)) wire.push({ role: 'system', content: [{ type: 'text', text: ask }] });
       else if (last?.role === 'user') last.content.push({ type: 'text', text: ask });
       else (body.system as Array<Record<string, unknown>>).push({ type: 'text', text: ask });
     } else body.system = [body.system, ask].filter(Boolean).join('\n\n');
@@ -104,6 +105,7 @@ function dropSetting(body: Record<string, unknown>, p: string): void {
 
 export class AnthropicAdapter implements ProviderAdapter {
   readonly id: string;
+  readonly protocol = 'anthropic-messages' as const;
   readonly capabilities = ANTHROPIC_CAPABILITIES;
   private readonly config: ProviderConfig;
   private readonly retry: RetryOptions;
@@ -273,15 +275,14 @@ export class AnthropicAdapter implements ProviderAdapter {
   // ---- request building (exposed for tests) ----
 
   buildBody(req: CompletionRequest, stream: boolean): Record<string, unknown> {
-    const { system, wire } = toWireMessages(req.messages, req.cache ? { midSystem: supportsMidSystem(req.model) } : undefined);
+    const marks = req.cacheMarks;
+    const { system, wire, after } = toWireMessages(req.messages, marks?.after);
     const body: Record<string, unknown> = { model: req.model, max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS, messages: wire };
     if (system) body.system = system;
-    // Item 1 (cost plan): the stable start (tools + system) is one cache entry; the automatic marker caches the conversation as it
-    // grows, so calls 2-5 of a turn and the next turn read it at the cache price.
-    if (req.cache && system) {
-      body.system = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
-      markConversation(wire);
-    }
+    // Cache markers the request carries: the system prompt as a block with cache_control, and the marked conversation blocks.
+    if (marks?.system && system) body.system = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
+    markWire(wire, after, marks?.end === true);
+    if (marks?.midSystem) midSystemBodies.add(body);
 
     if (req.tools?.length) {
       if (this.config.capabilities?.tools === false) throw new ProviderError('invalid_request', `${this.id}: provider does not support tools`);
@@ -424,47 +425,39 @@ async function anthropicError(res: Response, context: string): Promise<ProviderE
 
 // ---- mapping helpers ----
 
-/** Item 1 (cost plan): cache points on the conversation (the automatic one would land on the note at the very end, which changes
- *  every call): the end of the history, before this turn's context, so the next turn reads it; and the last message, so the
- *  next call of this turn's tool loop reads everything. */
-function markConversation(wire: WireMessage[]): void {
+/** Cache breakpoints (cache_control) on the last block of the given wire messages and, with `end`, of the last one that is not a
+ *  system message. System messages and empty text blocks take none. */
+function markWire(wire: WireMessage[], marked: WireMessage[], end: boolean): void {
   const mark = (m: WireMessage | undefined) => {
     const b = m?.content[m.content.length - 1] as (WireBlock & { cache_control?: unknown }) | undefined;
     if (b && m!.role !== 'system' && (b.type === 'text' ? !!(b as { text?: string }).text : true)) b.cache_control = { type: 'ephemeral' };
   };
-  const ctx = wire.findIndex((m) => m.role === 'system');
-  if (ctx > 0) mark(wire[ctx - 1]);
+  for (const m of marked) mark(m);
+  if (!end) return;
   let last = wire.length - 1;
   while (last >= 0 && wire[last].role === 'system') last--;
-  if (last >= 0 && last !== ctx - 1) mark(wire[last]);
+  if (last >= 0) mark(wire[last]);
 }
 
-/** Models that take a `system` message inside `messages` (an operator note mid-conversation that keeps the cached prefix). */
-export function supportsMidSystem(model: string): boolean {
-  return /claude-(?:opus-5|opus-4-8|fable-5|mythos-5|sonnet-5-5|haiku-5-5)/.test(model);
-}
-
-/** The note that carries this turn's changing context when it is not the first system message (item 1, cost plan). */
-const TURN_CONTEXT_NOTE = '(Context for this turn, from the system, not from the customer.)';
-
-function toWireMessages(messages: Message[], opts?: { midSystem: boolean }): { system?: string; wire: WireMessage[] } {
+/** `after`: indexes of messages whose wire message takes a cache breakpoint; returned as those wire messages. */
+function toWireMessages(messages: Message[], after?: number[]): { system?: string; wire: WireMessage[]; after: WireMessage[] } {
   const system: string[] = [];
   const wire: WireMessage[] = [];
+  const marked: WireMessage[] = [];
   const push = (role: 'user' | 'assistant', blocks: WireBlock[]) => {
     const last = wire[wire.length - 1];
     // The API rejects consecutive same-role turns in some proxies and wants tool_results grouped; merge adjacent turns.
     if (last && last.role === role) last.content.push(...blocks);
     else wire.push({ role, content: blocks });
   };
-  for (const m of messages) {
+  messages.forEach((m, i) => {
     switch (m.role) {
       case 'system':
-        // With caching, a system message after the conversation started is this turn's context: it stays after the cached part,
-        // as a mid-conversation system message where the model takes one, else as a note on the customer's last message.
-        if (opts && wire.length) {
+        // An inline system message stays where it is: as a mid-conversation system message after a user turn, else as user text.
+        if (m.inline && wire.length) {
           const last = wire[wire.length - 1];
-          if (opts.midSystem && last.role === 'user') wire.push({ role: 'system', content: [{ type: 'text', text: m.content }] });
-          else push('user', [{ type: 'text', text: `${TURN_CONTEXT_NOTE}\n${m.content}` }]);
+          if (m.inline === 'system' && last.role === 'user') wire.push({ role: 'system', content: [{ type: 'text', text: m.content }] });
+          else push('user', [{ type: 'text', text: m.content }]);
         } else system.push(m.content);
         break;
       case 'user':
@@ -484,11 +477,12 @@ function toWireMessages(messages: Message[], opts?: { midSystem: boolean }): { s
         push('user', [{ type: 'tool_result', tool_use_id: m.toolCallId, content: m.content }]);
         break;
     }
-  }
+    if (after?.includes(i) && wire.length) marked.push(wire[wire.length - 1]);
+  });
   // The first message must be from the user and the API rejects empty text blocks.
   if (!wire.length || wire[0].role !== 'user') wire.unshift({ role: 'user', content: [{ type: 'text', text: 'Begin.' }] });
   for (const w of wire) for (const b of w.content) if (b.type === 'text' && !b.text) b.text = '.';
-  return { system: system.length ? system.join('\n\n') : undefined, wire };
+  return { system: system.length ? system.join('\n\n') : undefined, wire, after: marked };
 }
 
 function toUserBlock(p: ContentPart): WireBlock {

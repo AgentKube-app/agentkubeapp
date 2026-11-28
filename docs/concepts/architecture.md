@@ -19,7 +19,7 @@ About 5 minutes to read. AgentKubeApp splits into two halves: the **cloud** at A
 ```mermaid
 flowchart LR
   subgraph Browser["Browser"]
-    Console["Console<br/>(apps/harness)"]
+    Console["Console"]
     Widget["Site widget w.js<br/>and hosted chat page"]
   end
 
@@ -54,9 +54,8 @@ flowchart LR
   Accounts -. signed licence and check-in .- GW
 ```
 
-Open source in this repository: the console, the widget, the agent file format, the gateway and connector, the
-model adapters, the basic engine and the API contract. Closed: the hosted turn engine and AgentKube.app's accounts
-service.
+Open source in this repository: the agent file format, the gateway and connector, the model adapters and the API
+contract. Closed: the console, the widget, the hosted turn engine and AgentKube.app's accounts service.
 
 ## The cloud: the brain
 

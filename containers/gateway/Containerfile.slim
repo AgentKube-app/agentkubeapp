@@ -9,17 +9,17 @@ COPY package.json package-lock.json* ./
 COPY packages/spec/package.json packages/spec/
 COPY packages/licence-check/package.json packages/licence-check/
 COPY packages/providers/package.json packages/providers/
-COPY packages/gateway/package.json packages/gateway/
-COPY packages/gateway/connector/package.json packages/gateway/connector/
+COPY packages/tools/package.json packages/tools/
+COPY packages/connector/package.json packages/connector/
 RUN npm ci --ignore-scripts
 COPY tsconfig.base.json ./
 COPY packages/spec ./packages/spec
-COPY packages/gateway ./packages/gateway
-COPY packages/gateway/connector ./packages/gateway/connector
+COPY packages/tools ./packages/tools
+COPY packages/connector ./packages/connector
 # One minified file with no source map or comments, then the no-IP check over everything the final stage will hold.
 RUN npm run bundle -w @agentkubeapp/connector \
- && mkdir /out && cp packages/gateway/connector/bundle/connector.mjs /out/ \
- && node packages/gateway/connector/scripts/no-ip-check.mjs /out
+ && mkdir /out && cp packages/connector/bundle/connector.mjs /out/ \
+ && node packages/connector/scripts/no-ip-check.mjs /out
 
 FROM node:24-alpine
 WORKDIR /app

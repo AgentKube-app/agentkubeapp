@@ -7,7 +7,6 @@ an optional step at the end.
 **On this page**
 
 - [What you need](#what-you-need)
-- [Try it in one command](#try-it-in-one-command)
 - [Quick setup](#quick-setup)
   1. [Create a free or developer account](#1-create-a-free-or-developer-account)
   2. [Name your workspace](#2-name-your-workspace)
@@ -27,24 +26,6 @@ an optional step at the end.
 - An API key from a model provider (Anthropic, OpenAI, Google, or any OpenAI-compatible provider). You bring your own
   model keys.
 - Optional, for your own gateway: Docker or Podman on a Linux, macOS or Windows machine.
-- Optional, to run the example locally: Node.js 20 or later and git.
-
-## Try it in one command
-
-No account yet? Run the example workspace from this repository. Clone and build it once:
-
-```bash
-git clone https://github.com/AgentKube-app/agentkubeapp.git && cd agentkubeapp && npm ci && npm run build
-```
-
-Put a model key in `examples/northwind/.env` (the variable names are in `examples/northwind/providers.yaml`, for
-example `GEMINI_API_KEY=...`), then talk to an agent:
-
-```bash
-npx agentkubeapp-run --folder examples/northwind --agent intake-desk "Hello, I'd like to book an appointment"
-```
-
-The agent answers in your terminal. Everything it read came from the markdown files in `examples/northwind/`.
 
 ## Quick setup
 

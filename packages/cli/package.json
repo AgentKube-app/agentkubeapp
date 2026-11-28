@@ -1,0 +1,44 @@
+{
+  "name": "agentkubeapp",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The AgentKubeApp command line (aka): sign up, build and chat with agents from the terminal, on AgentKubeApp's API.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentKube-app/agentkubeapp.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/AgentKube-app/agentkubeapp#readme",
+  "bugs": {
+    "url": "https://github.com/AgentKube-app/agentkubeapp/issues"
+  },
+  "bin": {
+    "agentkubeapp": "./dist/bin.js",
+    "aka": "./dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@agentkubeapp/core": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

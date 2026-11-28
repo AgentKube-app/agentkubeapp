@@ -3,7 +3,7 @@
 // prints each signed schedule.fire it receives on PATHS.events as `FIRE <agent>/<id> <slot>`. Listens on 127.0.0.1:8787;
 // the connector container shares its network (docker run --network container:<this>), so plain http to localhost is allowed.
 import http from 'node:http';
-import { checkRequest, newKeyPair, nonce, PATHS, sha256, signTools, signWork, stableJson, type EventsRequest, type PairRequest, type WorkAnswer } from '../../../packages/gateway/connector/src/wire.js';
+import { checkRequest, newKeyPair, nonce, PATHS, sha256, signTools, signWork, stableJson, type EventsRequest, type PairRequest, type WorkAnswer } from '../../../packages/connector/src/wire.js';
 
 const server = newKeyPair();
 const CODE = process.env.PAIR_CODE ?? 'SCHED-CHECK-1';

@@ -5,9 +5,9 @@
 // with the settings we recommend (-preset veryfast -threads 2). Prints PASS / FAIL / INFO lines; exits 1 on any FAIL unless
 // EXPECT=fail (the old supervisor, which must fail the default encode).
 import { promises as fs } from 'node:fs';
-import { Runner } from '../../../packages/gateway/connector/src/runner.js';
-import { SandboxManager } from '../../../packages/gateway/connector/src/sandbox.js';
-import { packageSetHash } from '../../../packages/gateway/connector/src/wire.js';
+import { Runner } from '../../../packages/connector/src/runner.js';
+import { SandboxManager } from '../../../packages/connector/src/sandbox.js';
+import { packageSetHash } from '../../../packages/connector/src/wire.js';
 
 const expect = process.env.EXPECT ?? 'pass';
 let failed = 0;

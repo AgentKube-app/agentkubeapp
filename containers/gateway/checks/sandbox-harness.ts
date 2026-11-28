@@ -2,10 +2,10 @@
 // the connector's own Runner and SandboxManager from source (bundled by sandbox.sh), with the image's real bundle
 // (/app/connector.mjs) as the sandbox supervisor. Prints PASS / FAIL / INFO lines; exits 1 on any FAIL.
 import { promises as fs } from 'node:fs';
-import { Runner } from '../../../packages/gateway/connector/src/runner.js';
-import { SandboxManager } from '../../../packages/gateway/connector/src/sandbox.js';
-import { packageSetHash } from '../../../packages/gateway/connector/src/wire.js';
-import { UID_POOL } from '../../../packages/gateway/connector/src/supervisor.js';
+import { Runner } from '../../../packages/connector/src/runner.js';
+import { SandboxManager } from '../../../packages/connector/src/sandbox.js';
+import { packageSetHash } from '../../../packages/connector/src/wire.js';
+import { UID_POOL } from '../../../packages/connector/src/supervisor.js';
 
 const expectIso = process.env.EXPECT_ISOLATION ?? '';
 let failed = 0;

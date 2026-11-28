@@ -1,0 +1,70 @@
+{
+  "name": "@agentkubeapp/tools",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "AgentKubeApp tool files: the TOOL.md parser, the tool runner (sql, http, command), the HTML-to-text helper, and the Northwind demo tools and data. Used by the connector.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentKube-app/agentkubeapp.git",
+    "directory": "packages/tools"
+  },
+  "homepage": "https://github.com/AgentKube-app/agentkubeapp#readme",
+  "bugs": {
+    "url": "https://github.com/AgentKube-app/agentkubeapp/issues"
+  },
+  "exports": {
+    "./run": {
+      "agentkube-source": "./src/run.ts",
+      "types": "./dist/run.d.ts",
+      "default": "./dist/run.js"
+    },
+    "./toolfile": {
+      "agentkube-source": "./src/toolfile.ts",
+      "types": "./dist/toolfile.d.ts",
+      "default": "./dist/toolfile.js"
+    },
+    "./error-text": {
+      "agentkube-source": "./src/error-text.ts",
+      "types": "./dist/error-text.d.ts",
+      "default": "./dist/error-text.js"
+    },
+    "./html": {
+      "agentkube-source": "./src/html.ts",
+      "types": "./dist/html.d.ts",
+      "default": "./dist/html.js"
+    },
+    "./demo/data": {
+      "agentkube-source": "./src/demo/data.ts",
+      "types": "./dist/demo/data.d.ts",
+      "default": "./dist/demo/data.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "demo",
+    "!dist/**/*.map",
+    "!dist/**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@agentkubeapp/spec": "^0.1.0",
+    "pg": "^8.12.0",
+    "yaml": "^2.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/pg": "^8.11.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  }
+}

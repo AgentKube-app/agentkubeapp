@@ -4,7 +4,7 @@ How a created agent goes live on a website. On a self-hosted runtime, everything
 
 ## w.js — the chat widget
 
-`packages/widget` builds one dependency-free script (`dist/w.js`, IIFE, no React; about 11 KB, 4.5 KB gzipped, budget 30 KB gzipped). The runtime serves it at `/w.js`.
+`w.js` is one dependency-free script (no React; about 11 KB, 4.5 KB gzipped). The runtime serves it at `/w.js`.
 
 ```html
 <script src="https://agents.example.com/w.js" data-agent="intake-desk"></script>
@@ -74,7 +74,7 @@ The widget runs on the customer's site, so `/api/sessions` and `/api/sessions/*`
 
 ## builder.js — the embeddable builder
 
-`packages/ui` has a second Vite build (`vite.embed.config.ts` → `dist/builder.js`, one IIFE with React bundled, about 124 KB gzipped) served at `/builder.js`. It defines the custom element `<agent-builder>`:
+`builder.js` is one script (about 124 KB gzipped) served at `/builder.js`. It defines the custom element `<agent-builder>`:
 
 ```html
 <script src="https://agents.example.com/builder.js"></script>

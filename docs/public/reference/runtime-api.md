@@ -114,9 +114,9 @@ The console's **Build** chat uses `/api/builder/sessions` (create, send a messag
 - `GET /api/deploy/components` and `GET /api/deploy/{target}?components=…`; see `deploy.md`.
 
 ## Go live (`widget.md`)
-- `GET /w.js` → the chat widget script (`text/javascript`, from `apps/widget/dist`; 404 with a hint when not built)
+- `GET /w.js` → the chat widget script (`text/javascript`; 404 when not available)
 - `GET /chat/{agent}` → `text/html`, the hosted chat page: the widget inline for that agent, `<title>` = the agent's name. 404 for an unknown agent. `?preview=1` renders the Go live preview: query params `accent`, `position`, `welcome`, `name`, `avatar` map to the widget's `data-*` attributes, `inline=1` picks the inline variant, `nobrand=1` hides the brand line; sessions from it carry `source: 'preview'`.
-- `GET /builder.js` → the embeddable builder script (from `apps/console/dist`)
+- `GET /builder.js` → the embeddable builder script
 - `GET /embed-preview.html?accent=&agent=&theme=` → a page with one `<agent-builder runtime="/">`, for Settings → Embed the builder
 - `GET /api/reachability` → `{ mode: 'cloud'|'local', publicUrl?, reachable: boolean, checkedAt?, error? }`. `mode` is `cloud` when `AGENTKUBEAPP_PUBLIC_URL` is set (the customer exposed the runtime or runs it in their cloud): the runtime fetches `<publicUrl>/api/health` with a 5 s timeout and caches the result for 60 s; `?refresh=1` probes again. `local` means the variable is unset: not reachable from the internet, and the Go live tab shows the two options (relay: decision pending, not built; expose it yourself).
 - `GET /api/stats` → `{ agents: { [name]: { sessions, lastSessionAt, sources: { widget?, chat? } } } }` from `.agentkubeapp/stats.json`

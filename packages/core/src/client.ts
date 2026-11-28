@@ -1,0 +1,112 @@
+// The token-authenticated API client: every call carries `Authorization: Bearer <token>` and the CLI's signature headers
+// (sign.ts). It only sends requests and reads answers; every decision is made by the API.
+import type { KeyObject } from 'node:crypto';
+import { signCliRequest } from './sign.js';
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string, readonly body?: unknown) { super(message); }
+}
+
+export interface ClientOptions {
+  /** API base, e.g. https://agentkube.app/console (no trailing slash needed). */
+  base: string;
+  token?: string;
+  /** The CLI's private key; every request is signed when it is set. */
+  privateKey?: KeyObject | null;
+  /** Sent as x-agentkubeapp-project, like the console's current project. */
+  project?: string;
+  fetch?: typeof fetch;
+}
+
+/** One server-sent event's data, parsed as JSON. */
+export type StreamEvent = { type: string; [k: string]: unknown };
+
+export class Client {
+  readonly base: string;
+  token?: string;
+  privateKey?: KeyObject | null;
+  project?: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(o: ClientOptions) {
+    this.base = o.base.replace(/\/+$/, '');
+    this.token = o.token;
+    this.privateKey = o.privateKey;
+    this.project = o.project;
+    this.fetchImpl = o.fetch ?? fetch;
+  }
+
+  /** The headers of one call: bearer, signature over (method, path, body), project. */
+  headers(method: string, path: string, body: string, extra: Record<string, string> = {}): Record<string, string> {
+    const h: Record<string, string> = { ...extra };
+    if (body) h['content-type'] = 'application/json';
+    if (this.token) h.authorization = `Bearer ${this.token}`;
+    if (this.privateKey) Object.assign(h, signCliRequest({ privateKey: this.privateKey, method, path, body }));
+    if (this.project) h['x-agentkubeapp-project'] = this.project;
+    return h;
+  }
+
+  private send(method: string, path: string, body: unknown, accept: string, signal?: AbortSignal): Promise<Response> {
+    const text = body === undefined ? '' : JSON.stringify(body);
+    return this.fetchImpl(this.base + path, { method, headers: this.headers(method, path, text, { accept }), body: text || undefined, signal });
+  }
+
+  /** A JSON call. Throws ApiError with the server's `error` (or `message`) on a non-2xx answer. */
+  async request<T = unknown>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const res = await this.send(method, path, body, 'application/json', signal);
+    const data = await readBody(res);
+    if (!res.ok) throw apiError(res, data);
+    return data as T;
+  }
+
+  /** A call answered with text/event-stream: onEvent per event, until the server ends the stream or `signal` aborts. */
+  async stream(method: string, path: string, body: unknown, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal): Promise<void> {
+    const res = await this.send(method, path, body, 'text/event-stream', signal);
+    if (!res.ok) throw apiError(res, await readBody(res));
+    await readEvents(res, onEvent);
+  }
+}
+
+async function readBody(res: Response): Promise<unknown> {
+  const text = await res.text().catch(() => '');
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return text; }
+}
+function apiError(res: Response, data: unknown): ApiError {
+  const o = data && typeof data === 'object' ? (data as { error?: unknown; message?: unknown }) : {};
+  const msg = typeof o.message === 'string' && o.message ? o.message : typeof o.error === 'string' && o.error ? o.error : typeof data === 'string' && data ? data : `${res.status} ${res.statusText}`;
+  return new ApiError(res.status, msg, data);
+}
+
+/** One SSE frame ("data: …" lines) as an event; null for keep-alives. */
+export function parseFrame(frame: string): StreamEvent | null {
+  const data = frame.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).replace(/^ /, '')).join('\n');
+  if (!data.trim()) return null;
+  try {
+    const ev = JSON.parse(data) as unknown;
+    return ev && typeof ev === 'object' && typeof (ev as StreamEvent).type === 'string' ? (ev as StreamEvent) : null;
+  } catch { return null; }
+}
+
+async function readEvents(res: Response, onEvent: (ev: StreamEvent) => void): Promise<void> {
+  if (!res.body) {
+    for (const f of (await res.text()).split(/\r?\n\r?\n/)) { const ev = parseFrame(f); if (ev) onEvent(ev); }
+    return;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+    let i: number;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const ev = parseFrame(buf.slice(0, i));
+      buf = buf.slice(i + 2);
+      if (ev) onEvent(ev);
+    }
+  }
+  const last = parseFrame(buf);
+  if (last) onEvent(last);
+}

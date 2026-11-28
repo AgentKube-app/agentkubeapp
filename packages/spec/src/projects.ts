@@ -24,7 +24,9 @@
 //   repo: ""                      # optional, unused for now: the project's own Git repository later
 
 import YAML from 'yaml';
-import { DEFAULT_PROJECT, roleCan, type AccessGrant, type Area, type Matrix } from './roles.js';
+
+/** The default project every organization has until projects exist (`projects.multiple` is off): its slug. */
+export const DEFAULT_PROJECT = 'default';
 
 export const PROJECT_TYPES = ['requirements', 'steps', 'workflow', 'prompt', 'task'] as const;
 export type ProjectType = (typeof PROJECT_TYPES)[number];
@@ -162,17 +164,6 @@ export function agentConflicts(projects: Pick<Project, 'slug' | 'agents' | 'defa
   const by = new Map<string, string[]>();
   for (const p of projects) if (!p.default) for (const a of p.agents) by.set(a, [...(by.get(a) ?? []), p.slug]);
   return [...by].filter(([, ps]) => ps.length > 1).map(([agent, ps]) => ({ agent, projects: ps.sort() }));
-}
-
-/** The areas whose read shows a project's work: an organization role with read on any of them sees every project. */
-const PROJECT_AREAS: readonly Area[] = ['requirements', 'agents', 'tests', 'deploy', 'golive', 'conversations', 'repository'];
-/**
- * who sees a project. A role on the project shows it; an organization role shows every project when it reads any
- * of the project areas (Billing, with Settings only, sees none). `all`: no roles apply (an unlicensed runtime, an api key).
- */
-export function canSeeProject(grants: AccessGrant[] | 'all', slug: string, matrix?: Matrix): boolean {
-  if (grants === 'all') return true;
-  return grants.some((g) => (g.scope === 'project' ? g.project === slug : PROJECT_AREAS.some((a) => roleCan(g.role, a, 'read', matrix))));
 }
 
 /** The project a call names: the path's own (/api/projects/<slug>), else the header (or ?project=), else null. */

@@ -83,17 +83,18 @@ Without it the gateway falls back to a weaker mode. See [`connector/sandbox.md`]
 
 ## The console and the widget
 
-- **Console** (`apps/harness`): the web app you build, try and run agents in. AgentKube.app serves it on hosted plans,
-  and the runtime image serves it at `/` when self-hosted. Run it from source with `npm run dev -w @agentkubeapp/harness`
-  (port 5183). `apps/console` is the previous version.
-- **Widget** (`apps/widget`): `w.js`, one dependency-free script for your site, and the hosted chat page at
-  `/chat/<agent>`. See [Go live](../guides/go-live.md).
+Both are AgentKube.app's own and are not part of this repository.
+
+- **Console**: the web app you build, try and run agents in. AgentKube.app serves it on hosted plans, and the runtime
+  image serves it at `/` when self-hosted.
+- **Widget**: `w.js`, one dependency-free script for your site, and the hosted chat page at `/chat/<agent>`. See
+  [Go live](../guides/go-live.md).
 
 ## The enterprise runtime image
 
 For self-hosted Enterprise installs, AgentKube.app provides a private, licensed runtime image. It is built on the
-public connector image and adds the open gateway server, the console and the widget, plus the licensed engine, which it
-fetches and verifies at start. It listens on port `4000`, keeps the agent folder (a repository) in `/data` and its own
+public connector image and adds the open gateway server, plus AgentKube.app's private console and widget and the
+licensed engine, which it fetches and verifies at start. It listens on port `4000`, keeps the agent folder (a repository) in `/data` and its own
 state in `/var/lib/agentkubeapp`, and reads its runtime secrets from your vault or a mounted secret folder. It is pulled
 from AgentKube.app's private registry with enterprise credentials. See [Self-hosted and air-gapped](../guides/self-hosted.md).
 

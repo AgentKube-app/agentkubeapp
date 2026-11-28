@@ -1,0 +1,526 @@
+// The conversation sandbox (item 6a, AgentKubeApp's internal notes): one per conversation, opened on its
+// first tool run, closed after `idleMinutes` without one (never during a run). Inside: a supervisor (supervisor.ts) that
+// starts each call as its own process group with its limits. Sealed: bubblewrap with every namespace unshared, run as the
+// `tools` user (uid 1002) through akc-drop, seeing only the system's read-only folders, its own conversation's folder and
+// its packages; the network only through the connector's proxy (proxy.ts), bridged in by socat. Weak, when this host
+// allows no user namespaces: the supervisor runs without namespaces, with the same limits and proxy variables, as a user
+// of its own from the pool 20000-20999 (F5 D; the shared tools user where the file system takes no ACLs); its folder is
+// open to that user alone (an ACL) while its sandbox is open, and folders of conversations without one stay closed to all.
+// docs/connector/sandbox.md has the modes and how to run the gateway sealed (containers/gateway/seccomp.json).
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, lstatSync, promises as fs, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { procTable, treeOf, UID_POOL, type RunReply, type RunRequest, type SupervisorRequest } from './supervisor.js';
+import { startProxy, type Allow, type ProxyHandle, proxyEnv } from './proxy.js';
+import { BUSY_MESSAGE, NEW_SANDBOX_MB, HARD_PCT, memoryLimitMb, planBudget, type SandboxUse } from './sandbox-config.js';
+import type { InstallExec } from './packages.js';
+import type { Isolation, SandboxConfig } from './wire.js';
+
+export const SANDBOX = {
+  /** The helper that runs a command as the tools user (file capabilities setuid/setgid, only ever to 1002). */
+  drop: '/usr/local/bin/akc-drop',
+  bwrap: '/usr/bin/bwrap',
+  toolsUid: 1002,
+  toolsGroup: 'tools',
+  /** Weak mode: each open sandbox's own user (akc-drop --uid=N takes only these). */
+  uidPool: UID_POOL,
+  setfacl: '/usr/bin/setfacl',
+  /** Per-call file size and process limits. */
+  fsizeMb: 200,
+  nproc: 256,
+  /** Where packages appear inside a sealed sandbox. */
+  pkgsMount: '/pkgs',
+  /** The supervisor's folder inside a sealed sandbox (its socket and the proxy sockets). */
+  runMount: '/run/akc',
+  tickMs: 30_000,
+  queueRetryMs: 2_000,
+} as const;
+
+/** The /etc a sealed sandbox sees: names, users, certificates, fonts, the dynamic linker and timezone. */
+const ETC = ['passwd', 'group', 'hosts', 'nsswitch.conf', 'host.conf', 'gai.conf', 'resolv.conf', 'ssl', 'ca-certificates', 'ca-certificates.conf', 'fonts', 'alternatives',
+  'localtime', 'timezone', 'ld.so.cache', 'ld.so.conf', 'ld.so.conf.d', 'os-release', 'debian_version', 'mime.types', 'python3', 'python3.13', 'mailcap'];
+
+export interface SandboxCall {
+  session: string;
+  /** The session's folder (read-write inside). */
+  sessionDir: string;
+  cmd: string;
+  env: Record<string, string>;
+  cwd: string;
+  stdin: string;
+  timeoutMs: number;
+  /** The package set's hash and folder, when the tool brings packages. */
+  pkg?: { hash: string; dir: string };
+  allow: Allow;
+  signal?: AbortSignal;
+  /** the running agent's own state folder (<data>/state/<project>/<agent>); a sealed sandbox binds only it. */
+  stateDir?: string;
+}
+export interface SandboxResult { code: number | null; stdout: string; stderr: string; reason?: RunReply['reason'] }
+
+interface Box {
+  id: string;
+  session: string;
+  /** Weak mode with per-conversation users: this sandbox's own user id. */
+  uid?: number;
+  sessionDir: string;
+  /** the one agent state folder this sealed sandbox binds (none: no state folder). */
+  stateDir?: string;
+  dir: string;
+  sock: string;
+  proc: ChildProcess;
+  hashes: Set<string>;
+  running: number;
+  lastEnd: number;
+  cold: boolean;
+  closing?: Promise<void>;
+  idleWaiters: Array<() => void>;
+}
+
+export interface SandboxManagerOptions {
+  dataDir: string;
+  config: () => SandboxConfig;
+  log?: (m: string) => void;
+  /** The connector's script (started again as `--akc-supervisor`). */
+  script?: string;
+  node?: string;
+  runDir?: string;
+  tickMs?: number;
+  memoryLimitMb?: number;
+  /** a gateway running as a user id outside the group tools runs tools as its own user (which can read the
+   *  connector's keys under /data) only when this is true (AGENTKUBEAPP_SANDBOX_SAME_UID=1); otherwise every tool run is
+   *  refused with a message that says why. Default: process.env.AGENTKUBEAPP_SANDBOX_SAME_UID. */
+  sameUid?: boolean;
+}
+
+const exists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
+
+/** The group id of `name` from /etc/group. */
+export function groupId(name: string, file = '/etc/group'): number | null {
+  try {
+    for (const line of readFileSync(file, 'utf8').split('\n')) { const f = line.split(':'); if (f[0] === name && /^\d+$/.test(f[2] ?? '')) return Number(f[2]); }
+  } catch { /* none */ }
+  return null;
+}
+
+/** User ids that have a process now (the owner of /proc/<pid>). */
+export function uidsRunning(proc = '/proc'): Set<number> {
+  const out = new Set<number>();
+  let names: string[] = [];
+  try { names = readdirSync(proc); } catch { return out; }
+  for (const n of names) if (/^\d+$/.test(n)) { try { out.add(statSync(`${proc}/${n}`).uid); } catch { /* gone */ } }
+  return out;
+}
+
+/** The next free id of the pool after `last` (round robin, so an id is reused as late as possible), skipping ids open
+ *  sandboxes hold and ids any process still runs as; null when all are taken. */
+export function nextPoolUid(last: number, taken: Set<number>, running: Set<number>, pool: { first: number; last: number } = UID_POOL): number | null {
+  const size = pool.last - pool.first + 1;
+  for (let i = 1; i <= size; i++) {
+    const uid = pool.first + ((last - pool.first + i) % size + size) % size;
+    if (!taken.has(uid) && !running.has(uid)) return uid;
+  }
+  return null;
+}
+
+/** setfacl's arguments that open a folder to one user alone: the user rwx, the owning group (tools, which every
+ *  sandbox's user is in) nothing; inside, the group tools keeps the connector's access to what the sandbox makes. */
+export function aclOpen(uid: number, dir: string): string[] { return ['-m', `u:${uid}:rwx,g::---,m::rwx`, dir]; }
+
+/** bubblewrap's arguments for one conversation's sandbox (pure, for tests). */
+export function bwrapArgs(o: { sessionDir: string; boxDir: string; pkgs: Array<{ hash: string; dir: string }>; node: string; script: string; exists?: (p: string) => boolean; link?: (p: string) => string | null; /** the running agent's own state folder (read-write), never <data>/state itself. */ stateDir?: string }): string[] {
+  const ex = o.exists ?? exists;
+  const link = o.link ?? ((p: string) => { try { return lstatSync(p).isSymbolicLink() ? readlinkSync(p) : null; } catch { return null; } });
+  const a = ['--unshare-all', '--die-with-parent', '--new-session', '--ro-bind', '/usr', '/usr'];
+  for (const d of ['/bin', '/sbin', '/lib', '/lib64', '/lib32']) {
+    const l = link(d);
+    if (l) a.push('--symlink', l, d); else if (ex(d)) a.push('--ro-bind', d, d);
+  }
+  for (const e of ETC) if (ex(`/etc/${e}`)) a.push('--ro-bind', `/etc/${e}`, `/etc/${e}`);
+  for (const d of ['/opt', '/app']) if (ex(d)) a.push('--ro-bind', d, d);
+  a.push('--bind', '/proc', '/proc', '--dev', '/dev', '--tmpfs', '/dev/shm', '--tmpfs', '/tmp');
+  a.push('--bind', o.sessionDir, o.sessionDir);
+  if (o.stateDir) a.push('--bind', o.stateDir, o.stateDir);
+  for (const p of o.pkgs) a.push('--ro-bind', p.dir, `${SANDBOX.pkgsMount}/${p.hash}`);
+  a.push('--bind', o.boxDir, SANDBOX.runMount);
+  a.push('--clearenv', '--setenv', 'PATH', '/usr/local/bin:/usr/bin:/bin', '--setenv', 'HOME', '/tmp', '--chdir', '/tmp');
+  a.push('--', o.node, o.script, '--akc-supervisor', `${SANDBOX.runMount}/sup.sock`);
+  return a;
+}
+
+/** One line of JSON to the supervisor and its one-line answer. `signal` hangs up (the supervisor then ends the call). */
+function ask<T>(sock: string, req: SupervisorRequest, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const c = net.connect(sock);
+    let buf = '';
+    const abort = () => { c.destroy(); reject(new Error('stopped')); };
+    signal?.addEventListener('abort', abort, { once: true });
+    c.on('connect', () => c.write(JSON.stringify(req) + '\n'));
+    c.on('data', (d: Buffer) => { buf += d.toString(); });
+    c.on('error', (e) => { signal?.removeEventListener('abort', abort); reject(e); });
+    c.on('end', () => {
+      signal?.removeEventListener('abort', abort);
+      try { const j = JSON.parse(buf) as T & { error?: string }; if (j && typeof j === 'object' && 'error' in j && j.error) reject(new Error(j.error)); else resolve(j); } catch { reject(new Error('the sandbox closed during the run')); }
+    });
+  });
+}
+
+export class SandboxManager {
+  private boxes = new Map<string, Box>();
+  private opening = new Map<string, Promise<Box>>();
+  private timer: ReturnType<typeof setInterval> | undefined;
+  /** sealed: bwrap + the tools user; weak: the tools user only (or, without akc-drop, the connector's own user). */
+  isolation: Isolation = 'weak';
+  /** Runs go as the tools user. */
+  separateUser = false;
+  /** Weak mode: each open sandbox runs as its own user from the pool (akc-drop --uid, folders opened by ACL). */
+  perConversationUser = false;
+  private lastUid: number = UID_POOL.last;
+  private uidsHeld = new Set<number>();
+  private toolsGid: number | null = null;
+  /** why tools cannot run here (an arbitrary user id without AGENTKUBEAPP_SANDBOX_SAME_UID=1). */
+  refusal: string | null = null;
+  readonly ready: Promise<void>;
+
+  constructor(private o: SandboxManagerOptions) {
+    this.ready = this.probe();
+    this.timer = setInterval(() => void this.tick(), o.tickMs ?? SANDBOX.tickMs);
+    this.timer.unref?.();
+  }
+
+  private log(m: string) { this.o.log?.(m); }
+  private get runDir() { return this.o.runDir ?? '/tmp/akc-sandbox'; }
+  private get node() { return this.o.node ?? process.execPath; }
+  private get script() { return this.o.script ?? process.argv[1]; }
+
+  /** Whether runs can go as the tools user, and whether bubblewrap can make a sandbox here. */
+  private async probe(): Promise<void> {
+    const run = (argv: string[]) => new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
+      const c = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = ''; let err = '';
+      c.stdout.on('data', (d: Buffer) => { out += d.toString(); }); c.stderr.on('data', (d: Buffer) => { err += d.toString(); });
+      c.on('error', (e) => resolve({ code: 127, out, err: e.message })); c.on('close', (code) => resolve({ code, out, err }));
+    });
+    this.toolsGid = groupId(SANDBOX.toolsGroup);
+    if (existsSync(SANDBOX.drop)) {
+      const r = await run([SANDBOX.drop, '/usr/bin/id', '-u']);
+      this.separateUser = r.code === 0 && r.out.trim() === String(SANDBOX.toolsUid);
+      if (!this.separateUser) this.log(`sandbox: cannot run tools as the tools user (${(r.err || r.out).trim().slice(0, 200)}); runs go as the connector's own user`);
+      // FX-RT: an arbitrary user id (docker --user 12345:0, OpenShift) is not in the group tools, so it cannot hand a
+      // conversation's folder (or the sandbox's socket folder) to the tools user: every sandbox failed to start (EACCES).
+      // such a gateway runs tools as its own user (which can read the connector's keys under /data) only when
+      // AGENTKUBEAPP_SANDBOX_SAME_UID=1 says so; otherwise every tool run is refused, saying why. The image's own user (1001)
+      // is in the group: unchanged.
+      else if (this.toolsGid !== null && !(process.getgroups?.() ?? []).includes(this.toolsGid) && process.getgid?.() !== this.toolsGid) {
+        this.separateUser = false;
+        if (this.o.sameUid ?? process.env.AGENTKUBEAPP_SANDBOX_SAME_UID === '1') this.log('sandbox: this user is not in the group tools (an arbitrary user id); AGENTKUBEAPP_SANDBOX_SAME_UID=1: runs go as the connector\'s own user, which can read /data');
+        else {
+          this.refusal = `tools cannot run: this gateway runs as user id ${process.getuid?.()}, which is not in the group tools, so it cannot run tools as a separate user. Run the image's own user, or set AGENTKUBEAPP_SANDBOX_SAME_UID=1 to run tools as the gateway's own user (they can then read the connector's keys under /data)`;
+          this.log(`sandbox: ${this.refusal}`);
+        }
+      }
+    }
+    if (this.separateUser && existsSync(SANDBOX.bwrap)) {
+      const r = await run([SANDBOX.drop, SANDBOX.bwrap, '--unshare-all', '--die-with-parent', '--new-session', '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib',
+        ...(exists('/lib64') ? ['--symlink', 'usr/lib64', '/lib64'] : []), '--bind', '/proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--', '/bin/true']);
+      if (r.code === 0) this.isolation = 'sealed';
+      else this.log(`sandbox: bubblewrap cannot start here (${r.err.trim().slice(0, 200)}); weaker isolation: tools run as a separate user without namespaces`);
+    }
+    // Weak: a user of its own for each open sandbox, when akc-drop takes a pool id and /data takes ACLs.
+    if (this.separateUser && this.isolation === 'weak' && existsSync(SANDBOX.setfacl)) {
+      const first = SANDBOX.uidPool.first;
+      const who = await run([SANDBOX.drop, `--uid=${first}`, '/usr/bin/id', '-u']);
+      const probeDir = path.join(this.o.dataDir, 'sessions', `.acl-probe-${randomBytes(4).toString('hex')}`);
+      await fs.mkdir(probeDir, { recursive: true, mode: 0o700 }).catch(() => undefined);
+      const acl = await run([SANDBOX.setfacl, ...aclOpen(first, probeDir)]);
+      await fs.rm(probeDir, { recursive: true, force: true }).catch(() => undefined);
+      this.perConversationUser = who.code === 0 && who.out.trim() === String(first) && acl.code === 0;
+      if (!this.perConversationUser) this.log(`sandbox: no per-conversation users (${(who.code ? who.err : acl.err).trim().slice(0, 200)}); open sandboxes share the tools user`);
+    }
+    // The tools user must be able to reach the folders it is given: /data and its sessions and tools folders are passable
+    // (not listable) by others; every folder inside stays the connector's own until a sandbox opens it.
+    if (this.separateUser) {
+      for (const d of [this.o.dataDir, path.join(this.o.dataDir, 'sessions'), path.join(this.o.dataDir, 'tools')]) {
+        await fs.mkdir(d, { recursive: true, mode: 0o700 }).catch(() => undefined);
+        const st = await fs.stat(d).catch(() => null);
+        if (st) await fs.chmod(d, (st.mode & 0o770) | 0o001).catch(() => undefined);
+      }
+      // /data/.env holds secrets: never readable by others.
+      await fs.chmod(path.join(this.o.dataDir, '.env'), 0o600).catch(() => undefined);
+    }
+    await fs.mkdir(this.runDir, { recursive: true, mode: 0o711 });
+    await fs.chmod(this.runDir, 0o711).catch(() => undefined);
+    this.log(`sandbox: ${this.isolation === 'sealed' ? 'sealed (bubblewrap, tools user)' : this.perConversationUser ? 'weak (a user of its own for each conversation, no namespaces)' : this.separateUser ? 'weak (tools user, no namespaces)' : 'weak (connector user, no namespaces)'}`);
+  }
+
+  /** Open sandboxes by session (for meta and tests). */
+  sessions(): string[] { return [...this.boxes.keys()]; }
+
+  /** FX-RT (problem 15): <data>/state, where each agent keeps state that outlives a conversation (counters, ledgers). */
+  get stateRoot(): string { return path.join(this.o.dataDir, 'state'); }
+
+  /** The agent's state folder <data>/state/<project>/<agent> (keyed by project too, so agents of the same name in
+   *  two projects never share one), made on first use. Every conversation of that agent may write there (group tools,
+   *  setgid, and a default ACL so what one sandbox user writes the next can change): it is shared on purpose, across that
+   *  agent's conversations; a sealed sandbox binds this folder only. Updates that must not collide go through
+   *  `agentkube-block state` (a lock per file). `project` and `agent` are checked slugs (runner.ts stateKey). */
+  async stateDir(project: string, agent: string): Promise<string> {
+    await this.ready;
+    const root = this.stateRoot; const proj = path.join(root, project); const dir = path.join(proj, agent);
+    if (path.dirname(dir) !== proj || path.dirname(proj) !== root) throw new Error('invalid state folder');
+    for (const d of [root, proj, dir]) {
+      const made = await fs.mkdir(d, { recursive: true, mode: 0o700 }).then((x) => x !== undefined, () => false);
+      if (!this.separateUser || this.toolsGid === null) continue;
+      const st = await fs.stat(d).catch(() => null);
+      if (!st || st.uid !== process.getuid?.()) continue;
+      if (d !== dir) { await fs.chmod(d, 0o711).catch(() => undefined); continue; }
+      await fs.chown(d, st.uid, this.toolsGid).catch(() => undefined);
+      await fs.chmod(d, 0o2770).catch(() => undefined);
+      if (made && existsSync(SANDBOX.setfacl)) await this.setfacl(['-d', '-m', 'g::rwx,m::rwx', d]);
+    }
+    return dir;
+  }
+  /** Package hashes mounted in open sandboxes (kept by the package sweep). */
+  hashesInUse(): Set<string> { return new Set([...this.boxes.values()].flatMap((b) => [...b.hashes])); }
+
+  /** setfacl, true when it worked. */
+  private setfacl(args: string[]): Promise<boolean> {
+    return new Promise((resolve) => {
+      const c = spawn(SANDBOX.setfacl, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      let err = ''; c.stderr.on('data', (d: Buffer) => { err += d.toString(); });
+      c.on('error', () => resolve(false));
+      c.on('close', (code) => { if (code) this.log(`sandbox: setfacl ${args.join(' ')}: ${err.trim().slice(0, 200)}`); resolve(code === 0); });
+    });
+  }
+
+  /** Opens a folder (a conversation's, or its sandbox's own) to one sandbox user alone, or closes the ACL again. */
+  private async gate(dir: string, uid: number | undefined, on: boolean): Promise<void> {
+    if (uid === undefined) return;
+    if (on) { if (!(await this.setfacl(aclOpen(uid, dir)))) throw new Error('the conversation sandbox could not open its folder to its own user'); }
+    else await this.setfacl(['-b', dir]);
+  }
+
+  /** Lets the tools user into a conversation's folder while its sandbox is open: group tools, read-write, new files too.
+   *  With per-conversation users, the folder itself is open to that sandbox's user alone (an ACL; the group tools,
+   *  which every sandbox user is in, gets nothing on it), and the group tools inside keeps the connector's access. */
+  private async share(dir: string, on: boolean, boxUid?: number): Promise<void> {
+    if (!this.separateUser || this.toolsGid === null) return;
+    if (!on) { await this.gate(dir, boxUid, false); await fs.chmod(dir, 0o700).catch(() => undefined); return; }
+    const uid = process.getuid?.();
+    const walk = async (p: string) => {
+      const st = await fs.lstat(p).catch(() => null);
+      if (!st || st.isSymbolicLink() || st.uid !== uid) return;
+      await fs.chown(p, uid!, this.toolsGid!).catch(() => undefined);
+      if (st.isDirectory()) {
+        await fs.chmod(p, 0o2770).catch(() => undefined);
+        for (const e of await fs.readdir(p).catch(() => [] as string[])) await walk(path.join(p, e));
+      } else await fs.chmod(p, (st.mode & 0o700) | ((st.mode & 0o700) >> 3)).catch(() => undefined);
+    };
+    await walk(dir);
+    await this.gate(dir, boxUid, true);
+  }
+
+  /** A pool id for a new weak sandbox (none when sealed or without per-conversation users). */
+  private takeUid(): number | undefined {
+    if (!this.perConversationUser || this.isolation !== 'weak') return undefined;
+    const uid = nextPoolUid(this.lastUid, this.uidsHeld, uidsRunning());
+    if (uid === null) throw new Error('every sandbox user is in use; try again when a conversation\'s sandbox has closed');
+    this.lastUid = uid; this.uidsHeld.add(uid);
+    return uid;
+  }
+
+  private async open(c: SandboxCall, hashes: Set<string>): Promise<Box> {
+    await this.makeRoom(c);
+    const id = `${c.session}-${randomBytes(4).toString('hex')}`;
+    const dir = path.join(this.runDir, id);
+    const uid = this.takeUid();
+    const box: Box = { id, session: c.session, uid, sessionDir: c.sessionDir, ...(c.stateDir ? { stateDir: c.stateDir } : {}), dir, sock: path.join(dir, 'sup.sock'), proc: undefined as unknown as ChildProcess, hashes, running: 0, lastEnd: Date.now(), cold: false, idleWaiters: [] };
+    try {
+      await fs.mkdir(dir, { mode: 0o770 });
+      if (this.separateUser && this.toolsGid !== null) { await fs.chown(dir, process.getuid!(), this.toolsGid).catch(() => undefined); await fs.chmod(dir, 0o2770); }
+      await this.gate(dir, uid, true);
+      await this.share(c.sessionDir, true, uid);
+    } catch (e) { await this.cleanup(box); throw e; }
+    const pkgs = [...hashes].map((h) => ({ hash: h, dir: path.join(this.o.dataDir, 'tools', h) }));
+    let argv: string[];
+    if (this.isolation === 'sealed') argv = [SANDBOX.drop, SANDBOX.bwrap, ...bwrapArgs({ sessionDir: c.sessionDir, boxDir: dir, pkgs, node: this.node, script: this.script, ...(c.stateDir ? { stateDir: c.stateDir } : {}) })];
+    else argv = [...(this.separateUser ? [SANDBOX.drop, ...(uid !== undefined ? [`--uid=${uid}`] : [])] : []), this.node, this.script, '--akc-supervisor', path.join(dir, 'sup.sock')];
+    const proc = spawn(argv[0], argv.slice(1), { cwd: dir, detached: true, stdio: ['pipe', 'ignore', 'pipe'], env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: dir, LANG: 'C.UTF-8' } });
+    let err = '';
+    proc.stderr!.on('data', (d: Buffer) => { if (err.length < 4000) err += d.toString(); });
+    proc.stdin!.on('error', () => undefined);
+    box.proc = proc;
+    proc.on('exit', () => { if (this.boxes.get(c.session) === box) { this.boxes.delete(c.session); void this.cleanup(box); } });
+    for (let i = 0; i < 150; i++) {
+      if (proc.exitCode !== null || proc.signalCode !== null) break;
+      try { await ask(box.sock, { op: 'ping' }); this.log(`sandbox opened for a conversation (${this.isolation})`); return box; } catch { await new Promise((r) => setTimeout(r, 40)); }
+    }
+    proc.stdin!.end();
+    await this.cleanup(box);
+    throw new Error(`the conversation sandbox did not start${err.trim() ? `: ${err.trim().slice(-300)}` : ''}`);
+  }
+
+  private async cleanup(b: Box): Promise<void> {
+    await fs.rm(b.dir, { recursive: true, force: true }).catch(() => undefined);
+    if (![...this.boxes.values()].some((x) => x.sessionDir === b.sessionDir)) await this.share(b.sessionDir, false, b.uid);
+    if (b.uid !== undefined) this.uidsHeld.delete(b.uid);
+  }
+
+  /** Closes a sandbox: the supervisor ends every call and exits, and with it the sandbox. Never while a call runs. */
+  async close(session: string, why = 'idle'): Promise<void> {
+    const b = this.boxes.get(session);
+    if (!b || b.running) return;
+    this.boxes.delete(session);
+    b.closing = (async () => {
+      await ask(b.sock, { op: 'shutdown' }).catch(() => undefined);
+      b.proc.stdin!.end();
+      await new Promise<void>((r) => { if (b.proc.exitCode !== null || b.proc.signalCode !== null) r(); else { b.proc.once('exit', () => r()); setTimeout(r, 3000).unref?.(); } });
+      if (b.proc.exitCode === null && b.proc.signalCode === null && b.proc.pid) { try { process.kill(-b.proc.pid, 'SIGKILL'); } catch { /* not ours to signal */ } }
+      await this.cleanup(b);
+      this.log(`sandbox closed (${why})`);
+    })();
+    await b.closing;
+  }
+
+  async closeAll(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    await Promise.all([...this.boxes.keys()].map((s) => { const b = this.boxes.get(s)!; b.running = 0; return this.close(s, 'stopping'); }));
+  }
+
+  /** Idle sandboxes close. */
+  async tick(now = Date.now()): Promise<void> {
+    const idleMs = this.o.config().idleMinutes * 60_000;
+    for (const b of [...this.boxes.values()]) if (!b.running && now - b.lastEnd >= idleMs) await this.close(b.session, 'idle');
+  }
+
+  /** Memory each open sandbox uses (RSS of its process tree) and the extras its calls left running. */
+  private async usage(): Promise<SandboxUse[]> {
+    let table: ReturnType<typeof procTable> = [];
+    try { table = procTable(); } catch { /* not Linux */ }
+    const now = Date.now();
+    const out: SandboxUse[] = [];
+    for (const b of this.boxes.values()) {
+      const rssMb = b.proc.pid ? Math.round(treeOf(table, b.proc.pid).reduce((n, p) => n + p.rssKb, 0) / 1024) : 0;
+      const extras = await ask<{ extras: SandboxUse['extras'] }>(b.sock, { op: 'extras' }).then((r) => r.extras, () => []);
+      out.push({ id: b.session, rssMb, idleMs: b.running ? 0 : now - b.lastEnd, running: b.running, extras });
+    }
+    return out;
+  }
+
+  /** The memory budget before a new sandbox opens (sandbox-config.ts planBudget): close, trim, open cold, or wait. */
+  private async makeRoom(c: SandboxCall): Promise<void> {
+    const limit = this.o.memoryLimitMb ?? memoryLimitMb();
+    const cfg = this.o.config();
+    const budget = limit * cfg.budgetPct / 100; const hard = limit * HARD_PCT / 100;
+    let told = false;
+    for (;;) {
+      const plan = planBudget(await this.usage(), NEW_SANDBOX_MB, budget, hard);
+      for (const s of plan.close) await this.close(s, 'memory budget');
+      for (const e of plan.stopExtras) { const b = this.boxes.get(e.sandbox); if (b) await ask(b.sock, { op: 'stopExtras', ids: [e.id] }).catch(() => undefined); }
+      if (plan.action === 'open') { if (plan.cold) { this.log('sandbox: memory budget reached; this conversation\'s sandbox opens cold'); this.coldNext = true; } return; }
+      if (!told) { this.log(BUSY_MESSAGE); told = true; }
+      if (c.signal?.aborted) throw new Error('stopped');
+      await new Promise((r) => setTimeout(r, SANDBOX.queueRetryMs));
+    }
+  }
+  private coldNext = false;
+
+  private async boxFor(c: SandboxCall): Promise<Box> {
+    for (;;) {
+      const pending = this.opening.get(c.session);
+      if (pending) { await pending.catch(() => undefined); continue; }
+      const b = this.boxes.get(c.session);
+      // a sealed sandbox binds one agent's state folder; a call for another agent (a transfer) reopens it.
+      const sameState = this.isolation !== 'sealed' || b?.stateDir === c.stateDir;
+      if (b && sameState && (!c.pkg || b.hashes.has(c.pkg.hash) || this.isolation !== 'sealed')) {
+        if (c.pkg) b.hashes.add(c.pkg.hash);
+        return b;
+      }
+      if (b) {
+        // A sealed sandbox mounts its packages (and its agent's state folder) when it opens: a new package set reopens it
+        // once its calls are done.
+        if (b.running) { await new Promise<void>((r) => b.idleWaiters.push(r)); continue; }
+        await this.close(c.session, sameState ? 'new packages' : 'another agent');
+      }
+      const hashes = new Set([...(b?.hashes ?? []), ...(c.pkg ? [c.pkg.hash] : [])]);
+      const p = this.open(c, hashes);
+      this.opening.set(c.session, p);
+      try {
+        const nb = await p;
+        nb.cold = this.coldNext; this.coldNext = false;
+        this.boxes.set(c.session, nb);
+        return nb;
+      } finally { this.opening.delete(c.session); }
+    }
+  }
+
+  /** One tool call in the conversation's sandbox. */
+  async run(c: SandboxCall): Promise<SandboxResult> {
+    await this.ready;
+    if (this.refusal) throw new Error(this.refusal);
+    const b = await this.boxFor(c);
+    b.running++;
+    let proxy: ProxyHandle | undefined;
+    try {
+      const cfg = this.o.config();
+      const env: Record<string, string> = { ...c.env };
+      let bridge: RunRequest['bridge'];
+      if (this.isolation === 'sealed') {
+        const name = `proxy-${randomBytes(6).toString('hex')}.sock`;
+        proxy = await startProxy(c.allow, path.join(b.dir, name), (m) => this.log(m));
+        bridge = { sock: `${SANDBOX.runMount}/${name}`, port: 0 };
+        Object.assign(env, proxyEnv(0), { HOME: '/tmp', TMPDIR: '/tmp' });
+        if (c.pkg) Object.assign(env, remapLibs(env, c.pkg.dir, `${SANDBOX.pkgsMount}/${c.pkg.hash}`));
+      } else {
+        proxy = await startProxy(c.allow, 'tcp', (m) => this.log(m));
+        const home = path.join(b.dir, 'home');
+        await fs.mkdir(home, { recursive: true, mode: 0o2770 }).catch(() => undefined);
+        Object.assign(env, proxyEnv(proxy.port!), { HOME: home, TMPDIR: home });
+      }
+      const req: RunRequest = { op: 'run', cmd: c.cmd, env, cwd: c.cwd, stdin: c.stdin, timeoutMs: Math.min(c.timeoutMs, cfg.callSeconds * 1000), memMb: cfg.callMemoryMb, fsizeMb: SANDBOX.fsizeMb, nproc: SANDBOX.nproc, cold: b.cold, ...(bridge ? { bridge } : {}) };
+      const r = await ask<RunReply>(b.sock, req, c.signal);
+      return { code: r.code, stdout: Buffer.from(r.stdout, 'base64').toString(), stderr: Buffer.from(r.stderr, 'base64').toString(), ...(r.reason ? { reason: r.reason } : {}) };
+    } finally {
+      await proxy?.close().catch(() => undefined);
+      b.running--; b.lastEnd = Date.now();
+      if (!b.running) for (const w of b.idleWaiters.splice(0)) w();
+    }
+  }
+
+  /** tools.prepare's installer: in a sealed host, a one-off bubblewrap sandbox (as the connector's user, so the files are
+   *  its own to make read-only) whose only network is the proxy to the registries; otherwise the proxy variables only. */
+  installExec(): InstallExec {
+    return async (argv, o) => {
+      await this.ready;
+      const box = path.join(this.runDir, `install-${randomBytes(6).toString('hex')}`);
+      await fs.mkdir(box, { mode: 0o700 });
+      const sealed = this.isolation === 'sealed';
+      const proxy = await startProxy(o.allow, sealed ? path.join(box, 'proxy.sock') : 'tcp', (m) => this.log(m));
+      try {
+        const port = 18_080;
+        const env = { ...o.env, ...proxyEnv(sealed ? port : proxy.port!) };
+        let cmd = argv;
+        if (sealed) {
+          const a = bwrapArgs({ sessionDir: o.rw, boxDir: box, pkgs: [], node: this.node, script: this.script }).slice(0, -5);
+          const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+          const inner = `socat TCP-LISTEN:${port},bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:${SANDBOX.runMount}/proxy.sock & sleep 0.3; cd ${q(o.cwd)} && exec ${argv.map(q).join(' ')}`;
+          cmd = [SANDBOX.bwrap, ...a.filter((x) => x !== '--clearenv'), '--', '/bin/sh', '-c', inner];
+        }
+        const { plainExec } = await import('./packages.js');
+        return await plainExec(cmd, { ...o, env });
+      } finally {
+        await proxy.close();
+        await fs.rm(box, { recursive: true, force: true }).catch(() => undefined);
+      }
+    };
+  }
+}
+
+/** NODE_PATH / PYTHONPATH entries under the package folder, as the sealed sandbox mounts it. */
+function remapLibs(env: Record<string, string>, from: string, to: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of ['NODE_PATH', 'PYTHONPATH']) if (env[k]) out[k] = env[k].split(path.delimiter).map((p) => (p.startsWith(from) ? to + p.slice(from.length) : p)).join(path.delimiter);
+  return out;
+}

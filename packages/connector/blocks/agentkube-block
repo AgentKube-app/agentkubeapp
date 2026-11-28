@@ -1,0 +1,1255 @@
+#!/usr/bin/env python3
+# agentkube-block: the gateway blocks of the AgentKubeApp connector image (harness v2, W4; docs/connector/images.md). One
+# command, so a tool the builder writes stays a thin call instead of a long inline script:
+#
+#   agentkube-block html-to-image [IN.html | --html TEXT] --size WxH --out NAME [--format png,pdf]
+#   agentkube-block docs --spec JSON|FILE|- --out NAME[.docx|.xlsx|.pdf] [--type docx|xlsx|pdf]
+#   agentkube-block zip --dir DIR --out NAME
+#   agentkube-block read-page URL [--render] [--out NAME]
+#   agentkube-block state next NAME [--prefix P] [--start N]    the next number of a counter, e.g. TB-1001, TB-1002 (FX-RT)
+#   agentkube-block state append NAME [--json TEXT | -]        add one JSON record to a ledger (NAME.jsonl)
+#   agentkube-block state read NAME [--last N]                 a ledger's records (and a counter's last number)
+#   agentkube-block --list
+#   agentkube-block html-to-image|docs|zip --from-args     the tool's own JSON arguments on stdin (r5a F-D):
+#       html-to-image {"html", "size": "WxH", "name", "format"?}   format: png, pdf and/or html (default png,pdf)
+#       docs          {"content" | "spec": object or JSON string with title + blocks or sheets, "name", "type"?}
+#                     (Word + Excel + PDF unless "type" says which; Excel only when there are tables or sheets)
+#       zip           {"files": object or JSON string of path -> text, "name"}   (written under .tmp/, zipped, cleaned)
+#
+# Work folder: AGENTKUBEAPP_WORK_DIR (the connector sets it to /data/sessions/<id>/<folder>), else the current folder. The
+# conversation's uploads and earlier drafts are there by file name; inputs (HTML, images, specs, folders to zip) must be
+# inside it or the session folder (AGENTKUBEAPP_SESSION_DIR). Temporary files go under the work folder's .tmp/ and are removed. Results go to AGENTKUBEAPP_OUT_DIR when set (the connector keeps them as the conversation's files), else to the
+# work folder, always named NAME-v1, NAME-v2, ... (the next free number), never overwritten.
+# Output: one JSON line on stdout, {"ok": true, "block": ..., "files": [...], ...} or {"ok": false, "block": ..., "error": ...}.
+# html-to-image --size WxAUTO (e.g. 390xauto): the page's own height, up to 8000 px (FX-RT: mockups were cut off at a guessed
+# height, or padded with empty space): it is drawn tall, then the plain band below the content is trimmed.
+# state: the agent's state folder (AGENTKUBEAPP_STATE_DIR, kept across all of the agent's conversations by the connector:
+# <data>/state/<project>/<agent>/). Every change holds a lock on its file, so two conversations never get the same number.
+# Exit codes: 0 done, 1 failed (the browser or a library failed), 2 refused (arguments, names or paths not allowed).
+# Runs as the image's own user; never installs anything; never prints its arguments anywhere else.
+import argparse
+import html as htmllib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+import urllib.parse
+import urllib.request
+import zipfile
+from html.parser import HTMLParser
+
+VERSION = '1'
+BLOCKS = ['html-to-image', 'docs', 'zip', 'read-page', 'state']
+MAX_FILE_BYTES = 10 * 1024 * 1024  # what the connector keeps per file
+MAX_TEXT = 200_000
+
+
+class Refused(Exception):
+    """Bad arguments, names or paths: exit 2."""
+
+
+class Failed(Exception):
+    """The work itself failed: exit 1."""
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + '\n')
+    sys.stdout.flush()
+
+
+# ---- folders and names -------------------------------------------------------------------------------------------------
+
+def work_dir():
+    return os.path.realpath((os.environ.get('AGENTKUBEAPP_WORK_DIR') or os.environ.get('AGENTKUBE_WORK_DIR')) or os.getcwd())
+
+
+def out_dir():
+    d = (os.environ.get('AGENTKUBEAPP_OUT_DIR') or os.environ.get('AGENTKUBE_OUT_DIR')) or work_dir()
+    os.makedirs(d, exist_ok=True)
+    return os.path.realpath(d)
+
+
+def roots():
+    """Where inputs may come from: the work folder, and the session folder its links point to."""
+    r = [work_dir()]
+    s = (os.environ.get('AGENTKUBEAPP_SESSION_DIR') or os.environ.get('AGENTKUBE_SESSION_DIR'))
+    if s:
+        r.append(os.path.realpath(s))
+    return r
+
+
+def inside(path):
+    real = os.path.realpath(path)
+    return any(real == r or real.startswith(r + os.sep) for r in roots())
+
+
+def resolve_input(name, what='file'):
+    """A file name in the work folder, or else in the session folder (r5a F-D 3); never anywhere else."""
+    if not isinstance(name, str) or not name.strip():
+        raise Refused(f'a {what} name is required')
+    if os.path.isabs(name):
+        cands = [name]
+    else:
+        cands = [os.path.join(r, name) for r in roots()]
+    cands = [p for p in cands if inside(p)]
+    if not cands:
+        raise Refused(f'{what} must be in the work folder: {name[:120]}')
+    for p in cands:
+        if os.path.exists(p):
+            return os.path.realpath(p)
+    return os.path.realpath(cands[0])
+
+
+def tmp_dir():
+    """A temporary folder under the work folder's .tmp/ (never /tmp): the caller removes it with drop_tmp."""
+    base = os.path.join(work_dir(), '.tmp')
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    return tempfile.mkdtemp(prefix='akb-', dir=base)
+
+
+def drop_tmp(d):
+    shutil.rmtree(d, ignore_errors=True)
+    try:
+        os.rmdir(os.path.dirname(d))  # .tmp itself, when nothing else is in it
+    except OSError:
+        pass
+
+
+KNOWN_EXT = re.compile(r'\.(png|pdf|jpe?g|webp|html?|docx|xlsx|zip|txt|md|json|csv)$', re.I)
+
+
+def stem_of(name, flag='--out'):
+    """NAME from --out (or "name"): a plain file name without an extension or an earlier -vN, safe characters only."""
+    if not isinstance(name, str) or not name.strip():
+        raise Refused(f'{flag} needs a name, for example ' + ('--out flyer' if flag == '--out' else '"name": "flyer"'))
+    base = name.strip()
+    if '/' in base or '\\' in base or '..' in base:
+        raise Refused(f'{flag} must be a plain name, not a path: {base[:80]}')
+    base = KNOWN_EXT.sub('', base)
+    base = re.sub(r'-v\d+$', '', base)
+    base = re.sub(r'[^A-Za-z0-9 _.-]+', '-', base).strip(' .-')
+    if not base:
+        raise Refused(f'{flag} needs a name of letters or digits')
+    return base[:120]
+
+
+def next_draft(stem, dirs, exts):
+    """The next free draft number for STEM in these file types, across the folders (the work folder holds the
+    conversation's files): quote-v1.docx and quote-v1.pdf can both exist; a PNG and its PDF always share a number."""
+    pat = re.compile(r'^' + re.escape(stem) + r'-v(\d+)\.(?:' + '|'.join(re.escape(e) for e in exts) + r')$', re.I)
+    n = 0
+    for d in dirs:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for f in names:
+            m = pat.match(f)
+            if m:
+                n = max(n, int(m.group(1)))
+    return n + 1
+
+
+def draft_paths(stem, exts):
+    out = out_dir()
+    n = next_draft(stem, [work_dir(), out], exts)
+    return n, [os.path.join(out, f'{stem}-v{n}.{e}') for e in exts]
+
+
+# ---- the browser -------------------------------------------------------------------------------------------------------
+
+def chromium():
+    c = (os.environ.get('AGENTKUBEAPP_CHROMIUM') or os.environ.get('AGENTKUBE_CHROMIUM')) or shutil.which('chromium') or shutil.which('chrome-headless-shell')
+    if not c or not os.access(c, os.X_OK):
+        raise Failed('no browser on this MCP server (Chromium is in the standard image)')
+    return c
+
+
+def run_browser(args, profile, timeout=120, capture=False):
+    cmd = [chromium(), '--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+           '--disable-extensions', '--mute-audio', '--hide-scrollbars', f'--user-data-dir={profile}'] + args
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE if capture else subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        raise Failed(f'the browser took longer than {timeout} s')
+    if r.returncode != 0:
+        raise Failed(f'the browser failed (exit {r.returncode})')
+    return r.stdout.decode('utf-8', 'replace') if capture else ''
+
+
+# ---- html-to-image -----------------------------------------------------------------------------------------------------
+
+URL_ATTRS = {'src', 'href', 'data', 'poster', 'background', 'action', 'srcset', 'xlink:href', 'formaction'}
+CSS_URL = re.compile(r'url\(\s*([\'"]?)(.*?)\1\s*\)|@import\s+([\'"])(.*?)\3', re.I | re.S)
+
+
+def check_ref(ref):
+    """A reference in the page must be a web address, inline data, or a file in the work folder."""
+    v = (ref or '').strip()
+    if not v or v.startswith('#'):
+        return
+    scheme = urllib.parse.urlsplit(v).scheme.lower()
+    if scheme in ('http', 'https', 'data', 'about', 'blob', 'mailto', 'tel', 'javascript'):
+        return
+    if scheme == 'file':
+        p = urllib.parse.unquote(urllib.parse.urlsplit(v).path)
+    elif scheme and len(scheme) > 1:
+        raise Refused(f'the page refers to something it may not use: {v[:80]}')
+    else:
+        p = urllib.parse.unquote(urllib.parse.urlsplit(v).path)
+        if not p:
+            return
+        p = p if os.path.isabs(p) else os.path.join(work_dir(), p)
+    if not inside(p):
+        raise Refused(f'the page refers to a file outside the work folder: {v[:80]}')
+
+
+class RefScanner(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.in_style = False
+
+    def handle_starttag(self, tag, attrs):
+        self.in_style = tag == 'style'
+        for k, v in attrs:
+            if v is None:
+                continue
+            if k in URL_ATTRS:
+                for part in (v.split(',') if k == 'srcset' else [v]):
+                    check_ref(part.strip().split(' ')[0])
+            if k == 'style':
+                scan_css(v)
+
+    def handle_endtag(self, tag):
+        if tag == 'style':
+            self.in_style = False
+
+    def handle_data(self, data):
+        if self.in_style:
+            scan_css(data)
+
+
+def scan_css(css):
+    for m in CSS_URL.finditer(css):
+        check_ref(m.group(2) if m.group(2) is not None else m.group(4))
+
+
+def prepare_html(text, w, h):
+    s = RefScanner()
+    s.feed(text)
+    s.close()
+    base = 'file://' + urllib.parse.quote(work_dir().rstrip('/') + '/')
+    # Scripts, frames and plugins off (a Content Security Policy: Chromium's own switch for scripts also stops its screenshot),
+    # and no other <base>: the page is a design, and nothing in it may reach beyond the work folder.
+    csp = "script-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'"
+    head = f'<base href="{base}"><meta http-equiv="Content-Security-Policy" content="{csp}"><style>@page {{ size: {w}px {h}px; margin: 0 }}</style>'
+    m = re.search(r'<head(?:\s[^>]*)?>', text, re.I)
+    if m:
+        return text[:m.end()] + head + text[m.end():]
+    m = re.search(r'<html(?:\s[^>]*)?>', text, re.I)
+    if m:
+        return text[:m.end()] + '<head>' + head + '</head>' + text[m.end():]
+    return '<!doctype html><html><head>' + head + '</head><body>' + text + '</body></html>'
+
+
+AUTO_MAX_HEIGHT = 8000
+
+
+def parse_size(v):
+    """WIDTHxHEIGHT, or WIDTHxAUTO (height 0 here: the page's own height, found after drawing it)."""
+    m = re.fullmatch(r'\s*(\d{1,5})\s*[xX×]\s*(\d{1,5}|auto|AUTO|Auto)\s*', v or '')
+    if not m:
+        raise Refused('--size must be WIDTHxHEIGHT in pixels, for example 1080x1350, or WIDTHxauto for the page\'s own height')
+    w = int(m.group(1))
+    h = 0 if m.group(2).lower() == 'auto' else int(m.group(2))
+    if not (16 <= w <= 8000 and (h == 0 or 16 <= h <= 8000)):
+        raise Refused('--size must be between 16 and 8000 pixels each way')
+    return w, h
+
+
+def content_height(png, min_height=16):
+    """The height of a page drawn taller than it is: rows from the bottom that are all one colour (the empty band under the
+    content) are cut, keeping a little margin. Needs Pillow (in the standard image); without it, None (the drawn height stays)."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    try:
+        im = Image.open(png)
+    except Exception:  # noqa: BLE001 - not an image Pillow reads: keep the drawn height
+        return None
+    with im:
+        rgb = im.convert('RGB')
+        w, h = rgb.size
+        px = rgb.load()
+        bottom = px[0, h - 1]
+        step = max(1, w // 200)
+        y = h - 1
+        while y > min_height:
+            if any(px[x, y] != bottom for x in range(0, w, step)):
+                break
+            y -= 1
+        return min(h, y + 1 + 24)
+
+
+def crop_png(png, height):
+    from PIL import Image
+    with Image.open(png) as im:
+        cropped = im.crop((0, 0, im.size[0], height))
+        cropped.load()
+    cropped.save(png)
+
+
+def html_to_image(a):
+    w, h = parse_size(a.size)
+    formats = [f.strip().lower() for f in (a.format or 'png,pdf').split(',') if f.strip()]
+    if not formats or any(f not in ('png', 'pdf', 'html') for f in formats):
+        raise Refused('--format is png, pdf and/or html, for example png,pdf or png,pdf,html')
+    if a.html is not None:
+        text = a.html
+    elif a.input in (None, '-'):
+        text = sys.stdin.read()
+    else:
+        p = resolve_input(a.input, 'HTML file')
+        if not os.path.isfile(p):
+            raise Refused(f'no file named {a.input[:120]} in the work folder')
+        with open(p, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+    if not text.strip():
+        raise Refused('no HTML to render')
+    auto = h == 0
+    probe = None
+    stem = stem_of(a.out, getattr(a, 'out_flag', '--out'))
+    n, paths = draft_paths(stem, formats)
+    tmp = tmp_dir()
+    try:
+        src = os.path.join(tmp, 'page.html')
+        common = ['--run-all-compositor-stages-before-draw', '--virtual-time-budget=5000']
+        url = 'file://' + urllib.parse.quote(src)
+        if auto:
+            # Drawn tall first; the height is where the content ends (the plain band under it is cut). The PDF gets it too.
+            with open(src, 'w', encoding='utf-8') as f:
+                f.write(prepare_html(text, w, AUTO_MAX_HEIGHT))
+            probe = os.path.join(tmp, 'probe.png')
+            run_browser(common + [f'--window-size={w},{AUTO_MAX_HEIGHT}', f'--screenshot={probe}', url], os.path.join(tmp, 'profile'))
+            if not os.path.isfile(probe) or os.path.getsize(probe) == 0:
+                raise Failed('the browser made no PNG')
+            h = content_height(probe) or AUTO_MAX_HEIGHT
+        with open(src, 'w', encoding='utf-8') as f:
+            f.write(prepare_html(text, w, h))
+        for fmt, dest in zip(formats, paths):
+            if fmt == 'html':
+                # The page itself as a deliverable (R5 S5: the approved HTML was never handed over as a file). The source as
+                # written, not the prepared page (which adds the size rules and the script-blocking policy).
+                with open(dest, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                continue
+            if fmt == 'png' and probe:
+                shutil.copyfile(probe, dest)
+                if h < AUTO_MAX_HEIGHT:
+                    crop_png(dest, h)
+            elif fmt == 'png':
+                run_browser(common + [f'--window-size={w},{h}', f'--screenshot={dest}', url], os.path.join(tmp, 'profile'))
+            else:
+                run_browser(common + ['--no-pdf-header-footer', f'--print-to-pdf={dest}', url], os.path.join(tmp, 'profile'))
+            if not os.path.isfile(dest) or os.path.getsize(dest) == 0:
+                raise Failed(f'the browser made no {fmt.upper()}')
+    except Exception:
+        for p in paths:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        raise
+    finally:
+        drop_tmp(tmp)
+    return {'draft': n, 'files': [os.path.basename(p) for p in paths], 'size': f'{w}x{h}'}
+
+
+# ---- docs --------------------------------------------------------------------------------------------------------------
+
+def load_spec(v):
+    if v is None:
+        raise Refused('--spec needs the document as JSON, a JSON file name, or - for standard input')
+    if v == '-':
+        raw = sys.stdin.read()
+    elif v.lstrip().startswith(('{', '[')):
+        raw = v
+    else:
+        p = resolve_input(v, 'spec file')
+        with open(p, encoding='utf-8') as f:
+            raw = f.read()
+    try:
+        spec = json.loads(raw)
+    except ValueError as e:
+        raise Refused(f'--spec is not valid JSON: {e}')
+    if isinstance(spec, list):
+        spec = {'blocks': spec}
+    if not isinstance(spec, dict):
+        raise Refused('--spec must be a JSON object: {"title": ..., "blocks": [...]}')
+    return sections_to_blocks(spec)
+
+
+def text_of(v):
+    return '' if v is None else str(v)
+
+
+def table_of(b):
+    t = b.get('table')
+    if isinstance(t, dict):
+        header = t.get('header') or []
+        rows = t.get('rows') or []
+    elif isinstance(t, list):
+        header, rows = [], t
+    else:
+        raise Refused('a table is {"table": {"header": [...], "rows": [[...], ...]}} or {"table": [[...], ...]}')
+    if not isinstance(rows, list) or any(not isinstance(r, list) for r in rows):
+        raise Refused('table rows must be lists')
+    return [list(header)] if header else [], [list(r) for r in rows]
+
+
+def normal_block(b):
+    """Accept the shapes models write naturally (R5 S2: four calls refused before plain text worked):
+    {"type": "heading", "text": ..., "level"?}, {"type": "text"|"paragraph", "text": ...}, {"type": "bullets"|"numbers"|"list",
+    "items": [...], "ordered"?}, {"type": "table", "header"|"columns"?, "rows": [...]}, {"type": "image", "src"|"name"|"image": ...},
+    {"type": "pagebreak"}; table rows may be objects (their values in header order). Our own shapes pass unchanged."""
+    if not isinstance(b, dict) or 'type' not in b:
+        return b
+    t = str(b.get('type', '')).strip().lower()
+    body = b.get('text', b.get('content', b.get('value')))
+    if t in ('section',):
+        return {'heading': b.get('heading', b.get('title', '')), 'level': b.get('level', 1)}
+    if t in ('heading', 'title', 'h1', 'h2', 'h3'):
+        lvl = b.get('level', {'title': 0, 'h1': 1, 'h2': 2, 'h3': 3}.get(t, 1))
+        return {'heading': body if body is not None else b.get('heading', ''), 'level': lvl}
+    if t in ('text', 'paragraph', 'p'):
+        return {'text': body if body is not None else b.get('paragraph', '')}
+    if t in ('bullets', 'bullet', 'list', 'numbers', 'numbered', 'ordered'):
+        items = b.get('items', b.get('bullets', b.get('numbers', [])))
+        ordered = t in ('numbers', 'numbered', 'ordered') or bool(b.get('ordered'))
+        return {'numbers' if ordered else 'bullets': [x if not isinstance(x, dict) else x.get('text', json.dumps(x)) for x in (items or [])]}
+    if t == 'table':
+        header = b.get('header') or b.get('columns') or b.get('headers') or []
+        rows = b.get('rows') or []
+        if rows and all(isinstance(r, dict) for r in rows):
+            if not header:
+                header = list(rows[0].keys())
+            rows = [[r.get(h, '') for h in header] for r in rows]
+        return {'table': {'header': header, 'rows': rows}}
+    if t == 'image':
+        return {'image': b.get('image', b.get('src', b.get('name'))), **({'width': b['width']} if 'width' in b else {})}
+    if t in ('pagebreak', 'page_break', 'break'):
+        return {'pagebreak': True}
+    return b
+
+
+
+META_KEYS = {'title', 'name', 'type', 'subtitle', 'blocks', 'sheets', 'sections', 'format', 'size'}
+
+
+def keyed_to_sections(spec):
+    """R7 S2: {"title", "overview": "...", "schedule": [{...}], "tasks": [...]} (sections keyed by name, the shape a model writes
+    from a description like "Overview, Schedule, Budget, Tasks") becomes a sections list, in the order given."""
+    if spec.get('blocks') or spec.get('sheets') or spec.get('sections'):
+        return spec
+    secs = []
+    for k, v in spec.items():
+        if k in META_KEYS or v in (None, '', [], {}):
+            continue
+        head = str(k).replace('_', ' ').strip().title()
+        if isinstance(v, str) or isinstance(v, (int, float)):
+            secs.append({'heading': head, 'text': str(v)})
+        elif isinstance(v, list):
+            secs.append({'heading': head, 'items': v})
+        elif isinstance(v, dict):
+            if any(x in v for x in ('text', 'content', 'body', 'items', 'bullets', 'rows', 'table', 'blocks')):
+                secs.append({'heading': head, **v})
+            else:
+                secs.append({'heading': head, 'items': [f'{str(a).replace("_", " ").strip().capitalize()}: {text_of(b)}' for a, b in v.items()]})
+    if not secs:
+        return spec
+    return {**{k: v for k, v in spec.items() if k in META_KEYS}, 'sections': secs}
+
+
+def sections_to_blocks(spec):
+    """R6 S2: {"title", "sections": [{"heading"|"title", "text"|"content"|"body", "items"|"bullets", "table"|"rows"+"columns",
+    "blocks"}]} (a shape models write first) becomes blocks; "blocks" already given are kept in front."""
+    spec = keyed_to_sections(spec)
+    secs = spec.get('sections')
+    if not isinstance(secs, list) or not secs:
+        return spec
+    out = list(spec.get('blocks') or []) if isinstance(spec.get('blocks'), list) else []
+    for sec in secs:
+        if not isinstance(sec, dict):
+            out.append({'text': text_of(sec)})
+            continue
+        head = sec.get('heading', sec.get('title', sec.get('name')))
+        if head not in (None, ''):
+            out.append({'heading': head, 'level': sec.get('level', 1)})
+        body = sec.get('text', sec.get('content', sec.get('body', sec.get('paragraph'))))
+        if isinstance(body, list):
+            out.extend(b if isinstance(b, dict) else {'text': text_of(b)} for b in body)
+        elif body not in (None, ''):
+            out.append({'text': body})
+        items = sec.get('items') or sec.get('bullets')
+        if isinstance(items, list) and items:
+            if all(isinstance(x, dict) for x in items):
+                out.append({'type': 'table', 'rows': items})
+            else:
+                out.append({'bullets': items})
+        t = sec.get('table')
+        if isinstance(t, dict):
+            out.append({'type': 'table', 'header': t.get('header') or t.get('columns') or t.get('headers') or [], 'rows': t.get('rows') or []})
+        elif t is not None:
+            out.append({'table': t})
+        elif isinstance(sec.get('rows'), list):
+            out.append({'type': 'table', 'header': sec.get('columns') or sec.get('header') or sec.get('headers') or [], 'rows': sec['rows']})
+        if isinstance(sec.get('blocks'), list):
+            out.extend(sec['blocks'])
+    spec = {k: v for k, v in spec.items() if k != 'sections'}
+    spec['blocks'] = out
+    return spec
+
+
+KNOWN_BLOCK_KEYS = ('heading', 'text', 'paragraph', 'bullets', 'numbers', 'table', 'image', 'pagebreak')
+
+
+def field_label(k):
+    return str(k).replace('_', ' ').replace('-', ' ').strip().capitalize()
+
+
+def field_lines(v):
+    """A value as plain lines: an object as "Key: value" lines, a list item by item."""
+    if isinstance(v, dict):
+        out = []
+        for k, x in v.items():
+            if isinstance(x, (dict, list)):
+                inner = field_lines(x)
+                if inner:
+                    out.append(f'{field_label(k)}: ' + '; '.join(inner))
+            elif has_text(x):
+                out.append(f'{field_label(k)}: {text_of(x)}')
+        return out
+    if isinstance(v, list):
+        out = []
+        for x in v:
+            if isinstance(x, (dict, list)):
+                inner = field_lines(x)
+                if inner:
+                    out.append(', '.join(inner))
+            elif has_text(x):
+                out.append(text_of(x))
+        return out
+    return [text_of(v)] if has_text(v) else []
+
+
+def fields_block(b):
+    """FX-RT (problem 16): a block of facts a model writes for invoices and letters ({"type": "sender", "name": ..., "address":
+    ...}, {"bill_to": {...}}, {"type": "totals", "subtotal": ...}) becomes a small heading and its facts as text, instead of
+    failing the whole document as an unknown block. Nothing is dropped: every field is printed as "Key: value"."""
+    label = None
+    fields = dict(b)
+    if isinstance(fields.get('type'), str):
+        label = fields.pop('type')
+    elif len(fields) == 1 and isinstance(next(iter(fields.values())), (dict, list)):
+        label, inner = next(iter(fields.items()))
+        fields = inner if isinstance(inner, dict) else {'items': inner}
+    for k in ('label', 'title'):
+        if label is None and has_text(fields.get(k)):
+            label = fields.pop(k)
+    lines = field_lines(fields)
+    if not lines and not has_text(label):
+        raise Refused(f'a block with nothing to print: {json.dumps(b)[:80]}')
+    out = [{'heading': field_label(label), 'level': 3}] if has_text(label) else []
+    if lines:
+        out.append({'text': '\n'.join(lines)})
+    return out
+
+
+def blocks_of(spec):
+    blocks = spec.get('blocks', [])
+    if not isinstance(blocks, list) or any(not isinstance(b, dict) for b in blocks):
+        raise Refused('"blocks" must be a list of objects such as {"heading": ...}, {"text": ...}, {"bullets": [...]}, {"table": ...}, {"image": ...}, {"pagebreak": true}')
+    out = []
+    for b in blocks:
+        n = normal_block(b)
+        # A block that carries a heading AND body text ({"heading": "Instagram", "text": "Join us…"}, or with "type":
+        # "section") is two blocks: the heading, then the text (R5 S9: captions were dropped and only headings written).
+        extra = None
+        if isinstance(n, dict) and 'heading' in n:
+            body = b.get('text', b.get('content', b.get('body', b.get('caption', b.get('paragraph'))))) if isinstance(b, dict) else None
+            if body is not None and body != n.get('heading'):
+                extra = {'text': body}
+                items = b.get('items') or b.get('bullets')
+            else:
+                items = b.get('items') or b.get('bullets') if isinstance(b, dict) else None
+            out.append({'heading': n['heading'], **({'level': n['level']} if 'level' in n else {})})
+            if extra: out.append(extra)
+            if items: out.append({'bullets': items})
+            continue
+        if isinstance(n, dict) and not any(k in n for k in KNOWN_BLOCK_KEYS):
+            out.extend(fields_block(n))
+            continue
+        out.append(n)
+    return out
+
+
+def image_path(b):
+    p = resolve_input(b.get('image'), 'image')
+    if not os.path.isfile(p):
+        raise Refused(f'no image named {text_of(b.get("image"))[:120]} in the work folder')
+    return p
+
+
+def make_docx(spec, dest):
+    try:
+        from docx import Document
+        from docx.shared import Cm
+    except ImportError:
+        raise Failed('python-docx is not installed on this MCP server')
+    d = Document()
+    if spec.get('title'):
+        d.core_properties.title = text_of(spec['title'])[:200]
+    for b in blocks_of(spec):
+        if 'heading' in b:
+            d.add_heading(text_of(b['heading']), level=max(0, min(9, int(b.get('level', 1)))))
+        elif 'text' in b or 'paragraph' in b:
+            d.add_paragraph(text_of(b.get('text', b.get('paragraph'))))
+        elif 'bullets' in b or 'numbers' in b:
+            style = 'List Bullet' if 'bullets' in b else 'List Number'
+            for item in b.get('bullets', b.get('numbers')) or []:
+                d.add_paragraph(text_of(item), style=style)
+        elif 'table' in b:
+            head, rows = table_of(b)
+            allrows = head + rows
+            cols = max((len(r) for r in allrows), default=0)
+            if cols:
+                t = d.add_table(rows=len(allrows), cols=cols)
+                t.style = 'Table Grid'
+                for i, r in enumerate(allrows):
+                    for j in range(cols):
+                        cell = t.cell(i, j)
+                        cell.text = text_of(r[j]) if j < len(r) else ''
+                        if i == 0 and head:
+                            for run in cell.paragraphs[0].runs:
+                                run.bold = True
+        elif 'image' in b:
+            d.add_picture(image_path(b), width=Cm(float(b.get('width_cm', 15))))
+        elif b.get('pagebreak'):
+            d.add_page_break()
+        else:
+            raise Refused(f'unknown block: {json.dumps(b)[:80]}')
+    d.save(dest)
+
+
+def make_xlsx(spec, dest):
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font
+    except ImportError:
+        raise Failed('openpyxl is not installed on this MCP server')
+    sheets = spec.get('sheets')
+    if sheets is None:
+        sheets = []
+        for b in blocks_of(spec):
+            if 'table' in b:
+                head, rows = table_of(b)
+                sheets.append({'name': b.get('name') or f'Sheet{len(sheets) + 1}', 'header': head[0] if head else [], 'rows': rows})
+    if not isinstance(sheets, list) or not sheets:
+        raise Refused('a spreadsheet needs "sheets": [{"name": ..., "header": [...], "rows": [[...]]}] or a table block')
+    wb = Workbook()
+    wb.remove(wb.active)
+    used = set()
+    for i, s in enumerate(sheets):
+        if not isinstance(s, dict):
+            raise Refused('each sheet is an object: {"name": ..., "header": [...], "rows": [[...]]}')
+        name = re.sub(r'[\[\]:*?/\\]', '-', text_of(s.get('name')) or f'Sheet{i + 1}')[:31] or f'Sheet{i + 1}'
+        while name in used:
+            name = (name[:28] + f'-{i + 1}')[:31]
+        used.add(name)
+        ws = wb.create_sheet(name)
+        header = s.get('header') or []
+        if header:
+            ws.append([text_of(x) for x in header])
+            for c in ws[1]:
+                c.font = Font(bold=True)
+        for r in s.get('rows') or []:
+            if not isinstance(r, list):
+                raise Refused('sheet rows must be lists')
+            ws.append([x if x is None or isinstance(x, (int, float, bool)) else text_of(x) for x in r])
+        for j, wdt in enumerate(s.get('widths') or []):
+            try:
+                ws.column_dimensions[ws.cell(row=1, column=j + 1).column_letter].width = float(wdt)
+            except (TypeError, ValueError):
+                pass
+    wb.save(dest)
+
+
+def make_pdf(spec, dest):
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, letter
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.lib.units import cm
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from reportlab.platypus import Image, ListFlowable, ListItem, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    except ImportError:
+        raise Failed('reportlab is not installed on this MCP server')
+    styles = getSampleStyleSheet()
+    # A Unicode font when the image has one (DejaVu), so accented and non-Latin letters print.
+    for regular, bold in (('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'),):
+        if os.path.isfile(regular):
+            try:
+                pdfmetrics.registerFont(TTFont('AKSans', regular))
+                pdfmetrics.registerFont(TTFont('AKSans-Bold', bold if os.path.isfile(bold) else regular))
+                for st in styles.byName.values():
+                    st.fontName = 'AKSans-Bold' if 'Heading' in st.name or st.name == 'Title' else 'AKSans'
+            except Exception:
+                pass
+    esc = lambda v: htmllib.escape(text_of(v)).replace('\n', '<br/>')
+    page = letter if text_of(spec.get('page')).lower() == 'letter' else A4
+    doc = SimpleDocTemplate(dest, pagesize=page, title=text_of(spec.get('title'))[:200], leftMargin=2 * cm, rightMargin=2 * cm, topMargin=2 * cm, bottomMargin=2 * cm)
+    flow = []
+    for b in blocks_of(spec):
+        if 'heading' in b:
+            lvl = max(0, min(4, int(b.get('level', 1))))
+            flow.append(Paragraph(esc(b['heading']), styles['Title'] if lvl == 0 else styles[f'Heading{lvl}']))
+        elif 'text' in b or 'paragraph' in b:
+            flow.append(Paragraph(esc(b.get('text', b.get('paragraph'))), styles['BodyText']))
+        elif 'bullets' in b or 'numbers' in b:
+            items = [ListItem(Paragraph(esc(x), styles['BodyText'])) for x in (b.get('bullets', b.get('numbers')) or [])]
+            flow.append(ListFlowable(items, bulletType='bullet' if 'bullets' in b else '1'))
+        elif 'table' in b:
+            head, rows = table_of(b)
+            data = [[Paragraph(esc(c), styles['BodyText']) for c in r] for r in head + rows]
+            if data:
+                t = Table(data, repeatRows=1 if head else 0)
+                style = [('GRID', (0, 0), (-1, -1), 0.5, colors.grey), ('VALIGN', (0, 0), (-1, -1), 'TOP')]
+                if head:
+                    style.append(('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#eeeeee')))
+                t.setStyle(TableStyle(style))
+                flow.append(t)
+                flow.append(Spacer(1, 0.3 * cm))
+        elif 'image' in b:
+            p = image_path(b)
+            width = float(b.get('width_cm', 15)) * cm
+            img = Image(p)
+            ratio = img.imageHeight / float(img.imageWidth or 1)
+            img.drawWidth, img.drawHeight = width, width * ratio
+            flow.append(img)
+        elif b.get('pagebreak'):
+            flow.append(PageBreak())
+        else:
+            raise Refused(f'unknown block: {json.dumps(b)[:80]}')
+    if not flow:
+        flow.append(Paragraph(esc(spec.get('title') or ''), styles['Title']))
+    doc.build(flow)
+
+
+def has_text(v):
+    return v is not None and str(v).strip() != ''
+
+
+def block_has_content(b):
+    """A block that puts something on the page: text, list items, a table cell or an image (a page break alone does not)."""
+    if any(k in b for k in ('heading', 'text', 'paragraph')):
+        return has_text(b.get('heading', b.get('text', b.get('paragraph'))))
+    if 'bullets' in b or 'numbers' in b:
+        items = b.get('bullets', b.get('numbers')) or []
+        return isinstance(items, list) and any(has_text(x) for x in items)
+    if 'table' in b:
+        try:
+            head, rows = table_of(b)
+        except Refused:
+            return True  # table_of says what is wrong when the document is written
+        return any(has_text(c) for r in head + rows for c in r)
+    return 'image' in b
+
+
+def has_blocks(spec):
+    return any(block_has_content(b) for b in blocks_of(spec))
+
+
+def has_sheets(spec):
+    sheets = spec.get('sheets')
+    if isinstance(sheets, list) and any(isinstance(x, dict) and ((x.get('header') or []) or (x.get('rows') or [])) for x in sheets):
+        return True
+    return any('table' in b and block_has_content(b) for b in blocks_of(spec))
+
+
+def check_content(spec, kind):
+    """r5a F-D 2: an empty document is refused, never written (an empty docx, a title-only pdf)."""
+    if not has_blocks(spec) and not has_sheets(spec):
+        raise Refused('the document has no content: give "blocks" with text (headings, paragraphs, bullets, tables, images) or "sheets" with rows')
+    if kind in ('docx', 'pdf') and not has_blocks(spec):
+        raise Refused(f'the document has no content for a {kind}: its "blocks" have no text (the "sheets" make only the xlsx)')
+
+
+def write_docs(spec, stem, kinds):
+    """Each kind as STEM-vN.<kind>, all with one draft number; nothing is left behind when one fails."""
+    for k in kinds:
+        check_content(spec, k)
+    n, dests = draft_paths(stem, kinds)
+    try:
+        for k, dest in zip(kinds, dests):
+            try:
+                {'docx': make_docx, 'xlsx': make_xlsx, 'pdf': make_pdf}[k](spec, dest)
+            except (Refused, Failed):
+                raise
+            except Exception as e:
+                raise Failed(f'could not write the {k}: {e}')
+    except Exception:
+        for dest in dests:
+            _rm(dest)
+        raise
+    return n, [os.path.basename(d) for d in dests]
+
+
+def docs(a):
+    spec = load_spec(a.spec)
+    kind = (a.type or '').lower()
+    if not kind:
+        m = re.search(r'\.(docx|xlsx|pdf)$', a.out or '', re.I)
+        kind = m.group(1).lower() if m else text_of(spec.get('type')).lower()
+    if kind not in ('docx', 'xlsx', 'pdf'):
+        raise Refused('say which document: --type docx, xlsx or pdf (or --out name.docx)')
+    stem = stem_of(a.out)
+    n, files = write_docs(spec, stem, [kind])
+    return {'draft': n, 'files': files, 'type': kind}
+
+
+def _rm(p):
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+
+
+# ---- zip ---------------------------------------------------------------------------------------------------------------
+
+def zip_block(a):
+    src = resolve_input(a.dir or '.', 'folder')
+    if not os.path.isdir(src):
+        raise Refused(f'no folder named {text_of(a.dir)[:120]} in the work folder')
+    stem = stem_of(a.out, getattr(a, 'out_flag', '--out'))
+    n, (dest,) = draft_paths(stem, ['zip'])
+    count = 0
+    try:
+        with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as z:
+            for root, dirs, files in os.walk(src, followlinks=False):
+                dirs[:] = sorted(d for d in dirs if not d.startswith('.') and inside(os.path.join(root, d)))
+                for f in sorted(files):
+                    p = os.path.join(root, f)
+                    if f.startswith('.') or not os.path.isfile(p) or not inside(p) or os.path.realpath(p) == os.path.realpath(dest):
+                        continue
+                    if re.fullmatch(re.escape(stem) + r'-v\d+\.zip', f):
+                        continue  # earlier drafts of this same zip
+                    z.write(p, os.path.relpath(p, src))
+                    count += 1
+        if count == 0:
+            raise Refused('the folder has no files to zip')
+        if os.path.getsize(dest) > MAX_FILE_BYTES:
+            raise Failed('the zip is larger than 10 MB, which a conversation cannot keep')
+    except Exception:
+        _rm(dest)
+        raise
+    return {'draft': n, 'files': [os.path.basename(dest)], 'entries': count}
+
+
+# ---- --from-args: the tool's own JSON arguments on stdin (r5a F-D 1) ----------------------------------------------------
+
+MAX_ARGS_BYTES = 12 * 1024 * 1024
+MAX_ZIP_FILES = 500
+FROM_ARGS = ('html-to-image', 'docs', 'zip')
+
+
+def read_args():
+    raw = sys.stdin.read(MAX_ARGS_BYTES + 1)
+    if len(raw) > MAX_ARGS_BYTES:
+        raise Refused('the arguments on standard input are larger than 12 MB')
+    if not raw.strip():
+        raise Refused("--from-args reads the tool's arguments as JSON on standard input, and there were none")
+    try:
+        args = json.loads(raw)
+    except ValueError as e:
+        raise Refused(f'--from-args: standard input is not valid JSON: {e}')
+    if not isinstance(args, dict):
+        raise Refused("--from-args: standard input must be a JSON object of the tool's arguments")
+    return args
+
+
+def json_arg(v, what):
+    """An argument that is an object, or the same as a JSON string (a model often sends it as text)."""
+    if isinstance(v, str):
+        t = v.strip()
+        if not t:
+            return None
+        if t.startswith('[object '):
+            raise Refused(f'"{what}" arrived as {t[:20]}: the tool must pass it as JSON text (an object made into a string loses it)')
+        try:
+            return json.loads(t)
+        except ValueError as e:
+            raise Refused(f'"{what}" is not valid JSON: {e}')
+    return v
+
+
+def opt_str(args, key):
+    v = args.get(key)
+    if v is None or v == '':
+        return None
+    if isinstance(v, list):
+        return ','.join(str(x) for x in v)
+    return str(v)
+
+
+def html_from_args(args):
+    html = args.get('html')
+    if not isinstance(html, str) or not html.strip():
+        raise Refused('"html" is required: the page as HTML text')
+    size = opt_str(args, 'size')
+    if not size:
+        raise Refused('"size" is required: WIDTHxHEIGHT in pixels, for example "1080x1350"')
+    a = argparse.Namespace(html=html, input=None, size=size, out=opt_str(args, 'name'), format=opt_str(args, 'format'), out_flag='"name"')
+    return html_to_image(a)
+
+
+def docs_from_args(args):
+    raw = args.get('content') if args.get('content') not in (None, '') else args.get('spec')
+    spec = json_arg(raw, 'content')
+    if spec is None:
+        raise Refused('"content" is required: {"title": ..., "blocks": [...]} or {"sheets": [...]}, as an object or JSON text')
+    if isinstance(spec, list):
+        spec = {'blocks': spec}
+    if not isinstance(spec, dict):
+        raise Refused('"content" must be an object: {"title": ..., "blocks": [...]} or {"sheets": [...]}')
+    spec = sections_to_blocks(spec)
+    name = opt_str(args, 'name')
+    stem = stem_of(name, '"name"')
+    t = (opt_str(args, 'type') or '').lower()
+    if not t:
+        m = re.search(r'\.(docx|xlsx|pdf)$', name or '', re.I)
+        t = m.group(1).lower() if m else ''
+    if t:
+        kinds = [k.strip() for k in t.split(',') if k.strip()]
+        if not kinds or any(k not in ('docx', 'xlsx', 'pdf') for k in kinds):
+            raise Refused('"type" is docx, xlsx or pdf (or leave it out for all of them)')
+        kinds = [k for k in ('docx', 'xlsx', 'pdf') if k in kinds]
+    else:
+        # All three, except a kind the content cannot fill: Excel needs tables or sheets, Word and PDF need text blocks.
+        check_content(spec, None)
+        kinds = [k for k, ok in (('docx', has_blocks(spec)), ('xlsx', has_sheets(spec)), ('pdf', has_blocks(spec))) if ok]
+    n, files = write_docs(spec, stem, kinds)
+    return {'draft': n, 'files': files, 'types': kinds}
+
+
+def zip_path(p):
+    """A path inside the zip: relative, no climbing out, no drive or control characters."""
+    if not isinstance(p, str) or not p.strip() or len(p) > 300:
+        raise Refused('each file in "files" needs a path of 1 to 300 characters')
+    q = p.replace('\\', '/').strip()
+    parts = [x for x in q.split('/') if x not in ('', '.')]
+    if q.startswith('/') or re.match(r'^[A-Za-z]:', q) or any(x == '..' for x in parts) or not parts or re.search(r'[\x00-\x1f\x7f]', q):
+        raise Refused(f'a path in "files" must stay inside the zip: {p[:120]}')
+    return '/'.join(parts)
+
+
+def zip_from_args(args):
+    raw = args.get('files')
+    if raw in (None, '') and opt_str(args, 'dir'):
+        return zip_block(argparse.Namespace(dir=opt_str(args, 'dir'), out=opt_str(args, 'name'), out_flag='"name"'))
+    files = json_arg(raw, 'files')
+    if not isinstance(files, dict) or not files:
+        raise Refused('"files" is required: an object (or JSON text) of path -> file text, for example {"index.html": "<h1>Hi</h1>"}')
+    if len(files) > MAX_ZIP_FILES:
+        raise Refused(f'"files" has more than {MAX_ZIP_FILES} files')
+    entries = {}
+    for k, v in files.items():
+        rel = zip_path(k)
+        if rel in entries:
+            raise Refused(f'"files" names {rel} twice')
+        entries[rel] = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, indent=2)
+    stem = stem_of(opt_str(args, 'name'), '"name"')
+    n, (dest,) = draft_paths(stem, ['zip'])
+    tmp = tmp_dir()
+    try:
+        # The files are written under the work folder's .tmp/, each checked to stay inside it, then zipped.
+        real_tmp = os.path.realpath(tmp)
+        for rel, text in entries.items():
+            p = os.path.join(tmp, *rel.split('/'))
+            os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
+            if not os.path.realpath(p).startswith(real_tmp + os.sep):
+                raise Refused(f'a path in "files" must stay inside the zip: {rel[:120]}')
+            with open(p, 'w', encoding='utf-8') as f:
+                f.write(text)
+        with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as z:
+            for rel in sorted(entries):
+                z.write(os.path.join(tmp, *rel.split('/')), rel)
+        if os.path.getsize(dest) > MAX_FILE_BYTES:
+            raise Failed('the zip is larger than 10 MB, which a conversation cannot keep')
+    except Exception:
+        _rm(dest)
+        raise
+    finally:
+        drop_tmp(tmp)
+    return {'draft': n, 'files': [os.path.basename(dest)], 'entries': len(entries)}
+
+
+RUN_FROM_ARGS = {'html-to-image': html_from_args, 'docs': docs_from_args, 'zip': zip_from_args}
+
+
+# ---- read-page ---------------------------------------------------------------------------------------------------------
+
+class TextOf(HTMLParser):
+    SKIP = {'script', 'style', 'noscript', 'template', 'svg', 'head'}
+    BLOCK = {'p', 'div', 'br', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'section', 'article', 'header', 'footer', 'table', 'ul', 'ol', 'pre', 'blockquote'}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out, self.skip, self.title, self.in_title = [], 0, '', False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'title':
+            self.in_title = True
+        if tag in self.SKIP:
+            self.skip += 1
+        elif tag in self.BLOCK:
+            self.out.append('\n')
+
+    def handle_endtag(self, tag):
+        if tag == 'title':
+            self.in_title = False
+        if tag in self.SKIP:
+            self.skip = max(0, self.skip - 1)
+        elif tag in self.BLOCK:
+            self.out.append('\n')
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.title += data
+        if not self.skip:
+            self.out.append(data)
+
+    def text(self):
+        t = ''.join(self.out)
+        t = re.sub(r'[ \t\r\f\v]+', ' ', t)
+        t = re.sub(r' *\n[ \n]*', '\n', t)
+        return t.strip()
+
+
+def read_page(a):
+    url = (a.url or '').strip()
+    if urllib.parse.urlsplit(url).scheme.lower() not in ('http', 'https'):
+        raise Refused('read-page needs an http or https address')
+    if a.render:
+        tmp = tmp_dir()
+        try:
+            page = run_browser(['--virtual-time-budget=10000', '--dump-dom', url], os.path.join(tmp, 'profile'), timeout=90, capture=True)
+        finally:
+            drop_tmp(tmp)
+    else:
+        req = urllib.request.Request(url, headers={'user-agent': 'AgentKubeApp-connector-block/1', 'accept': 'text/html,*/*'})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                page = r.read(5 * 1024 * 1024).decode(r.headers.get_content_charset() or 'utf-8', 'replace')
+        except Exception as e:
+            raise Failed(f'could not read the page: {e}')
+    p = TextOf()
+    p.feed(page)
+    p.close()
+    text = p.text()
+    if not text:
+        raise Failed('the page has no text' + ('' if a.render else '; try --render for a page built by JavaScript'))
+    out = {'url': url, 'title': p.title.strip()[:300], 'text': text[:MAX_TEXT], 'truncated': len(text) > MAX_TEXT, 'files': []}
+    if a.out:
+        stem = stem_of(a.out)
+        n, (dest,) = draft_paths(stem, ['txt'])
+        with open(dest, 'w', encoding='utf-8') as f:
+            f.write(text)
+        out['draft'] = n
+        out['files'] = [os.path.basename(dest)]
+    return out
+
+
+# ---- the command -------------------------------------------------------------------------------------------------------
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Refused(message)
+
+
+def parser():
+    p = Parser(prog='agentkube-block', description='AgentKubeApp gateway blocks: one JSON line on stdout.')
+    p.add_argument('--list', action='store_true', help='the blocks this command has')
+    p.add_argument('--version', action='store_true')
+    sub = p.add_subparsers(dest='block', parser_class=Parser)
+    h = sub.add_parser('html-to-image', help='HTML to PNG and PDF with Chromium')
+    h.add_argument('input', nargs='?', help='an HTML file in the work folder, or - for standard input')
+    h.add_argument('--html', help='the HTML itself')
+    h.add_argument('--size', help='WIDTHxHEIGHT in pixels')
+    h.add_argument('--out', help='the name; files are NAME-vN.png and NAME-vN.pdf')
+    h.add_argument('--format', default='png,pdf', help='png, pdf and/or html (comma separated)')
+    d = sub.add_parser('docs', help='a Word, Excel or PDF document from a JSON spec')
+    d.add_argument('--spec', help='JSON, a JSON file in the work folder, or - for standard input')
+    d.add_argument('--out', help='the name; NAME.docx, NAME.xlsx or NAME.pdf picks the type')
+    d.add_argument('--type', choices=['docx', 'xlsx', 'pdf'])
+    z = sub.add_parser('zip', help='a folder of the work folder as one zip')
+    z.add_argument('--dir', default='.', help='the folder, inside the work folder')
+    z.add_argument('--out', help='the name; the file is NAME-vN.zip')
+    for sp in (h, d, z):
+        sp.add_argument('--from-args', action='store_true', help="the tool's own JSON arguments on standard input, nothing else on the command line")
+    r = sub.add_parser('read-page', help='the text of a web page')
+    r.add_argument('url')
+    r.add_argument('--render', action='store_true', help='render it in Chromium first (pages built by JavaScript)')
+    r.add_argument('--out', help='also keep the text as NAME-vN.txt')
+    st = sub.add_parser('state', help="the agent's state kept across conversations: counters and ledgers (atomic)")
+    st.add_argument('action', choices=['next', 'append', 'read'])
+    st.add_argument('name')
+    st.add_argument('--prefix', help='next: put this before the number, e.g. TB-')
+    st.add_argument('--start', type=int, help='next: the first number (default 1)')
+    st.add_argument('--json', help='append: the record as JSON, or - for standard input (the default)')
+    st.add_argument('--last', type=int, help='read: only the last N records')
+    return p
+
+
+# ---- state (FX-RT, problem 15) -----------------------------------------------------------------------------------------
+
+STATE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
+
+
+def state_dir():
+    d = os.environ.get('AGENTKUBEAPP_STATE_DIR')
+    if not d:
+        raise Refused("this run has no state folder (AGENTKUBEAPP_STATE_DIR): the connector keeps one for each agent")
+    d = os.path.realpath(d)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def state_name(n):
+    if not isinstance(n, str) or not STATE_NAME.match(n):
+        raise Refused('a state name is letters, digits, - and _ (at most 64), for example bookings')
+    return n
+
+
+class Locked:
+    """An exclusive lock on <name>.lock in the state folder while a counter or ledger changes."""
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        import fcntl
+        self.f = open(self.path, 'a+')
+        fcntl.flock(self.f.fileno(), fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        import fcntl
+        fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
+        self.f.close()
+
+
+def write_atomic(path, text):
+    tmp = f'{path}.{uuid.uuid4().hex[:8]}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def state_block(a):
+    d = state_dir()
+    name = state_name(a.name)
+    lock = os.path.join(d, f'{name}.lock')
+    if a.action == 'next':
+        start = 1 if a.start is None else a.start
+        with Locked(lock):
+            p = os.path.join(d, f'{name}.counter')
+            try:
+                with open(p, encoding='utf-8') as f:
+                    n = max(int(json.load(f).get('last')) + 1, start)
+            except (OSError, ValueError, TypeError, AttributeError):
+                n = start
+            write_atomic(p, json.dumps({'last': n}) + '\n')
+        return {'name': name, 'number': n, 'value': f'{a.prefix or ""}{n}'}
+    if a.action == 'append':
+        raw = sys.stdin.read(MAX_ARGS_BYTES + 1) if a.json in (None, '-') else a.json
+        try:
+            rec = json.loads(raw)
+        except ValueError as e:
+            raise Refused(f'the record is not valid JSON: {e}')
+        if not isinstance(rec, dict):
+            raise Refused('a ledger record is one JSON object')
+        with Locked(lock):
+            p = os.path.join(d, f'{name}.jsonl')
+            with open(p, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+                f.flush()
+                os.fsync(f.fileno())
+            with open(p, encoding='utf-8') as f:
+                count = sum(1 for line in f if line.strip())
+        return {'name': name, 'records': count}
+    out = {'name': name}
+    c = os.path.join(d, f'{name}.counter')
+    if os.path.isfile(c):
+        with open(c, encoding='utf-8') as f:
+            out['last'] = json.load(f).get('last')
+    p = os.path.join(d, f'{name}.jsonl')
+    recs = []
+    if os.path.isfile(p):
+        with open(p, encoding='utf-8') as f:
+            for line in f:
+                if line.strip():
+                    try:
+                        recs.append(json.loads(line))
+                    except ValueError:
+                        pass
+    out['records'] = recs[-a.last:] if a.last else recs
+    return out
+
+
+RUN = {'html-to-image': html_to_image, 'docs': docs, 'zip': zip_block, 'read-page': read_page, 'state': state_block}
+
+
+def main(argv):
+    block = None
+    try:
+        a = parser().parse_args(argv)
+        if a.list or a.version:
+            emit({'ok': True, 'blocks': BLOCKS, 'version': VERSION})
+            return 0
+        block = a.block
+        if not block:
+            raise Refused('name a block: ' + ', '.join(BLOCKS))
+        if getattr(a, 'from_args', False):
+            given = [k for k in ('input', 'html', 'size', 'out', 'type', 'spec') if getattr(a, k, None) is not None]
+            if given or getattr(a, 'format', 'png,pdf') != 'png,pdf' or getattr(a, 'dir', '.') != '.':
+                raise Refused('--from-args takes everything from standard input; leave out the other options')
+            r = RUN_FROM_ARGS[block](read_args())
+        else:
+            need = {'html-to-image': ('--size', '--out'), 'docs': ('--spec', '--out'), 'zip': ('--out',)}.get(block, ())
+            missing = [f for f in need if getattr(a, f[2:]) is None]
+            if missing:
+                raise Refused(f'the following arguments are required: {", ".join(missing)} (or use --from-args)')
+            r = RUN[block](a)
+        emit({'ok': True, 'block': block, **r})
+        return 0
+    except Refused as e:
+        emit({'ok': False, 'block': block, 'error': str(e)})
+        return 2
+    except Failed as e:
+        emit({'ok': False, 'block': block, 'error': str(e)})
+        return 1
+    except Exception as e:  # noqa: BLE001 - one JSON line whatever happened
+        emit({'ok': False, 'block': block, 'error': f'{type(e).__name__}: {e}'[:500]})
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

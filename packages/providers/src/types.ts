@@ -24,7 +24,10 @@ export interface ToolCall {
 }
 
 export type Message =
-  | { role: 'system'; content: string }
+  /** `inline`: a system message after the conversation started, kept where it is instead of joining the system prompt:
+   *  'system' as a mid-conversation system message (Anthropic, after a user turn; else as user text), 'text' as user text.
+   *  The caller sets it (prompt caching keeps the changing part after the cached part); without it, as before. */
+  | { role: 'system'; content: string; inline?: 'text' | 'system' }
   | { role: 'user'; content: string | ContentPart[] }
   | { role: 'assistant'; content: string; toolCalls?: ToolCall[] }
   | { role: 'tool'; toolCallId: string; content: string };
@@ -43,9 +46,25 @@ export interface CompletionRequest {
   /** Harness v2: how hard the model should think (the conversation's Complexity). Anthropic maps it to effort and thinking;
    *  other adapters ignore it. */
   effort?: 'low' | 'standard' | 'high';
-  /** Item 1 (cost plan): mark the stable start of the request as cacheable (Anthropic cache_control). Hosted only. */
-  cache?: boolean;
+  /** Prompt-caching markers to write. The caller chooses them; adapters whose provider has no such marker ignore them. */
+  cacheMarks?: CacheMarks;
   extra?: Record<string, unknown>;     // provider-specific passthrough (e.g. OpenRouter `models` fallback list)
+}
+
+/** Where a request asks the provider for prompt-cache breakpoints. The adapters only write these markers. */
+export interface CacheMarks {
+  /** A breakpoint after the system prompt (Anthropic: cache_control on the system block; Bedrock: a cachePoint after it). */
+  system?: boolean;
+  /** A breakpoint after the tools (Bedrock: a cachePoint after them). */
+  tools?: boolean;
+  /** Breakpoints on the last block of the wire message each of these messages went into (indexes into `messages`; Anthropic). */
+  after?: number[];
+  /** A breakpoint on the last block of the last message that is not a system message (Anthropic). */
+  end?: boolean;
+  /** A cache-routing key (OpenAI: `prompt_cache_key`, sent to api.openai.com only). */
+  key?: string;
+  /** The model takes a system message mid-conversation: a forced-tool instruction that has to be dropped goes there (Anthropic). */
+  midSystem?: boolean;
 }
 
 export type FinishReason = 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other';
@@ -78,6 +97,8 @@ export interface ModelInfo { id: string; capabilities?: { tools?: boolean; json_
 
 export interface ProviderAdapter {
   readonly id: string;
+  /** The wire protocol the adapter speaks (providers.yaml `protocol`); a wrapper passes it on. */
+  readonly protocol?: import('@agentkubeapp/spec').ProviderConfig['protocol'];
   complete(req: CompletionRequest, signal?: AbortSignal): Promise<CompletionResponse>;
   stream(req: CompletionRequest, signal?: AbortSignal): AsyncIterable<StreamDelta>;
   listModels(): Promise<ModelInfo[]>;

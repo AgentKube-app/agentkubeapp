@@ -326,7 +326,8 @@ describe('createAdapter gemini', () => {
   });
 });
 
-describe('GeminiAdapter prompt caching (cost plan item 1)', () => {
+// The caching strategy (which system messages are inline) is private (cache-strategy.ts); here only the placement is written.
+describe('GeminiAdapter prompt caching placement (cost plan item 1)', () => {
   const msgs = [
     { role: 'system' as const, content: 'Stable prompt.' },
     { role: 'user' as const, content: 'Hi' },
@@ -334,10 +335,11 @@ describe('GeminiAdapter prompt caching (cost plan item 1)', () => {
     { role: 'user' as const, content: 'Where is my order?' },
     { role: 'system' as const, content: 'Facts for this turn.' },
   ];
-  const prefix = '(Context for this turn, from the system, not from the customer.)';
+  const prefix = 'NOTE';
+  const inline = [...msgs.slice(0, 4), { role: 'system' as const, content: `${prefix}\n\nFacts for this turn.`, inline: 'text' as const }];
 
-  it('with cache, keeps systemInstruction to the stable prompt and sends a later system message as user text where it appears', () => {
-    const b = adapter().buildBody({ model: 'gemini-2.5-flash', messages: msgs, cache: true });
+  it('keeps systemInstruction to the stable prompt and sends an inline system message as user text where it appears', () => {
+    const b = adapter().buildBody({ model: 'gemini-2.5-flash', messages: inline });
     expect(b.systemInstruction).toEqual({ parts: [{ text: 'Stable prompt.' }] });
     expect(b.contents).toEqual([
       { role: 'user', parts: [{ text: 'Hi' }] },
@@ -346,15 +348,15 @@ describe('GeminiAdapter prompt caching (cost plan item 1)', () => {
     ]);
   });
 
-  it('with cache, a later system message after tool results gets its own user turn', () => {
+  it('an inline system message after tool results gets its own user turn', () => {
     const b = adapter().buildBody({
-      model: 'gemini-2.5-flash', cache: true,
+      model: 'gemini-2.5-flash',
       messages: [
         { role: 'system', content: 'S' },
         { role: 'user', content: 'go' },
         { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'lookup', arguments: {} }] },
         { role: 'tool', toolCallId: 'c1', content: 'done' },
-        { role: 'system', content: 'ctx' },
+        { role: 'system', content: `${prefix}\n\nctx`, inline: 'text' },
       ],
     });
     const contents = b.contents as Array<{ role: string; parts: unknown[] }>;
@@ -362,7 +364,7 @@ describe('GeminiAdapter prompt caching (cost plan item 1)', () => {
     expect(contents.at(-1)).toEqual({ role: 'user', parts: [{ text: `${prefix}\n\nctx` }] });
   });
 
-  it('without cache, every system message merges into systemInstruction as before', () => {
+  it('without inline messages, every system message merges into systemInstruction as before', () => {
     const b = adapter().buildBody({ model: 'gemini-2.5-flash', messages: msgs });
     expect(b.systemInstruction).toEqual({ parts: [{ text: 'Stable prompt.\n\nFacts for this turn.' }] });
     expect((b.contents as unknown[]).length).toBe(3);
@@ -371,7 +373,7 @@ describe('GeminiAdapter prompt caching (cost plan item 1)', () => {
 
   it('maps usage: promptTokenCount already includes the cached part', async () => {
     stubFetch([jsonResponse({ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 3000, candidatesTokenCount: 5, totalTokenCount: 3005, cachedContentTokenCount: 2048 } })]);
-    const res = await adapter().complete({ model: 'gemini-2.5-flash', messages: msgs, cache: true });
+    const res = await adapter().complete({ model: 'gemini-2.5-flash', messages: msgs });
     expect(res.usage).toEqual({ promptTokens: 3000, completionTokens: 5, totalTokens: 3005, cachedTokens: 2048 });
   });
 });

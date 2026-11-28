@@ -11,7 +11,13 @@
     "internal": "agentkubeapp-internal (private, never published)"
   },
   "privatePackages": [
+    "@agentkubeapp/spec-cloud",
+    "@agentkubeapp/client",
     "@agentkubeapp/engine",
+    "@agentkubeapp/engine-basic",
+    "@agentkubeapp/run",
+    "@agentkubeapp/gateway",
+    "@agentkubeapp/engine-api",
     "@agentkubeapp/engine-pro",
     "@agentkubeapp/saas",
     "@agentkubeapp/control",
@@ -23,6 +29,9 @@
     "@agentkubeapp/fn-email",
     "@agentkubeapp/fn-heartbeat",
     "@agentkubeapp/fn-licensing",
-    "@agentkubeapp/fn-registry"
+    "@agentkubeapp/fn-registry",
+    "@agentkubeapp/harness",
+    "@agentkubeapp/ui",
+    "@agentkubeapp/widget"
   ]
 }

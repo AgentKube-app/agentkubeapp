@@ -238,25 +238,21 @@ describe('OpenAIChatAdapter prompt caching (cost plan item 1)', () => {
     { role: 'system' as const, content: ctx },
   ];
 
-  it('sends a prompt_cache_key hashed from the first system message, to OpenAI only, and keeps message order', () => {
-    const a = adapter(openai);
-    const b1 = a.buildBody({ model: 'gpt-5', messages: msgs('turn 1'), cache: true }, false);
-    const b2 = a.buildBody({ model: 'gpt-5', messages: msgs('turn 2'), cache: true }, false);
-    expect(b1.prompt_cache_key).toMatch(/^ak-[0-9a-f]{32}$/);
-    expect(b2.prompt_cache_key).toBe(b1.prompt_cache_key);
+  // The key itself (a hash of the stable prompt) is chosen by the private caching strategy (cache-strategy.ts).
+  it('sends the request\'s cache key as prompt_cache_key to OpenAI, and keeps message order', () => {
+    const b1 = adapter(openai).buildBody({ model: 'gpt-5', messages: msgs('turn 1'), cacheMarks: { key: 'ak-key' } }, false);
+    expect(b1.prompt_cache_key).toBe('ak-key');
     expect(b1.messages).toEqual([{ role: 'system', content: 'Stable prompt.' }, { role: 'user', content: 'Hi' }, { role: 'system', content: 'turn 1' }]);
-    const other = a.buildBody({ model: 'gpt-5', messages: [{ role: 'system', content: 'Other prompt.' }, { role: 'user', content: 'Hi' }], cache: true }, false);
-    expect(other.prompt_cache_key).not.toBe(b1.prompt_cache_key);
   });
 
-  it('sends no key without cache, nor to other OpenAI-compatible endpoints', () => {
+  it('sends no key without one, nor to other OpenAI-compatible endpoints', () => {
     expect(adapter(openai).buildBody({ model: 'gpt-5', messages: msgs('x') }, false)).not.toHaveProperty('prompt_cache_key');
-    expect(adapter().buildBody({ model: 'm', messages: msgs('x'), cache: true }, false)).not.toHaveProperty('prompt_cache_key');
+    expect(adapter().buildBody({ model: 'm', messages: msgs('x'), cacheMarks: { key: 'ak-key' } }, false)).not.toHaveProperty('prompt_cache_key');
   });
 
   it('maps usage: promptTokens is all input (cached included), cachedTokens from prompt_tokens_details', async () => {
     stubFetch([jsonResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 2000, completion_tokens: 10, total_tokens: 2010, prompt_tokens_details: { cached_tokens: 1536 } } })]);
-    const res = await adapter(openai).complete({ model: 'gpt-5', messages: msgs('x'), cache: true });
+    const res = await adapter(openai).complete({ model: 'gpt-5', messages: msgs('x') });
     expect(res.usage).toEqual({ promptTokens: 2000, completionTokens: 10, totalTokens: 2010, cachedTokens: 1536 });
   });
 });

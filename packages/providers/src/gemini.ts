@@ -61,6 +61,7 @@ export const GEMINI_DEFAULT_EMBEDDING_MODEL = 'gemini-embedding-001';
 
 export class GeminiAdapter implements ProviderAdapter {
   readonly id: string;
+  readonly protocol = 'gemini' as const;
   private readonly config: ProviderConfig;
   private readonly retry: RetryOptions;
   private readonly fetchImpl?: typeof fetch;
@@ -211,7 +212,7 @@ export class GeminiAdapter implements ProviderAdapter {
   // ---- request building (exposed for tests) ----
 
   buildBody(req: CompletionRequest): Record<string, unknown> {
-    const { contents, systemInstruction } = toWireContents(req.messages, req.cache === true);
+    const { contents, systemInstruction } = toWireContents(req.messages);
     const body: Record<string, unknown> = { contents };
     if (systemInstruction) body.systemInstruction = systemInstruction;
 
@@ -273,13 +274,9 @@ export class GeminiAdapter implements ProviderAdapter {
 
 // ---- mapping helpers ----
 
-/** Prefix for a system message that comes after the conversation started, sent as user text when caching. */
-export const TURN_CONTEXT_PREFIX = '(Context for this turn, from the system, not from the customer.)';
-
-/** `cache`: only the leading system messages form systemInstruction (the stable prefix Gemini's implicit cache needs); a later
- *  system message (this turn's changing context) is sent as user text where it appears. Without it every system message is
- *  merged into systemInstruction, as before. */
-function toWireContents(messages: Message[], cache = false): { contents: WireContent[]; systemInstruction?: { parts: Array<{ text: string }> } } {
+/** Every system message is merged into systemInstruction, except an inline one after the conversation started: user text where
+ *  it appears. */
+function toWireContents(messages: Message[]): { contents: WireContent[]; systemInstruction?: { parts: Array<{ text: string }> } } {
   const system: string[] = [];
   const contents: WireContent[] = [];
   const callNames = new Map<string, string>(); // toolCallId → function name, from prior assistant turns
@@ -287,8 +284,8 @@ function toWireContents(messages: Message[], cache = false): { contents: WireCon
   for (const m of messages) {
     switch (m.role) {
       case 'system': {
-        if (!cache || contents.length === 0) { system.push(m.content); break; }
-        const part: WirePart = { text: `${TURN_CONTEXT_PREFIX}\n\n${m.content}` };
+        if (!m.inline || contents.length === 0) { system.push(m.content); break; }
+        const part: WirePart = { text: m.content };
         // Join a plain user turn; function responses keep their own turn.
         const last = contents[contents.length - 1];
         if (last.role === 'user' && !last.parts.some((p) => 'functionResponse' in p)) last.parts.push(part);

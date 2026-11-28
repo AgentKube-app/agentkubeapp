@@ -25,16 +25,16 @@ COPY package.json package-lock.json* ./
 COPY packages/spec/package.json packages/spec/
 COPY packages/licence-check/package.json packages/licence-check/
 COPY packages/providers/package.json packages/providers/
-COPY packages/gateway/package.json packages/gateway/
-COPY packages/gateway/connector/package.json packages/gateway/connector/
+COPY packages/tools/package.json packages/tools/
+COPY packages/connector/package.json packages/connector/
 RUN npm ci --ignore-scripts
 COPY tsconfig.base.json ./
 COPY packages/spec ./packages/spec
-COPY packages/gateway ./packages/gateway
-COPY packages/gateway/connector ./packages/gateway/connector
+COPY packages/tools ./packages/tools
+COPY packages/connector ./packages/connector
 RUN npm run bundle -w @agentkubeapp/connector \
- && mkdir /out && cp packages/gateway/connector/bundle/connector.mjs /out/ \
- && node packages/gateway/connector/scripts/no-ip-check.mjs /out
+ && mkdir /out && cp packages/connector/bundle/connector.mjs /out/ \
+ && node packages/connector/scripts/no-ip-check.mjs /out
 
 # ---- akc-drop: the one helper that switches to the tools user (item 6a), built from its 30-line source ----------------
 FROM node:24-trixie-slim AS drop
@@ -96,7 +96,7 @@ COPY --from=build /out/connector.mjs /app/connector.mjs
 # The gateway blocks (harness v2, W4): one command tools call, `agentkube-block html-to-image | docs | zip | read-page`, with
 # Chromium and the Python libraries above. Root's, read-only and run by user 1001 like every library here; a plain readable
 # script with no AgentKubeApp logic in it (the engine stays out of the image).
-COPY --chmod=755 packages/gateway/connector/blocks/agentkube-block /usr/local/bin/agentkube-block
+COPY --chmod=755 packages/connector/blocks/agentkube-block /usr/local/bin/agentkube-block
 COPY containers/gateway/THIRD-PARTY-NOTICES.md /usr/share/doc/agentkubeapp/THIRD-PARTY-NOTICES.md
 # The gateway's seccomp profile (F5 C), inside the image so owners can save it next to their run command:
 #   docker run --rm --entrypoint cat agentkubeapp/connector /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json

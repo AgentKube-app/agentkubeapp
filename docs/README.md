@@ -38,7 +38,7 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 
 - [Configuration](reference/configuration.md): settings files and environment variables
 - [API overview](reference/api.md): the gateway API and the Platform API (`openapi.yaml`)
-- [CLI](reference/cli.md): `agentkubeapp-run` and `agentkubeapp-gateway`
+- [CLI](reference/cli.md): `agentkubeapp-gateway`
 - [Agent file format](reference/agent-file-format.md): the spec
 - [Troubleshooting](reference/troubleshooting.md)
 

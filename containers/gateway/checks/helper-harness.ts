@@ -4,8 +4,8 @@
 // a tool runs when the run names its project (toolProject), and a link planted at the work folder's .tmp is still not
 // followed. Prints PASS / FAIL lines; exits 1 on any FAIL.
 import { promises as fs } from 'node:fs';
-import { Runner } from '../../../packages/gateway/connector/src/runner.js';
-import { SandboxManager } from '../../../packages/gateway/connector/src/sandbox.js';
+import { Runner } from '../../../packages/connector/src/runner.js';
+import { SandboxManager } from '../../../packages/connector/src/sandbox.js';
 
 let failed = 0;
 const pass = (m: string) => console.log(`PASS  ${m}`);

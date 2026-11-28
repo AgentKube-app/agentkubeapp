@@ -1,5 +1,5 @@
 # The connector image, standard tag (shipped to customers, ). An allow-list: nothing enters the build unless named here.
-# needs the connector, the spec and the runtime's source (three of its files are bundled; the scripts folder holds the
+# needs the connector, the spec and the tools package's source (bundled; the connector's scripts folder holds the
 # no-IP check); the final stage holds only the bundle.
 # Build from the repository root:  docker build -f containers/gateway/Containerfile .
 #                                  podman build -f containers/gateway/Containerfile --ignorefile containers/gateway/Containerfile.dockerignore .
@@ -11,13 +11,13 @@
 !packages/spec/src
 !packages/licence-check/package.json
 !packages/providers/package.json
-!packages/gateway/package.json
-!packages/gateway/src
-!packages/gateway/demo
-!packages/gateway/connector/package.json
-!packages/gateway/connector/src
-!packages/gateway/connector/scripts
-!packages/gateway/connector/blocks
+!packages/tools/package.json
+!packages/tools/src
+!packages/tools/demo
+!packages/connector/package.json
+!packages/connector/src
+!packages/connector/scripts
+!packages/connector/blocks
 !containers/gateway/THIRD-PARTY-NOTICES.md
 !containers/gateway/akc-drop.c
 !containers/gateway/seccomp.json
