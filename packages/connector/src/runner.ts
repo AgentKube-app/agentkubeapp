@@ -92,15 +92,15 @@ export function secretNames(t: ToolFile): string[] {
   return [...names].sort();
 }
 
-/** where a project's copies of tools are kept, inside tools/ (no tool can be named so): _projects/<slug>/<name>/. */
+/** Where a project's copies of tools are kept, inside tools/ (no tool can be named so): _projects/<slug>/<name>/. */
 const PROJECT_COPIES = '_projects';
-/** tools.run named a project whose copy of the tool this gateway does not have (yet): never the organization's. */
+/** `tools.run` named a project whose copy of the tool this gateway does not have (yet): never the organization's. */
 export const projectCopyMissing = (name: string, project: string) =>
   `This gateway does not have project ${project}'s version of ${name} yet (its tools are updating). Try again in a minute; it never runs the organization's version instead.`;
 
 export class Runner {
   private own = new Map<string, ToolFile>();
-  /** each project's own copies of tools (the bundle's projects/<slug>/tools/), by project, then tool name. */
+  /** Each project's own copies of tools (the bundle's projects/<slug>/tools/), by project, then tool name. */
   private copies = new Map<string, Map<string, ToolFile>>();
   private demoTools = new Map<string, ToolFile>();
   private memory: MemoryDemo | null = null;
@@ -151,7 +151,7 @@ export class Runner {
     this.copies = copies;
   }
 
-  /** the folder of a tool's files: project `project`'s copy (tools.run toolProject), else the organization's. */
+  /** The folder of a tool's files: project `project`'s copy (tools.run toolProject), else the organization's. */
   private toolDirOf(name: string, project?: string): string {
     return project ? path.join(this.toolsDir, PROJECT_COPIES, project, name) : path.join(this.toolsDir, name);
   }
@@ -182,7 +182,7 @@ export class Runner {
     await fs.rm(next, { recursive: true, force: true });
     await fs.mkdir(next, { recursive: true, mode: 0o700 });
     for (const f of bundle.files) {
-      // a project's copy goes to _projects/<slug>/<name>/<file>; the organization's to <name>/<file>
+      // A project's copy goes to _projects/<slug>/<name>/<file>; the organization's to <name>/<file>
       const copy = projectToolPath(f.path);
       const dest = copy ? path.join(next, PROJECT_COPIES, copy.project, copy.name, copy.file) : path.join(next, f.path.slice('tools/'.length));
       await fs.mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
@@ -320,11 +320,11 @@ export class Runner {
     const st = await fs.lstat(tmp).catch(() => null);
     if (!st || st.isSymbolicLink() || !st.isDirectory()) return undefined;
     const dest = await fs.mkdtemp(path.join(tmp, 'tool-'));
-    // keep the setgid bit mkdtemp took from .tmp (the conversation's folder is group tools and setgid while its sandbox
+    // Keep the setgid bit mkdtemp took from .tmp (the conversation's folder is group tools and setgid while its sandbox
     // is open): 0o770 alone cleared it, so the copies got the connector's own group and, in a sandbox already open (the
     // second run of a conversation, sealed or weak), the tools user could not read them ("Permission denied").
     await fs.chmod(dest, this.sessions.shared ? 0o2770 : 0o700);
-    // written anew (O_CREAT|O_EXCL: never through a link, never over a file), not copyFile, which also copied the
+    // Written anew (O_CREAT|O_EXCL: never through a link, never over a file), not copyFile, which also copied the
     // installed file's group (the connector's own), so the file takes the folder's group (tools) and the sandbox can read it.
     const mode = this.sessions.shared ? 0o770 : 0o700;
     for (const f of files) await fs.readFile(path.join(src, f.name)).then((b) => fs.writeFile(path.join(dest, f.name), b, { flag: 'wx', mode })).then(() => fs.chmod(path.join(dest, f.name), mode)).catch(() => undefined);
@@ -342,7 +342,7 @@ export class Runner {
     return { cancelled: n };
   }
 
-  /** tools.run's `toolProject`: the project whose own copy of the tool runs. Its copy must be here; a run never
+  /** `tools.run`'s `toolProject`: the project whose own copy of the tool runs. Its copy must be here; a run never
    *  falls back to the organization's version. Absent: the organization's tool, as before. */
   private checkCopy(name: unknown, toolProject: unknown): { copyOf?: string } {
     if (toolProject === undefined || toolProject === null || toolProject === '') return {};
@@ -481,7 +481,7 @@ export function stateKey(agent: unknown, project?: unknown): { project: string; 
   if (typeof p !== 'string' || !PROJECT_SLUG.test(p)) return null;
   return { project: p, agent };
 }
-interface RunNet { pkg?: string; allow: Allow; /** the project whose copy of the tool runs. */ copyOf?: string; session?: string; sessionDir?: string; cwd?: string; stateDir?: string }
+interface RunNet { pkg?: string; allow: Allow; /** The project whose copy of the tool runs. */ copyOf?: string; session?: string; sessionDir?: string; cwd?: string; stateDir?: string }
 
 /** A command tool's arguments as the runtime's runner reads them: required ones present, numbers and booleans typed. */
 export function commandArgs(t: ToolFile, raw: Record<string, unknown>): Record<string, unknown> {

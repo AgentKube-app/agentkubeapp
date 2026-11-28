@@ -1,0 +1,92 @@
+// What every command in this folder gets from main(), and the small drawing helpers they share (cli-look-and-feel.md §1).
+import type { AgentKubeApp, CliConfig, Client } from '@agentkubeapp/core';
+import type { Flags, Io } from '../cli.js';
+import { padEnd, type Ui } from '../ui/index.js';
+
+export interface Ctx {
+  /** The command words, e.g. ['models', 'test', 'anthropic']. */
+  words: string[];
+  flags: Flags;
+  ui: Ui;
+  io: Io;
+  cfg: CliConfig;
+  /** The API base. */
+  base: string;
+  /** The config folder. */
+  dir: string;
+  sdk: () => AgentKubeApp;
+  /** Throws when not signed in (exit 2, "You're signed out"). */
+  needSignIn: () => void;
+  /** A usage mistake (exit 2) to throw. */
+  usage: (message: string) => Error;
+}
+
+/** The signed-in client, for the core's functions. */
+export const client = (ctx: Ctx): Client => { ctx.needSignIn(); return ctx.sdk().client; };
+
+/** `--json`: the data only, one line. Returns true when it printed. */
+export function json(ctx: Ctx, data: unknown): boolean {
+  if (!ctx.flags.json) return false;
+  ctx.io.out(`${JSON.stringify(data)}\n`);
+  return true;
+}
+
+export const str = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export { plural };
+
+/** Rows of [name, rest]: the names white and padded to one column, the rest as given. */
+export function rows(ui: Ui, items: Array<[name: string, rest: string]>, indent = '  '): string {
+  const w = Math.max(0, ...items.map(([n]) => [...n].length)) + 3;
+  return items.map(([n, rest]) => `${indent}${padEnd(ui.white(n), w)}${rest}`.trimEnd() + '\n').join('');
+}
+
+/** Labels and values (`Default    anthropic/…`), labels grey. */
+export function fields(ui: Ui, items: Array<[label: string, value: string]>, indent = '  '): string {
+  const w = Math.max(0, ...items.map(([l]) => l.length)) + 2;
+  return items.map(([l, v]) => `${indent}${ui.grey(l.padEnd(w))}${v}\n`).join('');
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** `today 22:56`, else `25 Nov` (§11). */
+export function when(iso: unknown, now = new Date()): string {
+  const d = new Date(str(iso));
+  if (Number.isNaN(d.getTime())) return '';
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (d.toDateString() === now.toDateString()) return `today ${hm}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ` ${d.getFullYear()}` : ''}`;
+}
+/** `2h ago`, `1d ago` (§13). */
+export function ago(iso: unknown, now = Date.now()): string {
+  const t = new Date(str(iso)).getTime();
+  if (Number.isNaN(t)) return '';
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86_400) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86_400)}d ago`;
+}
+/** `1.2s` or `640 ms`. */
+export const seconds = (ms: unknown) => { const n = Number(ms); return Number.isFinite(n) ? (n < 1000 ? `${Math.round(n)} ms` : `${(n / 1000).toFixed(1)}s`) : ''; };
+/** The closest name to a mistyped one, for "Did you mean …?" (§22). */
+export function nearest(word: string, names: string[]): string | undefined {
+  const d = (a: string, b: string) => {
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length];
+  };
+  const best = names.map((n) => ({ n, d: d(word, n) })).sort((x, y) => x.d - y.d)[0];
+  return best && best.d <= Math.max(2, Math.floor(word.length / 3)) ? best.n : undefined;
+}
+/** `✗ No agent called "x". Did you mean y?  (aka agents)`, as an error to throw (exit 1). */
+export function noAgent(ctx: Ctx, name: string, names: string[]): Error {
+  const near = nearest(name, names);
+  return new Error(`No agent called "${name}".${near ? ` Did you mean ${ctx.ui.white(near)}?` : ''}  ${ctx.ui.grey('(aka agents)')}`);
+}
+
+/** One line, cut to `width` with an ellipsis. */
+export const oneLine = (s: unknown, width: number) => { const t = str(s).replace(/\s+/g, ' ').trim(); return [...t].length <= width ? t : `${[...t].slice(0, Math.max(1, width - 1)).join('')}…`; };

@@ -13,6 +13,7 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 ### Start
 
 - [Getting started](start/getting-started.md): sign up, build your first agent, try it, go live
+- [Quick start from the terminal](start/cli-quickstart.md): install `aka`, sign up, build and run an agent
 - [Accounts: free and developer](start/accounts.md): which account to pick
 - [Install options](start/install-options.md): hosted, hosted with your gateway, self-hosted
 

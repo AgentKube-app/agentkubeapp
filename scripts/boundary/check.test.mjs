@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 /** A working folder with a public package (one file) and, beside it, a cloud package. */
-function tree(source, { cloud = true, folder = 'agentkubeapp' } = {}) {
+function tree(source, { cloud = true, folder = 'agentkubeapp', extra = {} } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'boundary-'));
   const pub = path.join(root, folder);
   mkdirSync(path.join(pub, 'scripts', 'boundary'), { recursive: true });
@@ -18,6 +18,7 @@ function tree(source, { cloud = true, folder = 'agentkubeapp' } = {}) {
   mkdirSync(path.join(pub, 'packages', 'gateway', 'src'), { recursive: true });
   writeFileSync(path.join(pub, 'packages', 'gateway', 'package.json'), JSON.stringify({ name: '@agentkubeapp/gateway' }));
   writeFileSync(path.join(pub, 'packages', 'gateway', 'src', 'a.ts'), source);
+  for (const [name, body] of Object.entries(extra)) writeFileSync(path.join(pub, name), body);
   if (cloud) {
     mkdirSync(path.join(root, 'agentkubeapp-cloud', 'packages', 'engine', 'src'), { recursive: true });
     writeFileSync(path.join(root, 'agentkubeapp-cloud', 'packages', 'engine', 'src', 'turn.ts'), 'export const x = 1;\n');
@@ -53,4 +54,21 @@ test('a public clone under any folder name passes on its own', () => {
 test('a type-only import counts too', () => {
   const r = tree("import type { Turn } from '@agentkubeapp/saas';\n");
   assert.equal(r.status, 1);
+});
+
+// Built at run time so this file itself carries no reference.
+const QREF = 'Q' + '784';
+
+test('an internal Q&A reference in a text file fails; the same bytes in a binary file do not', () => {
+  const bad = tree(`// ${QREF}: a project copy\nexport const x = 1;\n`);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /FAILED: 1 Q&A reference/);
+  assert.match(bad.stdout, /packages\/gateway\/src\/a\.ts:1/);
+  const doc = tree('export const x = 1;\n', { extra: { 'README.md': `See (${QREF}).\n` } });
+  assert.equal(doc.status, 1);
+  const bin = tree('export const x = 1;\n', { extra: { 'shot.png': Buffer.concat([Buffer.from([0x89, 0x50, 0, 0]), Buffer.from(` ${QREF} `)]) } });
+  assert.equal(bin.status, 0, bin.stdout + bin.stderr);
+  assert.match(bin.stdout, /passed: no Q&A references/);
+  const near = tree('// JQ695 and Q12 and Q12345 are not references\nexport const x = 1;\n');
+  assert.equal(near.status, 0, near.stdout + near.stderr);
 });

@@ -1,0 +1,320 @@
+// The look (cli-look-and-feel.md §1, §1a, §4.1): plain mode, colour levels, the header's widths, boxes and the app shell.
+import { PassThrough } from 'node:stream';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { updateConfig } from '@agentkubeapp/core';
+import { HEADER_WIDTH, LOGO, box, colorLevel, header, headerLine, isPlain, makeUi, paint, runApp, splitLine, stripAnsi, to256, visibleWidth, type HeaderInfo } from '../src/ui/index.js';
+import { main, type Io } from '../src/cli.js';
+
+const TTY = { tty: true, env: { COLORTERM: 'truecolor' } as NodeJS.ProcessEnv };
+
+describe('plain mode', () => {
+  it('is on when stdout is not a terminal, NO_COLOR is set, or --plain/--json is given', () => {
+    expect(isPlain({ tty: false, env: {} })).toBe(true);
+    expect(isPlain({ tty: true, env: { NO_COLOR: '1' } })).toBe(true);
+    expect(isPlain({ tty: true, env: {}, plain: true })).toBe(true);
+    expect(isPlain({ tty: true, env: {} })).toBe(false);
+  });
+  it('prints no colour codes', () => {
+    const p = paint(0);
+    expect(p.blue('x') + p.white('y') + p.amber('z')).toBe('xyz');
+    expect(header(makeUi({ tty: false, env: {} }), { kind: 'install', version: '0.1.0' }).join('\n')).not.toMatch(/\x1b/);
+  });
+  it('commands print no header and no colour when not a terminal; the one-line header on a terminal', async () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'aka-ui-'));
+    try {
+      updateConfig({ base: 'http://127.0.0.1:9/console', token: 't', org: 'acme', email: 'a@acme.test' }, home);
+      const run = async (extra: Partial<Io>, argv: string[]) => {
+        let out = ''; let err = '';
+        const io: Io = { out: (t) => { out += t; }, err: (t) => { err += t; }, ask: async () => null, open: () => undefined, onInterrupt: () => () => undefined, env: { AGENTKUBEAPP_HOME: home, COLORTERM: 'truecolor' }, ...extra };
+        const code = await main(argv, io);
+        return { code, out, err };
+      };
+      const piped = await run({}, ['promote', 'x', 'y']);
+      expect(piped.code).toBe(2);
+      expect(piped.out).toBe('');
+      expect(piped.err).toBe('aka promote: not available yet\n');
+      const tty = await run({ tty: true }, ['promote', 'x', 'y']);
+      expect(tty.code).toBe(2);
+      expect(stripAnsi(tty.out)).toBe('▲ AgentKubeApp v0.1.0 · acme\n\n');
+      expect(tty.err).toMatch(/\x1b\[38;2;/);
+      const plainFlag = await run({ tty: true }, ['promote', 'x', 'y', '--plain']);
+      expect(plainFlag.out).toBe('');
+      expect(plainFlag.err).not.toMatch(/\x1b/);
+      const inApp = await run({ tty: true, inApp: true }, ['promote', 'x', 'y']);
+      expect(inApp.out).toBe('');
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+});
+
+describe('colour levels', () => {
+  it('truecolor with COLORTERM, else 256 with a 256-colour TERM, else 16', () => {
+    expect(colorLevel({ tty: true, env: { COLORTERM: 'truecolor' } })).toBe(3);
+    expect(colorLevel({ tty: true, env: { COLORTERM: '24bit' } })).toBe(3);
+    expect(colorLevel({ tty: true, env: { TERM: 'xterm-256color' } })).toBe(2);
+    expect(colorLevel({ tty: true, env: { TERM: 'xterm' } })).toBe(1);
+    expect(colorLevel({ tty: false, env: { COLORTERM: 'truecolor' } })).toBe(0);
+  });
+  it('the brand blue #7f9cf0 at each level', () => {
+    expect(paint(3).blue('x')).toBe('\x1b[38;2;127;156;240mx\x1b[0m');
+    expect(paint(2).blue('x')).toBe(`\x1b[38;5;${to256([0x7f, 0x9c, 0xf0])}mx\x1b[0m`);
+    expect(paint(1).blue('x')).toBe('\x1b[94mx\x1b[0m');
+  });
+  it('the logo sweeps blue to pink on truecolor and is one blue on 16 colours', () => {
+    const tc = header(paint(3), { kind: 'install', version: '0.1.0' })[2];
+    const colours = new Set(tc.match(/\x1b\[38;2;[0-9;]+m/g));
+    expect(colours.size).toBeGreaterThanOrEqual(13);
+    expect(tc).toContain('\x1b[38;2;127;156;240m');
+    expect(tc).toContain('\x1b[38;2;244;114;182m');
+    const basic = header(paint(1), { kind: 'install', version: '0.1.0' })[2];
+    expect(new Set(basic.match(/\x1b\[(?!0m)[0-9;]+m/g))).toEqual(new Set(['\x1b[94m', '\x1b[90m']));
+  });
+});
+
+describe('the brand header', () => {
+  const kinds: HeaderInfo[] = [
+    { kind: 'welcome', version: '0.1.0', name: 'tari', workspace: 'your-workspace', project: 'my-first-project', agents: 3, waiting: 1 },
+    { kind: 'welcome', version: '0.1.0', name: 'a-very-long-name-that-does-not-fit-at-all', workspace: 'an-extremely-long-workspace-name-indeed', project: 'p' },
+    { kind: 'signed-out', version: '0.1.0' },
+    { kind: 'install', version: '0.1.0' },
+  ];
+  for (const level of [0, 1, 2, 3] as const) {
+    for (const h of kinds) {
+      it(`${h.kind}${h.kind === 'welcome' && h.agents === undefined ? ' (long names)' : ''} at colour level ${level}: every line exactly 72 columns`, () => {
+        const lines = header(paint(level), h, 100);
+        expect(lines.length).toBeGreaterThan(5);
+        for (const l of lines) expect(visibleWidth(l), stripAnsi(l)).toBe(HEADER_WIDTH);
+      });
+    }
+  }
+  it('matches the design: the letters, the version, the tagline, the two columns', () => {
+    const t = header(paint(0), kinds[0]).join('\n');
+    expect(LOGO.every((r) => [...r].length === 50)).toBe(true);
+    expect(t).toBe([
+      '╭──────────────────────────────────────────────────────────────────────╮',
+      '│                                                                      │',
+      '│   ▄▀█ █▀▀ █▀▀ █▄ █ ▀█▀ █▄▀ █ █ █▄▄ █▀▀   ▄▀█ █▀█ █▀█        v0.1.0   │',
+      '│   █▀█ █▄█ ██▄ █ ▀█  █  █ █ █▄█ █▄█ ██▄ ▄ █▀█ █▀▀ █▀▀                 │',
+      '│   build agents from a conversation · run them anywhere               │',
+      '│                                                                      │',
+      '│   Welcome back, tari                 │  Get started                  │',
+      '│   workspace  your-workspace          │  build <name>                 │',
+      '│   project    my-first-project        │  <agent> chat                 │',
+      '│   agents     3  waiting 1            │  connect models               │',
+      '│                                                                      │',
+      '╰──────────────────────────────────────────────────────────────────────╯',
+    ].join('\n'));
+  });
+  it('the install form', () => {
+    expect(header(paint(0), kinds[3])[6]).toBe('│   Install the CLI · 3 steps                                          │');
+  });
+  it('below 72 columns it is one line', () => {
+    expect(header(paint(0), kinds[0], 71)).toEqual(['▲ AgentKubeApp v0.1.0 · your-workspace']);
+    expect(header(paint(0), kinds[2], 40)).toEqual(['▲ AgentKubeApp v0.1.0']);
+    expect(stripAnsi(headerLine(paint(3), '0.1.0', 'w'))).toBe('▲ AgentKubeApp v0.1.0 · w');
+  });
+  it('boxes pad every line to the same width, colour codes not counted', () => {
+    const p = paint(3);
+    const b = box([p.green('ok'), 'plain', ''], { width: 20, border: p.blue });
+    for (const l of b) expect(visibleWidth(l)).toBe(20);
+  });
+});
+
+/** A small VT100 screen: enough of CUP, ED, EL, DECSTBM, DECSC/DECRC, CR, LF and SGR to read what the app draws. */
+class Screen {
+  rows: string[][]; r = 0; c = 0; top = 0; bottom: number; saved = { r: 0, c: 0 };
+  constructor(public w: number, public h: number) { this.rows = Array.from({ length: h }, () => Array(w).fill(' ')); this.bottom = h - 1; }
+  write(s: string) {
+    // eslint-disable-next-line no-control-regex
+    const re = /\x1b\[([0-9;?]*)([A-Za-z])|\x1b([78])|\r|\n|[^\x1b\r\n]/gu;
+    for (const m of s.matchAll(re)) {
+      const t = m[0];
+      if (m[3] === '7') this.saved = { r: this.r, c: this.c };
+      else if (m[3] === '8') ({ r: this.r, c: this.c } = this.saved);
+      else if (m[2]) {
+        const args = (m[1] ?? '').replace('?', '').split(';').map((x) => (x === '' ? NaN : Number(x)));
+        const [a, b] = args;
+        if (m[2] === 'H') { this.r = (a || 1) - 1; this.c = (b || 1) - 1; }
+        else if (m[2] === 'J') { const from = a === 2 ? 0 : this.r; for (let i = from; i < this.h; i++) for (let j = (i === this.r && a !== 2 ? this.c : 0); j < this.w; j++) this.rows[i][j] = ' '; }
+        else if (m[2] === 'K') this.rows[this.r].fill(' ');
+        else if (m[2] === 'A') this.r = Math.max(this.r <= this.bottom && this.r >= this.top ? this.top : 0, this.r - (a || 1));
+        else if (m[2] === 'r') { this.top = (a || 1) - 1; this.bottom = (b || this.h) - 1; this.r = 0; this.c = 0; }
+      } else if (t === '\r') this.c = 0;
+      else if (t === '\n') { if (this.r === this.bottom) { this.rows.splice(this.top, 1); this.rows.splice(this.bottom, 0, Array(this.w).fill(' ')); } else this.r = Math.min(this.h - 1, this.r + 1); }
+      else { if (this.c < this.w) this.rows[this.r][this.c] = t; this.c++; }
+    }
+  }
+  text() { return this.rows.map((r) => r.join('').trimEnd()); }
+}
+
+function fakeTerminal(w = 80, h = 30) {
+  const screen = new Screen(w, h);
+  const input = Object.assign(new PassThrough(), { isTTY: true, raw: [] as boolean[], setRawMode(b: boolean) { this.raw.push(b); } });
+  let raw = '';
+  const output = { columns: w, rows: h, write: (s: string) => { raw += s; screen.write(s); return true; } };
+  return { screen, input, output, raw: () => raw };
+}
+const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+
+describe('the aka app', () => {
+  const info: HeaderInfo = { kind: 'welcome', version: '0.1.0', name: 'tari', workspace: 'your-workspace', project: 'my-first-project', agents: 2, waiting: 0 };
+  const start = (run: (words: string[], io: Parameters<Parameters<typeof runApp>[0]['run']>[1]) => Promise<number>) => {
+    const t = fakeTerminal();
+    const ui = makeUi(TTY);
+    const done = runApp({ term: { input: t.input, output: t.output }, ui, header: (cols) => header(ui, info, cols), status: () => 'Cloud mode · your-workspace · /help', run });
+    return { ...t, done };
+  };
+
+  it('keeps the header at the top while a command\'s output scrolls underneath; the input line and status bar stay at the bottom', async () => {
+    const ran: string[][] = [];
+    const a = start(async (words, io) => { ran.push(words); for (let i = 0; i < 40; i++) io.out(`  line ${i}\n`); return 0; });
+    await tick();
+    a.input.write('aka agents\r');
+    await tick(50);
+    const s = a.screen.text();
+    expect(ran).toEqual([['agents']]);
+    expect(s[0]).toBe('╭──────────────────────────────────────────────────────────────────────╮');
+    expect(s[2]).toContain('▄▀█ █▀▀ █▀▀');
+    expect(s[6]).toContain('Welcome back, tari');
+    expect(s[11]).toBe('╰──────────────────────────────────────────────────────────────────────╯');
+    expect(s.join('\n')).toContain('  line 39');
+    expect(s.join('\n')).not.toContain('  line 0\n');
+    expect(s[26]).toBe('─'.repeat(80));
+    expect(s[27]).toBe('›');
+    expect(s[28]).toBe('─'.repeat(80));
+    expect(s[29]).toBe('Cloud mode · your-workspace · /help');
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('shows typed text on the input line; Ctrl-C clears it; a running turn is stopped by Ctrl-C; questions are answered on the input line', async () => {
+    let stopped = 0; let answer: string | null = 'unset';
+    const a = start(async (_w, io) => {
+      const off = io.onInterrupt(() => { stopped++; });
+      await tick(40);
+      off();
+      answer = await io.ask('you › ');
+      io.out('bye\n');
+      return 0;
+    });
+    await tick();
+    a.input.write('hello');
+    await tick();
+    expect(a.screen.text()[27]).toBe('› hello');
+    a.input.write('\x03');
+    await tick();
+    expect(a.screen.text()[27]).toBe('›');
+    a.input.write('hours-bot chat\r');
+    await tick(10);
+    a.input.write('\x03');
+    await tick(60);
+    expect(stopped).toBe(1);
+    a.input.write('Are you open?\r');
+    await tick();
+    expect(answer).toBe('Are you open?');
+    expect(a.screen.text().join('\n')).toContain('you › Are you open?\nbye');
+    a.input.write('/exit\r');
+    expect(await a.done).toBe(0);
+  });
+
+  it('/help runs help; an error in a command is shown and the app carries on', async () => {
+    const ran: string[][] = [];
+    const a = start(async (words) => { ran.push(words); if (words[0] === 'boom') throw new Error('it broke'); return 0; });
+    await tick();
+    a.input.write('/help\r');
+    await tick();
+    a.input.write('boom\r');
+    await tick();
+    expect(ran).toEqual([['help'], ['boom']]);
+    expect(a.screen.text().join('\n')).toContain('✗ it broke');
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('restores the terminal on exit: raw mode off, the whole screen scrolls again, the cursor shown', async () => {
+    const a = start(async () => 0);
+    await tick();
+    a.input.write('\x04');
+    await a.done;
+    expect(a.input.raw).toEqual([true, false]);
+    expect(a.raw().endsWith('\x1b[r\x1b8\x1b[J\x1b[0m\x1b[?25h')).toBe(true);
+  });
+
+  it('a closed input restores the terminal too', async () => {
+    const a = start(async () => 0);
+    await tick();
+    a.input.end();
+    expect(await a.done).toBe(0);
+    expect(a.input.raw).toEqual([true, false]);
+  });
+
+  it('a command can show its own status lines (the chat bar): the results area shrinks, the last line stays visible', async () => {
+    let io!: Parameters<Parameters<typeof runApp>[0]['run']>[1];
+    let finish!: () => void;
+    const a = start(async (_w, x) => { io = x; for (let i = 0; i < 30; i++) x.out(`  line ${i}\n`); x.setStatus(['model default · mode auto', '/ for commands']); await new Promise<void>((r) => (finish = r)); return 0; });
+    await tick();
+    a.input.write('faq chat\r');
+    await tick();
+    let s = a.screen.text();
+    expect(s[23]).toBe('  line 29');
+    expect(s[24]).toBe('');
+    expect(s[25]).toBe('─'.repeat(80));
+    expect(s[26]).toBe('›');
+    expect(s[27]).toBe('─'.repeat(80));
+    expect(s[28]).toBe('model default · mode auto');
+    expect(s[29]).toBe('/ for commands');
+    io.out('  after\n');
+    await tick();
+    expect(a.screen.text()[22]).toBe('  line 29');
+    expect(a.screen.text()[23]).toBe('  after');
+    finish();
+    await tick();
+    s = a.screen.text();
+    expect(s[29]).toBe('Cloud mode · your-workspace · /help');
+    expect(s[26]).toBe('─'.repeat(80));
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('a list is chosen with ↑ ↓ and Enter; Esc answers null', async () => {
+    const got: Array<number | null> = [];
+    const a = start(async (_w, io) => {
+      const labels = ['default', 'opus', 'gpt-5'];
+      const render = (i: number, sel: boolean) => `  ${sel ? '❯' : ' '} ${labels[i]}`;
+      got.push(await io.pick(3, render, 0));
+      got.push(await io.pick(3, render, 2));
+      return 0;
+    });
+    await tick();
+    a.input.write('x\r');
+    await tick();
+    a.input.write('\x1b[B');
+    await tick();
+    expect(a.screen.text().join('\n')).toContain('    default\n  ❯ opus\n    gpt-5');
+    a.input.write('\x1b[B\x1b[B\r');
+    await tick();
+    a.input.write('\x1b');
+    await tick(600);
+    expect(got).toEqual([0, null]);
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('a start command runs as the app opens; with leave the app closes after it', async () => {
+    const t = fakeTerminal();
+    const ui = makeUi(TTY);
+    const ran: string[][] = [];
+    const code = await runApp({ term: { input: t.input, output: t.output }, ui, header: (cols) => header(ui, info, cols), status: () => 's', run: async (w) => { ran.push(w); return 3; }, start: { words: ['faq', 'chat'], leave: true } });
+    expect(ran).toEqual([['faq', 'chat']]);
+    expect(code).toBe(3);
+    expect(t.input.raw).toEqual([true, false]);
+  });
+
+  it('splits typed lines like a shell, quotes kept together', () => {
+    expect(splitLine('hours-bot run "Are you open?"')).toEqual(['hours-bot', 'run', 'Are you open?']);
+    expect(splitLine("build x 'a b' c")).toEqual(['build', 'x', 'a b', 'c']);
+    expect(splitLine('  agents  ')).toEqual(['agents']);
+  });
+});

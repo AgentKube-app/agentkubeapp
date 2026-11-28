@@ -1,5 +1,5 @@
 // Memory isolation (M1): the path rules that keep one agent's memory away from every other agent.
-// An agent's memory folder is agents/<agent>/memory/ (file mode, and the memory docs of). Nothing but the memory store
+// An agent's memory folder is agents/<agent>/memory/ (file mode, and the memory docs). Nothing but the memory store
 // itself reads it: not a step's instructions file, not a knowledge folder source.
 
 /** The shared steps folder: instructions files every agent may use. */

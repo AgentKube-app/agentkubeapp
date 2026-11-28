@@ -1,5 +1,5 @@
 #!/bin/sh
-# a command tool's helper script in the sandbox, sealed and weak (helper-harness.ts). Run from the agentkubeapp
+# A command tool's helper script in the sandbox, sealed and weak (helper-harness.ts). Run from the agentkubeapp
 # repository root; everything runs in throwaway containers (docker run --rm), nothing on the host:
 #   sh containers/gateway/checks/helper.sh [image]          (default agentkubeapp/connector:v3)
 set -eu

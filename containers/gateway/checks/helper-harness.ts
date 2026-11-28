@@ -1,4 +1,4 @@
-// a command tool's helper script (tools/<name>/build.py, staged under the work folder's .tmp/) runs in the sandbox,
+// A command tool's helper script (tools/<name>/build.py, staged under the work folder's .tmp/) runs in the sandbox,
 // sealed and weak. Run INSIDE a throwaway container of the connector image by helper.sh: the connector's own Runner and
 // SandboxManager from source, the image's bundle (/app/connector.mjs) as the supervisor. Also: a project's copy of
 // a tool runs when the run names its project (toolProject), and a link planted at the work folder's .tmp is still not
@@ -25,7 +25,7 @@ async function main() {
     { path: 'projects/sales/tools/build-app/TOOL.md', content: TOOL('build-app', cmd) }, { path: 'projects/sales/tools/build-app/build.py', content: PY('sales copy') },
   ] });
   const run = (session: string, extra: Record<string, unknown> = {}) => runner.handle('tools.run', { name: 'build-app', args: {}, session, agent: 'a', project: 'sales', ...extra }) as Promise<{ result: string; files: Array<{ name: string }> }>;
-  // twice in one conversation: the second run goes into the sandbox the first opened
+  // twice in one conversation: the second run goes into the sandbox the first opened (an earlier version failed there)
   for (const s of ['s1', 's1']) {
     try { const r = await run(s); if (r.result === 'org' && r.files.some((f) => f.name.startsWith('out-'))) pass(`${sandbox.isolation}: the helper script runs and writes a file`); else fail('the helper script runs', r); }
     catch (e) { fail(`${sandbox.isolation}: the helper script runs`, e); }

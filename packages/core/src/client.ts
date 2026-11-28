@@ -39,7 +39,7 @@ export class Client {
   /** The headers of one call: bearer, signature over (method, path, body), project. */
   headers(method: string, path: string, body: string, extra: Record<string, string> = {}): Record<string, string> {
     const h: Record<string, string> = { ...extra };
-    if (body) h['content-type'] = 'application/json';
+    if (body && !h['content-type']) h['content-type'] = 'application/json';
     if (this.token) h.authorization = `Bearer ${this.token}`;
     if (this.privateKey) Object.assign(h, signCliRequest({ privateKey: this.privateKey, method, path, body }));
     if (this.project) h['x-agentkubeapp-project'] = this.project;
@@ -54,6 +54,14 @@ export class Client {
   /** A JSON call. Throws ApiError with the server's `error` (or `message`) on a non-2xx answer. */
   async request<T = unknown>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const res = await this.send(method, path, body, 'application/json', signal);
+    const data = await readBody(res);
+    if (!res.ok) throw apiError(res, data);
+    return data as T;
+  }
+
+  /** A call with a body that is already text (a multipart upload): `contentType` names it, the signature covers it. */
+  async requestText<T = unknown>(method: string, path: string, text: string, contentType: string, signal?: AbortSignal): Promise<T> {
+    const res = await this.fetchImpl(this.base + path, { method, headers: this.headers(method, path, text, { accept: 'application/json', 'content-type': contentType }), body: text, signal });
     const data = await readBody(res);
     if (!res.ok) throw apiError(res, data);
     return data as T;

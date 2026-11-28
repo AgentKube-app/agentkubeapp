@@ -1,20 +1,11 @@
 #!/usr/bin/env node
-// The `agentkubeapp` and `aka` commands.
+// The `agentkubeapp` and `aka` commands. `aka` alone on a terminal opens the app (cli-look-and-feel.md §4.1); anything
+// else runs one command.
 import { spawn } from 'node:child_process';
-import { createInterface } from 'node:readline';
-import { main, type Io } from './cli.js';
-
-const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY === true });
-const lines: string[] = []; const waiting: Array<(l: string | null) => void> = [];
-let closed = false;
-rl.on('line', (l) => { const w = waiting.shift(); if (w) w(l); else lines.push(l); });
-rl.on('close', () => { closed = true; for (const w of waiting.splice(0)) w(null); });
-rl.pause();
-
-const interrupts: Array<() => void> = [];
-const onSigint = () => { const fn = interrupts[interrupts.length - 1]; if (fn) fn(); else { process.stdout.write('\n'); process.exit(130); } };
-rl.on('SIGINT', onSigint);
-process.on('SIGINT', onSigint);
+import { appHeader, appHeaderInfo, appStatus, main, refreshesHeader, type Io } from './cli.js';
+import { lineReader } from './lines.js';
+import { defaultModel } from './chat/model.js';
+import { makeUi, runApp } from './ui/index.js';
 
 function openBrowser(url: string): void {
   const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
@@ -23,19 +14,54 @@ function openBrowser(url: string): void {
   child.unref();
 }
 
-const io: Io = {
-  out: (t) => { process.stdout.write(t); },
-  err: (t) => { process.stderr.write(t); },
-  ask: (prompt) => {
-    if (lines.length) { process.stdout.write(prompt); return Promise.resolve(lines.shift()!); }
-    if (closed) return Promise.resolve(null);
-    process.stdout.write(prompt);
-    rl.resume();
-    return new Promise((res) => waiting.push((l) => { rl.pause(); res(l); }));
-  },
-  open: openBrowser,
-  onInterrupt: (fn) => { interrupts.push(fn); return () => { const i = interrupts.lastIndexOf(fn); if (i >= 0) interrupts.splice(i, 1); }; },
-  env: process.env,
-};
+const argv = process.argv.slice(2);
+const tty = process.stdout.isTTY === true;
+const ui = makeUi({ tty, env: process.env, columns: process.stdout.columns });
 
-main(process.argv.slice(2), io).then((code) => { rl.close(); process.exit(code); }, (e: unknown) => { process.stderr.write(`${(e as Error).message}\n`); process.exit(1); });
+// `aka <agent> chat` on a terminal opens the app too, with the chat running in it (§9).
+const chatInApp = argv.length >= 2 && argv[1] === 'chat' && !argv.includes('--plain') && !argv.includes('--help') && !argv.includes('-h');
+if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.plain) {
+  // The app: raw keys from the terminal, the screen drawn by runApp. The terminal is restored however it ends.
+  let restoreNeeded = true;
+  const putBack = () => { if (restoreNeeded) { restoreNeeded = false; process.stdout.write('\x1b[r\x1b[0m\x1b[?25h'); try { process.stdin.setRawMode?.(false); } catch { /* gone */ } } };
+  process.on('exit', putBack);
+  for (const sig of ['SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { putBack(); process.exit(128 + (sig === 'SIGTERM' ? 15 : 1)); });
+  process.on('uncaughtException', (e) => { putBack(); process.stderr.write(`${e.message}\n`); process.exit(1); });
+  let [info, model] = await Promise.all([appHeaderInfo({ env: process.env }), defaultModel({ env: process.env })]);
+  let stale = false;
+  const code = await runApp({
+    term: { input: process.stdin, output: process.stdout },
+    ui,
+    header: async (columns) => { if (stale) { stale = false; [info, model] = await Promise.all([appHeaderInfo({ env: process.env }), defaultModel({ env: process.env })]); } return appHeader(ui, info, columns); },
+    status: () => appStatus({ env: process.env }, model),
+    ...(chatInApp ? { start: { words: argv, leave: true } } : {}),
+    refreshAfter: (words) => (stale = refreshesHeader(words)),
+    run: (words, appIo) => main(words, {
+      out: appIo.out, err: appIo.err, ask: appIo.ask, onInterrupt: appIo.onInterrupt, open: openBrowser, setStatus: appIo.setStatus, pick: appIo.pick,
+      env: process.env, interactive: true, tty: true, columns: appIo.columns, inApp: true,
+    }),
+  });
+  restoreNeeded = false;
+  process.exit(code);
+} else {
+  const { rl, ask } = lineReader(process.stdin, process.stdout, process.stdin.isTTY === true);
+
+  const interrupts: Array<() => void> = [];
+  const onSigint = () => { const fn = interrupts[interrupts.length - 1]; if (fn) fn(); else { process.stdout.write('\n'); process.exit(130); } };
+  rl.on('SIGINT', onSigint);
+  process.on('SIGINT', onSigint);
+
+  const io: Io = {
+    out: (t) => { process.stdout.write(t); },
+    err: (t) => { process.stderr.write(t); },
+    ask,
+    open: openBrowser,
+    onInterrupt: (fn) => { interrupts.push(fn); return () => { const i = interrupts.lastIndexOf(fn); if (i >= 0) interrupts.splice(i, 1); }; },
+    env: process.env,
+    interactive: process.stdin.isTTY === true,
+    tty,
+    columns: process.stdout.columns,
+  };
+
+  main(argv, io).then((code) => { rl.close(); process.exit(code); }, (e: unknown) => { process.stderr.write(`${(e as Error).message}\n`); process.exit(1); });
+}

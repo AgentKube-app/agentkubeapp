@@ -52,7 +52,7 @@ export interface Project {
   default: boolean;
   environments: string[];
   channels: ChannelBinding[];
-  /** the project's own Git repository, later. Recorded, unused. */
+  /** The project's own Git repository, later. Recorded, unused. */
   repo?: string;
 }
 
