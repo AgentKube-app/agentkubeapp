@@ -259,16 +259,17 @@ describe('AnthropicAdapter: sampling settings a model refuses', () => {
   });
 });
 
-describe('item 1 (cost plan): prompt caching', () => {
+// The caching strategy (which markers a request carries) is private (cache-strategy.ts); here only the markers are written.
+describe('item 1 (cost plan): prompt caching markers', () => {
   const messages = [
     { role: 'system' as const, content: 'STABLE' },
     { role: 'user' as const, content: 'hi' },
-    { role: 'system' as const, content: 'TURN CONTEXT' },
+    { role: 'system' as const, content: 'TURN CONTEXT', inline: 'system' as const },
     { role: 'assistant' as const, content: '', toolCalls: [{ id: 't1', name: 'render', arguments: { html: '<p/>' } }] },
     { role: 'tool' as const, toolCallId: 't1', content: 'ok' },
   ];
-  it('with cache: the stable system is a cached block, the conversation is auto-cached, the turn context is a mid-conversation system message', () => {
-    const body = adapter().buildBody({ model: 'claude-sonnet-5-5', messages, cache: true }, false) as Record<string, unknown>;
+  it('with markers: the system is a cached block, the marked conversation blocks are cached, an inline system message stays mid-conversation', () => {
+    const body = adapter().buildBody({ model: 'claude-sonnet-5-5', messages, cacheMarks: { system: true, after: [1], end: true } }, false) as Record<string, unknown>;
     expect(body.system).toEqual([{ type: 'text', text: 'STABLE', cache_control: { type: 'ephemeral' } }]);
     const wire = body.messages as Array<{ role: string; content: Array<{ type: string; text?: string; cache_control?: unknown }> }>;
     expect(wire.map((m) => m.role)).toEqual(['user', 'system', 'assistant', 'user']);
@@ -279,14 +280,16 @@ describe('item 1 (cost plan): prompt caching', () => {
     expect(wire[1].content.at(-1)?.cache_control).toBeUndefined();
     expect(body.cache_control).toBeUndefined();
   });
-  it('a model without mid-conversation system messages gets the context as a note on the user turn', () => {
-    const body = adapter().buildBody({ model: 'claude-sonnet-5', messages, cache: true }, false) as Record<string, unknown>;
+  it('an inline text system message is user text on the user turn', () => {
+    const text = messages.map((m) => (m.role === 'system' && m.inline ? { role: 'system' as const, content: 'NOTE\nTURN CONTEXT', inline: 'text' as const } : m));
+    const body = adapter().buildBody({ model: 'claude-sonnet-5', messages: text }, false) as Record<string, unknown>;
     const wire = body.messages as Array<{ role: string; content: Array<{ type: string; text?: string }> }>;
     expect(wire.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
-    expect(wire[0].content[1].text).toContain('(Context for this turn, from the system, not from the customer.)\nTURN CONTEXT');
+    expect(wire[0].content[1].text).toBe('NOTE\nTURN CONTEXT');
   });
-  it('without cache: unchanged (all system messages joined into system, no markers)', () => {
-    const body = adapter().buildBody({ model: 'claude-sonnet-5-5', messages }, false) as Record<string, unknown>;
+  it('without markers: unchanged (all system messages joined into system, no markers)', () => {
+    const plain = messages.map((m) => (m.role === 'system' ? { role: 'system' as const, content: m.content } : m));
+    const body = adapter().buildBody({ model: 'claude-sonnet-5-5', messages: plain }, false) as Record<string, unknown>;
     expect(body.system).toBe('STABLE\n\nTURN CONTEXT');
     expect(body.cache_control).toBeUndefined();
   });
@@ -294,22 +297,6 @@ describe('item 1 (cost plan): prompt caching', () => {
     stubFetch([jsonResponse({ id: 'm', content: [{ type: 'text', text: 'x' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 100, cache_creation_input_tokens: 40 } })]);
     const res = await adapter().complete({ model: 'claude-sonnet-5-5', messages: [{ role: 'user', content: 'x' }] });
     expect(res.usage).toEqual({ promptTokens: 150, completionTokens: 2, totalTokens: 152, cachedTokens: 100, cacheWriteTokens: 40 });
-  });
-  // a tool loop's next call starts with exactly the bytes of the call before (tools, system, messages), so the cache is read.
-  it('a tool loop: call 2 repeats call 1 byte for byte before its new messages; tools keep their order; at most 4 cache points', () => {
-    const tools = [{ name: 'b_tool', description: 'b', parameters: { type: 'object' } }, { name: 'a_tool', description: 'a', parameters: { type: 'object' } }];
-    const call1 = messages.slice(0, 3);
-    const strip = (v: unknown) => JSON.parse(JSON.stringify(v, (k, x) => (k === 'cache_control' ? undefined : x)));
-    const b1 = adapter().buildBody({ model: 'claude-sonnet-5-5', messages: call1, tools, cache: true }, true) as Record<string, unknown>;
-    const b2 = adapter().buildBody({ model: 'claude-sonnet-5-5', messages, tools, cache: true }, true) as Record<string, unknown>;
-    expect((b1.tools as Array<{ name: string }>).map((t) => t.name)).toEqual(['b_tool', 'a_tool']);
-    expect(b2.tools).toEqual(b1.tools);
-    expect(b2.system).toEqual(b1.system);
-    const w1 = strip(b1.messages) as unknown[]; const w2 = strip(b2.messages) as unknown[];
-    expect(w2.slice(0, w1.length)).toEqual(w1);
-    const points = (JSON.stringify(b2).match(/cache_control/g) ?? []).length;
-    expect(points).toBeGreaterThan(1);
-    expect(points).toBeLessThanOrEqual(4);
   });
   it('streamed usage: cache reads and writes from message_start are reported and counted as input', async () => {
     const ev = (o: unknown) => `event: x\ndata: ${JSON.stringify(o)}\n\n`;
@@ -327,9 +314,9 @@ describe('item 1 (cost plan): prompt caching', () => {
   });
 });
 
-describe('item 1 (cost plan): a refused forced tool_choice with caching on', () => {
+describe('item 1 (cost plan): a refused forced tool_choice with caching markers', () => {
   it('keeps the cached system block intact and adds the instruction at the end of the request', () => {
-    const body = adapter().buildBody({ model: 'claude-sonnet-5-5', messages: [{ role: 'system', content: 'STABLE' }, { role: 'user', content: 'hi' }], tools: [{ name: 'reply', description: 'r', parameters: { type: 'object' } }], toolChoice: { name: 'reply' }, cache: true, effort: 'standard' }, false) as Record<string, unknown>;
+    const body = adapter().buildBody({ model: 'claude-sonnet-5-5', messages: [{ role: 'system', content: 'STABLE' }, { role: 'user', content: 'hi' }], tools: [{ name: 'reply', description: 'r', parameters: { type: 'object' } }], toolChoice: { name: 'reply' }, cacheMarks: { system: true, end: true, midSystem: true }, effort: 'standard' }, false) as Record<string, unknown>;
     expect(body.tool_choice).toBeUndefined();
     expect(body.system).toEqual([{ type: 'text', text: 'STABLE', cache_control: { type: 'ephemeral' } }]);
     const wire = body.messages as Array<{ role: string; content: Array<{ text?: string }> }>;

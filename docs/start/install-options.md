@@ -37,15 +37,12 @@ once. See [Self-hosted and air-gapped](../guides/self-hosted.md) and [Deploy](..
 
 ## From source
 
-Everything in this repository builds and runs locally:
+The open packages and the connector image build locally:
 
 ```bash
 npm ci && npm run build
-npx agentkubeapp-run --folder examples/northwind --agent intake-desk "Hello"
 docker build -f containers/gateway/Containerfile -t agentkubeapp/connector .
 ```
-
-The basic open engine (`packages/engine-basic`) runs agents with your model key. See [CLI](../reference/cli.md).
 
 ## Related
 

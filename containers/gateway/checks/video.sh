@@ -11,7 +11,7 @@ IMAGE="${1:-agentkubeapp/connector:v3}"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 node containers/gateway/checks/sandbox-bundle.mjs "$OUT/check.mjs" video-harness.ts
-cp packages/gateway/connector/bundle/connector.mjs "$OUT/connector-new.mjs"
+cp packages/connector/bundle/connector.mjs "$OUT/connector-new.mjs"
 chmod 644 "$OUT/check.mjs" "$OUT/connector-new.mjs"
 STATUS=0
 run() {

@@ -39,11 +39,6 @@ export const BEDROCK_FALLBACK_MODELS = [
 
 export interface BedrockCapabilities { tools: boolean; json_schema: boolean; streaming: boolean; vision: boolean }
 
-/** True for Anthropic (Claude) models, the Bedrock family that takes cachePoint blocks. A cross-region prefix is skipped. */
-export function isBedrockAnthropic(modelId: string): boolean {
-  return modelId.replace(/^(us|eu|apac|us-gov|global)\./, '').startsWith('anthropic.');
-}
-
 /** Capabilities by model id family. A cross-region prefix (`us.`, `eu.`, `apac.`) is skipped. */
 export function bedrockCapabilities(modelId: string): BedrockCapabilities {
   const id = modelId.replace(/^(us|eu|apac|us-gov|global)\./, '');
@@ -63,7 +58,7 @@ type WireBlock =
   | { toolUse: { toolUseId: string; name: string; input: Record<string, unknown> } }
   | { toolResult: { toolUseId: string; content: Array<{ text: string }> } };
 
-/** Converse cache checkpoint: everything before it (tools, then system) is cached. Anthropic models on Bedrock only. */
+/** Converse cache checkpoint: everything before it (tools, then system) is cached. Written where the request's cacheMarks ask. */
 const CACHE_POINT = { cachePoint: { type: 'default' } } as const;
 
 interface WireMessage { role: 'user' | 'assistant'; content: WireBlock[] }
@@ -72,6 +67,7 @@ interface WireResponse { output?: { message?: { content?: Array<Record<string, u
 
 export class BedrockAdapter implements ProviderAdapter {
   readonly id: string;
+  readonly protocol = 'bedrock-converse' as const;
   private readonly config: ProviderConfig;
   private readonly retry: RetryOptions;
   private readonly fetchImpl?: typeof fetch;
@@ -207,17 +203,16 @@ export class BedrockAdapter implements ProviderAdapter {
   // ---- request building (exposed for tests) ----
 
   buildBody(req: CompletionRequest): Record<string, unknown> {
-    const cache = req.cache === true;
-    const cachePoints = cache && isBedrockAnthropic(req.model);
-    const { system, wire } = toWireMessages(req.messages, cache);
+    const marks = req.cacheMarks;
+    const { system, wire } = toWireMessages(req.messages);
     const body: Record<string, unknown> = { messages: wire };
-    if (system.length) body.system = cachePoints ? [...system, CACHE_POINT] : system;
+    if (system.length) body.system = marks?.system ? [...system, CACHE_POINT] : system;
     const caps = bedrockCapabilities(req.model);
 
     if (req.tools?.length) {
       if (this.config.capabilities?.tools === false || !caps.tools) throw new ProviderError('invalid_request', `${this.id}: model ${req.model} does not support tools`);
       const tools: unknown[] = req.tools.map(toWireTool);
-      if (cachePoints) tools.push(CACHE_POINT);
+      if (marks?.tools) tools.push(CACHE_POINT);
       body.toolConfig = { tools, ...(req.toolChoice && req.toolChoice !== 'auto' ? { toolChoice: typeof req.toolChoice === 'object' ? { tool: { name: req.toolChoice.name } } : { any: {} } } : {}) };
     }
     const inferenceConfig: Record<string, unknown> = {};
@@ -353,12 +348,8 @@ export function kindForException(name: string, message?: string, fallback?: Prov
   return fallback ?? kindForStatus(0);
 }
 
-/** Prefix for a system message that comes after the conversation started, sent as user text when caching. */
-export const TURN_CONTEXT_PREFIX = '(Context for this turn, from the system, not from the customer.)';
-
-/** `cache`: only the leading system messages form `system` (the stable, cached prefix); a later system message (this turn's
- *  changing context) is sent as user text where it appears. Without it every system message joins `system`, as before. */
-function toWireMessages(messages: Message[], cache = false): { system: Array<{ text: string }>; wire: WireMessage[] } {
+/** Every system message joins `system`, except an inline one after the conversation started: user text where it appears. */
+function toWireMessages(messages: Message[]): { system: Array<{ text: string }>; wire: WireMessage[] } {
   const system: Array<{ text: string }> = [];
   const wire: WireMessage[] = [];
   const push = (role: 'user' | 'assistant', blocks: WireBlock[]) => {
@@ -369,7 +360,7 @@ function toWireMessages(messages: Message[], cache = false): { system: Array<{ t
   for (const m of messages) {
     switch (m.role) {
       case 'system':
-        if (cache && wire.length) push('user', [{ text: `${TURN_CONTEXT_PREFIX}\n\n${m.content}` }]);
+        if (m.inline && wire.length) push('user', [{ text: m.content }]);
         else system.push({ text: m.content });
         break;
       case 'user': push('user', typeof m.content === 'string' ? [{ text: m.content }] : m.content.map(toUserBlock)); break;

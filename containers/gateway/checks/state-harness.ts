@@ -4,8 +4,8 @@
 // id without AGENTKUBEAPP_SANDBOX_SAME_UID=1): every tool run is refused, saying why; EXPECT=sameuid: runs go as that user;
 // EXPECT=weak (Docker's defaults): runs keep their state (weak mode does not hide one agent's folder from another).
 // Prints PASS / FAIL / INFO lines; exits 1 on any FAIL.
-import { Runner } from '../../../packages/gateway/connector/src/runner.js';
-import { SandboxManager } from '../../../packages/gateway/connector/src/sandbox.js';
+import { Runner } from '../../../packages/connector/src/runner.js';
+import { SandboxManager } from '../../../packages/connector/src/sandbox.js';
 
 const expect = process.env.EXPECT ?? 'sealed';
 let failed = 0;

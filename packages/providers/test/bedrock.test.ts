@@ -247,16 +247,18 @@ describe('Bedrock tables', () => {
   });
 });
 
-describe('BedrockAdapter prompt caching (cost plan item 1)', () => {
-  const prefix = '(Context for this turn, from the system, not from the customer.)';
-  const msgs = [
+// The caching strategy (which markers a request carries) is private (cache-strategy.ts); here only the markers are written.
+describe('BedrockAdapter prompt caching markers (cost plan item 1)', () => {
+  const prefix = 'NOTE';
+  const inline = [
     { role: 'system' as const, content: 'Stable prompt.' },
     { role: 'user' as const, content: 'Where is my order?' },
-    { role: 'system' as const, content: 'Facts for this turn.' },
+    { role: 'system' as const, content: `${prefix}\n\nFacts for this turn.`, inline: 'text' as const },
   ];
+  const msgs = [inline[0], inline[1], { role: 'system' as const, content: 'Facts for this turn.' }];
 
-  it('with cache on an Anthropic model, adds cachePoints after the system text and the tools, and sends a later system message as user text', () => {
-    const b = adapter().buildBody({ model: `us.${MODEL}`, messages: msgs, tools, cache: true });
+  it('with markers, adds cachePoints after the system text and the tools, and sends an inline system message as user text', () => {
+    const b = adapter().buildBody({ model: `us.${MODEL}`, messages: inline, tools, cacheMarks: { system: true, tools: true } });
     expect(b.system).toEqual([{ text: 'Stable prompt.' }, { cachePoint: { type: 'default' } }]);
     const toolList = (b.toolConfig as { tools: unknown[] }).tools;
     expect(toolList.at(-1)).toEqual({ cachePoint: { type: 'default' } });
@@ -264,14 +266,14 @@ describe('BedrockAdapter prompt caching (cost plan item 1)', () => {
     expect(b.messages).toEqual([{ role: 'user', content: [{ text: 'Where is my order?' }, { text: `${prefix}\n\nFacts for this turn.` }] }]);
   });
 
-  it('with cache on a non-Anthropic model, no cachePoints but the later system message still moves to user text', () => {
-    const b = adapter().buildBody({ model: 'amazon.nova-pro-v1:0', messages: msgs, tools, cache: true });
+  it('without markers, no cachePoints but an inline system message is still user text', () => {
+    const b = adapter().buildBody({ model: 'amazon.nova-pro-v1:0', messages: inline, tools });
     expect(b.system).toEqual([{ text: 'Stable prompt.' }]);
     expect((b.toolConfig as { tools: unknown[] }).tools).toHaveLength(1);
     expect(JSON.stringify(b.messages)).toContain(prefix);
   });
 
-  it('without cache, behaves as before: no cachePoints, every system message joins system', () => {
+  it('without markers or inline messages, behaves as before: no cachePoints, every system message joins system', () => {
     const b = adapter().buildBody({ model: MODEL, messages: msgs, tools });
     expect(b.system).toEqual([{ text: 'Stable prompt.' }, { text: 'Facts for this turn.' }]);
     expect((b.toolConfig as { tools: unknown[] }).tools).toHaveLength(1);
@@ -280,7 +282,7 @@ describe('BedrockAdapter prompt caching (cost plan item 1)', () => {
 
   it('maps usage: inputTokens excludes cache reads and writes, so promptTokens adds them (complete and stream)', async () => {
     stubFetch([jsonResponse({ output: { message: { role: 'assistant', content: [{ text: 'ok' }] } }, stopReason: 'end_turn', usage: { inputTokens: 50, outputTokens: 10, totalTokens: 3060, cacheReadInputTokens: 2000, cacheWriteInputTokens: 1000 } })]);
-    const res = await adapter().complete({ model: MODEL, messages: msgs, cache: true });
+    const res = await adapter().complete({ model: MODEL, messages: msgs });
     expect(res.usage).toEqual({ promptTokens: 3050, completionTokens: 10, totalTokens: 3060, cachedTokens: 2000, cacheWriteTokens: 1000 });
 
     vi.unstubAllGlobals();
@@ -291,7 +293,7 @@ describe('BedrockAdapter prompt caching (cost plan item 1)', () => {
     ]);
     stubFetch([binaryResponse(bytes)]);
     const out: StreamDelta[] = [];
-    for await (const d of adapter().stream({ model: MODEL, messages: msgs, cache: true })) out.push(d);
+    for await (const d of adapter().stream({ model: MODEL, messages: msgs })) out.push(d);
     expect(out.find((d) => d.type === 'usage')).toEqual({ type: 'usage', usage: { promptTokens: 1540, completionTokens: 5, totalTokens: 1545, cachedTokens: 1500 } });
   });
 });

@@ -1,0 +1,37 @@
+{
+  "name": "@agentkubeapp/connector",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "The AgentKube.app connector: runs a customer's own tools on their machine and connects out to AgentKube.app.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentKube-app/agentkubeapp.git",
+    "directory": "packages/connector"
+  },
+  "exports": {
+    "./wire": {
+      "types": "./dist/wire.d.ts",
+      "default": "./dist/wire.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "bundle": "node scripts/bundle.mjs",
+    "check:no-ip": "node scripts/no-ip-check.mjs bundle",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@agentkubeapp/spec": "^0.1.0",
+    "@agentkubeapp/tools": "^0.1.0",
+    "@types/node": "^20.14.0",
+    "@types/pg": "^8.11.0",
+    "esbuild": "^0.21.5",
+    "pg": "^8.12.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0",
+    "yaml": "^2.5.0"
+  }
+}

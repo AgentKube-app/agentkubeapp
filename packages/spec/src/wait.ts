@@ -7,7 +7,8 @@
 //   teams.yaml, a team:      wait: { first: 60s, second: 180s, messages: { first: "...", second: "..." } }   (or off)
 //
 // The agent's step beats the agent's frontmatter, which beats the team, which beats the default (60 s, then 180 s more).
-// `off` at any level turns the follow-ups off.
+// `off` at any level turns the follow-ups off. This file is the syntax (public); resolving the levels is private
+// (@agentkubeapp/spec-cloud, wait.ts).
 
 /** Seconds and texts one level sets; absent fields fall through to the next level. */
 export interface WaitSetting {
@@ -20,22 +21,10 @@ export interface WaitSetting {
   messages?: { first?: string; second?: string; contact?: string };
 }
 
-export interface ResolvedWait {
-  off: boolean;
-  first: number;
-  second: number;
-  messages: { first: string; second: string; contact: string };
-}
-
 export const DEFAULT_WAIT = { first: 60, second: 180 } as const;
 export const MIN_WAIT_SECONDS = 5;
 export const MAX_WAIT_SECONDS = 86_400;
 export const MAX_WAIT_MESSAGE = 500;
-export const DEFAULT_WAIT_MESSAGES = {
-  first: "Thanks for waiting. I'm still getting someone to help you.",
-  second: 'Someone from {team} will reach out to you as soon as possible.',
-  contact: 'Could you leave an email or phone number so they can reach you?',
-} as const;
 
 const OFF = /^(off|none|no|false|disabled?)$/i;
 
@@ -96,15 +85,6 @@ export function parseWait(raw: unknown, opts: { messages?: boolean } = {}): { wa
     }
   }
   return { ...(Object.keys(out).length ? { wait: out } : {}), errors };
-}
-
-/** The waits that apply, levels in order of precedence (the step's, the agent's, the team's): the first level that sets a
- *  value wins, then the defaults. Off at any level turns the follow-ups off. */
-export function resolveWait(levels: Array<WaitSetting | undefined>): ResolvedWait {
-  const set = levels.filter((x): x is WaitSetting => !!x);
-  const pick = <K extends 'first' | 'second'>(k: K): number => set.find((x) => x[k] !== undefined)?.[k] ?? DEFAULT_WAIT[k];
-  const msg = (k: 'first' | 'second' | 'contact'): string => set.find((x) => x.messages?.[k])?.messages?.[k] ?? DEFAULT_WAIT_MESSAGES[k];
-  return { off: set.some((x) => x.off), first: pick('first'), second: pick('second'), messages: { first: msg('first'), second: msg('second'), contact: msg('contact') } };
 }
 
 /** "60s - 180s" or "off", as a step row or the frontmatter writes it. */

@@ -204,7 +204,7 @@ export function checkSchedules(v: unknown): { schedules: Schedule[]; errors: str
 }
 
 // ---- the wire between the engine and the gateway -------------------------------------------------------------------
-// The shapes of packages/gateway/connector/src/wire.ts (SyncedSchedule, SchedulesSyncArgs, ScheduleFire, EventsRequest), kept here
+// The shapes of packages/connector/src/wire.ts (SyncedSchedule, SchedulesSyncArgs, ScheduleFire, EventsRequest), kept here
 // too so the engine does not depend on the connector's build.
 
 /** The work operation that hands the gateway the organization's whole schedule list. */
