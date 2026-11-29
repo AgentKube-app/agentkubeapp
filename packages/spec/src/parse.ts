@@ -200,7 +200,7 @@ export function parseAgent(src: string): ParseResult {
     }
   }
 
-  // builder.handoff.wait: the waits before the automatic follow-ups. Bad values are warnings and are dropped.
+  // `builder.handoff.wait`: the waits before the automatic follow-ups. Bad values are warnings and are dropped.
   const ho = (frontmatter.builder as { handoff?: unknown } | undefined)?.handoff;
   if (ho && typeof ho === 'object' && !Array.isArray(ho) && (ho as { wait?: unknown }).wait !== undefined) {
     const h = ho as { wait?: unknown };
@@ -347,7 +347,7 @@ export function parseAgent(src: string): ParseResult {
   return { agent: hasError ? null : agent, diagnostics };
 }
 
-/** does any of the step's rules route to a hand-off (`-> handoff`)? */
+/** Does any of the step's rules route to a hand-off (`-> handoff`)? */
 function stepHandsOff(s: Step): boolean {
   const seqs = [...s.branches.map((b) => b.then), ...(s.else ? [s.else] : []), ...(s.decisions?.approved ? [s.decisions.approved] : []), ...(s.decisions?.changes ? [s.decisions.changes] : [])];
   return seqs.some((q) => q.target.kind === 'handoff');

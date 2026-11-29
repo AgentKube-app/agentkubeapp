@@ -1,5 +1,5 @@
 // The customer-run connector's wire contract.
-// Shared by the connector (this package, shipped in agentkubeapp/connector) and AgentKubeApp's side AgentKube.app's private service, the
+// Shared by the connector (this package, shipped in agentkubeapp/connector) and AgentKubeApp's hosted side (a private package, the
 // frontend). It holds only the shapes, limits and signing rules: nothing from the builder, engine, console or staff admin
 // (no IP in the connector, ). Transport A: the connector calls out over HTTPS and long-polls for work.
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from 'node:crypto';
@@ -165,7 +165,7 @@ export const PACKAGE_HASH = /^[0-9a-f]{64}$/;
 // ---- what may be shipped -------------------------------------------------------------------------------------------
 
 /** Only files directly inside one tool's folder under tools/: no dot files, no climbing out, nothing else from the repository.
- *  also a project's own copy of a tool, projects/<slug>/tools/<name>/<file> (projectToolPath). */
+ *  Wire 2 also ships a project's own copy of a tool, projects/<slug>/tools/<name>/<file> (projectToolPath). */
 export function isShippableToolPath(p: string): boolean {
   return isOrgToolPath(p) || projectToolPath(p) !== null;
 }

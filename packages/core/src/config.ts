@@ -17,6 +17,10 @@ export interface CliConfig {
   /** The organization the token acts in. */
   org?: string;
   email?: string;
+  /** The project commands act in when --project isn't given (aka config project <slug>). */
+  project?: string;
+  /** off: no colour, as NO_COLOR (aka config colour off). */
+  colour?: 'auto' | 'off';
 }
 
 export const configDir = (env: NodeJS.ProcessEnv = process.env) => env.AGENTKUBEAPP_HOME || path.join(homedir(), '.agentkubeapp');

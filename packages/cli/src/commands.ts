@@ -1,6 +1,8 @@
 // The CLI's commands (open-source-cli.md §5b): the channel commands (api-operations.md, "Commands from channels"),
 // each wired to its operation. `operation: null` marks one whose operation is "new" (not built) in api-operations.md: the
 // command says "not available yet" and does nothing else.
+import { AREA_COMMANDS } from './commands/registry.js';
+
 export interface CommandInfo {
   /** The words that select it, e.g. ['schedule']. */
   name: string;
@@ -38,8 +40,25 @@ export const COMMANDS: CommandInfo[] = [
   { name: 'notify', usage: 'aka notify <target> <text>', does: 'post to a channel, team or person', operation: null },
   { name: 'schedule', usage: 'aka schedule <agent> pause|resume', does: 'pause or resume an agent\'s schedules', operation: 'GET /api/agents/:name/schedules; POST …/:id/pause|resume' },
   { name: 'knowledge refresh', usage: 'aka knowledge refresh <source>', does: 're-index a knowledge source', operation: 'GET /api/knowledge; POST /api/knowledge/sources/:id/index' },
+  { name: 'connect models', usage: 'aka connect models', does: 'open Settings › Models and providers in the browser to add your model key', operation: 'browser <base>/settings/models-and-providers' },
   { name: 'connect', usage: 'aka connect <vendor>', does: 'open Channels in the browser (secrets are never typed in the terminal)', operation: 'browser <base>/settings/channels' },
   { name: 'audit', usage: 'aka audit [n]', does: 'the last n audit entries', operation: null },
+  ...AREA_COMMANDS,
 ];
 
 export const command = (name: string) => COMMANDS.find((c) => c.name === name);
+
+/** `aka help` (cli-look-and-feel.md §4.3): the groups, in order, each a list of [command name, short label]. A label
+ *  shows only once its command is in COMMANDS, so a new command appears in help when it is registered above. */
+export const HELP_GROUPS: Array<{ title: string; items: Array<[name: string, label: string]> }> = [
+  { title: 'Start', items: [['signup', 'signup'], ['login', 'login'], ['logout', 'logout'], ['whoami', 'whoami'], ['status', 'status']] },
+  { title: 'Settings', items: [['models', 'models'], ['connect models', 'connect models'], ['connect', 'connect <service>'], ['config', 'config']] },
+  { title: 'Projects', items: [['new project', 'new project'], ['projects', 'projects'], ['project', 'project <name>']] },
+  { title: 'Agents', items: [['agents', 'agents'], ['show', '<agent> show'], ['build', 'build <name>'], ['chat', '<agent> chat'], ['run', '<agent> run "…"'], ['delete', '<agent> delete']] },
+  { title: 'Work', items: [['inbox', 'inbox'], ['pick', 'pick'], ['approve', 'approve'], ['changes', 'changes'], ['conversations', 'conversations'], ['notify', 'notify']] },
+  { title: 'Agent parts', items: [['knowledge', 'knowledge'], ['memory', 'memory'], ['tools', 'tools'], ['skills', 'skills'], ['mcp', 'mcp'], ['schedule', 'schedule']] },
+  { title: 'Quality', items: [['tests', 'tests'], ['test', 'test <agent>']] },
+  { title: 'Gateway', items: [['gateway install', 'gateway install'], ['gateway pair', 'gateway pair'], ['gateway status', 'gateway status']] },
+  { title: 'Release', items: [['env', 'env'], ['deploy', 'deploy'], ['promote', 'promote'], ['rollback', 'rollback']] },
+  { title: 'Team', items: [['members', 'members'], ['keys', 'keys'], ['audit', 'audit']] },
+];

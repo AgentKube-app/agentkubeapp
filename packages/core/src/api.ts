@@ -39,6 +39,9 @@ export class AgentKubeApp {
   constructor(o: ClientOptions | Client) { this.client = o instanceof Client ? o : new Client(o); }
   private get c() { return this.client; }
 
+  /** `GET /api/health`: whether the runtime answers, and whether its builder agents are installed. */
+  health() { return this.c.request<{ ok: boolean; builder?: boolean; builderSource?: { installed: boolean; error?: string } }>('GET', '/api/health'); }
+
   // ---- sign-in and identity (1) ----
   me() { return this.c.request<Record<string, unknown>>('GET', '/api/auth/me'); }
   /** Revoke this CLI's token (P2 auth contract). */
@@ -57,7 +60,8 @@ export class AgentKubeApp {
   applyFile(body: { path: string; diff: string; message?: string; builderSession?: string }) { return this.c.request<{ diagnostics?: unknown[] }>('POST', '/api/files/apply', body); }
 
   // ---- runs and conversations (6) ----
-  createSession(agent: string) { return this.c.request<{ id: string }>('POST', '/api/sessions', { agent, source: 'use' }); }
+  /** A new conversation, marked as started from the CLI (`channel: 'cli'`), so the console shows "CLI" for it. */
+  createSession(agent: string) { return this.c.request<{ id: string }>('POST', '/api/sessions', { agent, source: 'use', channel: 'cli' }); }
   sendMessage(session: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) { return this.c.stream('POST', `/api/sessions/${enc(session)}/messages`, { text }, onEvent, signal); }
   /** Answer the tool approval a turn waits for; the rest of the turn streams back. */
   answerApproval(session: string, id: string, approve: boolean, onEvent: (ev: StreamEvent) => void, note?: string, signal?: AbortSignal) {

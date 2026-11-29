@@ -1,10 +1,16 @@
 // The `agentkubeapp` / `aka` CLI, Cloud mode (open-source-cli.md §5, §5b). Every command calls one operation of the API
-// through @agentkubeapp/core and prints what comes back; the API decides everything.
+// through @agentkubeapp/core and prints what comes back; the API decides everything. How it looks is
+// cli-look-and-feel.md; the drawing helpers are in ./ui.
 import {
-  AgentKubeApp, ApiError, agentTypeOfFile, browserSignIn, clearToken, configDir, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig,
+  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, clearToken, configDir, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig,
   type BuilderBlock, type PendingApproval, type StreamEvent,
 } from '@agentkubeapp/core';
-import { COMMANDS, NOT_AVAILABLE, command } from './commands.js';
+import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command } from './commands.js';
+import { gateway } from './commands/gateway.js';
+import { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit, runAreaCommand } from './commands/index.js';
+import { SYM, cliVersion, header, headerLine, makeUi, padEnd, spinner, visibleWidth, wordWrap, type HeaderInfo, type Ui, type WordWrap } from './ui/index.js';
+import { chatScreen } from './chat/chat.js';
+import { runJson } from './chat/run-json.js';
 
 /** What the CLI touches outside itself, so tests can drive it. */
 export interface Io {
@@ -20,10 +26,32 @@ export interface Io {
   fetch?: typeof fetch;
   /** The sign-in wait (10 minutes). */
   signinTimeoutMs?: number;
+  /** False when stdin isn't a terminal (piped): typed lines are echoed. Default true. */
+  interactive?: boolean;
+  /** True when stdout is a terminal: colours, the one-line header, spinners. Default false (plain). */
+  tty?: boolean;
+  /** The terminal width. */
+  columns?: number;
+  /** True inside the `aka` app, which shows the header itself. */
+  inApp?: boolean;
+  /** Inside the app: lines under the input line (the chat's settings bar); null puts the status bar back. */
+  setStatus?: (lines: string[] | null) => void;
+  /** Inside the app: a list chosen with ↑ ↓ and Enter. */
+  pick?: (count: number, render: (i: number, selected: boolean) => string, initial?: number) => Promise<number | null>;
+  /** Where ./out/ and /attach paths are; default the process's folder. */
+  cwd?: string;
 }
 
-interface Flags { base?: string; project?: string; file?: string; type?: string; agent?: string; example?: boolean; yes?: boolean; help?: boolean }
-const VALUE_FLAGS = new Set(['base', 'project', 'file', 'type', 'agent']);
+/** The message for a model that isn't set up (§22); other messages pass through. */
+const noModel = (ui: Ui) => `No model is set up for your account yet.\n  Add your key: ${ui.blue('aka connect models')} ${ui.grey('(opens Settings › Models and providers)')}`;
+export const NO_MODEL_MESSAGE = noModel(makeUi({ tty: false, env: {} }));
+const plainMessage = (ui: Ui, message: string) => (/no provider for model/i.test(message) ? noModel(ui) : isGatewayOffline(message) ? gatewayOffline(ui).replace(/^\S+ /, '') : message);
+/** Exit code of a "not available yet" command, so a script can tell it did nothing. */
+export const EXIT_NOT_AVAILABLE = 2;
+
+export interface Flags { base?: string; project?: string; file?: string; type?: string; agent?: string; role?: string; args?: string; example?: boolean; yes?: boolean; help?: boolean; plain?: boolean; json?: boolean }
+const VALUE_FLAGS = new Set(['base', 'project', 'file', 'type', 'agent', 'role', 'args']);
+const BOOL_FLAGS = new Set(['example', 'yes', 'help', 'plain', 'json']);
 
 export function parseArgs(argv: string[]): { words: string[]; flags: Flags } {
   const words: string[] = []; const flags: Flags = {};
@@ -39,58 +67,102 @@ export function parseArgs(argv: string[]): { words: string[]; flags: Flags } {
       const v = inline ?? argv[++i];
       if (v === undefined) throw new UsageError(`--${name} needs a value`);
       (flags as Record<string, unknown>)[name] = v;
-    } else if (name === 'example' || name === 'yes' || name === 'help') (flags as Record<string, unknown>)[name] = true;
+    } else if (BOOL_FLAGS.has(name)) (flags as Record<string, unknown>)[name] = true;
     else throw new UsageError(`unknown option --${name}`);
   }
   return { words, flags };
 }
 
 class UsageError extends Error {}
+/** Signed out (§22). */
+const signedOut = (ui: Ui) => `You're signed out. Run ${ui.blue('aka login')}`;
 
-function helpText(): string {
-  const w = Math.max(...COMMANDS.map((c) => c.usage.length));
-  const lines = COMMANDS.map((c) => `  ${c.usage.padEnd(w)}  ${c.does}${c.operation === null ? ` (${NOT_AVAILABLE})` : ''}`);
-  return ['AgentKubeApp CLI (Cloud mode). Commands:', ...lines, '', 'Options: --base <url> (or AGENTKUBEAPP_BASE), --project <slug>, --yes'].join('\n');
+/** `aka help` (§4.3): the commands by group. */
+export function helpText(ui: Ui): string {
+  const groups = HELP_GROUPS.map((g) => ({ title: g.title, labels: g.items.filter(([n]) => command(n)).map(([, l]) => l) })).filter((g) => g.labels.length);
+  const w = Math.max(...groups.map((g) => g.title.length)) + 2;
+  const notYet = COMMANDS.filter((c) => c.operation === null).map((c) => c.name);
+  return [
+    `${ui.blue(`${SYM.brand} AgentKubeApp CLI`)}  ${ui.grey('aka <command> · aka help <command> for details')}`,
+    '',
+    ...groups.map((g) => `${ui.white(g.title)}${' '.repeat(w - g.title.length)}${g.labels.join(' · ')}`),
+    '',
+    ui.grey(`Marked "${NOT_AVAILABLE}" in the list: ${notYet.join(', ')}.`),
+    ui.grey('Options: --base <url> (or AGENTKUBEAPP_BASE), --project <slug>, --yes, --plain'),
+  ].join('\n');
+}
+
+/** `aka help <command>`: the usage and what it does, for every command that starts with those words. */
+function commandHelp(ui: Ui, words: string[]): string | null {
+  const q = words.join(' ');
+  const found = COMMANDS.filter((c) => c.name === q || c.name.startsWith(`${q} `) || (words[0] === 'connect' && c.name === 'connect'));
+  if (!found.length) return null;
+  return found.map((c) => `${ui.blue(c.usage)}\n  ${c.does}${c.operation === null ? ` ${ui.grey(`(${NOT_AVAILABLE})`)}` : ''}`).join('\n');
 }
 
 /** Runs one command line. Resolves with the exit code. */
-export async function main(argv: string[], io: Io): Promise<number> {
+export async function main(argv: string[], io0: Io): Promise<number> {
+  const io = withEcho(io0);
+  if (argv[0] === 'gateway') return gateway(argv.slice(1), io);
   let parsed: ReturnType<typeof parseArgs>;
-  try { parsed = parseArgs(argv); } catch (e) { io.err(`${(e as Error).message}\n`); return 2; }
-  const { words, flags } = parsed;
   const dir = configDir(io.env);
   const cfg = readConfig(dir);
+  // `aka config colour off` works as NO_COLOR.
+  const ui0 = makeUi({ tty: io.tty === true, env: cfg.colour === 'off' ? { ...io.env, NO_COLOR: '1' } : io.env, plain: argv.includes('--plain') || argv.includes('--json'), columns: io.columns });
+  try { parsed = parseArgs(argv); } catch (e) { io.err(`${ui0.fail((e as Error).message)}\n`); return 2; }
+  const { words, flags } = parsed;
+  const ui = ui0;
   const base = resolveBase({ flag: flags.base, env: io.env, config: cfg });
-  const sdk = () => new AgentKubeApp({ base, token: cfg.token, privateKey: loadKey(dir), project: flags.project, fetch: io.fetch });
-  const needSignIn = () => { if (!cfg.token) throw new UsageError('Not signed in. Run `aka login` (or `aka signup`).'); };
-  const notYet = (name: string) => { io.out(`${command(name)?.usage ?? name}: ${NOT_AVAILABLE}\n`); return 0; };
+  const sdk = () => new AgentKubeApp({ base, token: cfg.token, privateKey: loadKey(dir), project: flags.project ?? cfg.project, fetch: io.fetch });
+  const needSignIn = () => { if (!cfg.token) throw new UsageError(signedOut(ui)); };
+  const notYet = (name: string) => { io.err(`${ui.grey(`aka ${name}: ${NOT_AVAILABLE}`)}\n`); return EXIT_NOT_AVAILABLE; };
   const [w0, w1, ...rest] = words;
 
+  // A command run from the shell on a terminal starts with the one-line header (§1a); help, signup and login have their own.
+  if (!ui.plain && !io.inApp && w0 && !flags.help && w0 !== 'help' && w0 !== 'signup' && w0 !== 'login') io.out(`${headerLine(ui, cliVersion(), cfg.token ? cfg.org : undefined)}\n\n`);
+
   try {
-    if (!w0 || w0 === 'help' || flags.help) { io.out(helpText() + '\n'); return 0; }
+    if (!w0 || w0 === 'help' || flags.help) {
+      const asked = w0 === 'help' ? [w1, ...rest].filter(Boolean) : words;
+      io.out(`${(asked.length && commandHelp(ui, asked)) || helpText(ui)}\n`);
+      return 0;
+    }
+    const area = await runAreaCommand({ words, flags, ui, io, cfg, base, dir, sdk, needSignIn, usage: (m) => new UsageError(m) });
+    if (area !== undefined) return area;
     switch (w0) {
       case 'signup': case 'login': {
         const key = loadOrCreateKey(dir);
-        io.out(`Opening the browser to ${w0 === 'signup' ? 'sign up' : 'sign in'}…\n`);
-        const g = await browserSignIn({ base, mode: w0 === 'signup' ? 'signup' : 'signin', publicKey: key.publicKey, open: io.open, fetch: io.fetch, timeoutMs: io.signinTimeoutMs, onUrl: (u) => io.out(`If it does not open, go to: ${u}\n`) });
+        const signup = w0 === 'signup';
+        // §3.1 and §3.2: the same header, only the title differs.
+        io.out(`${ui.blue(`${SYM.brand} AgentKubeApp`)}  ${signup ? 'Sign up' : 'Sign in'}\n`);
+        io.out('  Opening your browser…');
+        const minutes = Math.max(1, Math.round((io.signinTimeoutMs ?? SIGNIN_TIMEOUT_MS) / 60_000));
+        const onUrl = (u: string) => {
+          io.out(`  ${ui.grey(`If it doesn't open: ${u}`)}\n`);
+          io.out(`  ${ui.grey(`Finish signing ${signup ? 'up' : 'in'} there. Waiting up to ${minutes} minute${minutes > 1 ? 's' : ''}…`)}\n`);
+          if (signup) io.out(`\n  ${ui.needs('Your account is waiting for approval.')}\n  ${ui.amber(`${SYM.needs} Run`)} ${ui.blue('aka login')} ${ui.amber("once it's approved. You'll get an email.")}\n`);
+        };
+        const g = await browserSignIn({ base, mode: signup ? 'signup' : 'signin', publicKey: key.publicKey, open: io.open, fetch: io.fetch, timeoutMs: io.signinTimeoutMs, onUrl });
         updateConfig({ base, token: g.token, org: g.org, email: g.email, keyPath: key.keyPath }, dir);
-        io.out(`Signed in as ${g.email} (${g.org}).\n`);
+        io.out(`${signup ? '\n' : ''}  ${ui.ok(`Signed in as ${ui.white(g.email)} ${ui.grey(`(${g.org})`)}`)}\n`);
+        if (signup) io.out(`\n  Next: ${ui.blue('aka connect models')} to add your model key, then ${ui.blue('aka build <name>')}\n`);
         return 0;
       }
       case 'logout': {
-        if (!cfg.token) { io.out('Not signed in.\n'); return 0; }
+        if (!cfg.token) { io.out('  Not signed in.\n'); return 0; }
         let revoked = true;
-        try { await sdk().revokeToken(); } catch (e) { revoked = false; io.err(`Could not revoke the token on the server: ${(e as Error).message}\n`); }
+        try { await sdk().revokeToken(); } catch (e) { revoked = false; io.err(`  ${ui.fail(`Could not revoke the token on the server: ${(e as Error).message}`)}\n`); }
         clearToken(dir);
-        io.out(revoked ? 'Signed out. The token is revoked and removed from this device.\n' : 'Removed the token from this device.\n');
+        io.out(`  ${ui.ok(revoked ? 'Signed out. The token is revoked and removed from this computer.' : 'Removed the token from this computer.')}\n`);
         return 0;
       }
-      case 'status': return await status(sdk(), cfg, base, io, needSignIn);
+      case 'status': return await status(sdk(), cfg, ui, io, needSignIn);
       case 'agents': {
         needSignIn();
         const list = await sdk().agents();
-        if (!list.length) io.out('No agents yet. Build one: aka build <agentname>\n');
-        for (const a of list) io.out(`${String(a.name)}${a.type ? `  ${String(a.type)}` : ''}${a.description ? `  ${String(a.description)}` : ''}\n`);
+        if (flags.json) { io.out(`${JSON.stringify(list)}\n`); return 0; }
+        if (!list.length) io.out(`  No agents yet. Build one: ${ui.blue('aka build <agentname>')}\n`);
+        io.out(agentRows(ui, list).map((l) => `${l}\n`).join(''));
         return 0;
       }
       case 'new': {
@@ -98,8 +170,15 @@ export async function main(argv: string[], io: Io): Promise<number> {
         const name = rest.join(' ').trim();
         if (!name) throw new UsageError(`Usage: ${command('new project')!.usage}`);
         needSignIn();
-        const r = await sdk().createProject({ name, type: flags.type ?? 'steps', ...(flags.agent ? { agent: flags.agent } : {}), start: flags.example ? 'example' : 'empty' });
-        io.out(`Created project ${String(r.project.slug ?? name)}.\n${(r.files ?? []).map((f) => `  ${f}\n`).join('')}`);
+        let agent = flags.agent?.trim();
+        if (!agent) {
+          // Piped: one line from stdin; empty or closed stdin gets the usage line.
+          agent = ((await io.ask(`  ${ui.needs('First agent name:')} `)) ?? '').trim();
+          if (!agent) throw new UsageError(`Usage: ${command('new project')!.usage}${io.interactive === false ? " (the first agent's name: --agent <name>)" : ''}`);
+        }
+        const r = await sdk().createProject({ name, type: flags.type ?? 'steps', agent, start: flags.example ? 'example' : 'empty' });
+        io.out(`  ${ui.ok(`Created project ${ui.white(String(r.project.slug ?? name))}`)}\n${(r.files ?? []).map((f) => `    ${ui.grey(f)}\n`).join('')}`);
+        io.out(`\n  Next: ${ui.blue(`aka build ${agent} "What it should do"`)}\n`);
         return 0;
       }
       case 'project': {
@@ -112,20 +191,22 @@ export async function main(argv: string[], io: Io): Promise<number> {
         io.out(JSON.stringify(project, null, 2) + '\n');
         return 0;
       }
-      case 'build': return await build(sdk, w1, rest.join(' ').trim(), flags, io, needSignIn);
+      case 'build': return await build(sdk, w1, rest.join(' ').trim(), flags, ui, io, needSignIn);
       case 'test': case 'deploy': case 'promote': case 'rollback': case 'notify': case 'audit': return notYet(w0);
       case 'env': {
         needSignIn();
         const { environments } = await sdk().environments();
         const shown = w1 ? environments.filter((e) => e.name === w1) : environments;
         if (w1 && !shown.length) throw new UsageError(`No environment named ${w1}.`);
-        if (w1) io.out(JSON.stringify(shown[0], null, 2) + '\n');
+        if (flags.json) io.out(`${JSON.stringify(w1 ? shown[0] : { environments: shown })}\n`);
+        else if (w1) io.out(JSON.stringify(shown[0], null, 2) + '\n');
         else for (const e of shown) io.out(`${e.name}\n`);
         return 0;
       }
       case 'inbox': {
         needSignIn();
         const { items } = await sdk().inbox(cfg.email ?? '');
+        if (flags.json) { io.out(`${JSON.stringify({ items })}\n`); return 0; }
         if (!items.length) io.out('Nothing waiting.\n');
         for (const it of items) io.out(`${String(it.id)}  ${String(it.state ?? '')}  ${String(it.agent ?? '')}  ${String(it.teamName ?? it.team ?? '')}  ${String(it.reason ?? '')}\n`);
         return 0;
@@ -169,6 +250,12 @@ export async function main(argv: string[], io: Io): Promise<number> {
       }
       case 'connect': {
         if (!w1) throw new UsageError(`Usage: ${command('connect')!.usage}`);
+        if (w1 === 'models' && !rest.length) {
+          const modelsUrl = `${base}/settings/models-and-providers`;
+          io.out(`Opening ${modelsUrl} to add your model key. Keys are entered there, never in the terminal.\n`);
+          try { await io.open(modelsUrl); } catch { /* printed above */ }
+          return 0;
+        }
         const url = `${base}/settings/channels`;
         io.out(`Opening ${url} to connect ${w1}. Secrets are entered there, never in the terminal.\n`);
         try { await io.open(url); } catch { /* printed above */ }
@@ -178,122 +265,327 @@ export async function main(argv: string[], io: Io): Promise<number> {
     // aka <agent> chat | run "message"
     if (w1 === 'chat' || w1 === 'run') {
       needSignIn();
-      if (flags.file) { const t = agentTypeOfFile(flags.file); io.out(`Agent type: ${t ?? 'unknown (the file has errors)'} (from ${flags.file})\n`); }
+      if (flags.file) { const t = agentTypeOfFile(flags.file); io.out(`  ${ui.grey(`Agent type: ${t ?? 'unknown (the file has errors)'} (from ${flags.file})`)}\n`); }
       if (w1 === 'run') {
         const message = rest.join(' ').trim();
         if (!message) throw new UsageError(`Usage: ${command('run')!.usage}`);
-        return await runOnce(sdk(), w0, message, flags, io);
+        return flags.json ? await runJson(sdk(), w0, message, flags, io) : await runOnce(sdk(), w0, message, flags, ui, io);
       }
-      return await chat(sdk(), w0, io);
+      return await chatScreen(sdk(), w0, ui, io);
     }
-    throw new UsageError(`Unknown command: ${words.join(' ')}. Run aka help.`);
+    throw new UsageError(`Unknown command: ${words.join(' ')}. Run ${ui.blue('aka help')}.`);
   } catch (e) {
-    if (e instanceof UsageError) { io.err(`${e.message}\n`); return 2; }
+    if (e instanceof UsageError) { io.err(`${ui.fail(e.message)}\n`); return 2; }
+    if (e instanceof ApiError && isPlanLimit(e.message, e.body)) { io.err(`${planLimit(ui, e.message)}\n`); return 1; }
+    if (e instanceof ApiError && isGatewayOffline(e.message)) { io.err(`${gatewayOffline(ui)}\n`); return 1; }
     if (e instanceof ApiError) {
-      io.err(e.status === 401 ? 'Not signed in, or the token was revoked. Run `aka login`.\n' : `Error ${e.status}: ${e.message}\n`);
+      io.err(`${ui.fail(e.status === 401 ? signedOut(ui) : `Error ${e.status}: ${plainMessage(ui, e.message)}`)}\n`);
       return 1;
     }
-    io.err(`${(e as Error).message}\n`);
+    io.err(`${ui.fail(plainMessage(ui, (e as Error).message))}\n`);
     return 1;
   }
 }
 
-async function status(api: AgentKubeApp, cfg: ReturnType<typeof readConfig>, base: string, io: Io, needSignIn: () => void): Promise<number> {
+/** When stdin isn't a terminal, each line read is printed after its prompt, so a scripted transcript shows what was asked. */
+function withEcho(io: Io): Io {
+  if (io.interactive !== false) return io;
+  return { ...io, ask: async (prompt) => { const l = await io.ask(prompt); if (l !== null) io.out(`${l}\n`); return l; } };
+}
+
+/** `aka agents` (§7.1): name, then type · project · description. */
+function agentRows(ui: Ui, list: Array<Record<string, unknown>>): string[] {
+  const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+  const wName = Math.max(0, ...list.map((a) => s(a.name).length));
+  const wType = Math.max(0, ...list.map((a) => s(a.type).length));
+  const wProj = Math.max(0, ...list.map((a) => s(a.project).length));
+  return list.map((a) => {
+    const meta = [a.type !== undefined ? s(a.type).padEnd(wType) : '', wProj ? s(a.project).padEnd(wProj) : ''].filter((x) => x !== '');
+    const desc = s(a.description);
+    const grey = meta.length ? `${meta.join(' · ')}${desc ? ' ·' : ''}` : '';
+    return `  ${padEnd(ui.white(s(a.name)), wName + 3)}${grey ? `${ui.grey(grey)}${desc ? ' ' : ''}` : ''}${desc}`.trimEnd();
+  });
+}
+
+async function status(api: AgentKubeApp, cfg: ReturnType<typeof readConfig>, ui: Ui, io: Io, needSignIn: () => void): Promise<number> {
   needSignIn();
-  io.out(`Signed in as ${cfg.email ?? '?'} (${cfg.org ?? '?'}) at ${base}\n`);
-  const line = async (label: string, f: () => Promise<string>) => { try { io.out(`${label}: ${await f()}\n`); } catch (e) { io.out(`${label}: ${(e as Error).message}\n`); } };
-  await line('Projects', async () => (await api.projects()).projects.map((p) => String(p.slug ?? p.name)).join(', ') || 'none');
-  await line('Agents', async () => (await api.agents()).map((a) => String(a.name)).join(', ') || 'none');
-  await line('Environments', async () => (await api.environments()).environments.map((e) => e.name).join(', ') || 'none');
-  await line('Waiting on me', async () => String((await api.inbox(cfg.email ?? '')).items.filter((i) => i.state !== 'done').length));
+  io.out(`${ui.white(cfg.email ?? '?')} ${ui.grey(`· ${cfg.org ?? '?'} · Cloud mode`)}\n\n`);
+  const row = (label: string, value: string) => io.out(`  ${ui.grey(label.padEnd(15))}${value}\n`);
+  const line = async (label: string, f: () => Promise<string>) => { try { row(label, await f()); } catch (e) { row(label, ui.red((e as Error).message)); } };
+  await line('Projects', async () => (await api.projects()).projects.map((p) => String(p.slug ?? p.name)).join(', ') || ui.grey('none'));
+  await line('Agents', async () => (await api.agents()).map((a) => String(a.name)).join(', ') || ui.grey('none'));
+  try { row('Environments', (await api.environments()).environments.map((e) => e.name).join(', ') || ui.grey('none')); } catch { row('Environments', ui.grey(NOT_AVAILABLE)); }
+  await line('Waiting on you', async () => {
+    const n = (await api.inbox(cfg.email ?? '')).items.filter((i) => i.state !== 'done').length;
+    return n ? `${ui.amber(String(n))} ${ui.grey('· aka inbox')}` : ui.grey('0');
+  });
   return 0;
 }
 
 const MAX_AUTO_ROUNDS = 5;
 const yes = (s: string | null) => !!s && /^y(es)?$/i.test(s.trim());
-function describeApproval(a: PendingApproval): string {
-  const items = a.items.map((i) => `  ${i.skill} ${JSON.stringify(i.args)}${i.packages?.length ? ` (installs ${i.packages.join(', ')})` : ''}`).join('\n');
-  return `\nApproval needed${a.text ? `: ${a.text}` : ''}\n${items}\n`;
+/** A bare y/n answer: an approval, never a message to the builder. */
+const yesOrNo = (s: string) => /^(y(es)?|no?)$/i.test(s.trim());
+const you = (ui: Ui) => `${ui.blue(`you ${SYM.prompt}`)} `;
+
+/** §9.4: what the agent wants to run, in an amber box. */
+export function describeApproval(ui: Ui, agent: string, a: PendingApproval): string {
+  const skills = a.items.map((i) => i.skill);
+  const lines = [
+    ...skills.map((s) => `${ui.grey(`  ${SYM.tool} ${s}`)} ${ui.amber('waiting for you')}`),
+    ui.needs(`${agent} wants to run ${skills.join(', ') || 'a step'}${a.text ? `: ${a.text}` : ''}`),
+    ...a.items.map((i) => {
+      const args = Object.entries(i.args ?? {}).map(([k, v]) => `${k}: ${v}`).join(' · ');
+      const extra = i.packages?.length ? `${args ? ' ' : ''}(installs ${i.packages.join(', ')})` : '';
+      return args || extra ? ui.needs(`  ${args}${extra}`) : '';
+    }).filter(Boolean),
+  ];
+  return `\n${lines.join('\n')}\n`;
 }
-/** Prints a turn's stream: text as it comes, errors, files. */
-function printer(io: Io) {
-  return (ev: StreamEvent) => {
-    if (ev.type === 'text' && typeof ev.delta === 'string') io.out(ev.delta);
-    else if (ev.type === 'error' && typeof ev.message === 'string') io.err(`\n[error] ${ev.message}\n`);
-    else if (ev.type === 'files' && Array.isArray(ev.files)) io.out(`\n[files] ${(ev.files as Array<{ name: string }>).map((f) => f.name).join(', ')}\n`);
-    else if (ev.type === 'stopped') io.out('\n[stopped]\n');
+export const approvalPrompt = (ui: Ui) => `${ui.needs('Approve? (y/n)')} `;
+
+/** Prints a turn's stream (§9.1, §9.5): the reply after `name ›`, tool runs, errors, files. `failed.errors` counts the errors. */
+export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix?: string; tools?: boolean; missing?: { agent?: string } } = {}) {
+  const failed = o.failed ?? { errors: 0 };
+  let inText = false;
+  let wait: { stop: () => void } | null = spinner(ui, io.out);
+  const settle = () => { wait?.stop(); wait = null; };
+  /** On a terminal the reply wraps on word boundaries at its width; piped, it passes through. */
+  const width = io.tty && io.columns ? io.columns : 0;
+  let wrap: WordWrap = wordWrap(0);
+  const endText = () => { if (inText) { io.out(`${wrap.flush()}\n`); inText = false; } };
+  const fn = (ev: StreamEvent) => {
+    if (ev.type === 'text' && typeof ev.delta === 'string') {
+      settle();
+      if (!inText) {
+        const prefix = o.prefix ? `${ui.white(`${o.prefix} ${SYM.prompt}`)} ` : '';
+        if (prefix) io.out(prefix);
+        wrap = wordWrap(width, visibleWidth(prefix));
+        inText = true;
+      }
+      const text = wrap.push(ev.delta);
+      if (text) io.out(text);
+    } else if (ev.type === 'error' && typeof ev.message === 'string') {
+      settle(); failed.errors++;
+      const nf = /^agent "(.+)" not found$/.exec(ev.message);
+      if (nf && o.missing) { o.missing.agent = nf[1]; return; }
+      endText(); io.err(`${ui.fail(plainMessage(ui, ev.message))}\n`);
+    } else if (ev.type === 'files' && Array.isArray(ev.files)) {
+      settle(); endText();
+      io.out(`${ui.grey(`  ${SYM.result} files`)} ${(ev.files as Array<{ name: string }>).map((f) => f.name).join(', ')}\n`);
+    } else if (ev.type === 'action' && typeof ev.skill === 'string' && o.tools) {
+      settle(); endText();
+      const err = typeof ev.error === 'string' ? ev.error : '';
+      io.out(`${ui.grey(`  ${SYM.tool} ${ev.skill}`)} ${err ? `${ui.red(`${SYM.fail} failed`)} ${ui.grey(err)}` : ui.green(SYM.ok)}\n`);
+    } else if (ev.type === 'stopped') { settle(); endText(); io.out(`${ui.grey('[stopped]')}\n`); }
+    else if (ev.type === 'approval_needed' || ev.type === 'done') { settle(); endText(); }
   };
+  return Object.assign(fn, { end: () => { settle(); endText(); } });
 }
 
-async function runOnce(api: AgentKubeApp, agent: string, message: string, flags: Flags, io: Io): Promise<number> {
+/** §22: `No agent called "x". Did you mean y?  (aka agents)`. */
+export async function noSuchAgent(api: AgentKubeApp, ui: Ui, io: Io, name: string): Promise<void> {
+  let near: string | undefined;
+  try { near = closest(name, (await api.agents()).map((a) => String(a.name))); } catch { /* the line without a suggestion */ }
+  io.err(`${ui.fail(`No agent called "${name}".${near ? ` Did you mean ${ui.white(near)}?` : ''}`)}  ${ui.grey('(aka agents)')}\n`);
+}
+function closest(word: string, names: string[]): string | undefined {
+  const d = (a: string, b: string) => {
+    const m = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)] as number[]);
+    for (let j = 1; j <= b.length; j++) m[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return m[a.length][b.length];
+  };
+  const best = names.map((n) => ({ n, d: d(word, n) })).sort((x, y) => x.d - y.d)[0];
+  return best && best.d <= Math.max(2, Math.floor(word.length / 3)) ? best.n : undefined;
+}
+
+async function runOnce(api: AgentKubeApp, agent: string, message: string, flags: Flags, ui: Ui, io: Io): Promise<number> {
+  const missing: { agent?: string } = {};
+  let p = printer(ui, io, { tools: !ui.plain, missing });
   const r = await api.run(agent, message, {
-    onEvent: printer(io),
-    onApproval: async (a) => { io.out(describeApproval(a)); return flags.yes ? true : yes(await io.ask('Approve? (y/n) ')); },
+    onEvent: (ev) => p(ev),
+    onApproval: async (a) => {
+      p.end(); io.out(describeApproval(ui, agent, a));
+      const ok = flags.yes ? true : yes(await io.ask(approvalPrompt(ui)));
+      p = printer(ui, io, { tools: !ui.plain, missing });
+      return ok;
+    },
   });
-  io.out('\n');
+  p.end();
+  if (missing.agent) await noSuchAgent(api, ui, io, missing.agent);
   return r.errors.length ? 1 : 0;
 }
 
-async function chat(api: AgentKubeApp, agent: string, io: Io): Promise<number> {
-  const { id } = await api.createSession(agent);
-  const c = api.chat(id);
-  io.out(`Chatting with ${agent}. Ctrl-C stops a turn; an empty line or Ctrl-D ends.\n`);
-  for (;;) {
-    const text = await io.ask('you> ');
-    if (text === null || !text.trim()) return 0;
-    let stopping: Promise<unknown> | null = null;
-    const off = io.onInterrupt(() => { stopping ??= c.stop().catch(() => undefined); });
-    try {
-      await c.send(text, { onEvent: printer(io), onApproval: async (a) => { io.out(describeApproval(a)); return yes(await io.ask('Approve? (y/n) ')); } });
-    } finally { off(); await stopping; }
-    io.out('\n');
-  }
+/** Lines added and removed in a unified diff. */
+function diffCounts(diff: string): { add: number; del: number } {
+  let add = 0; let del = 0;
+  for (const l of diff.split('\n')) { if (l.startsWith('+') && !l.startsWith('+++')) add++; else if (l.startsWith('-') && !l.startsWith('---')) del++; }
+  return { add, del };
 }
 
-async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, description: string, flags: Flags, io: Io, needSignIn: () => void): Promise<number> {
+/** §8.3: the changes `d` shows, from the blocks the builder sent. */
+function showChanges(ui: Ui, blocks: BuilderBlock[]): string {
+  type Shown = { path: string; content?: string; diff?: string };
+  const files: Shown[] = blocks.flatMap((b): Shown[] => (b.type === 'proposal' ? [...b.agents, ...b.files].map((f) => ({ path: f.path, content: f.content })) : b.type === 'source' ? [{ path: b.path, content: b.content }] : [{ path: b.path, diff: b.diff }]));
+  return files.map((f) => {
+    const head = `  ${ui.grey(`─── ${f.path} ───`)}`;
+    const body = f.diff !== undefined
+      ? f.diff.split('\n').filter((l) => l !== '').map((l) => `  ${l.startsWith('+') && !l.startsWith('+++') ? ui.green(l) : l.startsWith('-') && !l.startsWith('---') ? ui.red(l) : ui.grey(l)}`)
+      : (f.content ?? '').replace(/\n$/, '').split('\n').map((l) => `  ${ui.green(`+ ${l}`)}`);
+    return [head, ...body].join('\n');
+  }).join('\n') + '\n';
+}
+
+/** §8.3, §8.4: one line per proposed file. */
+function proposedRows(ui: Ui, blocks: BuilderBlock[]): string[] {
+  const rows = blocks.flatMap((b) => {
+    if (b.type === 'proposal') return [...b.agents, ...b.files].map((f) => ({ mark: ui.green('+'), path: f.path, note: 'new' }));
+    if (b.type === 'source') {
+      const errors = (b.diagnostics ?? []).filter((d) => d.level === 'error').map((d) => d.message);
+      return [{ mark: ui.green('+'), path: b.path, note: errors.length ? `new · ${errors.join('; ')}` : 'new' }];
+    }
+    const n = 'add' in b && typeof (b as { add?: unknown }).add === 'number' ? { add: (b as unknown as { add: number }).add, del: Number((b as unknown as { del?: number }).del ?? 0) } : diffCounts(b.diff);
+    return [{ mark: ui.amber('~'), path: b.path, note: `+${n.add} −${n.del}` }];
+  });
+  const w = Math.max(...rows.map((r) => r.path.length)) + 3;
+  return rows.map((r) => `  ${r.mark} ${r.path.padEnd(w)}${ui.grey(r.note)}`);
+}
+
+async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, description: string, flags: Flags, ui: Ui, io: Io, needSignIn: () => void): Promise<number> {
   needSignIn();
-  const name = (nameArg ?? (await io.ask('Agent name: ')) ?? '').trim();
+  const name = (nameArg ?? (await io.ask(`  ${ui.needs('Agent name:')} `)) ?? '').trim();
   if (!name) throw new UsageError(`Usage: ${command('build')!.usage}`);
   const api = sdk();
-  const { id } = await api.createBuilderSession(name);
-  io.out(`Building ${name}. Describe the agent; the builder proposes files for you to approve. An empty line or Ctrl-D ends.\n`);
-  let next: string | null = description || (await io.ask('you> '));
+  // §22: a runtime without its builder agents can't build; say so and exit 1, before a builder session starts.
+  const health = await api.health().catch(() => undefined);
+  if (health?.builder === false) {
+    io.err(`${ui.fail(health.builderSource?.error || 'Our builder agents are not installed.')}\n`);
+    return 1;
+  }
+  // An existing agent opens the builder on it (change); a new name opens a new-agent builder, as the console's New agent
+  // does, and the first message names the agent.
+  const exists = (await api.agents()).some((a) => a.name === name);
+  const { id } = await api.createBuilderSession(exists ? name : undefined);
+  io.out(`${ui.blue(`${SYM.brand} Builder`)}  ${exists ? 'Changing' : 'Creating'} ${ui.white(name)}  ${ui.grey('· empty line or Ctrl-D ends')}\n\n`);
+  if (!exists && description) description = `Create a new agent named ${name}. ${description}`;
+  const failed = { errors: 0 };
+  /** The options of the builder's last question: a bare number answers with that option (§8.2). */
+  let options: string[] = [];
+  /** The next builder message; a bare y/n here has nothing to approve, so it isn't sent. */
+  const askMessage = async (): Promise<string | null> => {
+    for (;;) {
+      const l = await io.ask(you(ui));
+      if (l === null || !yesOrNo(l)) {
+        const n = l === null ? NaN : Number(l.trim());
+        return Number.isInteger(n) && n >= 1 && n <= options.length ? options[n - 1] : l;
+      }
+      io.out(`  ${ui.grey('Nothing to approve.')}\n`);
+    }
+  };
+  const builderSays = `${ui.white(`Builder ${SYM.prompt}`)} `;
+  const optionRow = (opts: string[]) => `  ${opts.map((x, i) => `${ui.blue(String(i + 1))} ${x}`).join('   ')}`;
+  let next: string | null = description || (await askMessage());
+  if (!exists && next && !description) next = `Create a new agent named ${name}. ${next}`;
   /** Follow-ups sent without the person typing (the console's automatic mode allows 5 rounds). */
   let autoRounds = 0;
   while (next && next.trim()) {
     const blocks: BuilderBlock[] = [];
+    options = [];
     let stopping: Promise<unknown> | null = null;
     const off = io.onInterrupt(() => { stopping ??= api.builderStop(id).catch(() => undefined); });
+    const p = printer(ui, io, { failed, prefix: 'Builder' });
+    /** True once this turn printed `Builder ›`. */
+    let spoke = false;
+    const say = (text: string) => { p.end(); io.out(`${spoke ? '\n  ' : builderSays}${text}\n`); spoke = true; };
     try {
       await api.builderSend(id, next, (ev) => {
-        printer(io)(ev);
+        if (ev.type === 'text') spoke = true;
+        p(ev);
         if (ev.type !== 'block' || !ev.block || typeof ev.block !== 'object') return;
         const b = ev.block as { type: string; text?: string; options?: string[]; questions?: Array<{ question: string; options: string[] }> };
         if (b.type === 'source' || b.type === 'diff' || b.type === 'proposal') blocks.push(ev.block as BuilderBlock);
-        else if (b.type === 'question' || b.type === 'notice') io.out(`\n${b.text ?? ''}${b.options?.length ? `\n  ${b.options.join(' | ')}` : ''}\n`);
-        else if (b.type === 'ask') for (const q of b.questions ?? []) io.out(`\n${q.question}\n  ${q.options.join(' | ')}\n`);
+        else if (b.type === 'question') { say(ui.needs(b.text ?? '')); if (b.options?.length) { options = b.options; io.out(`${optionRow(b.options)}\n`); } }
+        else if (b.type === 'notice') { say(b.text ?? ''); if (b.options?.length) io.out(`${optionRow(b.options)}\n`); }
+        else if (b.type === 'ask') {
+          const qs = b.questions ?? [];
+          for (const q of qs) { say(ui.needs(q.question)); io.out(`${optionRow(q.options)}\n`); }
+          if (qs.length === 1) options = qs[0].options;
+        } else if (b.type === 'playback') {
+          // The builder's summary of what it will build, played back for confirmation before any file is written.
+          const pb = ev.block as { summary?: string; structure?: string; guardrails?: Array<{ text: string; required: boolean }> };
+          p.end();
+          if (!spoke) { io.out(`${builderSays}Here's what I'll build:\n`); spoke = true; }
+          if (pb.structure) io.out(`  ${ui.grey('Structure')}  ${pb.structure}\n`);
+          if (pb.summary) io.out(`  ${pb.summary}\n`);
+          if (pb.guardrails?.length) io.out(`\n  ${ui.white('Suggested guardrails')}\n${pb.guardrails.map((g) => `    ${ui.ok(g.text)}${g.required ? ` ${ui.grey('(required)')}` : ''}`).join('\n')}\n`);
+          io.out(`\n  ${ui.needs('Reply to confirm, or say what to change.')}\n`);
+        }
       });
-    } finally { off(); await stopping; }
-    io.out('\n');
+    } finally { p.end(); off(); await stopping; }
     next = null;
     if (blocks.length) {
-      const paths = blocks.flatMap((b) => (b.type === 'proposal' ? [...b.files, ...b.agents].map((f) => f.path) : [b.path]));
-      io.out(`Proposed: ${paths.join(', ')}\n`);
-      if (flags.yes || yes(await io.ask('Apply all? (y/n) '))) {
+      const changes = blocks.some((b) => b.type === 'diff');
+      io.out(`${spoke ? '\n' : ''}${builderSays}${changes ? 'Proposed changes:' : 'Proposed files:'}\n${proposedRows(ui, blocks).join('\n')}\n\n`);
+      let apply = !!flags.yes;
+      if (!apply) {
+        let prompt = `  ${ui.needs('Apply all? (y/n · d to see the changes)')} `;
+        for (;;) {
+          const a = await io.ask(prompt);
+          if (a !== null && /^d$/i.test(a.trim())) { io.out(showChanges(ui, blocks)); prompt = `  ${ui.needs('Apply all? (y/n)')} `; continue; }
+          apply = yes(a);
+          break;
+        }
+      }
+      if (apply) {
         const r = await api.applyProposals(id, blocks);
-        if (r.written.length) io.out(`Created ${r.written.join(', ')}\n`);
+        if (r.written.length) io.out(`  ${ui.ok(`Created ${r.written.join(', ')}`)}\n`);
         if (r.skipped.length) {
+          for (const s of r.skipped) io.out(`  ${ui.fail(`Not created: ${s.path}`)} ${ui.grey(`· ${s.reason}`)}\n`);
+          io.out(`  ${ui.grey('The builder was told and is fixing it…')}\n`);
           const why = r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ');
-          io.out(`Not created: ${why}\n`);
           next = `These files were not created because they have errors: ${why}. Fix them and propose them again.`;
-        } else if (r.written.length) next = `Created ${r.written.join(', ')}. Carry on.`;
+        } else if (r.written.length) {
+          if (r.written.includes(`agents/${name}.md`)) io.out(`\n  Try it: ${ui.blue(`aka ${name} chat`)}\n`);
+          next = `Created ${r.written.join(', ')}. Carry on.`;
+        }
       } else {
         for (const b of blocks) if (b.type !== 'proposal') await api.builderReject(id, { blockType: b.type, path: b.path });
-        io.out('Not applied.\n');
+        io.out(`  ${ui.grey('Not applied.')}\n`);
       }
     }
+    io.out('\n');
     if (next && ++autoRounds > MAX_AUTO_ROUNDS) next = null;
-    if (!next) { autoRounds = 0; next = await io.ask('you> '); }
+    if (!next) { autoRounds = 0; next = await askMessage(); }
   }
-  return 0;
+  return failed.errors ? 1 : 0;
 }
+
+// ---- the `aka` app (§4.1) -------------------------------------------------------------------------------------------
+
+/** What the app's header shows: who is signed in, their workspace, default project, agents and what waits on them. */
+export async function appHeaderInfo(io: Pick<Io, 'env' | 'fetch'>): Promise<HeaderInfo> {
+  const version = cliVersion();
+  const dir = configDir(io.env);
+  const cfg = readConfig(dir);
+  if (!cfg.token) return { kind: 'signed-out', version };
+  const api = new AgentKubeApp({ base: resolveBase({ env: io.env, config: cfg }), token: cfg.token, privateKey: loadKey(dir), fetch: io.fetch });
+  const info: HeaderInfo = { kind: 'welcome', version, name: (cfg.email ?? '').split('@')[0] || 'you', workspace: cfg.org ?? '?' };
+  const [projects, agents, inbox] = await Promise.allSettled([api.projects(), api.agents(), api.inbox(cfg.email ?? '')]);
+  if (projects.status === 'fulfilled') info.project = projects.value.default ?? String(projects.value.projects[0]?.slug ?? '–');
+  if (agents.status === 'fulfilled') info.agents = agents.value.length;
+  if (inbox.status === 'fulfilled') info.waiting = inbox.value.items.filter((i) => i.state !== 'done').length;
+  return info;
+}
+
+/** The app's header lines for a width. */
+export function appHeader(ui: Ui, info: HeaderInfo, columns: number): string[] { return header(ui, info, columns); }
+
+/** The status bar (§4.1), with the default model when it is known. */
+export function appStatus(io: Pick<Io, 'env'>, model?: string): string {
+  const cfg = readConfig(configDir(io.env));
+  return `Cloud mode · ${cfg.token ? cfg.org ?? '?' : 'not signed in'}${model ? ` · ${model}` : ''} · /help`;
+}
+
+/** Commands after which the app reads its header again. */
+export const refreshesHeader = (words: string[]) => ['signup', 'login', 'logout', 'build', 'new', 'approve', 'changes', 'pick'].includes(words[0]);

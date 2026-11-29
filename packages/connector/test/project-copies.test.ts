@@ -1,6 +1,6 @@
-// a project's own copy of a tool runs on the connector (wire 2): the bundle carries projects/<slug>/tools/<name>/<file>,
+// A project's own copy of a tool runs on the connector (wire 2): the bundle carries projects/<slug>/tools/<name>/<file>,
 // tools.run names the project in `toolProject`, and a copy this gateway does not have is refused, never run as the
-// organization's. the tool's helper files staged under the work folder's .tmp take the conversation folder's group
+// organization's. Also: the tool's helper files staged under the work folder's .tmp take the conversation folder's group
 // (tools), so the sandbox user can read them also in a sandbox that is already open (sealed and weak).
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtempSync, promises as fs, realpathSync } from 'node:fs';
@@ -21,7 +21,7 @@ const BUNDLE = [
   { path: 'projects/bravo/tools/report/run.sh', content: 'printf "bravo edition"' },
 ];
 
-describe('wire 2 and project copies in the bundle', () => {
+describe('Wire 2 and project copies in the bundle', () => {
   it('the wire version is 2; project copy paths are shippable, but not for a wire 1 connector', () => {
     expect(WIRE_VERSION).toBe(2);
     expect(PROJECT_COPIES_WIRE).toBe(2);
@@ -52,7 +52,7 @@ describe('wire 2 and project copies in the bundle', () => {
   });
 });
 
-describe.skipIf(process.getuid?.() !== 0)('staged helper files take the conversation folder\'s group', () => {
+describe.skipIf(process.getuid?.() !== 0)('Staged helper files take the conversation folder\'s group', () => {
   it('the helper folder keeps setgid and its files the folder\'s group, not the installed file\'s', async () => {
     const r = new Runner({ dataDir: dir, env: {} });
     await r.install({ version: 'v1', files: [

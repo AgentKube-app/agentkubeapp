@@ -1,4 +1,4 @@
-// automatic follow-ups while a customer waits for a team. How long the agent waits before each follow-up, set on the
+// Automatic follow-ups while a customer waits for a team. How long the agent waits before each follow-up, set on the
 // agent's hand-off (a step's `- wait:` row or `builder.handoff.wait` in the frontmatter) or on the team (teams.yaml `wait:`).
 //
 //   agent file, a step:      - wait: 30s - 2m          (first wait - second wait; `then` or a comma also separate them)

@@ -12,7 +12,21 @@ model, the infrastructure, the data and the actions. This repository is the open
 
 ## Quick start
 
-Getting started: see [Connect your gateway](docs/guides/connect-gateway.md).
+Build and run agents from your terminal (Node.js 20 or later):
+
+```bash
+curl -fsSL https://agentkube.app/install.sh | sh
+aka signup
+aka build my-agent "What the agent should do"
+aka my-agent chat
+```
+
+![The aka CLI: the AgentKube.app header and a chat with an agent](docs/assets/cli/chat.png)
+
+Or from the source code: `git clone https://github.com/AgentKube-app/agentkubeapp.git && cd agentkubeapp && sh scripts/install-cli.sh`.
+
+The full walk-through is **[Quick start: build and run agents from your terminal](docs/start/cli-quickstart.md)**. To run
+your agents' tools next to your data, see [Connect your gateway](docs/guides/connect-gateway.md).
 
 ## Documentation
 

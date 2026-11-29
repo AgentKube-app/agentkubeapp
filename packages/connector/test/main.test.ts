@@ -55,7 +55,9 @@ describe('main', () => {
     ak.demo = true;
     const data = tmp();
     const env = { AGENTKUBEAPP_DATA: data, AGENTKUBEAPP_PAIR: 'PAIR-1234', AGENTKUBEAPP_URL: ak.url };
-    const run = start({ env });
+    // Sandbox off here: inside the test runner the connector's own script is the runner's worker, so the sandbox supervisor
+    // cannot start. The sandbox has its own tests, and the image checks run it for real.
+    const run = start({ env, sandbox: false });
     await until(() => ak!.toolFetches === 1 && ak!.polls.length >= 2);
     const id = [...ak.connectors.keys()][0];
 

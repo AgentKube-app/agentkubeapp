@@ -1,0 +1,14 @@
+// `aka <agent> run "…" --json` (cli-look-and-feel.md §10): one JSON object with the agent, the conversation, the reply,
+// the files and the cost.
+import { getContext, type AgentKubeApp } from '@agentkubeapp/core';
+
+export async function runJson(api: AgentKubeApp, agent: string, message: string, o: { yes?: boolean }, io: { out: (t: string) => void; err: (t: string) => void }): Promise<number> {
+  // Without --yes an approval is not answered: the reply so far is printed and the exit code is 1.
+  const r = await api.run(agent, message, o.yes ? { onApproval: () => true } : {});
+  let cost: number | null = null;
+  try { cost = (await getContext(api, r.session)).usage?.totals.cost ?? null; } catch { /* the cost stays null */ }
+  io.out(`${JSON.stringify({ agent, conversation: r.session, reply: r.text, files: [...new Set(r.files.map((f) => f.name))], cost })}\n`);
+  for (const e of r.errors) io.err(`${e}\n`);
+  if (r.approval) io.err(`Waiting for approval: ${r.approval.items.map((i) => i.skill).join(', ') || 'a step'} (add --yes to approve)\n`);
+  return r.errors.length || r.approval ? 1 : 0;
+}

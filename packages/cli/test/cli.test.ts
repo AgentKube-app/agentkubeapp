@@ -6,7 +6,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkCliRequest, loadOrCreateKey, readConfig, updateConfig } from '@agentkubeapp/core';
-import { main, type Io } from '../src/cli.js';
+import { PassThrough } from 'node:stream';
+import { NO_MODEL_MESSAGE, main, printer, type Io } from '../src/cli.js';
+import { makeUi } from '../src/ui/index.js';
+import { lineReader } from '../src/lines.js';
 import { COMMANDS, NOT_AVAILABLE } from '../src/commands.js';
 
 type Reply = { status?: number; json?: unknown; sse?: unknown[] };
@@ -162,11 +165,11 @@ describe('command → operation', () => {
 
   const notYet = [['test', 'faq'], ['deploy', 'faq', 'dev'], ['promote', 'faq', 'prod'], ['rollback', 'faq', 'prod'], ['notify', 'support', 'hi'], ['audit', '10'], ['project', 'p', 'requirements'], ['project', 'p', 'requirements', 'approve'], ['project', 'p', 'team', 'add', 'b@x.test', 'qa']];
   for (const argv of notYet) {
-    it(`aka ${argv.join(' ')} → not available yet, no call`, async () => {
+    it(`aka ${argv.join(' ')} → not available yet (exit 2, stderr), no call`, async () => {
       signIn();
       const t = io();
-      expect(await main(argv, t)).toBe(0);
-      expect(t.stdout).toContain(NOT_AVAILABLE);
+      expect(await main(argv, t)).toBe(2);
+      expect(t.stderr).toContain(NOT_AVAILABLE);
       expect(seen).toHaveLength(0);
     });
   }
@@ -174,7 +177,15 @@ describe('command → operation', () => {
   it('help lists every command and marks the ones not available yet', async () => {
     const t = io();
     expect(await main(['help'], t)).toBe(0);
-    for (const c of COMMANDS) expect(t.stdout).toContain(c.usage);
+    // The grouped list (§4.3) names the commands; `aka help <command>` gives each one's usage.
+    for (const n of ['signup', 'login', 'logout', 'status', 'connect models', 'connect <service>', 'new project', 'project <name>', 'agents', 'build <name>', '<agent> chat', '<agent> run "…"', 'inbox', 'pick', 'approve', 'changes', 'notify', 'knowledge', 'schedule', 'test <agent>', 'env', 'deploy', 'promote', 'rollback', 'audit']) expect(t.stdout).toContain(n);
+    expect(t.stdout).toContain(`Marked "${NOT_AVAILABLE}" in the list: `);
+    for (const c of COMMANDS) {
+      const h = io();
+      expect(await main(['help', ...c.name.split(' ')], h)).toBe(0);
+      expect(h.stdout).toContain(c.usage);
+      if (c.operation === null) expect(h.stdout).toContain(NOT_AVAILABLE);
+    }
     expect(COMMANDS.filter((c) => c.operation === null).map((c) => c.name).sort()).toEqual(['audit', 'deploy', 'notify', 'project requirements', 'project team', 'promote', 'rollback', 'test'].sort());
   });
 });
@@ -188,7 +199,7 @@ describe('agent chat and run', () => {
     const t = io(['y']);
     expect(await main(['faq', 'run', 'email', 'Bob'], t)).toBe(0);
     expect(calls()).toEqual(['POST /api/sessions', 'POST /api/sessions/s1/messages', 'POST /api/sessions/s1/approval']);
-    expect(seen[0].body).toEqual({ agent: 'faq', source: 'use' });
+    expect(seen[0].body).toEqual({ agent: 'faq', source: 'use', channel: 'cli' });
     expect(seen[1].body).toEqual({ text: 'email Bob' });
     expect(seen[2].body).toEqual({ id: 'ap1', approve: true });
     expect(t.stdout).toContain('Let me ');
@@ -229,8 +240,9 @@ describe('agent chat and run', () => {
 });
 
 describe('build', () => {
-  it('asks for the name, sends the description, applies proposals like Apply all and tells the builder', async () => {
+  it('asks for the name; an existing agent opens the builder on it (change); applies proposals like Apply all', async () => {
     signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
     routes['POST /api/builder/sessions'] = () => ({ status: 201, json: { id: 'b1' } });
     let turn = 0;
     routes['POST /api/builder/sessions/b1/messages'] = () => {
@@ -246,24 +258,27 @@ describe('build', () => {
     routes['POST /api/files/apply'] = () => ({ json: { diagnostics: [] } });
     const t = io(['faq', 'Answers FAQs', 'y', null]);
     expect(await main(['build'], t), t.stderr).toBe(0);
-    expect(calls()).toEqual(['POST /api/builder/sessions', 'POST /api/builder/sessions/b1/messages', 'PUT /api/files/tools/lookup/TOOL.md', 'POST /api/files/apply', 'POST /api/builder/sessions/b1/messages']);
-    expect(seen[0].body).toEqual({ agent: 'faq' });
-    expect(seen[2].body).toMatchObject({ content: 'tool', builderSession: 'b1' });
-    expect(seen[3].body).toMatchObject({ path: 'agents/faq.md', diff: '@@', builderSession: 'b1' });
-    expect((seen[4].body as { text: string }).text).toContain('agents/broken.md');
+    expect(calls()).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b1/messages', 'PUT /api/files/tools/lookup/TOOL.md', 'POST /api/files/apply', 'POST /api/builder/sessions/b1/messages']);
+    expect(seen[2].body).toEqual({ agent: 'faq' });
+    expect((seen[3].body as { text: string }).text).toBe('Answers FAQs');
+    expect(seen[4].body).toMatchObject({ content: 'tool', builderSession: 'b1' });
+    expect(seen[5].body).toMatchObject({ path: 'agents/faq.md', diff: '@@', builderSession: 'b1' });
+    expect((seen[6].body as { text: string }).text).toContain('agents/broken.md');
     expect(t.stdout).toContain('Not created: agents/broken.md');
   });
 
-  it('build <name> <description> --yes applies without asking; n rejects the proposals', async () => {
+  it('a new name opens a new-agent builder that names the agent; --yes applies without asking; n rejects', async () => {
     signIn();
+    routes['GET /api/agents'] = () => ({ json: [] });
     routes['POST /api/builder/sessions'] = () => ({ json: { id: 'b2' } });
     routes['POST /api/builder/sessions/b2/messages'] = () => ({ sse: [{ type: 'block', block: { type: 'proposal', id: 'p1', agents: [{ name: 'a1', path: 'agents/a1.md', content: 'A' }], handoffs: [], files: [{ path: 'knowledge/x.md', content: 'K' }] } }, { type: 'done' }] });
     routes['PUT /api/files/knowledge/x.md'] = () => ({ json: {} });
     routes['PUT /api/files/agents/a1.md'] = () => ({ json: {} });
     const t = io([null]);
     expect(await main(['build', 'a1', 'A', 'two', 'agent', 'desk', '--yes'], t)).toBe(0);
-    expect(calls().slice(0, 4)).toEqual(['POST /api/builder/sessions', 'POST /api/builder/sessions/b2/messages', 'PUT /api/files/knowledge/x.md', 'PUT /api/files/agents/a1.md']);
-    expect(seen[1].body).toEqual({ text: 'A two agent desk' });
+    expect(calls().slice(0, 6)).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b2/messages', 'PUT /api/files/knowledge/x.md', 'PUT /api/files/agents/a1.md']);
+    expect(seen[2].body).toEqual({});
+    expect(seen[3].body).toEqual({ text: 'Create a new agent named a1. A two agent desk' });
     // 5 automatic follow-ups at most (the console's automatic mode)
     expect(calls().filter((c) => c.endsWith('/messages')).length).toBeLessThanOrEqual(7);
 
@@ -272,7 +287,198 @@ describe('build', () => {
     routes['POST /api/builder/sessions/b2/reject'] = () => ({ json: { ok: true } });
     const t2 = io(['n', null]);
     expect(await main(['build', 'z', 'something'], t2)).toBe(0);
-    expect(calls()).toEqual(['POST /api/builder/sessions', 'POST /api/builder/sessions/b2/messages', 'POST /api/builder/sessions/b2/reject']);
-    expect(seen[2].body).toEqual({ blockType: 'source', path: 'agents/z.md' });
+    expect(calls()).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b2/messages', 'POST /api/builder/sessions/b2/reject']);
+    expect(seen[4].body).toEqual({ blockType: 'source', path: 'agents/z.md' });
+  });
+});
+
+describe('build: d shows the changes (§8.3)', () => {
+  it('d prints the content and diff from the blocks, calls nothing, then asks again', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'b3' } });
+    routes['POST /api/builder/sessions/b3/messages'] = () => ({ sse: [
+      { type: 'block', block: { type: 'source', path: 'agents/hours-bot/hours.md', content: 'Opening hours: Mon-Fri 9-5\n', diagnostics: [] } },
+      { type: 'block', block: { type: 'diff', path: 'agents/x.md', diff: '@@ -1 +1 @@\n-old\n+new', diagnostics: [] } },
+      { type: 'done' }] });
+    routes['POST /api/builder/sessions/b3/reject'] = () => ({ json: { ok: true } });
+    const t = io(['d', 'n', null]);
+    expect(await main(['build', 'hours-bot', 'hours'], t)).toBe(0);
+    expect(t.stdout).toContain('Builder › Proposed changes:\n  + agents/hours-bot/hours.md   new\n  ~ agents/x.md                 +1 −1\n');
+    expect(t.stdout).toContain('  ─── agents/hours-bot/hours.md ───\n  + Opening hours: Mon-Fri 9-5\n  ─── agents/x.md ───\n  @@ -1 +1 @@\n  -old\n  +new\n');
+    expect(calls()).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b3/messages', 'POST /api/builder/sessions/b3/reject', 'POST /api/builder/sessions/b3/reject']);
+  });
+});
+
+describe('CLI E2E rough edges', () => {
+  const noModel = { type: 'error', message: 'no provider for model "default" (check providers.yaml)' };
+
+  it('item 3: no model → the plain message, never providers.yaml; connect models opens Settings › Models and providers', async () => {
+    signIn();
+    routes['POST /api/sessions'] = () => ({ json: { id: 's1' } });
+    routes['POST /api/sessions/s1/messages'] = () => ({ sse: [noModel, { type: 'done' }] });
+    const t = io();
+    expect(await main(['faq', 'run', 'hi'], t)).toBe(1);
+    expect(t.stderr).toContain(NO_MODEL_MESSAGE);
+    expect(t.stderr).not.toContain('providers.yaml');
+    const t2 = io();
+    expect(await main(['connect', 'models'], t2)).toBe(0);
+    expect(t2.opened).toEqual([`${base}/settings/models-and-providers`]);
+  });
+
+  it('item 4: a bare y at you> is not sent to the builder', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'b1' } });
+    routes['POST /api/builder/sessions/b1/messages'] = () => ({ sse: [{ type: 'text', delta: 'ok' }, { type: 'done' }] });
+    const t = io(['y', null]);
+    expect(await main(['build', 'faq', 'Answers FAQs'], t)).toBe(0);
+    expect(calls()).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b1/messages']);
+    expect(t.stdout).toContain('Nothing to approve.');
+  });
+
+  it('items 5 and 9: build and chat exit 1 after an error', async () => {
+    signIn();
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'b1' } });
+    routes['POST /api/builder/sessions/b1/messages'] = () => ({ sse: [noModel, { type: 'done' }] });
+    expect(await main(['build', 'faq', 'x'], io([null]))).toBe(1);
+    routes['POST /api/sessions'] = () => ({ json: { id: 's1' } });
+    routes['POST /api/sessions/s1/messages'] = () => ({ sse: [noModel, { type: 'done' }] });
+    expect(await main(['faq', 'chat'], io(['hi', null]))).toBe(1);
+  });
+
+  it('item 6: piped stdin echoes each line after you>', async () => {
+    signIn();
+    routes['POST /api/sessions'] = () => ({ json: { id: 's1' } });
+    routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Mon-Fri' }, { type: 'done' }] });
+    const t = io(['When are you open?', null]); t.interactive = false;
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(t.stdout).toContain('When are you open?\n');
+  });
+
+  it('item 7: new project without --agent asks for the first agent, or fails with a usage line when piped stdin is empty', async () => {
+    signIn();
+    routes['POST /api/projects'] = () => ({ status: 201, json: { project: { slug: 'oss-demo' }, files: [] } });
+    const t = io(['faq-bot']);
+    expect(await main(['new', 'project', 'OSS', 'demo'], t), t.stderr).toBe(0);
+    expect(seen[0].body).toMatchObject({ name: 'OSS demo', agent: 'faq-bot' });
+    seen = [];
+    const p = io(); p.interactive = false;
+    expect(await main(['new', 'project', 'OSS', 'demo'], p)).toBe(2);
+    expect(p.stderr).toContain('Usage: aka new project');
+    expect(seen).toHaveLength(0);
+  });
+
+  it('item 10: status says Environments: not available yet, no variable names', async () => {
+    signIn();
+    routes['GET /api/projects'] = () => ({ json: { projects: [] } });
+    routes['GET /api/agents'] = () => ({ json: [] });
+    routes['GET /api/org/environments/defined'] = () => ({ status: 400, json: { error: 'no control plane configured (AGENTKUBEAPP_CONTROL_URL)' } });
+    routes['GET /api/inbox'] = () => ({ json: { items: [] } });
+    const t = io();
+    expect(await main(['status'], t)).toBe(0);
+    expect(t.stdout).toMatch(new RegExp(`Environments +${NOT_AVAILABLE}`));
+    expect(t.stdout).not.toContain('AGENTKUBEAPP_CONTROL_URL');
+  });
+
+  it('item 12: signup says to finish in the browser, the approval hint and the wait', async () => {
+    routes['POST /api/cli/token'] = () => ({ json: { token: 't', org: 'o', email: 'e@x.test' } });
+    const t = io();
+    t.open = async (u: string) => { const q = new URL(u).searchParams; await fetch(`http://127.0.0.1:${q.get('cli')}/callback?code=c&state=${q.get('state')}`); };
+    expect(await main(['signup', '--base', base], t)).toBe(0);
+    expect(t.stdout).toContain('Finish signing up there. Waiting up to 10 minutes…');
+    expect(t.stdout).toContain('┃ Your account is waiting for approval.\n  ┃ Run aka login once it\'s approved.');
+  });
+});
+
+describe('fix2', () => {
+  it('build at the end of piped stdin ends cleanly (no ERR_USE_AFTER_CLOSE)', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'b1' } });
+    routes['POST /api/builder/sessions/b1/messages'] = () => ({ sse: [{ type: 'text', delta: 'ok' }, { type: 'done' }] });
+    const input = new PassThrough(); const output = new PassThrough(); output.resume();
+    const { rl, ask } = lineReader(input, output, false);
+    const t = io(); t.interactive = false;
+    // The input ends while a prompt waits, as with a pipe that closes after the last line.
+    let asked = 0;
+    t.ask = (p) => { const l = ask(p); setTimeout(() => (asked++ ? input.end() : input.write('y\n')), 10); return l; };
+    expect(await main(['build', 'faq', 'hi'], t), t.stderr).toBe(0);
+    expect(t.stdout).toContain('Nothing to approve.');
+    rl.close();
+  });
+
+  it('new project reads the first agent name from piped stdin', async () => {
+    signIn();
+    routes['POST /api/projects'] = () => ({ status: 201, json: { project: { slug: 'oss-demo' }, files: [] } });
+    const t = io(['faq-bot']); t.interactive = false;
+    expect(await main(['new', 'project', 'OSS', 'demo'], t), t.stderr).toBe(0);
+    expect(seen[0].body).toMatchObject({ name: 'OSS demo', agent: 'faq-bot' });
+  });
+
+  it('login says to finish signing in, without the approval sentence', async () => {
+    routes['POST /api/cli/token'] = () => ({ json: { token: 't', org: 'o', email: 'e@x.test' } });
+    const t = io();
+    t.open = async (u: string) => { const q = new URL(u).searchParams; await fetch(`http://127.0.0.1:${q.get('cli')}/callback?code=c&state=${q.get('state')}`); };
+    expect(await main(['login', '--base', base], t)).toBe(0);
+    expect(t.stdout).toContain('Finish signing in there. Waiting up to 10 minutes…\n');
+    expect(t.stdout).not.toContain('approv');
+  });
+});
+
+describe('builder playback', () => {
+  it('prints the playback summary, structure and suggested guardrails', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'b9' } });
+    routes['POST /api/builder/sessions/b9/messages'] = () => ({ sse: [{ type: 'block', block: { type: 'playback', id: 'pb1', agentType: 'support', summary: 'One open step that answers hours questions.', structure: 'prompt-based: one step', guardrails: [{ text: 'Never guess holiday hours', required: false }] } }, { type: 'done' }] });
+    const t = io([null]);
+    expect(await main(['build', 'hours-bot', 'Opening hours'], t)).toBe(0);
+    expect(t.stdout).toContain('prompt-based: one step');
+    expect(t.stdout).toContain('One open step that answers hours questions.');
+    expect(t.stdout).toContain('    ✓ Never guess holiday hours');
+  });
+});
+
+describe('final fix', () => {
+  it('build exits 1 with a §22 message when the builder agents are not installed, before any builder session', async () => {
+    signIn();
+    routes['GET /api/health'] = () => ({ json: { ok: true, builder: false, builderSource: { source: 'dir', installed: false, version: '' } } });
+    const t = io(['y', null]);
+    expect(await main(['build', 'opening-hours', 'Answers questions about opening hours'], t)).toBe(1);
+    expect(t.stderr).toBe('✗ Our builder agents are not installed.\n');
+    expect(calls()).toEqual(['GET /api/health']);
+  });
+
+  it('chat replies wrap on word boundaries at the terminal width, in the app and in plain chat', () => {
+    const t = io(); t.tty = true; t.columns = 30;
+    const p = printer(makeUi({ tty: false, env: {} }), t, { prefix: 'hours-bot' });
+    // Streamed in pieces that split words, as the model sends them.
+    for (const d of ["I'm sorry, but I have two diff", 'erent sets of hours for Saturday, so I can', "'t give you a reliable ans", 'wer. Seeabcdefghijklmnopqrstuvwxyz0123456789 ok']) p({ type: 'text', delta: d });
+    p.end();
+    expect(t.stdout.split('\n').filter(Boolean)).toEqual([
+      "hours-bot › I'm sorry, but I",
+      'have two different sets of',
+      "hours for Saturday, so I can't",
+      'give you a reliable answer.',
+      'Seeabcdefghijklmnopqrstuvwxyz0',
+      '123456789 ok',
+    ]);
+    // Piped (not a terminal), the text passes through as streamed.
+    const piped = io(); const q = printer(makeUi({ tty: false, env: {} }), piped);
+    q({ type: 'text', delta: 'two diff' }); q({ type: 'text', delta: 'erent words' }); q.end();
+    expect(piped.stdout).toBe('two different words\n');
+  });
+
+  it('login and signup print the same header, differing only in the title', async () => {
+    routes['POST /api/cli/token'] = () => ({ json: { token: 't', org: 'o', email: 'e@x.test' } });
+    const headerOf = async (cmd: 'login' | 'signup') => {
+      const t = io();
+      t.open = async (u: string) => { const q = new URL(u).searchParams; await fetch(`http://127.0.0.1:${q.get('cli')}/callback?code=c&state=${q.get('state')}`); };
+      expect(await main([cmd, '--base', base], t)).toBe(0);
+      return t.stdout.split('\n')[0];
+    };
+    expect(await headerOf('signup')).toBe('▲ AgentKubeApp  Sign up');
+    expect(await headerOf('login')).toBe('▲ AgentKubeApp  Sign in');
   });
 });

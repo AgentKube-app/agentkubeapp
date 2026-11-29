@@ -6,6 +6,16 @@ export { browserSignIn, listenForCallback, newState, sameState, signinUrl, devic
 export { DEFAULT_BASE, clearToken, configDir, keyFile, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig, writeConfig, type CliConfig } from './config.js';
 export { CLI_HEADERS, MAX_CLOCK_SKEW_MS, checkCliRequest, newCliKey, privateKeyFromPem, publicKeyFromRaw, rawPublicKey, requestText, signCliRequest, signText, verifyText } from './sign.js';
 export { agentTypeOf, agentTypeOfFile } from './agent-type.js';
+export { gatewayPairing, gatewaySandbox, gatewayStatus, type GatewayPairImage, type GatewayPairing, type GatewaySandbox, type GatewayStatus, type GatewayTool, type GatewayView } from './api-gateway.js';
+export * from './api-chat.js';
+export { accessView, inviteMember, orgMembers, whoAmI, type ApiKeyInfo, type Me, type OrgInvite, type OrgMember } from './api-account.js';
+export { providers, testProvider, type ProviderInfo, type ProvidersInfo, type ProviderTest } from './api-models.js';
+export { agentDetail, deleteAgent, type AgentDetail, type AgentTarget } from './api-agents.js';
+export { conversation, conversations, type ConversationSummary, type ConversationView } from './api-conversations.js';
+export { testCases, type TestCaseSummary, type TestRunSummary, type TestsView } from './api-tests.js';
+export { knowledgeJob, knowledgeSources, testKnowledge, uploadKnowledge, type IndexJob, type KnowledgeSourceInfo, type Passage } from './api-knowledge.js';
+export { agentMemory, memoryProposal, type MemoryView } from './api-memory.js';
+export { mcpServers, reconnectMcp, skillList, testTool, toolList, type McpServer, type SkillEntry, type ToolEntry, type ToolTest } from './api-tools.js';
 
 import { AgentKubeApp } from './api.js';
 import { loadKey, readConfig, resolveBase } from './config.js';

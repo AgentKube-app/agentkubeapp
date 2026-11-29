@@ -2,6 +2,8 @@
 // Boundary check for the open-source repository: no file in agentkubeapp/ may import code from AKA's private repositories
 // (agentkubeapp-cloud, agentkubeapp-internal), by relative path or by package name. scripts/boundary/map.json names the
 // private packages and folders. With --fail (what `npm run boundary` passes) any crossing fails the run.
+// It also fails when a tracked public text file carries an internal Q&A reference (the letter Q and 3-4 digits as one word);
+// binary files (a NUL byte in the first 8 KB) are skipped. Outside a Git checkout every file of the tree is checked.
 //   node scripts/boundary/check.mjs              # summary + every crossing
 //   node scripts/boundary/check.mjs --summary    # counts only
 //   node scripts/boundary/check.mjs --json       # machine-readable
@@ -12,6 +14,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 
 const PUB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUTER = path.dirname(PUB);
@@ -109,6 +112,20 @@ for (const abs of walk(PUB)) {
   }
 }
 
+// ---- internal Q&A references in tracked text files ------------------------------------------------------------------
+const QREF = /\bQ[0-9]{3,4}\b/;
+function trackedFiles() {
+  const g = spawnSync('git', ['-C', PUB, 'ls-files', '-z'], { encoding: 'utf8' });
+  if (g.status !== 0 || !g.stdout) return walk(PUB);
+  return g.stdout.split('\0').filter(Boolean).map((f) => path.join(PUB, f)).filter((f) => existsSync(f) && statSync(f).isFile());
+}
+const qrefs = [];
+for (const abs of trackedFiles()) {
+  const buf = readFileSync(abs);
+  if (buf.subarray(0, 8192).includes(0)) continue;
+  buf.toString('utf8').split('\n').forEach((text, i) => { if (QREF.test(text)) qrefs.push({ file: rel(abs), line: i + 1 }); });
+}
+
 const count = (f) => crossings.filter(f).length;
 const summary = {
   publicFilesScanned: scanned,
@@ -118,12 +135,13 @@ const summary = {
   publicToInternal: count((c) => c.side === 'internal'),
   other: count((c) => c.side !== 'cloud' && c.side !== 'internal'),
   tests: count((c) => c.test),
+  qaReferences: qrefs.length,
 };
 const byFile = {};
 for (const c of crossings) byFile[c.from] = (byFile[c.from] ?? 0) + 1;
 
 if (args.has('--json')) {
-  console.log(JSON.stringify({ summary, byFile, crossings }, null, 2));
+  console.log(JSON.stringify({ summary, byFile, crossings, qrefs }, null, 2));
 } else {
   console.log(`boundary check (agentkubeapp imports nothing private)${SIDE_BY_SIDE ? '' : ' [public checkout alone]'}`);
   console.log(`  public files scanned      ${summary.publicFilesScanned}`);
@@ -134,6 +152,9 @@ if (args.has('--json')) {
   if (Object.keys(byFile).length) console.log('  by file:');
   for (const [f, n] of Object.entries(byFile).sort((a, b) => b[1] - a[1])) console.log(`    ${String(n).padStart(3)}  ${f}`);
   if (!args.has('--summary')) for (const c of crossings) console.log(`    ${c.from}:${c.line}  ${c.spec}  -> ${c.target} [${c.side}${c.typeOnly ? ', type' : ''}]`);
+  console.log(`  Q&A references            ${summary.qaReferences}`);
+  if (!args.has('--summary')) for (const q of qrefs) console.log(`    ${q.file}:${q.line}  internal Q&A reference`);
   console.log(crossings.length ? `FAILED: ${crossings.length} crossing(s)` : 'passed: no crossings');
+  console.log(qrefs.length ? `FAILED: ${qrefs.length} Q&A reference(s)` : 'passed: no Q&A references');
 }
-process.exit(args.has('--fail') && crossings.length ? 1 : 0);
+process.exit(args.has('--fail') && (crossings.length || qrefs.length) ? 1 : 0);

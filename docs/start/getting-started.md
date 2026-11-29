@@ -1,5 +1,31 @@
 # Getting started
 
+## Two ways to start
+
+### From your terminal: the `aka` CLI
+
+**[Quick start from the terminal](cli-quickstart.md)** · Install in one line:
+
+```bash
+curl -fsSL https://agentkube.app/install.sh | sh
+```
+
+Then type `aka`. Sign up, build an agent from a conversation, and chat with it, all in the terminal.
+
+![The aka CLI: the AgentKube.app header and a chat with an agent](../assets/cli/chat.png)
+
+### In your browser: the console
+
+**[Quick setup in the console](#quick-setup)** · Sign up at [agentkube.app](https://agentkube.app), describe your agent
+in the Build chat, then try it.
+
+![The console: building an agent from a conversation, with the agent file beside it](../assets/screenshots/build.png)
+
+The rest of this page walks through the console. For the terminal, follow the
+[Quick start from the terminal](cli-quickstart.md).
+
+---
+
 It takes about 10 minutes to sign up, build your first agent, try it and put it on a web page. You need no
 infrastructure for this: AgentKube.app hosts it. Running your own gateway, to keep tools and data on your machine, is
 an optional step at the end.

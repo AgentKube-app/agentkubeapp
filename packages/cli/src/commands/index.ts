@@ -1,0 +1,32 @@
+// The commands of this folder, picked by their words. main() asks here first; undefined: not one of these.
+import { COMMANDS } from '../commands.js';
+import { keys, members, whoami } from './account.js';
+import { remove, show } from './agent.js';
+import { config } from './config.js';
+import { conversation, conversations } from './conversations.js';
+import { knowledge } from './knowledge.js';
+import { memory } from './memory.js';
+import { models } from './models.js';
+import { projects } from './projects.js';
+import { tests } from './tests.js';
+import { mcp, skills, tools } from './tools.js';
+import type { Ctx } from './context.js';
+
+export type { Ctx } from './context.js';
+export { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit } from './messages.js';
+
+type Run = (ctx: Ctx) => Promise<number>;
+const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, knowledge, tools, skills, mcp, members, keys };
+/** `aka <agent> <word>`. */
+const AGENT: Record<string, Run> = { show, delete: remove, memory };
+
+/** The first words of the registry's commands (and the gateway's): never an agent name in `aka <agent> show`. */
+const reserved = () => new Set([...COMMANDS.map((c) => c.usage.split(' ')[1]).filter((w) => w && !w.startsWith('<')), 'gateway']);
+
+export async function runAreaCommand(ctx: Ctx): Promise<number | undefined> {
+  const [w0, w1] = ctx.words;
+  if (!w0 || (w0 === 'knowledge' && w1 === 'refresh')) return undefined;
+  if (Object.hasOwn(TOP, w0)) return await TOP[w0](ctx);
+  if (w1 && Object.hasOwn(AGENT, w1) && !reserved().has(w0)) return await AGENT[w1](ctx);
+  return undefined;
+}
