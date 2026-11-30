@@ -7,7 +7,11 @@ import {
 } from '@agentkubeapp/core';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command } from './commands.js';
 import { gateway } from './commands/gateway.js';
+import { projectSummary } from './commands/projects.js';
+import { connectGitHub, projectRepository } from './commands/repository.js';
+import { projectRequirementsCommand } from './commands/requirements.js';
 import { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit, runAreaCommand } from './commands/index.js';
+import { lastChangeText } from './commands/context.js';
 import { SYM, cliVersion, header, headerLine, makeUi, padEnd, spinner, visibleWidth, wordWrap, type HeaderInfo, type Ui, type WordWrap } from './ui/index.js';
 import { chatScreen } from './chat/chat.js';
 import { runJson } from './chat/run-json.js';
@@ -49,9 +53,9 @@ const plainMessage = (ui: Ui, message: string) => (/no provider for model/i.test
 /** Exit code of a "not available yet" command, so a script can tell it did nothing. */
 export const EXIT_NOT_AVAILABLE = 2;
 
-export interface Flags { base?: string; project?: string; file?: string; type?: string; agent?: string; role?: string; args?: string; example?: boolean; yes?: boolean; help?: boolean; plain?: boolean; json?: boolean }
-const VALUE_FLAGS = new Set(['base', 'project', 'file', 'type', 'agent', 'role', 'args']);
-const BOOL_FLAGS = new Set(['example', 'yes', 'help', 'plain', 'json']);
+export interface Flags { base?: string; project?: string; file?: string; type?: string; agent?: string; role?: string; args?: string; members?: string; example?: boolean; 'require-approval'?: boolean; 'keep-memory'?: boolean; 'remove-memory'?: boolean; branch?: string; yes?: boolean; help?: boolean; plain?: boolean; json?: boolean }
+const VALUE_FLAGS = new Set(['base', 'project', 'file', 'type', 'agent', 'role', 'args', 'members', 'branch']);
+const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'plain', 'json']);
 
 export function parseArgs(argv: string[]): { words: string[]; flags: Flags } {
   const words: string[] = []; const flags: Flags = {};
@@ -127,7 +131,8 @@ export async function main(argv: string[], io0: Io): Promise<number> {
       io.out(`${(asked.length && commandHelp(ui, asked)) || helpText(ui)}\n`);
       return 0;
     }
-    const area = await runAreaCommand({ words, flags, ui, io, cfg, base, dir, sdk, needSignIn, usage: (m) => new UsageError(m) });
+    const areaCtx = () => ({ words, flags, ui, io, cfg, base, dir, sdk, needSignIn, usage: (m: string) => new UsageError(m) });
+    const area = await runAreaCommand(areaCtx());
     if (area !== undefined) return area;
     switch (w0) {
       case 'signup': case 'login': {
@@ -169,6 +174,8 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         if (w1 !== 'project') throw new UsageError('Usage: aka new project <name>');
         const name = rest.join(' ').trim();
         if (!name) throw new UsageError(`Usage: ${command('new project')!.usage}`);
+        // the console shows "Require human approval" for a Workflow only; the CLI refuses it elsewhere instead of dropping it
+        if (flags['require-approval'] && (flags.type ?? 'steps') !== 'workflow') throw new UsageError('--require-approval needs --type workflow (human approval is a Workflow option)');
         needSignIn();
         let agent = flags.agent?.trim();
         if (!agent) {
@@ -176,19 +183,28 @@ export async function main(argv: string[], io0: Io): Promise<number> {
           agent = ((await io.ask(`  ${ui.needs('First agent name:')} `)) ?? '').trim();
           if (!agent) throw new UsageError(`Usage: ${command('new project')!.usage}${io.interactive === false ? " (the first agent's name: --agent <name>)" : ''}`);
         }
-        const r = await sdk().createProject({ name, type: flags.type ?? 'steps', agent, start: flags.example ? 'example' : 'empty' });
-        io.out(`  ${ui.ok(`Created project ${ui.white(String(r.project.slug ?? name))}`)}\n${(r.files ?? []).map((f) => `    ${ui.grey(f)}\n`).join('')}`);
+        // Capability 5: the console's New project form ("Require human approval": --require-approval; the server keeps it for
+        // a Workflow only), then the new project becomes the current one, as the console opens it.
+        const r = await sdk().createProject({ name, type: flags.type ?? 'steps', agent, start: flags.example ? 'example' : 'empty', ...(flags['require-approval'] ? { requireApproval: true } : {}) });
+        const slug = String(r.project.slug ?? name);
+        io.out(`  ${ui.ok(`Created project ${ui.white(slug)}`)}\n${(r.files ?? []).map((f) => `    ${ui.grey(f)}\n`).join('')}`);
+        updateConfig({ project: slug }, dir);
+        io.out(`  ${ui.ok(`Project: ${ui.white(slug)} for every command (--project overrides it)`)}\n`);
         io.out(`\n  Next: ${ui.blue(`aka build ${agent} "What it should do"`)}\n`);
         return 0;
       }
       case 'project': {
         if (!w1) throw new UsageError(`Usage: ${command('project')!.usage}`);
-        if (rest[0] === 'requirements') return notYet('project requirements');
+        // capability 7: the project's requirements (the console's Requirements); approve stays "not available yet", as before
+        if (rest[0] === 'requirements') return await projectRequirementsCommand(areaCtx(), w1, rest.slice(1), () => notYet('project requirements'));
         if (rest[0] === 'team') return notYet('project team');
+        // capability 6: the project's repository (the console's Project › Project repository)
+        if (rest[0] === 'repo' || rest[0] === 'connect' || rest[0] === 'disconnect') return await projectRepository(areaCtx(), w1, rest[0], rest.slice(1));
         if (rest.length) throw new UsageError(`Usage: ${command('project')!.usage}`);
         needSignIn();
         const { project } = await sdk().project(w1);
-        io.out(JSON.stringify(project, null, 2) + '\n');
+        // Capability 5: a readable summary like the other show commands; --json the raw object
+        io.out(flags.json ? `${JSON.stringify(project)}\n` : projectSummary(ui, project));
         return 0;
       }
       case 'build': return await build(sdk, w1, rest.join(' ').trim(), flags, ui, io, needSignIn);
@@ -250,6 +266,8 @@ export async function main(argv: string[], io0: Io): Promise<number> {
       }
       case 'connect': {
         if (!w1) throw new UsageError(`Usage: ${command('connect')!.usage}`);
+        // capability 6: GitHub is linked for the organization on the console's Repository page (not Channels)
+        if (w1 === 'github' && !rest.length) return await connectGitHub(areaCtx());
         if (w1 === 'models' && !rest.length) {
           const modelsUrl = `${base}/settings/models-and-providers`;
           io.out(`Opening ${modelsUrl} to add your model key. Keys are entered there, never in the terminal.\n`);
@@ -293,14 +311,17 @@ function withEcho(io: Io): Io {
   return { ...io, ask: async (prompt) => { const l = await io.ask(prompt); if (l !== null) io.out(`${l}\n`); return l; } };
 }
 
-/** `aka agents` (§7.1): name, then type · project · description. */
+/** `aka agents` (§7.1): name, then type · project · last change · description. The last change is the console's Committed
+ *  line after the file (who · vN · when; capability 8), from the server's `lastChange`. */
 function agentRows(ui: Ui, list: Array<Record<string, unknown>>): string[] {
   const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+  const changed = (a: Record<string, unknown>) => lastChangeText(a.lastChange as { by?: string; version?: string; at?: string } | undefined);
   const wName = Math.max(0, ...list.map((a) => s(a.name).length));
   const wType = Math.max(0, ...list.map((a) => s(a.type).length));
   const wProj = Math.max(0, ...list.map((a) => s(a.project).length));
+  const wChange = Math.max(0, ...list.map((a) => changed(a).length));
   return list.map((a) => {
-    const meta = [a.type !== undefined ? s(a.type).padEnd(wType) : '', wProj ? s(a.project).padEnd(wProj) : ''].filter((x) => x !== '');
+    const meta = [a.type !== undefined ? s(a.type).padEnd(wType) : '', wProj ? s(a.project).padEnd(wProj) : '', wChange ? changed(a).padEnd(wChange) : ''].filter((x) => x !== '');
     const desc = s(a.description);
     const grey = meta.length ? `${meta.join(' · ')}${desc ? ' ·' : ''}` : '';
     return `  ${padEnd(ui.white(s(a.name)), wName + 3)}${grey ? `${ui.grey(grey)}${desc ? ' ' : ''}` : ''}${desc}`.trimEnd();

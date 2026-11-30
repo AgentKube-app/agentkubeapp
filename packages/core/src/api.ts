@@ -50,7 +50,7 @@ export class AgentKubeApp {
   // ---- projects (3) ----
   projects() { return this.c.request<{ projects: Array<Record<string, unknown>>; default?: string }>('GET', '/api/projects'); }
   project(slug: string) { return this.c.request<{ project: Record<string, unknown> }>('GET', `/api/projects/${enc(slug)}`); }
-  createProject(body: { name: string; type: string; agent?: string; start?: 'empty' | 'example' }) { return this.c.request<{ project: Record<string, unknown>; files: string[] }>('POST', '/api/projects', body); }
+  createProject(body: { name: string; type: string; agent?: string; start?: 'empty' | 'example'; requireApproval?: boolean }) { return this.c.request<{ project: Record<string, unknown>; files: string[] }>('POST', '/api/projects', body); }
 
   // ---- agents (4) ----
   agents() { return this.c.request<Array<Record<string, unknown>>>('GET', '/api/agents'); }

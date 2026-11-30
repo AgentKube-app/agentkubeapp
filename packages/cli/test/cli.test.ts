@@ -163,7 +163,7 @@ describe('command → operation', () => {
     expect(seen).toHaveLength(0);
   });
 
-  const notYet = [['test', 'faq'], ['deploy', 'faq', 'dev'], ['promote', 'faq', 'prod'], ['rollback', 'faq', 'prod'], ['notify', 'support', 'hi'], ['audit', '10'], ['project', 'p', 'requirements'], ['project', 'p', 'requirements', 'approve'], ['project', 'p', 'team', 'add', 'b@x.test', 'qa']];
+  const notYet = [['test', 'faq'], ['deploy', 'faq', 'dev'], ['promote', 'faq', 'prod'], ['rollback', 'faq', 'prod'], ['notify', 'support', 'hi'], ['audit', '10'], ['project', 'p', 'requirements', 'approve'], ['project', 'p', 'team', 'add', 'b@x.test', 'qa']];
   for (const argv of notYet) {
     it(`aka ${argv.join(' ')} → not available yet (exit 2, stderr), no call`, async () => {
       signIn();
@@ -186,7 +186,7 @@ describe('command → operation', () => {
       expect(h.stdout).toContain(c.usage);
       if (c.operation === null) expect(h.stdout).toContain(NOT_AVAILABLE);
     }
-    expect(COMMANDS.filter((c) => c.operation === null).map((c) => c.name).sort()).toEqual(['audit', 'deploy', 'notify', 'project requirements', 'project team', 'promote', 'rollback', 'test'].sort());
+    expect(COMMANDS.filter((c) => c.operation === null).map((c) => c.name).sort()).toEqual(['audit', 'deploy', 'notify', 'project requirements approve', 'project team', 'promote', 'rollback', 'test'].sort());
   });
 });
 

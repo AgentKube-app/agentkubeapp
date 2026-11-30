@@ -8,9 +8,13 @@ export { CLI_HEADERS, MAX_CLOCK_SKEW_MS, checkCliRequest, newCliKey, privateKeyF
 export { agentTypeOf, agentTypeOfFile } from './agent-type.js';
 export { gatewayPairing, gatewaySandbox, gatewayStatus, type GatewayPairImage, type GatewayPairing, type GatewaySandbox, type GatewayStatus, type GatewayTool, type GatewayView } from './api-gateway.js';
 export * from './api-chat.js';
-export { accessView, inviteMember, orgMembers, whoAmI, type ApiKeyInfo, type Me, type OrgInvite, type OrgMember } from './api-account.js';
+export { accessView, createGroup, deleteGroup, inviteMember, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type ApiKeyInfo, type Me, type OrgGroup, type OrgInvite, type OrgMember, type OrgMembers, type RoleAssignment, type RolesTableView, type ViaGroup } from './api-account.js';
+export { projectRequirements, updateRequirements, type RequirementsView } from './api-requirements.js';
+export { connectProjectRepo, disconnectProjectRepo, projectRepo, projectRepoChoices, type OrgGitHubLine, type ProjectRepoLine, type ProjectRepoMoved, type ProjectRepoStatus, type RepoChoice } from './api-repository.js';
+export { approvePendingGrants, cancelScheduledChange, importPolicy, pendingGrants, policyView, rejectPendingGrants, scheduledChanges, syncPolicy, type PendingGrantChange, type PolicyView, type ScheduledOwnerChange } from './api-policy.js';
 export { providers, testProvider, type ProviderInfo, type ProvidersInfo, type ProviderTest } from './api-models.js';
-export { agentDetail, deleteAgent, type AgentDetail, type AgentTarget } from './api-agents.js';
+export { agentDetail, deleteAgent, agentPackages, removeAgentPackages, type AgentDetail, type AgentTarget, type AgentLastChange, type AgentDeleteView, type AgentDeleted, type AgentToolPackages, type AgentPackagesView } from './api-agents.js';
+export { agentSteps, saveAgentSteps, agentKnowledge, attachAgentKnowledge, detachAgentKnowledge, type AgentStepsView, type StepCard, type AgentConfigWrite, type KnowledgeRow, type AgentKnowledgeView } from './api-agent-config.js';
 export { conversation, conversations, type ConversationSummary, type ConversationView } from './api-conversations.js';
 export { testCases, type TestCaseSummary, type TestRunSummary, type TestsView } from './api-tests.js';
 export { knowledgeJob, knowledgeSources, testKnowledge, uploadKnowledge, type IndexJob, type KnowledgeSourceInfo, type Passage } from './api-knowledge.js';

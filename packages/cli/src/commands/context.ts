@@ -56,6 +56,17 @@ export function when(iso: unknown, now = new Date()): string {
   if (d.toDateString() === now.toDateString()) return `today ${hm}`;
   return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ` ${d.getFullYear()}` : ''}`;
 }
+/** The console's time on its Committed line (BuildPage `shortWhen`): `Nov 30, 17:14`, local time. */
+export function shortWhen(iso: unknown): string {
+  const d = new Date(str(iso));
+  if (!str(iso) || Number.isNaN(d.getTime())) return '';
+  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+/** The console's Committed line after the file (capability 8): `who · vN · when`, each only when the server sent it. */
+export function lastChangeText(lc: { by?: string; version?: string; at?: string } | undefined): string {
+  if (!lc) return '';
+  return [lc.by, lc.version, shortWhen(lc.at)].filter(Boolean).join(' · ');
+}
 /** `2h ago`, `1d ago` (§13). */
 export function ago(iso: unknown, now = Date.now()): string {
   const t = new Date(str(iso)).getTime();
