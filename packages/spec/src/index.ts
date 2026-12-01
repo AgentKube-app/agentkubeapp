@@ -20,4 +20,5 @@ export {
   type ProjectType, type Project, type ChannelBinding,
 } from './projects.js';
 export { DEFAULT_WAIT, MIN_WAIT_SECONDS, MAX_WAIT_SECONDS, MAX_WAIT_MESSAGE, waitSeconds, parseWait, waitToString, type WaitSetting } from './wait.js';
+export { lineDiff, type DiffLine } from './line-diff.js';
 export { SHARED_STEPS_DIR, isMemoryPath, memoryOwner, containsMemoryFolder, instructionsFilePath, memorySettings, type InstructionsPath, type MemorySettings } from './memory-paths.js';

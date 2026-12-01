@@ -47,4 +47,10 @@ export const AREA_COMMANDS: CommandInfo[] = [
   { name: 'policy scheduled', usage: 'aka policy scheduled [--json]', does: 'Owner changes made during a recovery, waiting 24 hours (Owner, Admin)', operation: 'GET /api/policy/scheduled' },
   { name: 'policy cancel', usage: 'aka policy cancel <id> [--yes] [--json]', does: 'cancel a scheduled Owner change (Owner; asks first)', operation: 'POST /api/policy/scheduled/:id/cancel' },
   { name: 'keys', usage: 'aka keys [--json]', does: 'API keys (their secrets are never shown)', operation: 'GET /api/access' },
+  // capability 11: the organization's repository (the console's Repository editor)
+  { name: 'files', usage: 'aka files [path] [--json]', does: 'the repository\'s files grouped as the console\'s Repository shows them (only those under path)', operation: 'GET /api/folder?view=org' },
+  { name: 'files show', usage: 'aka files show <path> [--json]', does: 'a file as the Repository\'s Rendered tab shows it: its date, where it is kept, its language line, the form that owns it', operation: 'GET /api/files/:path?view=1' },
+  { name: 'files history', usage: 'aka files history <path> [--json]', does: 'what the Repository\'s History shows for a file (its last change where the repository keeps one)', operation: 'GET /api/files/:path?view=1' },
+  { name: 'files save', usage: 'aka files save <path> --file <local> [--yes]', does: 'the editor\'s Save with a whole file: shows the change and the message "Edited in file view", then asks', operation: 'GET /api/files/:path?view=1; PUT /api/files/:path' },
+  { name: 'files delete', usage: 'aka files delete <path> [--yes]', does: 'delete a file where the console offers Delete (the Repository offers none: it says where to go instead)', operation: 'GET /api/files/:path?view=1' },
 ];

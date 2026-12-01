@@ -1,6 +1,6 @@
 // The operations the SDK calls, each one existing route of api-operations.md (Cloud mode). Thin wrappers: the API runs every
 // turn, step, routing decision, builder proposal and role check; the SDK sends and collects.
-import { Client, type ClientOptions, type StreamEvent } from './client.js';
+import { ApiError, Client, type ClientOptions, type StreamEvent } from './client.js';
 
 const enc = encodeURIComponent;
 const encPath = (p: string) => p.split('/').map(enc).join('/');
@@ -31,8 +31,40 @@ export interface RunOptions {
 /** A source or diff the builder proposed (the console's cards), or a proposal of several agents. */
 export type BuilderBlock =
   | { type: 'source'; path: string; content: string; diagnostics?: Array<{ level: string; message: string }> }
-  | { type: 'diff'; path: string; diff: string; applies?: boolean; diagnostics?: Array<{ level: string; message: string }> }
+  | { type: 'diff'; path: string; diff: string; applies?: boolean; diagnostics?: Array<{ level: string; message: string }>; /** The builder message the change came in (its first line is the commit message). */ text?: string }
   | { type: 'proposal'; id: string; agents: Array<{ name: string; path: string; content: string }>; files: Array<{ path: string; content: string }> };
+
+/** The server's answer to applying proposals (capability 10, spec-cloud `ProposalAnswer`; the fields the CLI reads). */
+interface AppliedAnswer {
+  written: string[];
+  results?: Array<{ path: string; kind: string; state: string }>;
+  agents?: string[];
+  broken: Array<{ path: string; error: string }>;
+  held: Array<{ path: string; waitsFor: string[] }>;
+  failed: string[];
+  stopped?: { path: string; status: number; body: unknown; error: string };
+  notices: Array<{ text: string; tone: 'warn' | 'ok' }>;
+  followUp?: string;
+  carryOn?: string;
+  maxAutoRounds: number;
+}
+/** What `applyProposals` gives the CLI: the files written, the ones with errors (`skipped`, with the reason), the agents
+ *  waiting for a tool or skill, what Apply all could not apply, the notices, and the builder's follow-up texts. */
+export interface AppliedProposals {
+  written: string[];
+  /** New files written (the console's "Created"), and changes applied (the console's "Applied"), in order. */
+  created: string[];
+  applied: string[];
+  /** Agents newly created (the console then opens one; the CLI offers "Try it"). */
+  agents: string[];
+  skipped: Array<{ path: string; reason: string }>;
+  held: Array<{ path: string; waitsFor: string[] }>;
+  failed: string[];
+  notices: Array<{ text: string; tone: 'warn' | 'ok' }>;
+  followUp?: string;
+  carryOn?: string;
+  maxAutoRounds: number;
+}
 
 export class AgentKubeApp {
   readonly client: Client;
@@ -111,25 +143,40 @@ export class AgentKubeApp {
   builderSend(id: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) { return this.c.stream('POST', `/api/builder/sessions/${enc(id)}/messages`, { text }, onEvent, signal); }
   builderStop(id: string) { return this.c.request<{ ok: boolean; wasRunning: boolean }>('POST', `/api/builder/sessions/${enc(id)}/stop`); }
   builderReject(id: string, body: { blockType: string; path?: string; reason?: string }) { return this.c.request<{ ok: boolean }>('POST', `/api/builder/sessions/${enc(id)}/reject`, body); }
-  /** Apply what the builder proposed, as the console's Apply all: proposed files through PUT /api/files, diffs through
-   *  POST /api/files/apply, a proposal's reference files before its agents. A block the API marked with an error is not
-   *  written; it comes back in `skipped`, with the reason, for the builder to fix. The API checks each file again. */
-  async applyProposals(builderSession: string, blocks: BuilderBlock[]): Promise<{ written: string[]; skipped: Array<{ path: string; reason: string }> }> {
-    const written: string[] = []; const skipped: Array<{ path: string; reason: string }> = [];
-    const opts = (path: string) => ({ message: `Created ${path} from the builder`, builderSession });
-    const errorOf = (b: { diagnostics?: Array<{ level: string; message: string }> }) => b.diagnostics?.find((d) => d.level === 'error')?.message;
-    for (const b of blocks) {
-      if (b.type === 'proposal') {
-        for (const f of [...b.files, ...b.agents]) { await this.putFile(f.path, f.content, opts(f.path)); written.push(f.path); }
-        continue;
-      }
-      const err = errorOf(b);
-      if (err) { skipped.push({ path: b.path, reason: err }); continue; }
-      if (b.type === 'source') await this.putFile(b.path, b.content, opts(b.path));
-      else await this.applyFile({ path: b.path, diff: b.diff, message: `Applied a change to ${b.path}`, builderSession });
-      written.push(b.path);
+  /** Capability 10: apply what the builder proposed, as the console's Apply all, through the server's Proposals interface
+   *  (POST /api/builder/sessions/:id/apply), which keeps the one set of rules (non-agent files before agent files, files
+   *  with errors not written and named, an agent waiting for the tools and skills it lists, changes applied after the
+   *  files, a proposal's files before its agents) and answers the notices and the builder's follow-up. A write that stops
+   *  the batch (no changes in it) throws as that write did before. */
+  async applyProposals(builderSession: string, blocks: BuilderBlock[]): Promise<AppliedProposals> {
+    const sources = blocks.filter((b): b is Extract<BuilderBlock, { type: 'source' }> => b.type === 'source');
+    const diffs = blocks.filter((b): b is Extract<BuilderBlock, { type: 'diff' }> => b.type === 'diff');
+    const proposals = blocks.filter((b): b is Extract<BuilderBlock, { type: 'proposal' }> => b.type === 'proposal');
+    const file = (b: { path: string; content: string; diagnostics?: Array<{ level: string; message: string }> }) => ({ path: b.path, content: b.content, ...(b.diagnostics ? { diagnostics: b.diagnostics } : {}) });
+    const body = {
+      mode: 'all',
+      ...(sources.length ? { files: sources.map(file) } : {}),
+      ...(diffs.length ? { diffs: diffs.map((d) => ({ path: d.path, diff: d.diff, ...(typeof d.text === 'string' ? { text: d.text } : {}), ...(d.applies === false ? { applies: false } : {}) })) } : {}),
+      ...(proposals.length ? { proposal: { files: proposals.flatMap((p) => p.files.map((f) => ({ path: f.path, content: f.content }))), agents: proposals.flatMap((p) => p.agents.map((a) => ({ name: a.name, path: a.path, content: a.content }))) } } : {}),
+    };
+    const r = await this.c.request<AppliedAnswer>('POST', `/api/builder/sessions/${enc(builderSession)}/apply`, body);
+    if (r.stopped) {
+      const o = r.stopped.body && typeof r.stopped.body === 'object' ? (r.stopped.body as { error?: unknown; message?: unknown }) : {};
+      throw new ApiError(r.stopped.status, typeof o.message === 'string' && o.message ? o.message : r.stopped.error, r.stopped.body);
     }
-    return { written, skipped };
+    return {
+      written: r.written,
+      created: (r.results ?? []).filter((x) => x.kind !== 'diff' && x.state === 'created').map((x) => x.path),
+      applied: (r.results ?? []).filter((x) => x.kind === 'diff' && x.state === 'applied').map((x) => x.path),
+      agents: r.agents ?? [],
+      skipped: r.broken.map((b) => ({ path: b.path, reason: b.error })),
+      held: r.held,
+      failed: r.failed,
+      notices: r.notices,
+      ...(r.followUp ? { followUp: r.followUp } : {}),
+      ...(r.carryOn ? { carryOn: r.carryOn } : {}),
+      maxAutoRounds: r.maxAutoRounds,
+    };
   }
 
   // ---- inbox and decisions (8): `as` is the signed-in person's email ----
