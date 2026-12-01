@@ -1,7 +1,7 @@
 // The chat screen's operations (cli-look-and-feel.md §9): a conversation's settings, the models, the context report and its
 // clearing, the files a conversation holds, attachments, and the hand-off subscription. Each is one existing route of the
 // API; every function takes the SDK (or its client) and only sends and collects.
-import { AgentKubeApp, type FileRef, type PendingApproval, type RunOptions, type TurnResult } from './api.js';
+import { AgentKubeApp, type RunOptions, type TurnResult } from './api.js';
 import { ApiError, Client, type StreamEvent } from './client.js';
 
 const enc = encodeURIComponent;
@@ -13,7 +13,8 @@ export interface SessionSettings { model?: string; effort?: 'low' | 'standard' |
 export type SettingsPatch = { [K in keyof SessionSettings]?: SessionSettings[K] | null };
 /** A model in providers.yaml, as `provider/model`. */
 export interface ModelChoice { id: string; provider: string; model: string }
-export interface ContextUsageCounts { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number; cost?: number; noCache?: number; unpriced?: number }
+/** `tokens` (capability 12): all of them together, from the server (input + cache read + cache write + output). */
+export interface ContextUsageCounts { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number; cost?: number; noCache?: number; unpriced?: number; tokens?: number }
 /** What a conversation carries into each model call, and what it cost so far (GET /api/sessions/:id/context). */
 export interface ContextReport {
   agent: string;
@@ -31,7 +32,7 @@ export interface Upload { name: string; type: string; data: string }
 /** A new conversation in the agent chat (the console's Use tab), marked as started from the CLI (`channel: 'cli'`): `test` keeps it out of the counts. */
 export function createConversation(api: AgentKubeApp | Client, agent: string, o: { test?: boolean; settings?: SessionSettings } = {}) {
   const settings = o.settings && Object.keys(o.settings).length ? o.settings : undefined;
-  return clientOf(api).request<{ id: string; test?: boolean; settings?: SessionSettings }>('POST', '/api/sessions', { agent, source: 'use', channel: 'cli', ...(o.test ? { test: true } : {}), ...(settings ? { settings } : {}) });
+  return clientOf(api).request<{ id: string; test?: boolean; settings?: SessionSettings; /** capability 12: the row's tags ("Members · CLI"). */ tagLine?: string }>('POST', '/api/sessions', { agent, source: 'use', channel: 'cli', ...(o.test ? { test: true } : {}), ...(settings ? { settings } : {}) });
 }
 export function getConversation(api: AgentKubeApp | Client, id: string) { return clientOf(api).request<SessionView>('GET', `/api/sessions/${enc(id)}`); }
 export function patchSettings(api: AgentKubeApp | Client, id: string, patch: SettingsPatch) { return clientOf(api).request<{ settings: SessionSettings }>('PATCH', `/api/sessions/${enc(id)}/settings`, patch); }
@@ -61,25 +62,9 @@ export function conversationEvents(api: AgentKubeApp | Client, id: string, onEve
   return clientOf(api).stream('GET', `/api/sessions/${enc(id)}/events`, undefined, onEvent, signal);
 }
 
-/** One message with files attached: the turn collected like `chat(id).send`, approvals answered through `onApproval`. */
+/** One message with files attached: the same turn collection as `chat(id).send` (capability 12: one path; the duplicate
+ *  collector that lived here is gone), approvals answered through `onApproval`. */
 export async function sendWithFiles(api: AgentKubeApp, id: string, text: string, files: Upload[], opts: RunOptions = {}): Promise<TurnResult> {
-  const c = api.client;
-  const r: TurnResult = { session: id, text: '', files: [], errors: [], stopped: false };
-  const collect = (ev: StreamEvent, set: (a: PendingApproval) => void) => {
-    if (ev.type === 'text' && typeof ev.delta === 'string') r.text += ev.delta;
-    else if (ev.type === 'files' && Array.isArray(ev.files)) r.files.push(...(ev.files as FileRef[]));
-    else if (ev.type === 'approval_needed') set(ev.approval as PendingApproval);
-    else if (ev.type === 'error' && typeof ev.message === 'string') r.errors.push(ev.message);
-    else if (ev.type === 'stopped') r.stopped = true;
-    opts.onEvent?.(ev);
-  };
-  let approval: PendingApproval | undefined;
-  await c.stream('POST', `/api/sessions/${enc(id)}/messages`, { text, files }, (ev) => collect(ev, (a) => (approval = a)), opts.signal);
-  while (approval) {
-    if (!opts.onApproval) { r.approval = approval; break; }
-    const a: PendingApproval = approval; approval = undefined;
-    const yes = await opts.onApproval(a);
-    await api.answerApproval(id, a.id, yes, (ev) => collect(ev, (x) => (approval = x)), undefined, opts.signal);
-  }
-  return r;
+  // the files go as given (the body is { text, files } as before)
+  return api.chat(id).send(text, { ...opts, files });
 }

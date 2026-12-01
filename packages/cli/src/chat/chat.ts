@@ -19,7 +19,7 @@ export const SLASH: Array<[name: string, does: string]> = [
   ['/files', 'ask · always · never, for saving files the agent makes'],
   ['/attach', 'send a file to the agent'],
   ['/context', 'what the model sees and what it cost'],
-  ['/clear', 'clear results, files or the whole conversation'],
+  ['/clear', 'clear results, files or the conversation, or start over (files kept)'],
   ['/stop', 'stop the running turn'],
   ['/new', 'start a new conversation'],
   ['/exit', 'leave'],
@@ -33,8 +33,11 @@ const CLEARS: Array<[what: ContextClear, word: string, done: string]> = [
   ['results', 'results', 'Cleared the tool results.'],
   ['files', 'files', 'Cleared the files from what the agent sees (they stay in the conversation).'],
   ['transcript', 'conversation', 'Cleared the conversation.'],
-  ['all', 'all', 'Cleared everything: results, files, the conversation and its facts.'],
+  // the console's "Start over (files kept)" (Context › Details), the same call: its words, as the files stay
+  ['all', 'all', 'Start over (files kept): messages, facts and results are cleared. Files stay in Files.'],
 ];
+/** What the /clear picker shows: the word to type, and for `all` the console's name for it. */
+const clearLabel = (c: (typeof CLEARS)[number]) => (c[0] === 'all' ? 'all · Start over (files kept)' : c[1]);
 
 const yes = (s: string | null) => !!s && /^y(es)?$/i.test(s.trim());
 const you = (ui: Ui) => `${ui.blue(`you ${SYM.prompt}`)} `;
@@ -78,7 +81,10 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
     const r = await createConversation(api, agent, { test: st.test, settings: st.settings });
     st.id = r.id; st.cost = 0; st.attached = [];
     if (r.settings) st.settings = r.settings;
-    io.out(`${ui.blue(SYM.agent)} ${ui.white(agent)}  ${ui.grey(`· ${st.test ? 'Test' : 'Try'} · new conversation${io.setStatus ? '' : ' · / for commands · Ctrl-C stops a turn · an empty line or Ctrl-D ends'}`)}\n\n`);
+    // the server's tags for this conversation (the create answer's `tagLine`), as `aka conversations` and the console's list
+    // show them ("Members · CLI", "Try · CLI" in test mode); a server without it: the source word alone
+    const tags = r.tagLine ?? (st.test ? 'Try' : 'Members');
+    io.out(`${ui.blue(SYM.agent)} ${ui.white(agent)}  ${ui.grey(`· ${tags} · new conversation${io.setStatus ? '' : ' · / for commands · Ctrl-C stops a turn · an empty line or Ctrl-D ends'}`)}\n\n`);
     await refresh();
   };
 
@@ -167,7 +173,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
       case '/clear': {
         let c = arg ? CLEARS.find((x) => x[1] === arg.toLowerCase() || x[0] === arg.toLowerCase()) : undefined;
         if (arg && !c) throw new Error('Clear results, files, conversation or all');
-        if (!c) { const i = await choose('Clear (↑ ↓, Enter)', CLEARS.map((x) => x[1]), 0); if (i === null) return; c = CLEARS[i]; }
+        if (!c) { const i = await choose('Clear (↑ ↓, Enter)', CLEARS.map(clearLabel), 0); if (i === null) return; c = CLEARS[i]; }
         const r = await clearContext(api, st.id, c[0]);
         st.cost = r.usage?.totals.cost ?? st.cost;
         io.out(`  ${ui.ok(c[2])}\n`);
@@ -219,7 +225,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
       const missing: { agent?: string } = {};
       const made: FileRef[] = [];
       let handed: { team?: string } | null = null;
-      let p = printer(ui, io, { failed, prefix: agent, tools: true, missing });
+      let p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } });
       const onEvent = (ev: StreamEvent) => {
         // Files a tool made are listed (and saved) once the reply is done.
         if (ev.type === 'files' && ev.agent === true && Array.isArray(ev.files)) { made.push(...(ev.files as FileRef[])); return; }
@@ -234,7 +240,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
         onApproval: async (a: Parameters<typeof describeApproval>[2]) => {
           p.end(); io.out(describeApproval(ui, agent, a));
           const ok = yes(await io.ask(approvalPrompt(ui)));
-          p = printer(ui, io, { failed, prefix: agent, tools: true, missing });
+          p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } });
           return ok;
         },
       };

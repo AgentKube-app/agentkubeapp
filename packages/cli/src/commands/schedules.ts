@@ -1,0 +1,79 @@
+// An agent's schedules (capability 19, Schedules): the console's Agent › Steps › Schedules card.
+//   aka <agent> schedules [--json]                      the card: each schedule's id, when it runs, the pill, what it says,
+//                                                       next and last run (the server's words)
+//   aka schedule <agent> pause|resume [<id>] [--json]   a row's Pause or Resume: one schedule, as the console. Without an id,
+//                                                       the agent's only schedule; with none or several, the list and the
+//                                                       usage (exit 2): there is no "all", as the console has none
+// Who may Pause / Resume is the server's (`can`, the console's faded title): a person who may not is refused with it before
+// anything else is asked or sent. The times are drawn in this computer's time zone, as the console draws them in the
+// viewer's (its `runTime`).
+import { agentSchedules, pauseAgentSchedule, type ScheduleInfo, type SchedulesView } from '@agentkubeapp/core';
+import type { Ui } from '../ui/index.js';
+import { padEnd } from '../ui/index.js';
+import { client, json, type Ctx } from './context.js';
+import { listed } from './agent.js';
+
+const LIST_USAGE = 'Usage: aka <agent> schedules [--json]';
+const PAUSE_USAGE = 'Usage: aka schedule <agent> pause|resume [<id>] [--json]';
+const ID_USAGE = 'Usage: aka schedule <agent> pause|resume <id>';
+
+/** "Nov 19, 7:00 AM" in this computer's time zone: the console's `runTime`. */
+export function runTime(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+/** The card's rows: the id (what `aka schedule` takes), when it runs, the pill; what it says; next and last run. */
+export function scheduleRows(ui: Ui, v: SchedulesView): string {
+  if (!v.schedules.length) return `  ${ui.grey(v.empty ?? '')}\n`;
+  const w = Math.max(...v.schedules.map((s) => [...s.id].length)) + 3;
+  const pad = ' '.repeat(w + 2);
+  return v.schedules.map((s: ScheduleInfo) => {
+    const pill = s.paused ? ui.grey(s.state) : ui.green(s.state);
+    const next = `next ${s.paused ? '—' : s.next ? runTime(s.next) : 'none'}${s.last ? ` · last ${runTime(s.lastAt)} ${s.last.status}` : ''}`;
+    return `  ${padEnd(ui.white(s.id), w)}${s.when} ${ui.grey('·')} ${pill}\n${pad}${s.say}\n${pad}${ui.grey(next)}\n`;
+  }).join('');
+}
+
+/** `aka <agent> schedules`. */
+export async function schedules(ctx: Ctx): Promise<number> {
+  const [name, , ...extra] = ctx.words;
+  if (extra.length) throw ctx.usage(LIST_USAGE);
+  const c = client(ctx);
+  await listed(ctx, name);
+  const v = await agentSchedules(c, name);
+  if (json(ctx, v)) return 0;
+  const { ui, io } = ctx;
+  io.out(`  ${ui.white(`Schedules for ${v.agent}`)}\n${scheduleRows(ui, v)}`);
+  if (v.schedules.length && v.can.pause.allowed) io.out(`\n  ${ui.grey('Pause or resume one:')} ${ui.blue(`aka schedule ${v.agent} pause|resume <id>`)}\n`);
+  return 0;
+}
+
+/** `aka schedule <agent> pause|resume [<id>]`. */
+export async function schedule(ctx: Ctx): Promise<number> {
+  const [, name, action, id, ...extra] = ctx.words;
+  // --all is a flag of other commands (memory, knowledge refresh); a schedule row has no "all", so it is a usage mistake here
+  if (!name || (action !== 'pause' && action !== 'resume') || extra.length || ctx.flags.all) throw ctx.usage(PAUSE_USAGE);
+  const c = client(ctx);
+  await listed(ctx, name);
+  const { ui, io } = ctx;
+  const v = await agentSchedules(c, name);
+  // who may not (the console fades the row's Pause / Resume): its title, nothing asked or sent
+  const may = v.can[action];
+  if (!may.allowed) { io.err(`${ui.fail(may.title)}\n`); return 1; }
+  let which = id;
+  if (!which) {
+    // the console acts on one row: without an id, only when there is exactly one
+    if (v.schedules.length !== 1) {
+      io.out(`  ${ui.white(`Schedules for ${v.agent}`)}\n${scheduleRows(ui, v)}`);
+      throw ctx.usage(ID_USAGE);
+    }
+    which = v.schedules[0].id;
+  }
+  const r = await pauseAgentSchedule(c, name, which, action);
+  if (json(ctx, r)) return 0;
+  io.out(`  ${r.changed ? ui.ok(r.message) : ui.grey(r.message)}\n`);
+  return 0;
+}

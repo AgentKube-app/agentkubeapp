@@ -49,3 +49,27 @@ export const deleteGroup = (c: Client, id: string) => c.request<{ ok: boolean }>
 export const rolesTable = (c: Client) => c.request<RolesTableView>('GET', '/api/access/roles-table');
 /** GET /api/access: the organization's access settings, with its API keys. */
 export const accessView = (c: Client) => c.request<{ keys?: ApiKeyInfo[]; [k: string]: unknown }>('GET', '/api/access');
+
+// ---- capability 22: Settings › API keys and Domain restrictions (the same routes as the console) ----
+export {
+  KEY_SCOPES, KEY_SCOPE_LABELS, isKeyScope, DEFAULT_KEY_LABEL, keyAgents, NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText,
+  normalizeOrigin, isEmptyOrigin, addedOriginText, removedOriginText, ORIGIN_USED_BY, NO_ORIGINS_YET, ENFORCE_OFF_WARNING, ENFORCE_OFF_EXPOSES, enforceStatusText,
+} from '@agentkubeapp/spec';
+export interface KeysAllowed { allowed: boolean; title: string }
+export interface AccessKeysView {
+  org: { id: string; name: string } | null; allowed_origins: string[]; enforce_origins?: boolean; keys: ApiKeyInfo[]; files_keep_days?: number;
+  origins_added?: Record<string, string>; diagnostics?: unknown[];
+  /** Who may use each control, with the console's faded title (`?view=1`). */
+  can?: { create: KeysAllowed; revoke: KeysAllowed; addOrigin: KeysAllowed; removeOrigin: KeysAllowed; enforce: KeysAllowed };
+}
+/** GET /api/access?view=1: the view plus who may use each control. */
+export const accessKeysView = (c: Client) => c.request<AccessKeysView>('GET', '/api/access?view=1');
+/** POST /api/access/keys: Create key (the answer carries the new key's value, once). */
+export const createAccessKey = (c: Client, body: { label?: string; scopes: string[]; agents: string[] }) => c.request<AccessKeysView & { key: ApiKeyInfo }>('POST', '/api/access/keys', body);
+/** DELETE /api/access/keys/<key>: Revoke (by the key's value, as the console). */
+export const revokeAccessKey = (c: Client, key: string) => c.request<AccessKeysView>('DELETE', `/api/access/keys/${encodeURIComponent(key)}`);
+/** POST /api/access/origins {add} / {remove}: the server normalises the origin and refuses a duplicate. */
+export const addAccessOrigin = (c: Client, origin: string) => c.request<AccessKeysView & { origin: string }>('POST', '/api/access/origins', { add: origin });
+export const removeAccessOrigin = (c: Client, origin: string) => c.request<AccessKeysView & { origin: string }>('POST', '/api/access/origins', { remove: origin });
+/** PUT /api/access/origins {enforce_origins}: the Disable domain restrictions switch (false = off). */
+export const setEnforceOrigins = (c: Client, on: boolean) => c.request<AccessKeysView>('PUT', '/api/access/origins', { enforce_origins: on });

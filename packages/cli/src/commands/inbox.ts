@@ -1,0 +1,170 @@
+// The Inbox (capability 14): the console's Inbox in the terminal.
+//   aka inbox [--filter all|forme|team|done] [--search <text>] [--json]   the items, as the console's Inbox lists them (its filters, search and counts)
+//   aka inbox <id> [--json]                                 one item: its team, thread (as the console's) and files; marks it read, as opening it in the console does
+//   aka inbox reply <id> <text>                             the team's reply to the customer (picks the item up first, as the
+//                                                           console's Conversation does; the server's rule)
+//   aka inbox handback <id> [note] | --step <n>              Hand back: with a private note (the Inbox page) or at a step (the
+//                                                           Conversation page), one or the other, as the console offers them
+//   aka inbox close <id>                                    Close (the console's Conversation › Inbox item › Close)
+//   aka pick <id> · aka approve <id> [note] · aka changes <id> [note]
+// The items, the counts (the waiting number is to do only, the console's badge), the thread, the files and every refusal are
+// the server's (GET /api/inbox, GET /api/inbox/:id, POST …/pick|messages|handback|decision|close). A refusal "picked by
+// <Name>" reads as the console's Inbox words it: "<Name> took this over".
+import {
+  ApiError, INBOX_FILTERS, closeInboxItem, handBackInboxItem, inboxHandlingText, inboxItem, inboxList, inboxPickerOf, inboxTookOverText, isInboxFilter, pickInboxItem, readInboxItem, replyInboxItem,
+  type InboxItemDetail, type InboxItemInfo, type InboxListInfo, type InboxThreadInfo,
+} from '@agentkubeapp/core';
+import { client, json, shortWhen, str, when, type Ctx } from './context.js';
+
+const USAGE = 'Usage: aka inbox [--filter all|forme|team|done] [--search <text>] [--json] | aka inbox <id> [--json] | aka inbox reply <id> <text> | aka inbox handback <id> [note] | aka inbox handback <id> --step <n> | aka inbox close <id>';
+const HANDBACK_USAGE = 'Usage: aka inbox handback <id> [note] | aka inbox handback <id> --step <n>';
+const SUBS = new Set(['reply', 'handback', 'close']);
+
+/** The person the Inbox is for: the signed-in email (the console's `as`). */
+const asOf = (ctx: Ctx) => ctx.cfg.email ?? '';
+
+/** Runs an action; the server's "picked by <Name>" refusal is printed in the console's words, exit 1. */
+async function acting(ctx: Ctx, fn: () => Promise<number>): Promise<number> {
+  try { return await fn(); } catch (e) {
+    const name = e instanceof ApiError ? inboxPickerOf(e.message) : null;
+    if (!name) throw e;
+    ctx.io.err(`${ctx.ui.fail(inboxTookOverText(name))}\n`);
+    return 1;
+  }
+}
+
+export async function inbox(ctx: Ctx): Promise<number> {
+  const [, sub, ...rest] = ctx.words;
+  if (sub !== undefined && SUBS.has(sub)) {
+    const [id, ...more] = rest;
+    if (!id) throw ctx.usage(`Usage: ${sub === 'reply' ? 'aka inbox reply <id> <text>' : sub === 'handback' ? 'aka inbox handback <id> [note] | aka inbox handback <id> --step <n>' : 'aka inbox close <id>'}`);
+    if (sub === 'reply') return await reply(ctx, id, more.join(' ').trim());
+    if (sub === 'handback') return await handBack(ctx, id, more.join(' ').trim());
+    if (more.length) throw ctx.usage('Usage: aka inbox close <id>');
+    return await close(ctx, id);
+  }
+  if (rest.length) throw ctx.usage(USAGE);
+  if (sub !== undefined) return await show(ctx, sub);
+  return await list(ctx);
+}
+
+/** The list: the console's filter chips with the server's counts, then one line per item (id, state, agent, team, reason). */
+async function list(ctx: Ctx): Promise<number> {
+  const { ui, io, flags } = ctx;
+  const filter = (flags as { filter?: string }).filter ?? 'all';
+  if (!isInboxFilter(filter)) throw ctx.usage('Usage: aka inbox [--filter all|forme|team|done] [--search <text>] [--json]');
+  // the console's search box (?q=, the server's rule); the counts follow it
+  const search = ((flags as { search?: string }).search ?? '').trim();
+  const l: InboxListInfo = await inboxList(client(ctx), asOf(ctx), filter, search || undefined);
+  if (json(ctx, { items: l.items, ...(l.counts ? { counts: l.counts } : {}) })) return 0;
+  if (l.counts) io.out(`${INBOX_FILTERS.map(([f, label]) => (f === filter ? ui.white(`${label} ${l.counts![f]}`) : ui.grey(`${label} ${l.counts![f]}`))).join(ui.grey(' · '))}\n\n`);
+  if (!l.items.length) io.out(search && !(l.counts?.all ?? 0) ? `${ui.grey(`No results for “${search}”. Try another word, or clear the search.`)}\n` : filter === 'all' ? 'Nothing waiting.\n' : `${ui.grey(`No ${INBOX_FILTERS.find(([f]) => f === filter)![1].toLowerCase()} items.`)}\n`);
+  for (const it of l.items) io.out(`${str(it.id)}  ${str(it.state)}  ${str(it.agent)}  ${str(it.teamName ?? it.team)}  ${str(it.reason)}\n`);
+  return 0;
+}
+
+/** The thread as the console's Inbox shows it: newest first (the server's thread, oldest first, read backwards, as the
+ *  console does; nothing re-sorted), each message as its row: who, their role, when; then the text. */
+function threadLines(ctx: Ctx, t: InboxThreadInfo[]): string {
+  const { ui } = ctx;
+  return [...t].reverse().map((e) => {
+    if (e.kind === 'line') return `  ${ui.grey(`— ${e.text}`)}${e.ts ? ` ${ui.grey(`· ${when(e.ts)}`)}` : ''}\n`;
+    const role = e.kind === 'customer' ? 'customer' : e.kind === 'agent' ? 'agent' : e.team || 'team';
+    const files = e.files?.length ? `    ${ui.grey(`Files: ${e.files.map((f) => f.name).join(', ')}`)}\n` : '';
+    return `  ${ui.white(e.who)} ${ui.grey(`· ${role}${e.ts ? ` · ${when(e.ts)}` : ''}`)}\n${e.text.split('\n').map((l) => `    ${l}\n`).join('')}${files}`;
+  }).join('');
+}
+
+/** One item: the line the list shows, who it went to (the console's "To:" line), who has it, the thread (the server's) and
+ *  the files. Opening it marks it read for this person, as the console does when it opens an unread item (same route). */
+async function show(ctx: Ctx, id: string): Promise<number> {
+  const { ui, io } = ctx;
+  const c = client(ctx);
+  const v: InboxItemDetail = await inboxItem(c, id, asOf(ctx));
+  const it: InboxItemInfo = v.item;
+  // the console reads an item it opens once, when it is still unread for this person; a failure is silent there too
+  if (!it.read) await readInboxItem(c, id, asOf(ctx)).catch(() => undefined);
+  if (json(ctx, v)) return 0;
+  const me = asOf(ctx).trim().toLowerCase();
+  const size = v.teamSize;
+  let out = `  ${ui.white(it.id)}  ${str(it.state)}  ${str(it.type)}  ${str(it.agent)}  ${str(it.teamName ?? it.team)}\n`;
+  out += `  ${ui.grey(`To: ${str(it.teamName || it.team)}${size ? ` (${size} member${size === 1 ? '' : 's'})` : ''}`)}\n`;
+  if (it.reason) out += `  ${ui.grey(str(it.reason))}\n`;
+  if (it.status === 'picked' && it.pickedBy && it.pickedBy !== me) out += `  ${ui.amber(inboxHandlingText(it.pickedByName || it.pickedBy))}\n`;
+  out += '\n';
+  if (!v.session) out += `  ${ui.grey('The conversation is no longer kept.')}\n`;
+  else out += threadLines(ctx, v.thread ?? []);
+  // a done item: the console's outcome line under the thread (the server's words; the time as the console writes it), then
+  // the private note the console shows with it
+  if (v.outcome) {
+    const at = shortWhen(v.outcome.at);
+    out += `\n  ${ui.grey(`${v.outcome.text}${at ? ` · ${at}` : ''}`)}\n`;
+    if (it.note) out += `  ${ui.grey(`Private note to ${str(it.agent)}: ${it.note}`)}\n`;
+  }
+  const files = v.files ?? [];
+  if (files.length) out += `\n  ${ui.white('Files')} ${ui.grey(String(files.length))}\n${files.map((f) => `    ${f.name}${f.from ? ` ${ui.grey(`· ${f.from}`)}` : ''}\n`).join('')}`;
+  io.out(out);
+  return 0;
+}
+
+/** The team's reply: the item is picked up first (nothing changes when it is already yours), then the reply goes out. */
+async function reply(ctx: Ctx, id: string, text: string): Promise<number> {
+  if (!text) throw ctx.usage('Usage: aka inbox reply <id> <text>');
+  return acting(ctx, async () => {
+    const c = client(ctx);
+    await pickInboxItem(c, id, asOf(ctx));
+    const r = await replyInboxItem(c, id, asOf(ctx), text);
+    if (json(ctx, r)) return 0;
+    ctx.io.out(`Sent on ${id}.\n`);
+    return 0;
+  });
+}
+
+/** Hand back as the console offers it: with a private note (the Inbox page) or at a chosen step (the Conversation page),
+ *  never both together. */
+async function handBack(ctx: Ctx, id: string, note: string): Promise<number> {
+  const raw = (ctx.flags as { step?: string }).step;
+  const step = raw === undefined ? undefined : Number(raw);
+  if (step !== undefined && !Number.isInteger(step)) throw ctx.usage(HANDBACK_USAGE);
+  if (step !== undefined && note) throw ctx.usage(`${HANDBACK_USAGE}. The console offers a private note (Inbox) or a step (Conversation), not both`);
+  return acting(ctx, async () => {
+    const r = await handBackInboxItem(client(ctx), id, asOf(ctx), { ...(step !== undefined ? { step } : {}), ...(note ? { note } : {}) });
+    if (json(ctx, r)) return 0;
+    ctx.io.out(`Handed back ${id} to ${str(r.item.agent)} at step ${str(r.session.step)}.\n`);
+    return 0;
+  });
+}
+
+async function close(ctx: Ctx, id: string): Promise<number> {
+  return acting(ctx, async () => {
+    const r = await closeInboxItem(client(ctx), id, asOf(ctx));
+    if (json(ctx, r)) return 0;
+    ctx.io.out(`Closed ${id}.\n`);
+    return 0;
+  });
+}
+
+/** `aka pick <id>`: Take over (the console's). */
+export async function pick(ctx: Ctx): Promise<number> {
+  const [, id] = ctx.words;
+  if (!id) throw ctx.usage('Usage: aka pick <id>');
+  ctx.needSignIn();
+  return acting(ctx, async () => {
+    await ctx.sdk().pick(id, asOf(ctx));
+    ctx.io.out(`Picked ${id}.\n`);
+    return 0;
+  });
+}
+
+/** `aka approve <id> [note]` · `aka changes <id> [note]`: Approve / Request changes, the comment optional as in the console. */
+export async function decide(ctx: Ctx): Promise<number> {
+  const [w0, id, ...rest] = ctx.words;
+  const note = rest.join(' ').trim();
+  if (!id) throw ctx.usage(`Usage: aka ${w0} <id> [note]`);
+  ctx.needSignIn();
+  return acting(ctx, async () => {
+    await ctx.sdk().decide(id, asOf(ctx), w0 === 'approve' ? 'approved' : 'changes', note || undefined);
+    ctx.io.out(w0 === 'approve' ? `Approved ${id}.\n` : `Requested changes on ${id}.\n`);
+    return 0;
+  });
+}

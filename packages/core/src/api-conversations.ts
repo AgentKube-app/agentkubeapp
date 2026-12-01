@@ -1,18 +1,59 @@
 // Past conversations (api-operations.md §6).
 import type { Client } from './client.js';
 
-export interface ConversationSummary { id: string; agent?: string; created?: string; updated?: string; preview?: string; title?: string; test?: boolean; channel?: string; tag?: string; environment?: string; [k: string]: unknown }
+export interface ConversationSummary { id: string; agent?: string; created?: string; updated?: string; preview?: string; title?: string; test?: boolean; channel?: string; tag?: string; environment?: string; row?: ConversationRow; [k: string]: unknown }
 export interface ConversationView {
   id: string; agent?: string; status?: string; title?: string; test?: boolean; channel?: string; environment?: string;
-  transcript?: Array<{ role: string; text?: string; agent?: string; ts?: string; [k: string]: unknown }>;
+  transcript?: Array<{ role: string; text?: string; agent?: string; name?: string; ts?: string; [k: string]: unknown }>;
   keptFiles?: unknown[]; deliverables?: unknown[];
+  /** Capability 12 (`view: true`): what the console works out around the transcript. */
+  view?: ConversationDerived;
   [k: string]: unknown;
 }
 
-/** GET /api/sessions: today the API lists one source at a time (`use`, the default here, or `schedule`). */
+/** Capability 12: one person in a row (the server's spec-cloud Person). */
+export interface ConversationPerson { key: string; name: string; kind: string }
+/** Capability 12: a Conversations row as the console shows it (the server's spec-cloud ConversationRow). */
+export interface ConversationRow {
+  id: string; agent: string; who: string; first: string; title?: string; people: ConversationPerson[];
+  /** members, public, scheduled, try, test (or a channel's). */
+  source: string; env: string; channel?: string; created: string;
+  /** open, waiting, finished, failed. */
+  status: string;
+}
+/** Capability 12: one conversation's derived view (the server's spec-cloud ConversationView). */
+export interface ConversationDerived {
+  status: 'open' | 'waiting' | 'finished';
+  source: string;
+  statusLabel: string;
+  sourceLabel: string;
+  who: string;
+  finish: { finished: boolean; over: boolean; line?: string; placeholder: string; afterSend: 'send' | 'team' | 'new' };
+  decisions: Array<{ index: number; team: string; approved: boolean; note: string }>;
+  files: Array<{ name: string; from?: string; draft?: number; saved?: string; type?: string; [k: string]: unknown }>;
+}
+/** Capability 12: what the list's view adds: the person's name, how many rows before filtering, the filters' choices and the
+ *  console's words for sources, statuses and channels. */
+export interface ConversationRowsView {
+  me: string; total: number;
+  filters: { agents: string[]; froms: string[]; envs: string[] };
+  labels: { sources: Record<string, string>; statuses: Record<string, string>; channels: Record<string, string> };
+}
+/** Capability 12: the Conversations list's filters (the console's): source tab (all, members, public, scheduled, try,
+ *  test), agent, where it came from (harness or a channel), status (all, open, waiting, finished, failed), a search. */
+export interface ConversationFilters { src?: string; agent?: string; from?: string; status?: string; q?: string; date?: string; env?: string }
+
+/** GET /api/sessions: one source at a time (`use`, the default here, or `schedule`). */
 export const conversations = (c: Client, o: { agent?: string; source?: string } = {}) => {
   const q = new URLSearchParams({ source: o.source ?? 'use', ...(o.agent ? { agent: o.agent } : {}) });
   return c.request<{ sessions?: ConversationSummary[] }>('GET', `/api/sessions?${q.toString()}`);
 };
-/** GET /api/sessions/:id: the transcript, status and files. */
-export const conversation = (c: Client, id: string) => c.request<ConversationView>('GET', `/api/sessions/${encodeURIComponent(id)}`);
+/** Capability 12: GET /api/sessions?view=1: the console's Conversations list (both sources merged, each with its row), only
+ *  the rows the filters keep. */
+export const conversationRows = (c: Client, f: ConversationFilters = {}) => {
+  const q = new URLSearchParams({ view: '1' });
+  for (const [k, v] of Object.entries(f)) if (typeof v === 'string' && v) q.set(k, v);
+  return c.request<{ sessions?: ConversationSummary[]; view?: ConversationRowsView }>('GET', `/api/sessions?${q.toString()}`);
+};
+/** GET /api/sessions/:id: the transcript, status and files; `view` adds the derived view (capability 12). */
+export const conversation = (c: Client, id: string, o: { view?: boolean } = {}) => c.request<ConversationView>('GET', `/api/sessions/${encodeURIComponent(id)}${o.view ? '?view=1' : ''}`);

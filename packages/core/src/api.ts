@@ -94,7 +94,8 @@ export class AgentKubeApp {
   // ---- runs and conversations (6) ----
   /** A new conversation, marked as started from the CLI (`channel: 'cli'`), so the console shows "CLI" for it. */
   createSession(agent: string) { return this.c.request<{ id: string }>('POST', '/api/sessions', { agent, source: 'use', channel: 'cli' }); }
-  sendMessage(session: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) { return this.c.stream('POST', `/api/sessions/${enc(session)}/messages`, { text }, onEvent, signal); }
+  /** `files`: attachments (name, type, base64 data) sent with the message; none sends `{ text }` alone, as before. */
+  sendMessage(session: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, files?: Array<{ name: string; type: string; data: string }>) { return this.c.stream('POST', `/api/sessions/${enc(session)}/messages`, files ? { text, files } : { text }, onEvent, signal); }
   /** Answer the tool approval a turn waits for; the rest of the turn streams back. */
   answerApproval(session: string, id: string, approve: boolean, onEvent: (ev: StreamEvent) => void, note?: string, signal?: AbortSignal) {
     return this.c.stream('POST', `/api/sessions/${enc(session)}/approval`, { id, approve, ...(note ? { note } : {}) }, onEvent, signal);
@@ -107,7 +108,9 @@ export class AgentKubeApp {
     return this.chat(id).send(message, opts);
   }
 
-  /** A conversation bound to one session: send messages, answer approvals, stop the turn. */
+  /** A conversation bound to one session: send messages, answer approvals, stop the turn. Capability 12: the one place a
+   *  turn's stream is collected (text, files, the approval it waits for, errors, stopped); a message with attachments
+   *  (`sendWithFiles`) goes through it too. */
   chat(session: string) {
     const turn = async (start: (onEvent: (ev: StreamEvent) => void) => Promise<void>, opts: RunOptions): Promise<TurnResult> => {
       const r: TurnResult = { session, text: '', files: [], errors: [], stopped: false };
@@ -132,7 +135,7 @@ export class AgentKubeApp {
     };
     return {
       id: session,
-      send: (text: string, opts: RunOptions = {}) => turn((onEvent) => this.sendMessage(session, text, onEvent, opts.signal), opts),
+      send: (text: string, opts: RunOptions & { files?: Array<{ name: string; type: string; data: string }> } = {}) => turn((onEvent) => this.sendMessage(session, text, onEvent, opts.signal, opts.files), opts),
       approve: (id: string, approve: boolean, opts: RunOptions = {}) => turn((onEvent) => this.answerApproval(session, id, approve, onEvent, undefined, opts.signal), opts),
       stop: () => this.stop(session),
     };
@@ -180,7 +183,7 @@ export class AgentKubeApp {
   }
 
   // ---- inbox and decisions (8): `as` is the signed-in person's email ----
-  inbox(as: string) { return this.c.request<{ items: Array<Record<string, unknown>> }>('GET', `/api/inbox?as=${enc(as)}`); }
+  inbox(as: string) { return this.c.request<{ items: Array<Record<string, unknown>>; counts?: { waiting: number } }>('GET', `/api/inbox?as=${enc(as)}`); }
   pick(id: string, as: string) { return this.c.request<{ item: Record<string, unknown> }>('POST', `/api/inbox/${enc(id)}/pick`, { as }); }
   decide(id: string, as: string, decision: 'approved' | 'changes', note?: string) { return this.c.request<{ item: Record<string, unknown> }>('POST', `/api/inbox/${enc(id)}/decision`, { as, decision, ...(note ? { note } : {}) }); }
 
@@ -189,5 +192,11 @@ export class AgentKubeApp {
   indexSource(id: string) { return this.c.request<{ job: Record<string, unknown> }>('POST', `/api/knowledge/sources/${enc(id)}/index`); }
 
   // ---- environments (12) ----
-  environments() { return this.c.request<{ environments: Array<{ name: string; [k: string]: unknown }> }>('GET', '/api/org/environments/defined'); }
+  /** Capability 23: the definitions the console shows (GET /api/environments?view=1: the control plane's self-hosted, the
+   *  repository's environments/*.yaml hosted, a project's own); throws the reason when they cannot be read. */
+  async environments(): Promise<{ environments: Array<{ name: string; [k: string]: unknown }> }> {
+    const v = await this.c.request<{ defined: { environments: Array<{ name: string; [k: string]: unknown }> } | null; definedError?: string }>('GET', '/api/environments?view=1');
+    if (!v.defined) throw new Error(v.definedError ?? 'environments could not be read');
+    return { environments: v.defined.environments };
+  }
 }
