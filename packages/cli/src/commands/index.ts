@@ -5,6 +5,7 @@ import { packages, remove, show } from './agent.js';
 import { knowledge as agentKnowledge, steps } from './agent-config.js';
 import { config } from './config.js';
 import { policy } from './policy.js';
+import { files } from './files.js';
 import { conversation, conversations } from './conversations.js';
 import { knowledge } from './knowledge.js';
 import { memory } from './memory.js';
@@ -18,7 +19,7 @@ export type { Ctx } from './context.js';
 export { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit } from './messages.js';
 
 type Run = (ctx: Ctx) => Promise<number>;
-const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, knowledge, tools, skills, mcp, members, groups, roles, keys, policy };
+const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, knowledge, tools, skills, mcp, members, groups, roles, keys, policy, files };
 /** `aka <agent> <word>`. */
 const AGENT: Record<string, Run> = { show, delete: remove, memory, packages, steps, knowledge: agentKnowledge };
 

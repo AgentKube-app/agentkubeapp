@@ -254,17 +254,54 @@ describe('build', () => {
         { type: 'done' }] };
       return { sse: [{ type: 'text', delta: 'Fixed.' }, { type: 'done' }] };
     };
-    routes['PUT /api/files/tools/lookup/TOOL.md'] = () => ({ json: { diagnostics: [] } });
-    routes['POST /api/files/apply'] = () => ({ json: { diagnostics: [] } });
+    // capability 10: the server applies them (its rules, the console's) and words the builder's follow-up
+    const followUp = 'These files were not created because they have errors: agents/broken.md (frontmatter needs "name"). Fix them and propose them again.';
+    routes['POST /api/builder/sessions/b1/apply'] = () => ({ json: { mode: 'all', action: 'Apply all', results: [{ path: 'tools/lookup/TOOL.md', kind: 'file', state: 'created' }, { path: 'agents/broken.md', kind: 'agent', state: 'skipped' }, { path: 'agents/faq.md', kind: 'diff', state: 'applied' }], written: ['tools/lookup/TOOL.md', 'agents/faq.md'], agents: [], created: ['tools/lookup/TOOL.md'], broken: [{ path: 'agents/broken.md', error: 'frontmatter needs "name"' }], held: [], failed: [], notices: [], followUp, maxAutoRounds: 5 } });
     const t = io(['faq', 'Answers FAQs', 'y', null]);
     expect(await main(['build'], t), t.stderr).toBe(0);
-    expect(calls()).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b1/messages', 'PUT /api/files/tools/lookup/TOOL.md', 'POST /api/files/apply', 'POST /api/builder/sessions/b1/messages']);
+    expect(calls()).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b1/messages', 'POST /api/builder/sessions/b1/apply', 'POST /api/builder/sessions/b1/messages']);
     expect(seen[2].body).toEqual({ agent: 'faq' });
     expect((seen[3].body as { text: string }).text).toBe('Answers FAQs');
-    expect(seen[4].body).toMatchObject({ content: 'tool', builderSession: 'b1' });
-    expect(seen[5].body).toMatchObject({ path: 'agents/faq.md', diff: '@@', builderSession: 'b1' });
-    expect((seen[6].body as { text: string }).text).toContain('agents/broken.md');
+    expect(seen[4].body).toEqual({
+      mode: 'all',
+      files: [{ path: 'tools/lookup/TOOL.md', content: 'tool', diagnostics: [] }, { path: 'agents/broken.md', content: 'x', diagnostics: [{ level: 'error', message: 'frontmatter needs "name"' }] }],
+      diffs: [{ path: 'agents/faq.md', diff: '@@', text: 'Here is your agent.' }],
+    });
+    expect((seen[5].body as { text: string }).text).toBe(followUp);
+    expect(t.stdout).toContain('✓ Created tools/lookup/TOOL.md\n');
+    expect(t.stdout).toContain('✓ Applied agents/faq.md\n');
+    expect(t.stdout).not.toContain('Try it');
     expect(t.stdout).toContain('Not created: agents/broken.md');
+  });
+
+  it('capability 10: an agent held for a skill, Apply all failures, and a write that stops the batch (as before)', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'b4' } });
+    routes['POST /api/builder/sessions/b4/messages'] = () => ({ sse: [{ type: 'block', block: { type: 'source', path: 'agents/h.md', content: 'H', diagnostics: [] } }, { type: 'done' }] });
+    routes['POST /api/builder/sessions/b4/apply'] = () => ({ json: { written: [], broken: [], held: [{ path: 'agents/h.md', waitsFor: ['lookup'] }], failed: ['agents/x.md (does not apply)'], notices: [], maxAutoRounds: 5 } });
+    const t = io([null]);
+    expect(await main(['build', 'h', 'x', '--yes'], t)).toBe(0);
+    expect(t.stdout).toContain('Not created: agents/h.md · waits for lookup');
+    expect(t.stdout).toContain('Not applied: agents/x.md (does not apply).');
+    routes['POST /api/builder/sessions/b4/apply'] = () => ({ json: { written: [], broken: [], held: [], failed: [], notices: [], maxAutoRounds: 5, stopped: { path: 'agents/h.md', status: 403, error: 'forbidden', body: { error: 'forbidden', need: 'agents.write', message: 'This · needs write on Agents (you are Viewer)' } } } });
+    const t2 = io([null]);
+    expect(await main(['build', 'h', 'x', '--yes'], t2)).toBe(1);
+    expect(t2.stderr).toContain('Error 403: This · needs write on Agents (you are Viewer)');
+  });
+
+  it('capability 10: aka build agent <name> is aka build <name>', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'b5' } });
+    routes['POST /api/builder/sessions/b5/messages'] = () => ({ sse: [{ type: 'text', delta: 'ok' }, { type: 'done' }] });
+    const t = io([null]);
+    expect(await main(['build', 'agent', 'faq', 'Answers', 'FAQs'], t)).toBe(0);
+    expect(seen[3].body).toEqual({ text: 'Create a new agent named faq. Answers FAQs' });
+    expect(t.stdout).toContain('Creating faq');
+    const t2 = io(['']);
+    expect(await main(['build', 'agent'], t2)).toBe(2);
+    expect(t2.stderr).toContain('Usage: aka build agent <agentname> [description] [--yes]');
   });
 
   it('a new name opens a new-agent builder that names the agent; --yes applies without asking; n rejects', async () => {
@@ -272,13 +309,17 @@ describe('build', () => {
     routes['GET /api/agents'] = () => ({ json: [] });
     routes['POST /api/builder/sessions'] = () => ({ json: { id: 'b2' } });
     routes['POST /api/builder/sessions/b2/messages'] = () => ({ sse: [{ type: 'block', block: { type: 'proposal', id: 'p1', agents: [{ name: 'a1', path: 'agents/a1.md', content: 'A' }], handoffs: [], files: [{ path: 'knowledge/x.md', content: 'K' }] } }, { type: 'done' }] });
-    routes['PUT /api/files/knowledge/x.md'] = () => ({ json: {} });
-    routes['PUT /api/files/agents/a1.md'] = () => ({ json: {} });
+    routes['POST /api/builder/sessions/b2/apply'] = () => ({ json: { written: ['knowledge/x.md', 'agents/a1.md'], results: [{ path: 'knowledge/x.md', kind: 'file', state: 'created' }, { path: 'agents/a1.md', kind: 'agent', state: 'created' }], agents: ['a1'], broken: [], held: [], failed: [], notices: [], maxAutoRounds: 5 } });
     const t = io([null]);
     expect(await main(['build', 'a1', 'A', 'two', 'agent', 'desk', '--yes'], t)).toBe(0);
-    expect(calls().slice(0, 6)).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b2/messages', 'PUT /api/files/knowledge/x.md', 'PUT /api/files/agents/a1.md']);
+    expect(calls().slice(0, 5)).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b2/messages', 'POST /api/builder/sessions/b2/apply']);
+    expect(seen[4].body).toEqual({ mode: 'all', proposal: { files: [{ path: 'knowledge/x.md', content: 'K' }], agents: [{ name: 'a1', path: 'agents/a1.md', content: 'A' }] } });
     expect(seen[2].body).toEqual({});
     expect(seen[3].body).toEqual({ text: 'Create a new agent named a1. A two agent desk' });
+    // capability 10: a proposal's Create sends no Carry on (as the console); Try it for the agent it created
+    expect(calls().filter((c) => c.endsWith('/messages')).length).toBe(1);
+    expect(t.stdout).toContain('Created knowledge/x.md, agents/a1.md');
+    expect(t.stdout).toContain('Try it: aka a1 chat');
     // 5 automatic follow-ups at most (the console's automatic mode)
     expect(calls().filter((c) => c.endsWith('/messages')).length).toBeLessThanOrEqual(7);
 

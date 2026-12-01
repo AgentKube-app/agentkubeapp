@@ -207,7 +207,10 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         io.out(flags.json ? `${JSON.stringify(project)}\n` : projectSummary(ui, project));
         return 0;
       }
-      case 'build': return await build(sdk, w1, rest.join(' ').trim(), flags, ui, io, needSignIn);
+      // capability 10: `aka build agent <name>` is the same command (the alias names what is built)
+      case 'build': return w1 === 'agent'
+        ? await build(sdk, rest[0], rest.slice(1).join(' ').trim(), flags, ui, io, needSignIn, 'build agent')
+        : await build(sdk, w1, rest.join(' ').trim(), flags, ui, io, needSignIn);
       case 'test': case 'deploy': case 'promote': case 'rollback': case 'notify': case 'audit': return notYet(w0);
       case 'env': {
         needSignIn();
@@ -473,10 +476,10 @@ function proposedRows(ui: Ui, blocks: BuilderBlock[]): string[] {
   return rows.map((r) => `  ${r.mark} ${r.path.padEnd(w)}${ui.grey(r.note)}`);
 }
 
-async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, description: string, flags: Flags, ui: Ui, io: Io, needSignIn: () => void): Promise<number> {
+async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, description: string, flags: Flags, ui: Ui, io: Io, needSignIn: () => void, cmd: 'build' | 'build agent' = 'build'): Promise<number> {
   needSignIn();
   const name = (nameArg ?? (await io.ask(`  ${ui.needs('Agent name:')} `)) ?? '').trim();
-  if (!name) throw new UsageError(`Usage: ${command('build')!.usage}`);
+  if (!name) throw new UsageError(`Usage: ${command(cmd)!.usage}`);
   const api = sdk();
   // §22: a runtime without its builder agents can't build; say so and exit 1, before a builder session starts.
   const health = await api.health().catch(() => undefined);
@@ -510,8 +513,12 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
   if (!exists && next && !description) next = `Create a new agent named ${name}. ${next}`;
   /** Follow-ups sent without the person typing (the console's automatic mode allows 5 rounds). */
   let autoRounds = 0;
+  /** The cap: the server's (its answer to applying proposals), else 5. */
+  let maxRounds = MAX_AUTO_ROUNDS;
   while (next && next.trim()) {
     const blocks: BuilderBlock[] = [];
+    /** Capability 10: the text of the builder message each block came in (a change's commit message is its first line, as in the console). */
+    let message = { text: '' }; const messageOf = new Map<BuilderBlock, { text: string }>();
     options = [];
     let stopping: Promise<unknown> | null = null;
     const off = io.onInterrupt(() => { stopping ??= api.builderStop(id).catch(() => undefined); });
@@ -521,11 +528,12 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
     const say = (text: string) => { p.end(); io.out(`${spoke ? '\n  ' : builderSays}${text}\n`); spoke = true; };
     try {
       await api.builderSend(id, next, (ev) => {
-        if (ev.type === 'text') spoke = true;
+        if (ev.type === 'message_start') message = { text: '' };
+        if (ev.type === 'text') { spoke = true; if (typeof ev.delta === 'string') message.text += ev.delta; }
         p(ev);
         if (ev.type !== 'block' || !ev.block || typeof ev.block !== 'object') return;
         const b = ev.block as { type: string; text?: string; options?: string[]; questions?: Array<{ question: string; options: string[] }> };
-        if (b.type === 'source' || b.type === 'diff' || b.type === 'proposal') blocks.push(ev.block as BuilderBlock);
+        if (b.type === 'source' || b.type === 'diff' || b.type === 'proposal') { blocks.push(ev.block as BuilderBlock); messageOf.set(ev.block as BuilderBlock, message); }
         else if (b.type === 'question') { say(ui.needs(b.text ?? '')); if (b.options?.length) { options = b.options; io.out(`${optionRow(b.options)}\n`); } }
         else if (b.type === 'notice') { say(b.text ?? ''); if (b.options?.length) io.out(`${optionRow(b.options)}\n`); }
         else if (b.type === 'ask') {
@@ -559,24 +567,28 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
         }
       }
       if (apply) {
-        const r = await api.applyProposals(id, blocks);
-        if (r.written.length) io.out(`  ${ui.ok(`Created ${r.written.join(', ')}`)}\n`);
+        // Capability 10: the server applies them (the Proposals interface, the console's rules) and words the follow-ups.
+        const r = await api.applyProposals(id, blocks.map((x) => (x.type === 'diff' ? { ...x, text: messageOf.get(x)?.text ?? '' } : x)));
+        maxRounds = r.maxAutoRounds || MAX_AUTO_ROUNDS;
+        // the console's words: new files are Created, changes are Applied
+        if (r.created.length) io.out(`  ${ui.ok(`Created ${r.created.join(', ')}`)}\n`);
+        if (r.applied.length) io.out(`  ${ui.ok(`Applied ${r.applied.join(', ')}`)}\n`);
+        if (r.failed.length) io.out(`  ${ui.fail(`Not applied: ${r.failed.join('; ')}.`)} ${ui.grey('Everything else was applied.')}\n`);
+        for (const h of r.held) io.out(`  ${ui.fail(`Not created: ${h.path}`)} ${ui.grey(`· waits for ${h.waitsFor.join(', ')}`)}\n`);
         if (r.skipped.length) {
           for (const s of r.skipped) io.out(`  ${ui.fail(`Not created: ${s.path}`)} ${ui.grey(`· ${s.reason}`)}\n`);
           io.out(`  ${ui.grey('The builder was told and is fixing it…')}\n`);
-          const why = r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ');
-          next = `These files were not created because they have errors: ${why}. Fix them and propose them again.`;
-        } else if (r.written.length) {
-          if (r.written.includes(`agents/${name}.md`)) io.out(`\n  Try it: ${ui.blue(`aka ${name} chat`)}\n`);
-          next = `Created ${r.written.join(', ')}. Carry on.`;
-        }
+          next = r.followUp ?? null;
+        } else if (r.written.length) next = r.carryOn ?? null;
+        // only for an agent this apply created (the console then opens it, or lists it with Open), never for a change
+        for (const a of r.agents) io.out(`\n  Try it: ${ui.blue(`aka ${a} chat`)}\n`);
       } else {
         for (const b of blocks) if (b.type !== 'proposal') await api.builderReject(id, { blockType: b.type, path: b.path });
         io.out(`  ${ui.grey('Not applied.')}\n`);
       }
     }
     io.out('\n');
-    if (next && ++autoRounds > MAX_AUTO_ROUNDS) next = null;
+    if (next && ++autoRounds > maxRounds) next = null;
     if (!next) { autoRounds = 0; next = await askMessage(); }
   }
   return failed.errors ? 1 : 0;

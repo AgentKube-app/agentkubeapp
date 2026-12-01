@@ -1025,3 +1025,108 @@ describe('capability 7: aka project <name> requirements [update]', () => {
     expect(a.stderr).toBe('aka project requirements: not available yet\n');
   });
 });
+
+describe('capability 11: aka files (the console\'s Repository)', () => {
+  const VIEW = (path: string, over: Record<string, unknown> = {}) => ({
+    path, group: 'agents', lang: 'Markdown · schema: agent', binary: false, storage: 'In your workspace', form: null,
+    editInChat: { agent: 'hours-bot', to: '/agents/hours-bot/build' }, editor: 'on',
+    save: { offered: true, allowed: true, title: 'Save', message: 'Edited in file view' },
+    delete: { offered: false, text: `The console's Repository offers no Delete for ${path}. To delete the agent, use Agent actions › Delete agent (aka hours-bot delete).` },
+    history: { shown: false, text: `No history for ${path}: the console's History tab shows a file's versions where the repository's host provides them, and none does yet.` },
+    ...over,
+  });
+  const FILE = { path: 'agents/hours-bot.md', content: '---\nname: hours-bot\n---\n# Step 1\nSay hi.\n', mtime: '2026-11-30T10:00:00.000Z', view: VIEW('agents/hours-bot.md') };
+  const FOLDER = { root: '/w', tree: [], view: { scope: 'org', groups: [{ id: 'workspace', label: 'Workspace', icon: 'lucide:house', files: ['AGENTS.md'] }, { id: 'agents', label: 'Agents', icon: 'lucide:bot', files: ['agents/hours-bot.md', 'agents/hours-bot/memory/MEMORY.md'] }, { id: 'files', label: 'Saved files', icon: 'lucide:folder', files: ['files/x/chart.png'] }], selected: 'AGENTS.md', binary: ['files/x/chart.png'] } };
+
+  it('files: the server\'s groups (GET /api/folder?view=org), a folder filter, --json the answer', async () => {
+    route({ 'GET /api/folder': FOLDER });
+    const t = await run(['files'], ['GET /api/folder']);
+    expect(seen[0].query).toBe('?view=org');
+    expect(t.stdout).toContain('Repository · the whole organization');
+    expect(t.stdout).toMatch(/Workspace 1\n +AGENTS\.md\n/);
+    expect(t.stdout).toMatch(/Agents 2\n +agents\/hours-bot\.md\n +agents\/hours-bot\/memory\/MEMORY\.md\n/);
+    expect(t.stdout).toContain('files/x/chart.png · no text view');
+    seen = [];
+    const a = await run(['files', 'agents/hours-bot'], ['GET /api/folder']);
+    expect(a.stdout).not.toContain('AGENTS.md');
+    expect(a.stdout).toContain('agents/hours-bot/memory/MEMORY.md');
+    expect(await runJson(['files'])).toEqual(FOLDER);
+  });
+  it('show: the header (path, date, where kept), the language line, the text, Edit in chat and Save hints from the view', async () => {
+    route({ 'GET /api/files/agents/hours-bot.md': FILE });
+    const t = await run(['files', 'show', 'agents/hours-bot.md'], ['GET /api/files/agents/hours-bot.md']);
+    expect(seen[0].query).toBe('?view=1');
+    expect(t.stdout).toContain('agents/hours-bot.md  Nov 30  In your workspace');
+    expect(t.stdout).toContain('Markdown · schema: agent');
+    expect(t.stdout).toContain('# Step 1');
+    expect(t.stdout).toContain('aka build agent hours-bot');
+    expect(t.stdout).toContain('aka files save agents/hours-bot.md --file <local>');
+    expect(await runJson(['files', 'show', 'agents/hours-bot.md'])).toEqual(FILE);
+    // a Viewer: no Save hint; a form's file says so; a file with no text view: the console's words
+    seen = [];
+    route({ 'GET /api/files/.mcp.json': { path: '.mcp.json', content: '{}', mtime: FILE.mtime, view: VIEW('.mcp.json', { lang: 'JSON', editInChat: null, form: { label: 'MCP', to: '/settings/mcp' }, save: { offered: true, allowed: false, title: 'Save · needs write on Repository (you are Viewer)', message: 'Edited in file view' } }) } });
+    const m = await run(['files', 'show', '.mcp.json'], ['GET /api/files/.mcp.json']);
+    expect(m.stdout).toContain('This file is managed as a form: MCP');
+    expect(m.stdout).not.toContain('aka files save');
+    expect(m.stdout).not.toContain('Edit in chat');
+    seen = [];
+    route({ 'GET /api/files/files/x/chart.png': { path: 'files/x/chart.png', mtime: FILE.mtime, view: VIEW('files/x/chart.png', { binary: true, noTextView: '[file] chart.png · no text view; open it from its conversation', editInChat: null, save: { offered: false, allowed: true, title: 'Save', message: 'Edited in file view' } }) } });
+    const b = await run(['files', 'show', 'files/x/chart.png'], ['GET /api/files/files/x/chart.png']);
+    expect(b.stdout).toContain('[file] chart.png · no text view; open it from its conversation');
+  });
+  it('history: the server\'s words, and the last change where the repository keeps one', async () => {
+    route({ 'GET /api/files/agents/hours-bot.md': FILE });
+    const t = await run(['files', 'history', 'agents/hours-bot.md'], ['GET /api/files/agents/hours-bot.md']);
+    expect(t.stdout).toContain('No history for agents/hours-bot.md');
+    seen = [];
+    route({ 'GET /api/files/agents/hours-bot.md': { ...FILE, view: VIEW(FILE.path, { history: { shown: false, text: 'No history.', lastChange: { commit: 'abcdef1234567', by: 'Ann', at: '2026-11-30T10:00:00.000Z', revisions: 3 } } }) } });
+    const h = await run(['files', 'history', 'agents/hours-bot.md'], ['GET /api/files/agents/hours-bot.md']);
+    expect(h.stdout).toMatch(/Last change: Ann · v3 · abcdef1 · Nov 30/);
+  });
+  it('save: the change and the message, then asks; n → nothing sent (exit 1); y → the editor\'s PUT (replace, "Edited in file view")', async () => {
+    route({ 'GET /api/files/agents/hours-bot.md': FILE, 'PUT /api/files/agents/hours-bot.md': { path: 'agents/hours-bot.md', mtime: FILE.mtime, diagnostics: [{ level: 'warning', message: 'no guardrails', line: 4 }] } });
+    const f = path.join(home, 'bot.md'); writeFileSync(f, FILE.content.replace('Say hi.', 'Say hello.'));
+    const n = await run(['files', 'save', 'agents/hours-bot.md', '--file', f], ['GET /api/files/agents/hours-bot.md'], { code: 1, answers: ['n'] });
+    expect(n.stdout).toContain('Save agents/hours-bot.md');
+    expect(n.stdout).toContain('- Say hi.');
+    expect(n.stdout).toContain('+ Say hello.');
+    expect(n.stdout).toContain('Message: Edited in file view');
+    expect(n.stdout).toContain('Not saved.');
+    seen = [];
+    const y = await run(['files', 'save', 'agents/hours-bot.md', '--file', f], ['GET /api/files/agents/hours-bot.md', 'PUT /api/files/agents/hours-bot.md'], { answers: ['y'] });
+    expect(seen[1].body).toEqual({ content: FILE.content.replace('Say hi.', 'Say hello.'), message: 'Edited in file view', replace: true });
+    expect(y.stdout).toContain('Saved agents/hours-bot.md · just now');
+    expect(y.stdout).toContain('Line 4: no guardrails');
+    seen = [];
+    await run(['files', 'save', 'agents/hours-bot.md', '--file', f, '--yes'], ['GET /api/files/agents/hours-bot.md', 'PUT /api/files/agents/hours-bot.md']);
+    // the same text: the console's Save is off ("No changes"), nothing sent
+    seen = [];
+    writeFileSync(f, FILE.content);
+    const same = await run(['files', 'save', 'agents/hours-bot.md', '--file', f, '--yes'], ['GET /api/files/agents/hours-bot.md']);
+    expect(same.stdout).toContain('Nothing to save: the text is the same as agents/hours-bot.md.');
+  });
+  it('save refused: the console\'s faded Save title, or why it offers no Save; nothing sent, exit 1', async () => {
+    const f = path.join(home, 'x.md'); writeFileSync(f, 'x');
+    route({ 'GET /api/files/AGENTS.md': { path: 'AGENTS.md', content: '# A', mtime: FILE.mtime, view: VIEW('AGENTS.md', { save: { offered: true, allowed: false, title: 'Save · needs write on Repository (you are Viewer)', message: 'Edited in file view' } }) } });
+    const v = await run(['files', 'save', 'AGENTS.md', '--file', f, '--yes'], ['GET /api/files/AGENTS.md'], { code: 1 });
+    expect(v.stderr).toContain('Save · needs write on Repository (you are Viewer)');
+    seen = [];
+    route({ 'GET /api/files/AGENTS.md': { path: 'AGENTS.md', content: '# A', mtime: FILE.mtime, view: VIEW('AGENTS.md', { editor: 'off', save: { offered: false, allowed: true, title: 'Save', message: 'Edited in file view', why: 'The file editor is off here, so the console offers no Save.' } }) } });
+    const o = await run(['files', 'save', 'AGENTS.md', '--file', f, '--yes'], ['GET /api/files/AGENTS.md'], { code: 1 });
+    expect(o.stderr).toContain('The file editor is off here, so the console offers no Save.');
+  });
+  it('delete: the Repository offers none; the server\'s words (the agent\'s own Delete), nothing deleted, exit 1', async () => {
+    route({ 'GET /api/files/agents/hours-bot.md': FILE });
+    const t = await run(['files', 'delete', 'agents/hours-bot.md', '--yes'], ['GET /api/files/agents/hours-bot.md'], { code: 1 });
+    expect(t.stderr).toContain("The console's Repository offers no Delete for agents/hours-bot.md. To delete the agent, use Agent actions › Delete agent (aka hours-bot delete).");
+  });
+  it('usage mistakes exit 2 with no call; help lists the commands', async () => {
+    for (const argv of [['files', 'show'], ['files', 'history'], ['files', 'save', 'AGENTS.md'], ['files', 'save', 'AGENTS.md', '--file', '/nonexistent/x.md'], ['files', 'delete'], ['files', 'a', 'b'], ['files', 'show', 'a', 'b']]) {
+      seen = [];
+      await run(argv, [], { code: 2 });
+    }
+    const h = io(); expect(await main(['help', 'files'], h)).toBe(0);
+    for (const u of ['aka files [path] [--json]', 'aka files show <path> [--json]', 'aka files history <path> [--json]', 'aka files save <path> --file <local> [--yes]', 'aka files delete <path> [--yes]']) expect(h.stdout).toContain(u);
+    expect(HELP_GROUPS.find((g) => g.title === 'Repository')?.items.map(([n]) => n)).toEqual(['files', 'files show', 'files history', 'files save', 'files delete']);
+  });
+});
