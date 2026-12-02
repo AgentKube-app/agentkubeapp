@@ -21,7 +21,8 @@ export interface ContextReport {
   sections: Array<{ name: string; items: number; chars: number; detail?: string[] }>;
   totalChars: number;
   approxTokens: number;
-  usage?: { totals: ContextUsageCounts; cacheHitRate: number; turns: Array<ContextUsageCounts & { started: string; models: string[] }>; pricesAsOf: string };
+  /** `saved`, `savedRate` (capability 26): what caching saved on the priced calls, and its share of the no-cache cost. */
+  usage?: { totals: ContextUsageCounts; cacheHitRate: number; saved?: number; savedRate?: number; turns: Array<ContextUsageCounts & { started: string; models: string[] }>; pricesAsOf: string };
 }
 export type ContextClear = 'results' | 'files' | 'transcript' | 'all';
 /** One conversation as GET /api/sessions/:id returns it (the fields the chat screen reads). */

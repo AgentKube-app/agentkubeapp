@@ -61,6 +61,19 @@ function io(answers: Array<string | null> = []): Io & { stdout: string; stderr: 
 }
 const calls = () => seen.map((s) => `${s.method} ${s.path}`);
 
+/** Capability 29: GET /api/health?view=1 (hosted). */
+const HEALTH_VIEW = { ok: true, agents: 1, builder: true, license: { required: false, state: 'not required' }, workspace: 'Acme', connection: { ok: true, label: 'Hosted · all services active' }, mode: 'hosted', version: '0.1.0', update: 'up to date · 0.1.0', licence: 'Not required · hosted by AgentKubeApp' };
+/** Capability 26: GET /api/stats/summary (what the console's Monitor draws). */
+const MONITOR = {
+  view: { tiles: [{ l: 'Conversations', v: '15', d: 'all time' }, { l: 'Model cost', v: '$0.61', d: '30 days · newest 60' }, { l: 'Cost per conversation', v: '$0.101', d: 'Use and scheduled' }, { l: 'Hand-offs', v: '2', d: '1 waiting on team' }, { l: 'Failed checks', v: '1', d: 'test suite · run 12' }],
+    bars: [], range: 'Nov 18 to Dec 1', activity: [{ l: 'Test runs', sub: 'test suite', cost: '$0.40', w: '0%' }, { l: 'Public channels', sub: 'widget, hosted page · no cost', cost: '—', w: '0%' }], activityTotal: '$0.61',
+    bySource: [{ l: 'Public', s: 'public', n: '4 conv.', cost: '—', w: '0%' }, { l: 'Members', s: 'members', n: '5 conv.', cost: '$0.21', w: '0%' }], testCost: '$0.400' },
+  days: [{ day: '2026-11-30', n: 2 }, { day: '2026-12-01', n: 3 }],
+  environments: { rows: [{ name: 'dev', where: 'Docker · local', version: '—', conversations: '4', calls: '9', cost: '$0.01' }], note: null },
+  caching: { cost: '$0.036', hit: '56%', saved: '$0.012 (25%)', line: 'All model calls $0.036 · cache hit 56% · saved by caching $0.012 (25%)', tokens: [{ l: 'New in', v: '4,956' }, { l: 'Cache read', v: '8,903' }, { l: 'Cache write', v: '2,040' }, { l: 'Out', v: '1,977' }], note: 'saved vs no caching, on total cost' },
+  agents: [{ agent: 'faq', label: 'faq', conversations: '6', calls: '5', cache: '63%', cost: '$0.025', saved: '$0.008 (24%)', perConversation: '$0.004' }, { agent: '(builder)', label: 'builder (building)', conversations: '—', calls: '2', cache: '40%', cost: '$0.010', saved: '$0.004 (27%)', perConversation: '—' }],
+  byAgent: [], byEnvironment: [], totals: { conversations: 15, cost: 0.61, calls: 9 }, window: { days: 30, since: '2026-11-01T00:00:00.000Z', costLimit: 60 },
+};
 /** Capability 23: GET /api/environments?view=1 as the server answers it (a control plane with dev and prod). */
 const DEF = (name: string, target: string, tags: Record<string, string> = {}) => ({ org: 'acme', name, tags, target, components: ['runtime'], urls: {}, created: '', by: '', updated: '', runtimes: [] });
 const ALLOW = { allowed: true, title: '+ Define environment' };
@@ -146,7 +159,10 @@ describe('command → operation', () => {
     { argv: ['schedule', 'faq', 'pause', 's2'], routes: { 'GET /api/agents': { json: [{ name: 'faq' }] }, 'GET /api/agents/faq/schedules': { json: { agent: 'faq', schedules: [{ id: 's1' }, { id: 's2' }], can: { pause: { allowed: true, title: 'Pause' }, resume: { allowed: true, title: 'Resume' } } } }, 'POST /api/agents/faq/schedules/s2/pause': { json: { ok: true, paused: true, id: 's2', changed: true, message: 'Paused s2 of faq.' } } }, expect: ['GET /api/agents', 'GET /api/agents/faq/schedules', 'POST /api/agents/faq/schedules/s2/pause'] },
     { argv: ['schedule', 'faq', 'resume'], routes: { 'GET /api/agents': { json: [{ name: 'faq' }] }, 'GET /api/agents/faq/schedules': { json: { agent: 'faq', schedules: [{ id: 's1' }], can: { pause: { allowed: true, title: 'Pause' }, resume: { allowed: true, title: 'Resume' } } } }, 'POST /api/agents/faq/schedules/s1/resume': { json: { ok: true, paused: false, id: 's1', changed: true, message: 'Resumed s1 of faq.' } } }, expect: ['GET /api/agents', 'GET /api/agents/faq/schedules', 'POST /api/agents/faq/schedules/s1/resume'] },
     { argv: ['knowledge', 'refresh', 'Help site'], routes: { 'GET /api/knowledge': { json: { sources: [{ id: 'k1', name: 'Help site' }] } }, 'POST /api/knowledge/sources/k1/index': { json: { job: { id: 'j1' } } } }, expect: ['GET /api/knowledge', 'POST /api/knowledge/sources/k1/index'] },
-    { argv: ['status'], routes: { 'GET /api/projects': { json: { projects: [{ slug: 'default' }] } }, 'GET /api/agents': { json: [{ name: 'faq' }] }, 'GET /api/environments': { json: ENV_VIEW }, 'GET /api/inbox': { json: { items: [{ state: 'todo' }, { state: 'done' }] } } }, expect: ['GET /api/projects', 'GET /api/agents', 'GET /api/environments', 'GET /api/inbox'] },
+    // capability 29: the connection, version and licence lines first (GET /api/health?view=1)
+    { argv: ['status'], routes: { 'GET /api/health': { json: HEALTH_VIEW }, 'GET /api/projects': { json: { projects: [{ slug: 'default' }] } }, 'GET /api/agents': { json: [{ name: 'faq' }] }, 'GET /api/environments': { json: ENV_VIEW }, 'GET /api/inbox': { json: { items: [{ state: 'todo' }, { state: 'done' }] } } }, expect: ['GET /api/health', 'GET /api/projects', 'GET /api/agents', 'GET /api/environments', 'GET /api/inbox'] },
+    // capability 26: Monitor in one call
+    { argv: ['monitor'], routes: { 'GET /api/stats/summary': { json: MONITOR } }, expect: ['GET /api/stats/summary'] },
   ];
   for (const c of cases) {
     it(`aka ${c.argv.join(' ')} → ${c.expect.join(', ')}`, async () => {
@@ -273,6 +289,52 @@ describe('command → operation', () => {
     expect(bad.stderr).toContain('No environment named nope. Environments: dev, prod.');
     const ghost = io();
     expect(await main(['golive', 'ghost'], ghost)).toBe(1);
+  });
+
+  it('step 2 (S2-73): golive shows the selected environment\'s switches as the console\'s cards: "Off · golive/<env>.yaml"', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    routes['GET /api/environments'] = () => ({ json: ENV_VIEW });
+    routes['GET /api/agents/faq/schedules'] = () => ({ json: { agent: 'faq', schedules: [], can: {} } });
+    const agentView = { agent: 'faq', state: 'Live', sessions: 2, stateText: 'Live · 2 conversations', base: 'https://c.test', inline: 'INLINE', link: 'https://c.test/chat/faq', snippet: 'S0', environments: { dev: { base: 'https://dev', snippet: 'S-dev' }, prod: { base: 'https://prod', snippet: 'S-prod' } }, keyLabel: null };
+    const switches = { dev: { widget: true, hostedPage: true, path: null }, prod: { widget: false, hostedPage: false, path: 'projects/p/golive/prod.yaml' }, local: { widget: true, hostedPage: true, path: null } };
+    routes['GET /api/golive'] = () => ({ json: { project: 'default', scope: 'organization', environments: [], channels: [], ignored: [], reachability: { mode: 'cloud', reachable: true }, environmentNames: ['dev', 'prod'], currentEnvironment: 'local', switches, agents: [agentView] } });
+    const off = io();
+    expect(await main(['golive', 'faq', '--env', 'prod'], off), off.stderr).toBe(0);
+    expect(off.stdout).toMatch(/Intranet widget +○ Off · golive\/prod\.yaml/);
+    expect(off.stdout).toMatch(/Hosted chat page +off \(Off · golive\/prod\.yaml\)/);
+    expect(off.stdout).not.toContain('Live · 2 conversations');
+    expect(off.stdout).not.toContain('Always on today');
+    const on = io();
+    expect(await main(['golive', 'faq', '--env', 'dev'], on)).toBe(0);
+    expect(on.stdout).toContain('Live · 2 conversations');
+    expect(on.stdout).toContain('on (Always on today)');
+    expect(on.stdout).toContain('On. Visitors here are tagged Public.');
+    const j = io();
+    expect(await main(['golive', 'faq', '--env', 'prod', '--json'], j)).toBe(0);
+    expect(JSON.parse(j.stdout).switches).toEqual(switches.prod);
+  });
+
+  it('step 2 (S2-75, S2-78): deploy prints the server\'s "turned off"; env define names a production environment\'s refusal as the server does', async () => {
+    signIn();
+    routes['GET /api/environments'] = () => ({ json: ENV_VIEW });
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    routes['GET /api/deploy/latest'] = () => ({ json: { version: '1.4' } });
+    routes['GET /api/deploy/targets'] = () => ({ status: 403, json: { error: 'Deploy · turned off here', message: 'Deploy · turned off here', off: 'deploy' } });
+    const d = io();
+    expect(await main(['deploy', 'faq', 'local'], d)).toBe(1);
+    expect(d.stderr).toContain('Deploy · turned off here');
+    routes['GET /api/deploy/targets'] = () => ({ json: [{ id: 'docker', name: 'Docker', note: '', status: 'ready' }] });
+    routes['GET /api/environments'] = () => ({ json: { ...ENV_VIEW, can: { ...ENV_VIEW.can, define: { allowed: false, title: '+ Define environment · needs write on Deploy (you are Viewer)' }, defineProd: { allowed: false, title: '+ Define environment · needs write on Deploy in production (you are Viewer)' } } } });
+    seen = [];
+    const p = io();
+    expect(await main(['env', 'define', 'prod-eu'], p)).toBe(1);
+    expect(p.stderr).toContain('+ Define environment · needs write on Deploy in production (you are Viewer)');
+    const q = io();
+    expect(await main(['env', 'define', 'qa'], q)).toBe(1);
+    expect(q.stderr).toContain('+ Define environment · needs write on Deploy (you are Viewer)');
+    expect(q.stderr).not.toContain('in production');
+    expect(seen.some((s) => s.method === 'PUT')).toBe(false);
   });
 
   // capability 23: `aka deploy` renders and saves the deploy files now; promote and rollback stay not available yet

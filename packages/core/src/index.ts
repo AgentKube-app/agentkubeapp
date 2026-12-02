@@ -34,7 +34,14 @@ export { agentSteps, saveAgentSteps, agentKnowledge, attachAgentKnowledge, detac
 export { conversation, conversations, conversationRows, type ConversationSummary, type ConversationView, type ConversationRow, type ConversationPerson, type ConversationDerived, type ConversationFilters, type ConversationRowsView } from './api-conversations.js';
 export { conversationFileList, deleteUnsavedFiles, saveConversationFile, type ConversationFileEntry, type DeleteUnsavedView } from './api-conversation-files.js';
 export { handoffTeams, saveHandoffTeam, removeHandoffTeam, type HandoffTeam, type HandoffTeamInput, type HandoffTeamsView, type HandoffTeamWrite, type TeamsDiagnostic } from './api-teams.js';
-export { testCases, type TestCaseSummary, type TestRunSummary, type TestsView } from './api-tests.js';
+export {
+  testCases, testCase, testRun, failedChecks, newestRun, testPasses, testVerdict, verdictText, TESTS_NOT_ON,
+  type TestCaseSummary, type TestRunSummary, type TestsView, type TestCaseView, type TestRunView, type TestVerdict,
+} from './api-tests.js';
+export {
+  monitorSummary, monitorOrganization, healthView, MONITOR_COSTS_NOTE, MONITOR_TITLE, MONITOR_ORG_TITLE, COST_LIMIT, COST_ESTIMATE_NOTE, BUILDER_ROW_KEY, popoverCostLines, costText, hitText, savedText, NO_PRICE, allUnpriced, SAVED_LABEL,
+  type MonitorSummaryInfo, type MonitorModelRowInfo, type MonitorOrgInfo, type HealthViewInfo,
+} from './api-monitor.js';
 export {
   knowledgeJob, knowledgeSources, testKnowledge, uploadKnowledge, addKnowledgeSource, updateKnowledgeSource, removeKnowledgeSource, indexKnowledgeSource, indexAllKnowledge, knowledgeCheck,
   type IndexJob, type KnowledgeSourceInfo, type Passage, type KnowledgeList, type KnowledgeCheckRow,
@@ -47,6 +54,7 @@ export {
 } from './api-inbox.js';
 export {
   environmentsView, defineEnvironment, deployTargets, deployLatest, deployComponents, renderDeploy, goLiveView,
+  GOLIVE_OFF_ANSWER, goLiveOffText, goLiveSwitchesFor, isProdEnvironment, DEPLOY_OFF_TEXT, type GoLiveSwitchesInfo,
   imageFor, targetCards, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, DEPLOY_FILES_NOTE, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE, slugEnv,
   goLiveFile, WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS, noSchedulesText, scheduleLine, defaultSnippetEnvironment, hostOf,
   CHANNEL_VENDORS, channelVendor, unknownChannelText,
@@ -54,13 +62,15 @@ export {
   type DefinedEnvironments, type EnvironmentDefinition,
 } from './api-deploy.js';
 export {
-  galleryTemplates, gallerySnapshot, galleryCreate, gallerySubmit,
+  galleryTemplates, gallerySnapshot, galleryCreate, gallerySubmit, galleryReplaces, galleryUnpublish,
+  galleryReplacesText, GALLERY_UNPUBLISH, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_REFUSED, GALLERY_UNPUBLISH_GLOBAL, type GalleryReplaces,
   GALLERY_SCOPE_LABELS, isGalleryScope, GALLERY_CATEGORIES, GALLERY_CATEGORY_LABELS, isGalleryCategory, type GalleryCategory, GALLERY_NO_CATALOG, GALLERY_NO_TEMPLATES, GALLERY_NO_TOOL_TEMPLATES, GALLERY_CHECK_OK, galleryCheckFailText, galleryCheckLine, galleryPublisherText,
   GALLERY_NAME_STATE_TEXT, GALLERY_CREATE_NOTE, galleryCreateTitle, galleryUseTitle, galleryBindsText, GALLERY_NOT_HERE, GALLERY_SECRET_NOT_CHECKED, GALLERY_TEAMS_NOTE,
   galleryScopeNote, galleryPublishButton, galleryPublishedText, galleryPublishQuestion, GALLERY_NEVER_SENT, GALLERY_NEEDS_HOSTED, galleryTitleOf, galleryScanMessage, galleryDescriptionOf, GALLERY_DESCRIPTION_MAX,
   type GalleryScope, type GalleryCheckLike, type GalleryNameState, type GalleryFile, type GalleryTemplate, type GalleryTemplateBody, type GallerySnapshot, type GalleryCreateView, type GalleryNameStates, type GallerySubmission,
 } from './api-gallery.js';
 export { cloudAccounts, type CloudAccountInfo } from './api-cloud-accounts.js';
+export { agentTypesList, agentTypeView, engineSettingsView, orchestrationCostLine, type AgentTypeRowInfo, type AgentTypeInfo, type AgentTypesInfo, type EngineSettingsInfo } from './api-engine.js';
 export { mcpServers, reconnectMcp, skillList, testTool, toolList, toolsView, saveTool, skillsView, mcpView, addMcpServer, type McpServer, type SkillEntry, type ToolEntry, type ToolTest, type ToolsAllowed, type ToolForm, type McpServerInput } from './api-tools.js';
 
 import { AgentKubeApp } from './api.js';

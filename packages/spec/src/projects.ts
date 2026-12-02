@@ -237,54 +237,59 @@ Out of scope:
 `;
 }
 
-/** The first agent's file for a project type (Empty or the Example). It parses as a valid agent file. */
-export function firstAgentFile(o: { agent: string; type: ProjectType; requireApproval?: boolean; example?: boolean; project: string }): string {
+/**
+ * Work package 2-1a: a type's first-agent skeleton, as its agent-type file (AgentTypes interface, the gateway's
+ * agent-types-capability.ts; shipped files in gateway/src/shipped/agent-types/) gives it. `{{agent}}` and `{{project}}` in
+ * the texts are the agent's and the project's names. The variants: `_example` for the Example project, `_approval` when the
+ * project requires approval (only a template that has approval variants uses it).
+ */
+export interface FirstAgentTemplate {
+  description: string;
+  description_example?: string;
+  /** Lines under `builder:` (without the two-space indent) when approval is on. */
+  builder_approval?: string[];
+  /** Lines after `builder:`'s keys, before the closing `---` (a commented example, say). */
+  frontmatter_extra?: string[];
+  /** Guardrail lines first when approval is on, then the type's own. */
+  guardrails_approval?: string[];
+  guardrails: string[];
+  guardrails_example?: string[];
+  steps: string;
+  steps_example?: string;
+  steps_approval?: string;
+  steps_approval_example?: string;
+}
+
+/** Whether a template has approval variants (only then does `requireApproval` change the file). */
+export function templateHasApproval(t: FirstAgentTemplate): boolean {
+  return !!(t.steps_approval || t.steps_approval_example || t.builder_approval?.length || t.guardrails_approval?.length);
+}
+
+/** The first agent's file of a type, from its template (Empty or the Example). It parses as a valid agent file. */
+export function renderFirstAgent(t: FirstAgentTemplate, o: { agent: string; agentType: string; requireApproval?: boolean; example?: boolean; project: string }): string {
   const ex = !!o.example;
-  const desc: Record<ProjectType, string> = {
-    requirements: ex ? 'Answers open enrollment questions, built from the project requirements' : `First agent of ${o.project}, built from its requirements`,
-    steps: ex ? 'Guides employees through open enrollment in ordered steps' : `First agent of ${o.project}`,
-    workflow: ex ? 'Moves enrollment changes through the enrollment system' : `First agent of ${o.project}: a workflow`,
-    prompt: ex ? 'Answers open enrollment questions from the benefits guide' : `First agent of ${o.project}: one instruction`,
-    task: ex ? 'Reminds employees about the enrollment deadline' : `First agent of ${o.project}: runs on a schedule`,
-  };
-  const builderType: Record<ProjectType, string> = { requirements: 'custom', steps: 'intake', workflow: 'workflow', prompt: 'support', task: 'scheduler' };
-  const approval = o.type === 'workflow' && o.requireApproval;
+  const fill = (s: string) => s.replace(/\{\{(agent|project)\}\}/g, (_m, k: string) => (k === 'agent' ? o.agent : o.project));
+  const approval = !!o.requireApproval && templateHasApproval(t);
+  const desc = fill(ex ? t.description_example ?? t.description : t.description);
   const fm = [
     '---',
     `name: ${o.agent}`,
-    `description: ${JSON.stringify(desc[o.type])}`,
+    `description: ${JSON.stringify(desc)}`,
     'model: default',
     'builder:',
-    `  type: ${builderType[o.type]}`,
+    `  type: ${o.agentType}`,
     '  memory: local',
     '  channels: [chat]',
-    ...(approval ? ['  approval: required'] : []),
-    ...(o.type === 'task' ? ['# schedules: add one when it is ready, e.g. [{ id: weekly, cron: "0 9 * * 1", say: "Send the weekly reminder" }]'] : []),
+    ...(approval ? (t.builder_approval ?? []).map((l) => `  ${l}`) : []),
+    ...(t.frontmatter_extra ?? []),
     '---',
     '',
   ];
-  const guard = ['# Guardrails', ...(approval ? ['- Before any step changes a system, a team member approves it in the Inbox.'] : []), ex ? '- Never give tax or legal advice.' : '- Stay on the topic of this project.', ''];
-  let steps: string[];
-  switch (o.type) {
-    case 'prompt':
-      steps = ['# Step 1: Answer', 'mode: autonomous', ex ? 'Answer questions about open enrollment from the benefits guide. If the guide does not say, say so.' : 'Answer the question using the knowledge this agent may use. If it is not there, say so.', '- else -> resolve'];
-      break;
-    case 'task':
-      steps = ['# Step 1: Run the task', 'mode: autonomous', ex ? 'Write a short reminder of the open enrollment deadline and what to bring.' : 'Do the scheduled task and write the result as a file.', '- else -> resolve'];
-      break;
-    case 'workflow':
-      steps = [
-        '# Step 1: Collect the request', 'mode: guided', ex ? 'Ask for the employee ID and the enrollment change they want.' : 'Ask what needs to change and collect what the next step needs.', '- capture: request', '- else -> step 2', '',
-        '# Step 2: Make the change', 'mode: guided', approval ? 'Hand the change to a team member to approve before it is made.' : 'Make the change in the system and confirm it.', ...(approval ? ['- else -> handoff'] : ['- else -> resolve']),
-      ];
-      break;
-    default:
-      steps = [
-        '# Step 1: Greet', 'mode: guided', ex ? 'Say hello and ask which benefit they want to look at.' : 'Say hello and ask what they need.', '- capture: need', '- else -> step 2', '',
-        '# Step 2: Help', 'mode: guided', ex ? 'Explain the plan options and confirm the choice before ending.' : 'Help with what they asked for.', '- else -> resolve',
-      ];
-  }
-  return [...fm, ...guard, ...steps, ''].join('\n');
+  const guard = ['# Guardrails', ...(approval ? t.guardrails_approval ?? [] : []), ...(ex ? t.guardrails_example ?? t.guardrails : t.guardrails), ''];
+  const steps = approval
+    ? (ex ? t.steps_approval_example ?? t.steps_approval ?? t.steps_example ?? t.steps : t.steps_approval ?? t.steps)
+    : (ex ? t.steps_example ?? t.steps : t.steps);
+  return [...fm, ...guard.map(fill), ...fill(steps).split('\n'), ''].join('\n');
 }
 
 /** The default project for an organization that has none yet (the migration's project.yaml). */

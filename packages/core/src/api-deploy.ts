@@ -1,9 +1,10 @@
 // Environments and deploy (capability 23) and Go live (capability 24): functions that take the client, on the same routes as
 // the console. The rules and words are spec's (environments.ts, golive.ts, channels.ts), as the console's.
 import type { Client } from './client.js';
-import type { DefinedEnvironments, DeployTargetInfo, EnvironmentFileInfo, EnvRow, GoLiveAgentView, ReachabilityInfo } from '@agentkubeapp/spec';
+import type { DefinedEnvironments, DeployTargetInfo, EnvironmentFileInfo, EnvRow, GoLiveAgentView, GoLiveSwitchesInfo, ReachabilityInfo } from '@agentkubeapp/spec';
 
 export {
+  GOLIVE_OFF_ANSWER, goLiveOffText, goLiveSwitchesFor, isProdEnvironment, DEPLOY_OFF_TEXT, type GoLiveSwitchesInfo,
   imageFor, targetCards, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, DEPLOY_FILES_NOTE, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE, slugEnv,
   goLiveFile, WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS, noSchedulesText, scheduleLine, defaultSnippetEnvironment, hostOf,
   CHANNEL_VENDORS, channelVendor, unknownChannelText,
@@ -43,5 +44,7 @@ export function renderDeploy(c: Client, target: string, q: { port?: number; comp
 export interface GoLiveViewInfo {
   project: string; scope: string; environments: Array<{ name: string; path?: string; golive: { path: string; widget: boolean; hostedPage: boolean } | null }>;
   channels: unknown[]; ignored: string[]; reachability: ReachabilityInfo; agents: GoLiveAgentView[]; environmentNames: string[];
+  /** Step 2 (S2-73): this runtime's environment and each environment's switches (golive/<env>.yaml). */
+  currentEnvironment?: string; switches?: Record<string, GoLiveSwitchesInfo>;
 }
 export const goLiveView = (c: Client, origin: string, agent?: string) => c.request<GoLiveViewInfo>('GET', `/api/golive?view=1&origin=${encodeURIComponent(origin)}${agent ? `&agent=${encodeURIComponent(agent)}` : ''}`);

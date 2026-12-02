@@ -60,7 +60,16 @@ export function galleryPublishQuestion(agent: string, scope: GalleryScope, appro
   if (scope === 'global') return `Submit ${agent} for everyone (every organization, after AgentKubeApp approves it)?`;
   return approver ? `Publish ${agent} to your organization now (everyone in it sees it at once)?` : `Submit ${agent} for your organization (its Owner or Admin approves it)?`;
 }
-export const GALLERY_NEVER_SENT = 'Never sent: members, emails, conversations, memory or knowledge.';
+/** Step 2 (S2-81): the template a publish would replace (the same agent, organization and scope), shown before sending. */
+export interface GalleryReplaces { id: string; title: string; published: string }
+export const galleryReplacesText = (r: GalleryReplaces): string => `This replaces your published template "${r.title}" (published ${(r.published ?? '').slice(0, 10)}).`;
+/** Step 2 (S2-82): Unpublish takes a template out of the Gallery (agents already made from it keep their files). */
+export const GALLERY_UNPUBLISH = 'Unpublish';
+export const galleryUnpublishQuestion = (title: string, scope: GalleryScope): string => `Unpublish "${title}"? It leaves Gallery › Templates for ${scope === 'org' ? 'your organization' : 'every organization'}; agents already made from it keep their files.`;
+export const galleryUnpublishedText = (title: string): string => `Unpublished "${title}".`;
+export const GALLERY_UNPUBLISH_REFUSED = 'Unpublish · the organization’s Owner or Admin unpublishes its Gallery templates';
+export const GALLERY_UNPUBLISH_GLOBAL = 'Unpublish · a template for everyone is unpublished by AgentKubeApp staff';
+export const GALLERY_NEVER_SENT ='Never sent: members, emails, conversations, memory or knowledge.';
 export const GALLERY_NEEDS_HOSTED = 'Publishing to the Gallery needs the hosted console (your organization’s account).';
 /** The default description: the agent file's own `description`, cut to the listing's 400 characters (the dialog's). */
 export function galleryDescriptionOf(agentFile: string): string {

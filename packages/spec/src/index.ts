@@ -16,8 +16,8 @@ export {
 } from './rename.js';
 export {
   DEFAULT_PROJECT, PROJECT_TYPES, PROJECT_HEADER, PROJECT_SLUG, PROJECTS_DIR, PROJECT_FILE, REQUIREMENTS_FILE, projectRoot, projectPaths, normalizePath, projectOfPath, agentOfPath, slugify, isProjectType,
-  parseProjectYaml, renderProjectYaml, projectOfAgent, agentConflicts, CONFLICT_PROJECT, explicitProject, requirementsTemplate, firstAgentFile, defaultProject,
-  type ProjectType, type Project, type ChannelBinding,
+  parseProjectYaml, renderProjectYaml, projectOfAgent, agentConflicts, CONFLICT_PROJECT, explicitProject, requirementsTemplate, renderFirstAgent, templateHasApproval, defaultProject,
+  type ProjectType, type Project, type ChannelBinding, type FirstAgentTemplate,
 } from './projects.js';
 export { DEFAULT_WAIT, MIN_WAIT_SECONDS, MAX_WAIT_SECONDS, MAX_WAIT_MESSAGE, waitSeconds, parseWait, waitToString, type WaitSetting } from './wait.js';
 export { lineDiff, type DiffLine } from './line-diff.js';
@@ -39,20 +39,31 @@ export {
   GALLERY_SCOPE_LABELS, isGalleryScope, GALLERY_CATEGORIES, GALLERY_CATEGORY_LABELS, isGalleryCategory, type GalleryCategory, GALLERY_NO_CATALOG, GALLERY_NO_TEMPLATES, GALLERY_NO_TOOL_TEMPLATES, GALLERY_CHECK_OK, galleryCheckFailText, galleryCheckLine, galleryPublisherText,
   GALLERY_NAME_STATE_TEXT, GALLERY_CREATE_NOTE, galleryCreateTitle, galleryUseTitle, galleryBindsText, GALLERY_NOT_HERE, GALLERY_SECRET_NOT_CHECKED, GALLERY_TEAMS_NOTE,
   galleryScopeNote, galleryPublishButton, galleryPublishedText, galleryPublishQuestion, GALLERY_NEVER_SENT, GALLERY_NEEDS_HOSTED, galleryTitleOf, galleryScanMessage, galleryDescriptionOf, GALLERY_DESCRIPTION_MAX,
-  type GalleryScope, type GalleryCheckLike, type GalleryNameState,
+  galleryReplacesText, GALLERY_UNPUBLISH, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_REFUSED, GALLERY_UNPUBLISH_GLOBAL,
+  type GalleryScope, type GalleryCheckLike, type GalleryNameState, type GalleryReplaces,
 } from './gallery.js';
 export { SHARED_STEPS_DIR, isMemoryPath, memoryOwner, containsMemoryFolder, instructionsFilePath, memorySettings, type InstructionsPath, type MemorySettings } from './memory-paths.js';
 export {
   DEPLOY_IMAGE, DEFAULT_DEPLOY_PORT, imageFor, TARGET_CARDS, targetCards, envChoices, slugEnv, CONNECTED_MS, connection, envRows, tagsOf, defsFromFiles, projectDefs,
-  environmentsView, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, DEPLOY_FILES_NOTE, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE,
+  environmentsView, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, DEPLOY_FILES_NOTE, DEPLOY_OFF_TEXT, isProdEnvironment, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE,
   type DeployTargetInfo, type RuntimeInfo, type EnvironmentDefinition, type EnvironmentFileInfo, type DefinedEnvironments, type TargetCard, type Conn, type EnvRow,
   type ProjectEnvironmentFiles, type EnvironmentSources, type EnvironmentsView,
 } from './environments.js';
 export {
   DEFAULT_WELCOME, widgetSnippet, hostedPage, widgetBase, agentStatus, goLiveStateText, widgetKeyFor, hostOf, goLiveAgentView, defaultSnippetEnvironment,
   WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS, noSchedulesText, goLiveFile, scheduleLine,
-  type ReachabilityInfo, type GoLiveState, type GoLiveAgentView,
+  GOLIVE_OFF_ANSWER, goLiveOffText, goLiveSwitchesFor,
+  type ReachabilityInfo, type GoLiveState, type GoLiveAgentView, type GoLiveSwitchesInfo,
 } from './golive.js';
+export { failedChecks, testVerdict, testPasses, newestRun, testsStatus, verdictText, TESTS_NOT_ON, type TestRunCounts, type TestVerdict } from './tests.js';
+export {
+  COST_LIMIT, DAY_MS, MONITOR_DAYS, perDay, rangeLabel, money, monitorView, monitorEnvRows, MONITOR_ENV_UNREADABLE, MONITOR_NO_ENVIRONMENTS, MONITOR_COSTS_NOTE, MONITOR_TITLE,
+  NO_PRICE, SAVED_LABEL, COST_ESTIMATE_NOTE, allUnpriced, costText, hitText, savedText, popoverCostLines, monitorCaching, monitorAgentRows, BUILDER_ROW_KEY, BUILDER_ROW_LABEL, monitorSummary,
+  monitorModelRows, mostUsedText, monitorOrgView, MONITOR_ORG_TITLE, type UsageModelNumbers, type MonitorModelRow, type MonitorOrgView, type OrgUsage,
+  type MonitorStats, type MonitorSession, type MonitorRun, type MonitorInput, type MonitorView, type EnvironmentNumbers, type MonitorEnvRow,
+  type UsageNumbers, type MonitorCaching, type MonitorAgentRow, type MonitorSource, type MonitorSummary,
+} from './monitor.js';
+export { hostedConnection, runtimeConnection, licenceText, isNewer, updateText, modeLabel, type Connection, type ServicesFacts, type RuntimeFacts, type LicenceFacts } from './health.js';
 export {
   CHANNEL_VENDORS, channelVendor, unknownChannelText, CHANNELS_NOT_AVAILABLE, channelSettingsProblems, type ChannelSettingField, type ChannelSettingsSchema,
 } from './channels.js';

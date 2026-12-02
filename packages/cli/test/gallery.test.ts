@@ -69,6 +69,8 @@ const T1 = { id: 'ct_test_00000001', template: { body: BODY, signature: 's', key
 const T2 = { id: 'ct_test_00000002', template: { body: { ...BODY, id: 'ct_test_00000002', scope: 'org', org: 'acme', publisher: 'Acme', title: 'Ours', agent: 'ours', category: 'hr' }, signature: 's', key: 'k' }, check: { ok: true }, verified: false };
 const T3 = { id: 'ct_test_00000003', template: { body: { ...BODY, id: 'ct_test_00000003', title: 'Changed', agent: 'changed' }, signature: 's', key: 'k' }, check: { ok: false, reason: 'bad signature', message: 'the signature does not match this template: it was changed after AgentKubeApp signed it' }, verified: false };
 const ME = 'GET /api/auth/me'; const TPL = 'GET /api/catalog/templates'; const CREATE = 'POST /api/catalog/create';
+// step 2: the template a publish replaces (S2-81) and Unpublish (S2-82), through the account relay
+const REPL = 'GET /api/account/orgs/acme/catalog/replaces'; const UNPUB = 'POST /api/account/orgs/acme/catalog/templates/ct_test_00000002/unpublish';
 const VIEW = { project: 'default', plan: { agent: 'greeter', tools: { 'lookup-order': 'lookup-order' }, skills: {} }, state: { agent: 'free', tools: { 'lookup-order': 'free' }, skills: {}, ok: true }, builtinTools: [{ name: 'send_email', binds: true }], secrets: ['ORDERS_TOKEN'], teams: ['billing'] };
 
 describe('aka gallery: the templates with the server’s verdict, Preview', () => {
@@ -154,18 +156,18 @@ describe('aka publish: what is sent, then a y/N naming who it reaches', () => {
     let sent: unknown;
     route({ [ME]: OWNER, 'POST /api/catalog/snapshot': SNAP });
     routes['POST /api/catalog/submissions'] = (b) => { sent = b; return { status: 201, json: { ok: true, autoApproved: true, submission: { id: 'ct_new_00000001', status: 'published', scope: 'org' } } }; };
-    const t = await run(['publish', 'greeter'], [ME, 'POST /api/catalog/snapshot', 'POST /api/catalog/submissions'], { answers: ['y'] });
+    const t = await run(['publish', 'greeter'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
     for (const s of ['Publish greeter to Gallery', 'This organization', 'Published at once, as you are its Owner or Admin; only your organization sees it.', 'agents/greeter.md', 'Never sent: members, emails, conversations, memory or knowledge.', '✓ Published. Your organization sees it in Gallery › Templates.']) expect(t.stdout).toContain(s);
     expect(t.asked.join('')).toContain('Publish greeter to your organization now (everyone in it sees it at once)?');
     expect(sent).toEqual({ agent: 'greeter', scope: 'org', title: 'Greeter', description: 'Greets customers', category: 'support' });
   });
   it('a member’s submission waits; everyone’s says AgentKubeApp approves it; n sends nothing', async () => {
     route({ [ME]: DEV, 'POST /api/catalog/snapshot': SNAP, 'POST /api/catalog/submissions': { ok: true, submission: { id: 'ct_x', status: 'pending', scope: 'org' } } });
-    let t = await run(['publish', 'greeter', '--title', 'Hi', '--description', 'D', '--category', 'sales', '--sample', 'S'], [ME, 'POST /api/catalog/snapshot', 'POST /api/catalog/submissions'], { answers: ['y'] });
+    let t = await run(['publish', 'greeter', '--title', 'Hi', '--description', 'D', '--category', 'sales', '--sample', 'S'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
     expect(t.asked.join('')).toContain('Submit greeter for your organization (its Owner or Admin approves it)?');
     expect(t.stdout).toContain('Sent. It waits for your organization’s Owner or Admin to approve it');
-    expect(seen[2].body).toEqual({ agent: 'greeter', scope: 'org', title: 'Hi', description: 'D', category: 'sales', sample: 'S' });
-    t = await run(['publish', 'greeter', '--scope', 'global'], [ME, 'POST /api/catalog/snapshot'], { code: 1, answers: ['n'] });
+    expect(seen[3].body).toEqual({ agent: 'greeter', scope: 'org', title: 'Hi', description: 'D', category: 'sales', sample: 'S' });
+    t = await run(['publish', 'greeter', '--scope', 'global'], [ME, 'POST /api/catalog/snapshot', REPL], { code: 1, answers: ['n'] });
     expect(t.stdout).toContain('AgentKubeApp reviews it; every organization sees it, Verified.');
     expect(t.asked.join('')).toContain('Submit greeter for everyone (every organization, after AgentKubeApp approves it)?');
     expect(t.stdout).toContain('Not published.');
@@ -185,6 +187,43 @@ describe('aka publish: what is sent, then a y/N naming who it reaches', () => {
     expect(t.stderr).toContain('Publishing to the Gallery needs the hosted console (your organization’s account).');
     seen = [];
     for (const argv of [['publish'], ['publish', 'a', 'b'], ['publish', 'a', '--scope', 'world'], ['publish', 'a', '--category', 'x']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
+    expect(seen).toHaveLength(0);
+  });
+});
+
+describe('step 2: the re-publish warning (S2-81) and aka gallery unpublish (S2-82), as the console', () => {
+  const SNAP = { project: 'default', snapshot: { agent: 'ours', files: [{ path: 'agents/ours.md', content: AGENT_FILE }], tools: [], builtinTools: [], skills: [], teams: [], secrets: [] } };
+  it('publish names the published template it replaces before asking; --json carries it', async () => {
+    route({ [ME]: OWNER, 'POST /api/catalog/snapshot': SNAP, [REPL]: { replaces: { id: 'ct_test_00000002', title: 'Ours', published: '2026-11-24T10:00:00.000Z' } } });
+    routes['POST /api/catalog/submissions'] = () => ({ status: 201, json: { ok: true, autoApproved: true, submission: { id: 'ct_new', status: 'published', scope: 'org' } } });
+    const t = await run(['publish', 'ours'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
+    expect(t.stdout).toContain('This replaces your published template "Ours" (published 2026-11-24).');
+    expect(t.stdout.indexOf('This replaces')).toBeLessThan(t.stdout.indexOf('✓ Published'));
+    const j = await run(['publish', 'ours', '--yes', '--json'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions']);
+    expect(JSON.parse(j.stdout.slice(j.stdout.indexOf('{"ok"'))).replaces).toEqual({ id: 'ct_test_00000002', title: 'Ours', published: '2026-11-24T10:00:00.000Z' });
+  });
+  it('unpublish: the Owner or Admin, after a y/N; n sends nothing; --yes', async () => {
+    route({ [ME]: OWNER, [TPL]: { templates: [T1, T2] }, [UNPUB]: { ok: true, template: { id: 'ct_test_00000002', title: 'Ours', scope: 'org', status: 'unpublished' } } });
+    const t = await run(['gallery', 'unpublish', 'Ours'], [ME, TPL, ME, UNPUB], { answers: ['y'] });
+    expect(t.asked.join('')).toContain('Unpublish "Ours"? It leaves Gallery › Templates for your organization; agents already made from it keep their files.');
+    expect(t.stdout).toContain('✓ Unpublished "Ours".');
+    const n = await run(['gallery', 'unpublish', 'ct_test_00000002'], [ME, TPL, ME], { code: 1, answers: ['n'] });
+    expect(n.stdout).toContain('Not unpublished.');
+    await run(['gallery', 'unpublish', 'ours', '--yes'], [ME, TPL, ME, UNPUB]);
+  });
+  it('unpublish refused first: not the Owner or Admin; a template for everyone; the server\'s refusal as it is; usage', async () => {
+    route({ [ME]: DEV, [TPL]: { templates: [T1, T2] } });
+    let t = await run(['gallery', 'unpublish', 'Ours'], [ME, TPL, ME], { code: 1 });
+    expect(t.stderr).toContain('Unpublish · the organization’s Owner or Admin unpublishes its Gallery templates');
+    expect(t.asked).toHaveLength(0);
+    route({ [ME]: OWNER });
+    t = await run(['gallery', 'unpublish', 'greeter'], [ME, TPL, ME], { code: 1 });
+    expect(t.stderr).toContain('Unpublish · a template for everyone is unpublished by AgentKubeApp staff');
+    routes[UNPUB] = () => ({ status: 409, json: { error: 'this template changed meanwhile; reload the Gallery' } });
+    t = await run(['gallery', 'unpublish', 'Ours', '--yes'], [ME, TPL, ME, UNPUB], { code: 1 });
+    expect(t.stderr).toContain('this template changed meanwhile; reload the Gallery');
+    seen = [];
+    for (const argv of [['gallery', 'unpublish'], ['gallery', 'unpublish', 'a', 'b']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
     expect(seen).toHaveLength(0);
   });
 });
@@ -214,7 +253,7 @@ describe('aka cloud-accounts: the records Deploy reads (list only)', () => {
 describe('help', () => {
   it('a Gallery group; cloud-accounts under Release; each command’s usage', async () => {
     const t = io(); expect(await main(['help'], t)).toBe(0);
-    expect(t.stdout).toMatch(/Gallery +gallery · gallery <template> · gallery create <template> · publish <agent>/);
+    expect(t.stdout).toMatch(/Gallery +gallery · gallery <template> · gallery create <template> · gallery unpublish <template> · publish <agent>/);
     expect(t.stdout).toMatch(/Release +env · env define <name> · cloud-accounts · deploy · golive · promote · rollback/);
     const h = io(); expect(await main(['help', 'gallery'], h)).toBe(0);
     for (const u of ['aka gallery [--kind all|agents|tools]', 'aka gallery <template> [--json]', 'aka gallery create <template>']) expect(h.stdout).toContain(u);

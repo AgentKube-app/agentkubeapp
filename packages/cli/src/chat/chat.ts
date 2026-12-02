@@ -49,6 +49,9 @@ interface State {
   test: boolean;
   files: FilesMode;
   cost?: number;
+  /** The model calls so far and how many had no price (the bar says "no price" when none was priced). */
+  calls?: number;
+  unpriced?: number;
   attached: Upload[];
   /** The subscription to a person's replies (§9.7), while a person has the conversation. */
   waiting?: AbortController;
@@ -68,18 +71,20 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
     if (io.setStatus) io.setStatus([bar, barHint(ui)]);
     else io.out(`${bar}\n`);
   };
+  /** The cost so far with its calls and unpriced calls (a usage report's totals); none: no model call yet. */
+  const costOf = (t: { cost?: number; calls?: number; unpriced?: number } | undefined) => { st.cost = t?.cost; st.calls = t?.calls; st.unpriced = t?.unpriced; };
   /** The settings from the conversation, the cost from its context report. */
   const refresh = async () => {
     if (!showBar) return;
     const [s, c] = await Promise.allSettled([getConversation(api, st.id), getContext(api, st.id)]);
     if (s.status === 'fulfilled') { st.settings = s.value.settings ?? {}; st.test = !!s.value.test; }
-    if (c.status === 'fulfilled') st.cost = c.value.usage?.totals.cost;
+    if (c.status === 'fulfilled') costOf(c.value.usage?.totals);
     drawBar();
   };
   const begin = async () => {
     st.waiting?.abort(); st.waiting = undefined;
     const r = await createConversation(api, agent, { test: st.test, settings: st.settings });
-    st.id = r.id; st.cost = 0; st.attached = [];
+    st.id = r.id; costOf({ cost: 0 }); st.attached = [];
     if (r.settings) st.settings = r.settings;
     // the server's tags for this conversation (the create answer's `tagLine`), as `aka conversations` and the console's list
     // show them ("Members · CLI", "Try · CLI" in test mode); a server without it: the source word alone
@@ -175,7 +180,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
         if (arg && !c) throw new Error('Clear results, files, conversation or all');
         if (!c) { const i = await choose('Clear (↑ ↓, Enter)', CLEARS.map(clearLabel), 0); if (i === null) return; c = CLEARS[i]; }
         const r = await clearContext(api, st.id, c[0]);
-        st.cost = r.usage?.totals.cost ?? st.cost;
+        if (r.usage?.totals) costOf(r.usage.totals);
         io.out(`  ${ui.ok(c[2])}\n`);
         drawBar();
         return;

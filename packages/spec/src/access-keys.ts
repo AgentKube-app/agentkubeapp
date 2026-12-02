@@ -1,7 +1,7 @@
 // Capability 22, Keys and access: the rules and words of Settings › API keys and Settings › Domain restrictions, in one place
 // for the server (the AccessKeys interface), the console and the CLI. The origin normalising and the duplicate check were the
-// browser's (harness Access.tsx); the server applies them now, with the same words. Key security (plain values, generation,
-// full values in the view, revoke by value) is unchanged: the founder's step 2.
+// browser's (harness Access.tsx); the server applies them now, with the same words. Key security (step 2, S2-63): the server
+// keeps secret keys sealed, lists every key masked with its id, and revokes by id.
 
 export type AccessKeyScope = 'widget' | 'mcp' | 'api';
 /** The scopes a key may have, in the console's pill order. */
@@ -32,11 +32,22 @@ export const NO_SUCH_KEY = 'no such key';
 /** A typed origin, normalised as the runtime expects it (scheme and host, no path or trailing slash): `https://` added
  *  when there is no scheme. */
 export function normalizeOrigin(s: string): string {
-  const t = String(s ?? '').trim().replace(/\/+$/, '');
-  return /^https?:\/\//i.test(t) ? t : t ? `https://${t}` : '';
+  const t = String(s ?? '').trim();
+  // S2-70: only a scheme ("https://", "http:") is the scheme alone, never "https://https:"; S2-71: the scheme and the host are
+  // case-insensitive, so they are written in lower case ("HTTPS://X.example" is https://x.example); a path is kept for the
+  // pattern to refuse
+  const scheme = /^(https?):\/*$/i.exec(t);
+  if (scheme) return `${scheme[1].toLowerCase()}://`;
+  const m = /^(https?):\/\/(.*)$/i.exec(t);
+  const [proto, rest] = m ? [m[1].toLowerCase(), m[2]] : ['https', t];
+  const r = rest.replace(/\/+$/, '');
+  if (!r) return m ? `${proto}://` : '';
+  const cut = r.indexOf('/');
+  const host = cut < 0 ? r : r.slice(0, cut);
+  return `${proto}://${host.toLowerCase()}${cut < 0 ? '' : r.slice(cut)}`;
 }
 /** Nothing to add: an empty box, or only the scheme (the console's Add origin does nothing then). */
-export const isEmptyOrigin = (s: string) => { const o = normalizeOrigin(s); return !o || o === 'https://'; };
+export const isEmptyOrigin = (s: string) => { const o = normalizeOrigin(s); return !o || o === 'https://' || o === 'http://'; };
 /** What runtime.yaml accepts as an origin. */
 export const ORIGIN_PATTERN = /^https?:\/\/[^/\s]+$/;
 export const notAnOriginText = (o: string) => `"${o}" is not an origin; use https://example.com or https://*.example.com`;

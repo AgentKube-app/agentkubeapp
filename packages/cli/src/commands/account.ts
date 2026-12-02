@@ -174,8 +174,12 @@ export function matrixText(ui: Ctx['ui'], t: RolesTableView): string {
   return out;
 }
 
-/** A key's secret is never printed: its first characters only. */
-const masked = (key: string) => (key.length > 8 ? `${key.slice(0, 6)}…` : '…');
+/** S2-63: a key as the list prints it: the server's masked form (`ak_…abcd`) and its id, never a value (not even a widget
+ *  key's, which only the console's Go live snippet shows). */
+const listed = (k: { id?: unknown; masked?: unknown; label?: unknown; scopes?: string[]; agents?: string[]; created?: unknown }) =>
+  ({ id: str(k.id), masked: str(k.masked) || 'ak_…', label: str(k.label), scopes: k.scopes ?? [], agents: k.agents ?? [], ...(k.created ? { created: str(k.created) } : {}) });
+/** A date as the console's Settings draws it ("Dec 1"; a date-only value is read in UTC). */
+const day = (iso: string | undefined) => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '—'; };
 
 export async function keys(ctx: Ctx): Promise<number> {
   const sub = ctx.words[1];
@@ -184,14 +188,14 @@ export async function keys(ctx: Ctx): Promise<number> {
   if (sub === 'origins') return await keysOrigins(ctx);
   if (ctx.words.length > 1) throw ctx.usage('Usage: aka keys');
   const r = await readAccess(() => accessView(client(ctx)));
-  const list = (r.keys ?? []).map((k) => ({ ...k, key: masked(str(k.key)) }));
+  const list = (r.keys ?? []).map(listed);
   if (json(ctx, { keys: list })) return 0;
   // capability 22: the console's tab is "API keys"
   if (!list.length) { ctx.io.out(`  No API keys. ${ctx.ui.grey('Create one in Settings › API keys.')}\n`); return 0; }
   const { ui } = ctx;
   ctx.io.out(rows(ui, list.map((k): [string, string] => {
-    const meta = [scopeWords(k.scopes), (k.agents ?? []).join(', ') || 'all agents', k.created ? `created ${when(k.created)}` : '', k.key].filter(Boolean);
-    return [str(k.label) || k.key, ui.grey(meta.join(' · '))];
+    const meta = [scopeWords(k.scopes), k.agents.join(', ') || 'all agents', k.created ? `created ${when(k.created)}` : '', k.masked, k.id].filter(Boolean);
+    return [k.label || k.id, ui.grey(meta.join(' · '))];
   })));
   return 0;
 }
@@ -201,7 +205,7 @@ export async function keys(ctx: Ctx): Promise<number> {
 // not is refused with it before anything is asked or sent. The rules and words are spec's (access-keys.ts), as the console's.
 // A new key's value is printed once, as the console shows it once; no other command prints a value.
 const CREATE_USAGE = 'Usage: aka keys create [--label <label>] [--scope widget,mcp,api] [--agent <agent>,…] [--json]';
-const REVOKE_USAGE = 'Usage: aka keys revoke <label> [--yes]';
+const REVOKE_USAGE = 'Usage: aka keys revoke <label>|<id> [--yes]';
 const ORIGINS_USAGE = 'Usage: aka keys origins [add <origin> | remove <origin> | enforce on|off [--yes]] [--json]';
 
 /** A read the person may not make: the server's labelled refusal as it is ("API keys · needs read on Settings (you are
@@ -255,29 +259,37 @@ async function keysCreate(ctx: Ctx): Promise<number> {
   }
   let r;
   try { r = await createAccessKey(c, { label: (ctx.flags.label ?? '').trim(), scopes, agents }); } catch (e) { return keysFailed(ctx, e); }
-  if (json(ctx, { key: r.key })) return 0;
-  io.out(`  ${ui.white(NEW_KEY_TITLE)}\n  ${str(r.key.key)}\n  ${ui.grey(NEW_KEY_NOTE)}\n  ${ui.ok(KEY_CREATED)} ${ui.grey(`· ${str(r.key.label)} · ${scopeWords(r.key.scopes)} · ${(r.key.agents ?? []).join(', ') || 'all agents'}`)}\n`);
+  // S2-63: every key made, its value printed this once (two when a widget scope and a secret one were asked for)
+  const made = r.new_keys?.length ? r.new_keys : [r.key];
+  if (json(ctx, { key: r.key, new_keys: made })) return 0;
+  io.out(`  ${ui.white(NEW_KEY_TITLE)}\n`);
+  for (const k of made) io.out(`  ${made.length > 1 ? `${ui.grey(`${scopeWords(k.scopes)}:`)} ` : ''}${str(k.key)}\n`);
+  io.out(`  ${ui.grey(NEW_KEY_NOTE)}\n`);
+  for (const k of made) io.out(`  ${ui.ok(KEY_CREATED)} ${ui.grey(`· ${str(k.label)} · ${scopeWords(k.scopes)} · ${(k.agents ?? []).join(', ') || 'all agents'} · ${str(k.id)}`)}\n`);
   return 0;
 }
 
-/** Revoke: a key by its label (the console's row), the console's confirm as y/N, the same route (by the key's value). */
+/** Revoke: a key by its label (the console's row) or, S2-63/S2-68, by its id (`aka keys` lists it), the console's confirm as
+ *  y/N, the same route (by the key's id, never its value). */
 async function keysRevoke(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
-  const [, , label, ...extra] = ctx.words;
-  if (!label || extra.length) throw ctx.usage(REVOKE_USAGE);
+  const [, , which, ...extra] = ctx.words;
+  if (!which || extra.length) throw ctx.usage(REVOKE_USAGE);
   const c = client(ctx);
   const v = await keysView(c);
   if (keysRefused(ctx, v.can?.revoke)) return 1;
-  const found = (v.keys ?? []).filter((k) => str(k.label) === label);
+  const byId = (v.keys ?? []).filter((k) => str(k.id) === which);
+  const found = byId.length ? byId : (v.keys ?? []).filter((k) => str(k.label) === which);
   // not found exits 1, as an unknown origin on remove and the other CLI removes
-  if (!found.length) { io.err(`${ui.fail(`No key labelled "${label}".`)} ${ui.grey('(aka keys)')}\n`); return 1; }
-  if (found.length > 1) { io.err(`${ui.fail(`${found.length} keys are labelled "${label}"; revoke the one you mean in Settings › API keys.`)}\n`); return 1; }
+  if (!found.length) { io.err(`${ui.fail(`No key labelled "${which}".`)} ${ui.grey('(aka keys)')}\n`); return 1; }
+  if (found.length > 1) { io.err(`${ui.fail(`${found.length} keys are labelled "${which}"; name the one you mean by its id: ${found.map((k) => `${str(k.id)} (${scopeWords(k.scopes)})`).join(', ')}.`)}\n`); return 1; }
+  const label = str(found[0].label) || which;
   if (!ctx.flags.yes) {
     io.out(`  ${revokeKeyQuestion(label)}\n`);
     if (!(await yes(ctx, 'Revoke?'))) { io.out(`  ${ui.grey('Not revoked.')}\n`); return 1; }
   }
-  try { await revokeAccessKey(c, str(found[0].key)); } catch (e) { return keysFailed(ctx, e); }
-  if (json(ctx, { revoked: label })) return 0;
+  try { await revokeAccessKey(c, str(found[0].id)); } catch (e) { return keysFailed(ctx, e); }
+  if (json(ctx, { revoked: label, id: str(found[0].id) })) return 0;
   io.out(`  ${ui.ok(revokedKeyText(label))}\n`);
   return 0;
 }
@@ -293,8 +305,8 @@ async function keysOrigins(ctx: Ctx): Promise<number> {
     if (json(ctx, { allowed_origins: v.allowed_origins, enforce_origins: v.enforce_origins !== false, ...(v.origins_added ? { origins_added: v.origins_added } : {}) })) return 0;
     const origins = v.allowed_origins ?? [];
     if (!origins.length) io.out(`  ${ui.grey(NO_ORIGINS_YET)}\n`);
-    // the console draws "—" in Added (its date is a step 2 item); the CLI shows the same
-    else io.out(rows(ui, origins.map((o): [string, string] => [o, ui.grey(`${ORIGIN_USED_BY} · added —`)])));
+    // S2-69: the date the server keeps (origins_added), as the console's Added column; "—" for origins added before it was kept
+    else io.out(rows(ui, origins.map((o): [string, string] => [o, ui.grey(`${ORIGIN_USED_BY} · added ${day(v.origins_added?.[o])}`)])));
     const on = v.enforce_origins !== false;
     io.out(`\n${fields(ui, [['Domain restrictions', on ? ui.green('on') : ui.amber('off')]])}`);
     if (!on) io.out(`  ${ui.needs(ENFORCE_OFF_WARNING)}\n`);

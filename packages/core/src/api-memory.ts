@@ -8,6 +8,9 @@ export interface MemoryOverview {
   agents: Array<{ agent: string; project: string | null; memory: MemoryView | null; factsText?: string }>;
   pending: Array<{ agent: string; project: string | null; id: string; text: string; src: string }>;
   nothingWaiting?: string;
+  /** S2-28: where memory lives (Settings › Memory's badge words). */
+  store?: 'postgres' | 'files';
+  storageText?: string;
 }
 export interface MemoryDecideAll { action: 'accept' | 'dismiss'; results: Array<{ agent: string; id: string; ok: boolean; error?: string }>; done: number; failed: number; message?: string }
 

@@ -85,6 +85,22 @@ describe('the settings bar (§9.1)', () => {
     expect(stripAnsi(t.stdout)).toContain('● faq  · Members · new conversation\n');
   });
 
+  it('capability 26: "no price" when every model call so far had no price (as /context and the console\'s popover), never $0.00', async () => {
+    const ui = makeUi({ tty: false, env: {} });
+    const bar = (o: { cost?: number; calls?: number; unpriced?: number }) => settingsBar(ui, { settings: {}, test: false, files: 'ask', ...o }).split(' · ').at(-1);
+    expect(bar({ cost: 0, calls: 2, unpriced: 2 })).toBe('no price');
+    expect(bar({ cost: 0.031, calls: 3, unpriced: 1 })).toBe('$0.03');
+    expect(bar({ cost: 0, calls: 0, unpriced: 0 })).toBe('$0.00');
+    expect(bar({})).toBe('$0.00');
+    // in the app: the context report's totals (calls and unpriced) drive it
+    session();
+    routes['GET /api/sessions/s1/context'] = () => ({ json: { agent: 'faq', sections: [], totalChars: 0, approxTokens: 0, usage: { totals: { calls: 2, input: 40, cacheRead: 0, cacheWrite: 0, output: 4, cost: 0, unpriced: 2 }, cacheHitRate: 0, turns: [], pricesAsOf: 'x' } } });
+    routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Hi' }, { type: 'done' }] });
+    const t = io(['hello', null], { tty: true, app: true });
+    expect(await main(['faq', 'chat'], t), t.stderr).toBe(0);
+    expect(t.status.at(-1)?.[0]).toBe('model default · complexity standard · mode auto · test off · files ask · no price');
+  });
+
   it('capability 17 (M3): a memory proposal prints the console\'s card as a line with its two commands; the chat goes on', async () => {
     session();
     routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Noted.' }, { type: 'block', block: { type: 'memory', text: 'Closes at 5', proposed: true, id: 'm_7' } }, { type: 'memory_proposed', id: 'm_7', text: 'Closes at 5' }, { type: 'done' }] });
@@ -201,9 +217,20 @@ describe('slash commands (§9.2)', () => {
       '  Agent file      agents/invoice-final.md, AGENTS.md  1.7k chars',
       '  Memory entries  3 entries                            240 chars',
       '  Transcript      6 messages                           900 chars',
-      '  Cost so far     4 calls · 12,400 tokens (9,800 cached) · $0.031',
+      // capability 26: the cache hit % and what caching saved (the server's numbers; no noCache here: saved $0)
+      '  Cost so far     4 calls · 12,400 tokens (9,800 cached) · $0.031 · cache 80% · saved $0.000 (0%)',
     ].join('\n'));
     expect(t.stdout).not.toContain('Skills');
+  });
+
+  it('/context (capability 26): the same cost, cache % and saved as the console\'s popover; "no price" when nothing is priced', async () => {
+    const ui = makeUi({ tty: false, env: {} });
+    const base = { agent: 'a', sections: [{ name: 'Transcript', items: 1, chars: 10 }], totalChars: 0, approxTokens: 0 };
+    // the Sonnet sample (the console's popover: $0.025 · 5 calls, cache 63%)
+    const sonnet = { totals: { calls: 5, input: 1956, cacheRead: 6903, cacheWrite: 2040, output: 1577, cost: 0.0254973, noCache: 0.03356, unpriced: 0 }, cacheHitRate: 6903 / 10899, saved: 0.0080627, savedRate: 0.0080627 / 0.03356, turns: [], pricesAsOf: 'x' };
+    expect(contextLines(ui, { ...base, usage: sonnet }).at(-1)).toBe('  Cost so far  5 calls · 12,476 tokens (6,903 cached) · $0.025 · cache 63% · saved $0.008 (24%)');
+    const fake = { totals: { calls: 1, input: 40, cacheRead: 0, cacheWrite: 0, output: 2, cost: 0, noCache: 0, unpriced: 1 }, cacheHitRate: 0, turns: [], pricesAsOf: 'x' };
+    expect(contextLines(ui, { ...base, usage: fake }).at(-1)).toBe('  Cost so far  1 call · 42 tokens (0 cached) · no price · cache 0%');
   });
 
   it('/clear: POST /context/clear with results, files, transcript or all', async () => {

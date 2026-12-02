@@ -10,6 +10,7 @@ import path from 'node:path';
 import {
   ApiError, agentSchedules, defineEnvironment, deployLatest, deployTargets, environmentsView, goLiveView, renderDeploy,
   deployActionLabel, deployCommandLead, environmentsErrorText, goLiveFile, defaultSnippetEnvironment, hostOf, slugEnv, targetCards, scheduleLine, noSchedulesText,
+  goLiveOffText, goLiveSwitchesFor, isProdEnvironment,
   NO_ENVIRONMENTS_YET, DEPLOY_FILES_NOTE, AWS_PLACEHOLDER_NOTE, WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS,
   type EnvironmentsViewInfo, type EnvRow, type TargetCard,
 } from '@agentkubeapp/core';
@@ -89,7 +90,8 @@ async function envDefine(ctx: Ctx, args: string[]): Promise<number> {
   const target = ctx.flags.target ?? 'docker';
   const card = cards.find((x) => x.id === target);
   if (!card) throw ctx.usage(`No deploy target called "${target}". Targets: ${cards.map((x) => x.id).join(', ')}.`);
-  const may = v.can?.define;
+  // step 2 (S2-78): a production name's refusal is the server's ("… in production …"), as the console's Define title
+  const may = isProdEnvironment(name) ? v.can?.defineProd : v.can?.define;
   if (may && !may.allowed) { io.err(`${ui.fail(may.title)}\n`); return 1; }
   let r: Record<string, unknown>;
   try { r = await defineEnvironment(c, name, { target: card.id, components: ['runtime'] }); } catch (e) { return failed(ctx, e); }
@@ -169,13 +171,19 @@ export async function golive(ctx: Ctx): Promise<number> {
   const schedules = agent ? await agentSchedules(c, agent).then((s) => s.schedules, () => null) : [];
   const file = goLiveFile(v, envSel?.name);
   const envSnippet = envSel ? a?.environments[envSel.name]?.snippet ?? '' : a?.snippet ?? '';
-  if (json(ctx, { agent: a ?? null, file, environment: envSel?.name ?? null, environmentSnippet: envSnippet, schedules: (schedules ?? []).map((s) => scheduleLine(s)) })) return 0;
+  // step 2 (S2-73): the selected environment's switches (else this runtime's own), as the console's cards show them
+  const sw = goLiveSwitchesFor(v, envSel?.name);
+  if (json(ctx, { agent: a ?? null, file, environment: envSel?.name ?? null, environmentSnippet: envSnippet, switches: sw, schedules: (schedules ?? []).map((s) => scheduleLine(s)) })) return 0;
   if (!a) { io.out(`  ${ui.grey('No agents yet. Build one: aka build <agentname>')}\n`); return 0; }
   const dot = a.state === 'Live' ? ui.green('●') : a.state === 'Unreachable' ? ui.amber('●') : ui.grey('○');
   const indent = (s: string) => s.split('\n').map((l) => `    ${l}`).join('\n');
   io.out(`  ${ui.white(`Go live · ${a.agent}`)} ${ui.grey(`· ${file}`)}\n\n`);
-  io.out(`  ${ui.white('Intranet widget')}  ${dot} ${a.stateText}\n${indent(a.inline)}\n    ${ui.grey(WIDGET_CARD_NOTE)}\n\n`);
-  io.out(`  ${ui.white('Hosted chat page')}  ${ui.green('on')} ${ui.grey(`(${HOSTED_PAGE_ALWAYS_ON})`)}\n    ${a.link}\n    ${ui.grey(`${hostOf(a.base)} · ${HOSTED_PAGE_NOTE}`)}\n\n`);
+  const widgetOff = !sw.widget && !!sw.path;
+  const pageOff = !sw.hostedPage && !!sw.path;
+  io.out(`  ${ui.white('Intranet widget')}  ${widgetOff ? `${ui.grey('○')} ${goLiveOffText(sw.path!)}` : `${dot} ${a.stateText}`}\n${indent(a.inline)}\n    ${ui.grey(WIDGET_CARD_NOTE)}\n\n`);
+  io.out(pageOff
+    ? `  ${ui.white('Hosted chat page')}  ${ui.grey('off')} ${ui.grey(`(${goLiveOffText(sw.path!)})`)}\n    ${a.link}\n    ${ui.grey(`${hostOf(a.base)} · ${goLiveOffText(sw.path!)}`)}\n\n`
+    : `  ${ui.white('Hosted chat page')}  ${ui.green('on')} ${ui.grey(`(${HOSTED_PAGE_ALWAYS_ON})`)}\n    ${a.link}\n    ${ui.grey(`${hostOf(a.base)} · ${HOSTED_PAGE_NOTE}`)}\n\n`);
   const chips = envs.map((e) => (e.name === envSel?.name ? ui.white(`[${e.name}]`) : e.name)).join(' ');
   io.out(`  ${ui.white('Widget snippet per environment')}  ${envs.length ? chips : ui.grey(NO_SNIPPET_ENVIRONMENTS)}\n${indent(envSnippet)}\n    ${ui.grey(ALLOWED_ORIGINS_NOTE)}\n\n`);
   io.out(`  ${ui.white('Schedule')}\n`);

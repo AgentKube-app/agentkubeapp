@@ -1,5 +1,8 @@
 export type StepMode = 'scripted' | 'guided' | 'autonomous';
-export type AgentType = 'intake' | 'support' | 'scheduler' | 'sales' | 'custom';
+/** An agent type's id (`builder.type`). Work package 2-1a: the types are files read through the AgentTypes interface (the
+ *  shipped ones are intake, support, scheduler, sales (on hold), custom and workflow; an organization may add its own), so
+ *  any id is a string here. */
+export type AgentType = string;
 
 export interface Frontmatter {
   name: string;
