@@ -6,21 +6,62 @@ export { browserSignIn, listenForCallback, newState, sameState, signinUrl, devic
 export { DEFAULT_BASE, clearToken, configDir, keyFile, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig, writeConfig, type CliConfig } from './config.js';
 export { CLI_HEADERS, MAX_CLOCK_SKEW_MS, checkCliRequest, newCliKey, privateKeyFromPem, publicKeyFromRaw, rawPublicKey, requestText, signCliRequest, signText, verifyText } from './sign.js';
 export { agentTypeOf, agentTypeOfFile } from './agent-type.js';
-export { gatewayPairing, gatewaySandbox, gatewayStatus, type GatewayPairImage, type GatewayPairing, type GatewaySandbox, type GatewayStatus, type GatewayTool, type GatewayView } from './api-gateway.js';
+export {
+  gatewayPairing, gatewaySandbox, gatewayStatus, gatewaySecrets, gatewayDisconnect,
+  type GatewayPairImage, type GatewayPairing, type GatewaySandbox, type GatewayStatus, type GatewayTool, type GatewayView,
+  type GatewayInstall, type GatewayInstallOption, type GatewayAllowed, type GatewayPairParams, type GatewaySecrets, type GatewaySecretKey,
+} from './api-gateway.js';
 export * from './api-chat.js';
+export {
+  accessKeysView, createAccessKey, revokeAccessKey, addAccessOrigin, removeAccessOrigin, setEnforceOrigins,
+  KEY_SCOPES, KEY_SCOPE_LABELS, isKeyScope, DEFAULT_KEY_LABEL, keyAgents, NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText,
+  normalizeOrigin, isEmptyOrigin, addedOriginText, removedOriginText, ORIGIN_USED_BY, NO_ORIGINS_YET, ENFORCE_OFF_WARNING, ENFORCE_OFF_EXPOSES, enforceStatusText,
+  type AccessKeysView, type KeysAllowed,
+} from './api-account.js';
 export { accessView, createGroup, deleteGroup, inviteMember, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type ApiKeyInfo, type Me, type OrgGroup, type OrgInvite, type OrgMember, type OrgMembers, type RoleAssignment, type RolesTableView, type ViaGroup } from './api-account.js';
 export { projectRequirements, updateRequirements, type RequirementsView } from './api-requirements.js';
 export { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, type DiffLine, type RepoFile, type RepoFileWrite, type RepoFolder, type RepoGroupView, type RepoTreeNode } from './api-files.js';
 export { connectProjectRepo, disconnectProjectRepo, projectRepo, projectRepoChoices, type OrgGitHubLine, type ProjectRepoLine, type ProjectRepoMoved, type ProjectRepoStatus, type RepoChoice } from './api-repository.js';
 export { approvePendingGrants, cancelScheduledChange, importPolicy, pendingGrants, policyView, rejectPendingGrants, scheduledChanges, syncPolicy, type PendingGrantChange, type PolicyView, type ScheduledOwnerChange } from './api-policy.js';
-export { providers, testProvider, type ProviderInfo, type ProvidersInfo, type ProviderTest } from './api-models.js';
+export {
+  providers, testProvider, providersView, testProviderOf, liveModels, providerRegistry, providerSchemas, setProviderRoles, removeProvider,
+  MODEL_ROLES, MODEL_ROLE_LABELS, CARD_STATE_WORDS, removeProviderQuestion, providerRemovalRefusal, effectiveBuilder, roleChoices, isModelRef, cardState, keyRejected, vendorLabel, settingsProblems, modelChips, keyEnv,
+  type ProviderInfo, type ProvidersInfo, type ProviderTest, type ProvidersView, type ModelsAllowed, type RegistryEntryInfo, type ProviderWrite, type ModelRole, type CardState,
+  type ProviderSettingsSchema, type ProviderSettingField,
+} from './api-models.js';
 export { agentDetail, deleteAgent, agentPackages, removeAgentPackages, type AgentDetail, type AgentTarget, type AgentLastChange, type AgentDeleteView, type AgentDeleted, type AgentToolPackages, type AgentPackagesView } from './api-agents.js';
 export { agentSteps, saveAgentSteps, agentKnowledge, attachAgentKnowledge, detachAgentKnowledge, type AgentStepsView, type StepCard, type AgentConfigWrite, type KnowledgeRow, type AgentKnowledgeView } from './api-agent-config.js';
-export { conversation, conversations, type ConversationSummary, type ConversationView } from './api-conversations.js';
+export { conversation, conversations, conversationRows, type ConversationSummary, type ConversationView, type ConversationRow, type ConversationPerson, type ConversationDerived, type ConversationFilters, type ConversationRowsView } from './api-conversations.js';
+export { conversationFileList, deleteUnsavedFiles, saveConversationFile, type ConversationFileEntry, type DeleteUnsavedView } from './api-conversation-files.js';
+export { handoffTeams, saveHandoffTeam, removeHandoffTeam, type HandoffTeam, type HandoffTeamInput, type HandoffTeamsView, type HandoffTeamWrite, type TeamsDiagnostic } from './api-teams.js';
 export { testCases, type TestCaseSummary, type TestRunSummary, type TestsView } from './api-tests.js';
-export { knowledgeJob, knowledgeSources, testKnowledge, uploadKnowledge, type IndexJob, type KnowledgeSourceInfo, type Passage } from './api-knowledge.js';
-export { agentMemory, memoryProposal, type MemoryView } from './api-memory.js';
-export { mcpServers, reconnectMcp, skillList, testTool, toolList, type McpServer, type SkillEntry, type ToolEntry, type ToolTest } from './api-tools.js';
+export {
+  knowledgeJob, knowledgeSources, testKnowledge, uploadKnowledge, addKnowledgeSource, updateKnowledgeSource, removeKnowledgeSource, indexKnowledgeSource, indexAllKnowledge, knowledgeCheck,
+  type IndexJob, type KnowledgeSourceInfo, type Passage, type KnowledgeList, type KnowledgeCheckRow,
+} from './api-knowledge.js';
+export { agentMemory, memoryProposal, memoryOverview, decideMemoryProposals, type MemoryView, type MemoryOverview, type MemoryDecideAll } from './api-memory.js';
+export { agentSchedules, pauseAgentSchedule, type ScheduleAllowed, type ScheduleInfo, type ScheduleRunInfo, type SchedulesView, type SchedulePaused } from './api-schedules.js';
+export {
+  INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, inboxList, inboxItem, readInboxItem, pickInboxItem, replyInboxItem, handBackInboxItem, closeInboxItem,
+  type InboxFilter, type InboxItemInfo, type InboxCountsInfo, type InboxListInfo, type InboxThreadInfo, type InboxFileInfo, type InboxItemDetail,
+} from './api-inbox.js';
+export {
+  environmentsView, defineEnvironment, deployTargets, deployLatest, deployComponents, renderDeploy, goLiveView,
+  imageFor, targetCards, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, DEPLOY_FILES_NOTE, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE, slugEnv,
+  goLiveFile, WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS, noSchedulesText, scheduleLine, defaultSnippetEnvironment, hostOf,
+  CHANNEL_VENDORS, channelVendor, unknownChannelText,
+  type EnvironmentsViewInfo, type EnvAllowed, type EnvAllowedReason, type DeployRenderedInfo, type GoLiveViewInfo, type DeployTargetInfo, type EnvRow, type TargetCard, type GoLiveAgentView,
+  type DefinedEnvironments, type EnvironmentDefinition,
+} from './api-deploy.js';
+export {
+  galleryTemplates, gallerySnapshot, galleryCreate, gallerySubmit,
+  GALLERY_SCOPE_LABELS, isGalleryScope, GALLERY_CATEGORIES, GALLERY_CATEGORY_LABELS, isGalleryCategory, type GalleryCategory, GALLERY_NO_CATALOG, GALLERY_NO_TEMPLATES, GALLERY_NO_TOOL_TEMPLATES, GALLERY_CHECK_OK, galleryCheckFailText, galleryCheckLine, galleryPublisherText,
+  GALLERY_NAME_STATE_TEXT, GALLERY_CREATE_NOTE, galleryCreateTitle, galleryUseTitle, galleryBindsText, GALLERY_NOT_HERE, GALLERY_SECRET_NOT_CHECKED, GALLERY_TEAMS_NOTE,
+  galleryScopeNote, galleryPublishButton, galleryPublishedText, galleryPublishQuestion, GALLERY_NEVER_SENT, GALLERY_NEEDS_HOSTED, galleryTitleOf, galleryScanMessage, galleryDescriptionOf, GALLERY_DESCRIPTION_MAX,
+  type GalleryScope, type GalleryCheckLike, type GalleryNameState, type GalleryFile, type GalleryTemplate, type GalleryTemplateBody, type GallerySnapshot, type GalleryCreateView, type GalleryNameStates, type GallerySubmission,
+} from './api-gallery.js';
+export { cloudAccounts, type CloudAccountInfo } from './api-cloud-accounts.js';
+export { mcpServers, reconnectMcp, skillList, testTool, toolList, toolsView, saveTool, skillsView, mcpView, addMcpServer, type McpServer, type SkillEntry, type ToolEntry, type ToolTest, type ToolsAllowed, type ToolForm, type McpServerInput } from './api-tools.js';
 
 import { AgentKubeApp } from './api.js';
 import { loadKey, readConfig, resolveBase } from './config.js';

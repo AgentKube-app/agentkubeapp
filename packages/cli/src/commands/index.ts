@@ -6,29 +6,35 @@ import { knowledge as agentKnowledge, steps } from './agent-config.js';
 import { config } from './config.js';
 import { policy } from './policy.js';
 import { files } from './files.js';
+import { decide, inbox, pick } from './inbox.js';
 import { conversation, conversations } from './conversations.js';
 import { knowledge } from './knowledge.js';
-import { memory } from './memory.js';
+import { memory, memoryAll } from './memory.js';
 import { models } from './models.js';
 import { projects } from './projects.js';
+import { teams } from './teams.js';
 import { tests } from './tests.js';
 import { mcp, skills, tools } from './tools.js';
+import { schedule, schedules } from './schedules.js';
+import { deploy, env, golive } from './release.js';
+import { gallery, publish } from './gallery.js';
+import { cloudAccountsCommand } from './cloud-accounts.js';
 import type { Ctx } from './context.js';
 
 export type { Ctx } from './context.js';
 export { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit } from './messages.js';
 
 type Run = (ctx: Ctx) => Promise<number>;
-const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, knowledge, tools, skills, mcp, members, groups, roles, keys, policy, files };
+const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, knowledge, memory: memoryAll, tools, skills, mcp, members, groups, roles, keys, policy, files, teams, inbox, pick, approve: decide, changes: decide, schedule, env, deploy, golive, gallery, publish, 'cloud-accounts': cloudAccountsCommand };
 /** `aka <agent> <word>`. */
-const AGENT: Record<string, Run> = { show, delete: remove, memory, packages, steps, knowledge: agentKnowledge };
+const AGENT: Record<string, Run> = { show, delete: remove, memory, packages, steps, knowledge: agentKnowledge, schedules };
 
 /** The first words of the registry's commands (and the gateway's): never an agent name in `aka <agent> show`. */
 const reserved = () => new Set([...COMMANDS.map((c) => c.usage.split(' ')[1]).filter((w) => w && !w.startsWith('<')), 'gateway']);
 
 export async function runAreaCommand(ctx: Ctx): Promise<number | undefined> {
   const [w0, w1] = ctx.words;
-  if (!w0 || (w0 === 'knowledge' && w1 === 'refresh')) return undefined;
+  if (!w0) return undefined;
   if (Object.hasOwn(TOP, w0)) return await TOP[w0](ctx);
   if (w1 && Object.hasOwn(AGENT, w1) && !reserved().has(w0)) return await AGENT[w1](ctx);
   return undefined;

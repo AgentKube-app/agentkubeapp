@@ -7,8 +7,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import {
-  AgentKubeApp, ApiError, configDir, gatewayPairing, gatewaySandbox, gatewayStatus, loadKey, readConfig, resolveBase,
-  type GatewayPairImage, type GatewayStatus, type GatewayView,
+  AgentKubeApp, ApiError, configDir, gatewayDisconnect, gatewayPairing, gatewaySandbox, gatewaySecrets, gatewayStatus, loadKey, readConfig, resolveBase,
+  type GatewayInstallOption, type GatewayPairImage, type GatewayStatus, type GatewayView,
 } from '@agentkubeapp/core';
 import { COMMANDS } from '../commands.js';
 import { SYM, cliVersion, headerLine, makeUi, type Ui } from '../ui/index.js';
@@ -41,15 +41,25 @@ export interface GatewayIo extends Io {
 
 // ---- the images (§18.1) and the saved settings ------------------------------------------------------------------------
 
+/** The images when the server sends none (an older server): the server's own list otherwise (capability 20: the console
+ *  and the CLI offer the same three, dev preselected). */
 export const GATEWAY_IMAGES = {
-  standard: { n: '1', label: 'Standard', note: 'Node, Python, Chromium, document tools', ref: 'agentkubeapp/connector:latest', pair: 'standard' },
-  dev: { n: '2', label: 'App development', note: 'adds npm, dotnet, cloud CLIs', ref: 'agentkubeapp/connector:dev', pair: 'dev' },
-  slim: { n: '3', label: 'Slim', note: 'Node only', ref: 'agentkubeapp/connector:slim', pair: 'standard' },
-} as const satisfies Record<string, { n: string; label: string; note: string; ref: string; pair: GatewayPairImage }>;
+  standard: { n: '1', label: 'Standard', note: 'Node, Python, Chromium, document tools', ref: 'agentkubeapp/connector:latest', sandbox: 'always' },
+  dev: { n: '2', label: 'Standard + app development', note: 'adds npm, dotnet, cloud CLIs', ref: 'agentkubeapp/connector:dev', sandbox: 'choice' },
+  slim: { n: '3', label: 'Slim', note: 'Node only', ref: 'agentkubeapp/connector:slim', sandbox: 'none' },
+} as const satisfies Record<GatewayPairImage, { n: string; label: string; note: string; ref: string; sandbox: GatewayInstallOption['sandbox'] }>;
 export type GatewayImage = keyof typeof GATEWAY_IMAGES;
-const imageOf = (s: string | null | undefined): GatewayImage | undefined => {
+export const DEFAULT_IMAGE: GatewayImage = 'dev';
+type Offer = { id: GatewayImage; n: string; label: string; note: string; ref: string; sandbox: GatewayInstallOption['sandbox'] };
+/** The images offered, numbered in the server's order. */
+const offerOf = (st: GatewayStatus): { images: Offer[]; def: GatewayImage } => {
+  const list = st.install?.images?.length ? st.install.images : (Object.keys(GATEWAY_IMAGES) as GatewayImage[]).map((id) => ({ id, ...GATEWAY_IMAGES[id] }));
+  const images = list.filter((i) => i.id in GATEWAY_IMAGES).map((i, k) => ({ id: i.id, n: String(k + 1), label: i.label, note: i.note, ref: i.ref, sandbox: i.sandbox }));
+  return { images, def: st.install?.default && images.some((i) => i.id === st.install!.default) ? st.install.default : DEFAULT_IMAGE };
+};
+const imageOf = (images: Offer[], s: string | null | undefined): Offer | undefined => {
   const v = (s ?? '').trim().toLowerCase();
-  return (Object.keys(GATEWAY_IMAGES) as GatewayImage[]).find((k) => k === v || GATEWAY_IMAGES[k].n === v || GATEWAY_IMAGES[k].label.toLowerCase() === v);
+  return images.find((i) => i.id === v || i.n === v || i.label.toLowerCase() === v);
 };
 
 /** The console's own names (its Docker commands and Switch image use them), so both manage the same gateway. */
@@ -67,6 +77,10 @@ export interface GatewaySettings {
   /** The seccomp profile on this machine; none when the image has none (weak mode). */
   seccomp?: string;
   connectorId?: string;
+  /** Capability 20: the server's `docker run` without the code, which update starts again (absent: installed before). */
+  again?: string[];
+  /** Whether it was installed sealed (the server's command). */
+  sandbox?: boolean;
 }
 
 /** The gateway folder: ~/.agentkubeapp/gateway (it moves with AGENTKUBEAPP_HOME). */
@@ -100,24 +114,28 @@ export function runArgs(s: GatewaySettings, pairCode?: string): string[] {
 // ---- the commands -----------------------------------------------------------------------------------------------------
 
 const USAGE = {
-  install: 'aka gateway install [--image standard|dev|slim] [--image-tag <local image>] [--name <container>] [--volume <name>] [--network <docker network>]',
-  status: 'aka gateway status',
+  install: 'aka gateway install [--image dev|standard|slim] [--sandbox|--no-sandbox] [--image-tag <local image>] [--name <container>] [--volume <name>] [--network <docker network>]',
+  status: 'aka gateway status [--json]',
   start: 'aka gateway start',
   stop: 'aka gateway stop',
   logs: 'aka gateway logs [--tail <lines>] [--follow]',
   update: 'aka gateway update',
+  secrets: 'aka gateway secrets [--json]',
+  disconnect: 'aka gateway disconnect [<id>] [--yes]',
 } as const;
 COMMANDS.push(
-  { name: 'gateway install', usage: USAGE.install, does: 'run your gateway in Docker on this machine, paired with your account', operation: 'POST /api/connector/pairing; GET /api/connector; docker pull, run' },
-  { name: 'gateway status', usage: USAGE.status, does: 'online or offline, version, image, sandbox, tools, and the local container', operation: 'GET /api/connector, /api/connector/sandbox; docker inspect' },
+  { name: 'gateway install', usage: USAGE.install, does: "run your gateway in Docker on this machine, paired with your account, with the server's install command (dev is the default; the seccomp sandbox for dev when selected)", operation: 'GET /api/connector; POST /api/connector/pairing; docker pull, run' },
+  { name: 'gateway status', usage: USAGE.status, does: 'online or offline, version, wire, image, sandbox, tools, and the local container', operation: 'GET /api/connector, /api/connector/sandbox; docker inspect' },
   { name: 'gateway start', usage: USAGE.start, does: 'start the gateway container', operation: 'docker start; GET /api/connector' },
   { name: 'gateway stop', usage: USAGE.stop, does: 'stop the gateway container', operation: 'docker stop' },
   { name: 'gateway logs', usage: USAGE.logs, does: "the gateway container's log", operation: 'docker logs' },
   { name: 'gateway update', usage: USAGE.update, does: 'pull the image again and restart the gateway', operation: 'docker pull, rm, run; GET /api/connector' },
+  { name: 'gateway secrets', usage: USAGE.secrets, does: 'the keys your agents, tools and channels need, set or missing on your gateway (Settings › Keys and secrets)', operation: 'GET /api/connector/secrets' },
+  { name: 'gateway disconnect', usage: USAGE.disconnect, does: 'disconnect a paired gateway from your account (its container keeps running until you stop it)', operation: 'GET /api/connector; DELETE /api/connector/:id' },
 );
 
 const VALUE = new Set(['base', 'project', 'image', 'image-tag', 'name', 'volume', 'network', 'tail']);
-const BOOL = new Set(['plain', 'follow', 'help', 'yes', 'json']);
+const BOOL = new Set(['plain', 'follow', 'help', 'yes', 'json', 'sandbox', 'no-sandbox']);
 class UsageError extends Error {}
 function parse(argv: string[]): { words: string[]; f: Record<string, string | true> } {
   const words: string[] = []; const f: Record<string, string | true> = {};
@@ -167,6 +185,8 @@ export async function gateway(argv: string[], io: GatewayIo): Promise<number> {
       case 'start': return await start(c);
       case 'stop': return await stop(c);
       case 'logs': return await logs(c);
+      case 'secrets': return await secrets(c);
+      case 'disconnect': return await disconnect(c, words.slice(1));
       default: return await update(c);
     }
   } catch (e) {
@@ -246,6 +266,19 @@ async function install(c: Ctx): Promise<number> {
   const { io, ui, f } = c;
   const step = (n: number, title: string) => io.out(`${ui.blue(`[${n}/4]`)} ${ui.white(title)}\n`);
   const api = c.api();
+
+  // Capability 20: the server's rule first (Deploy write, as the console fades Pair a gateway / Re-pair): a person who may
+  // not pair is refused before any question, and nothing runs. Then what it offers (the images, the default).
+  const before = await gatewayStatus(api);
+  const right = before.connectors.length ? before.can?.repair : before.can?.pair;
+  if (right && !right.allowed) { io.err(`${ui.fail(right.title)}\n`); return 1; }
+  const offer = offerOf(before);
+  if (str(f.image) !== undefined && !imageOf(offer.images, str(f.image))) throw new UsageError(`--image is ${offer.images.map((i) => i.id).join(', ')}`);
+  if (f.sandbox === true && f['no-sandbox'] === true) throw new UsageError('--sandbox or --no-sandbox, not both');
+  const sandboxFlagFor = (i: Offer) => { if (i.sandbox !== 'choice' && (f.sandbox === true || f['no-sandbox'] === true)) throw new UsageError(`--sandbox and --no-sandbox are for the ${offer.images.filter((x) => x.sandbox === 'choice').map((x) => x.id).join(', ')} image`); };
+  // a usage mistake is said before anything runs (the image is known from --image)
+  if (str(f.image) !== undefined) sandboxFlagFor(imageOf(offer.images, str(f.image))!);
+
   io.out(`${ui.blue(`${SYM.brand} Gateway`)} ${ui.grey("· runs your agents' tools on this machine, next to your data")}\n\n`);
 
   // 1. Docker
@@ -259,21 +292,27 @@ async function install(c: Ctx): Promise<number> {
     return 1;
   }
 
-  // 2. Image
+  // 2. Image (the server's images, dev preselected) and, for dev, the seccomp sandbox when selected.
   step(2, 'Image');
-  let image = str(f.image) !== undefined ? imageOf(str(f.image)) : undefined;
-  if (str(f.image) !== undefined && !image) throw new UsageError(`--image is standard, dev or slim`);
+  let image = str(f.image) !== undefined ? imageOf(offer.images, str(f.image)) : undefined;
   if (!image) {
-    io.out(`  ${ui.needs('Which image?')}\n${(Object.values(GATEWAY_IMAGES)).map((i) => `    ${ui.blue(i.n)} ${i.label} ${ui.grey(`(${i.note})`)}`).join('\n')}\n`);
+    const def = offer.images.find((i) => i.id === offer.def)!;
+    io.out(`  ${ui.needs('Which image?')} ${ui.grey(`(Enter: ${def.n})`)}\n${offer.images.map((i) => `    ${ui.blue(i.n)} ${i.label} ${ui.grey(`(${i.note})`)}`).join('\n')}\n`);
     for (;;) {
       const a = await io.ask(`  ${ui.blue(SYM.prompt)} `);
-      image = a === null || !a.trim() ? 'standard' : imageOf(a);
+      image = a === null || !a.trim() ? def : imageOf(offer.images, a);
       if (image) break;
-      io.out(`  ${ui.grey('Type 1, 2 or 3.')}\n`);
+      io.out(`  ${ui.grey(`Type ${offer.images.map((i) => i.n).join(', ').replace(/, (\d+)$/, ' or $1')}.`)}\n`);
     }
   }
+  sandboxFlagFor(image);
+  let sandbox = image.sandbox === 'always' ? true : image.sandbox === 'none' ? false : f['no-sandbox'] === true ? false : f.sandbox === true ? true : undefined;
+  if (sandbox === undefined) {
+    const a = await io.ask(`  ${ui.needs('Seccomp sandbox?')} ${ui.grey('[Y/n]')} `);
+    sandbox = !/^n/i.test((a ?? '').trim());
+  }
   const local = str(f['image-tag']);
-  const ref = local ?? GATEWAY_IMAGES[image].ref;
+  const ref = local ?? image.ref;
   if (local) {
     const has = await c.docker(['image', 'inspect', '--format', '{{.Id}}', local]);
     await dockerOk(c, has, `No local image ${local}`);
@@ -283,36 +322,55 @@ async function install(c: Ctx): Promise<number> {
     await dockerOk(c, p, `Could not pull ${ref}`);
     io.out(`  ${ui.ok(`Pulled ${ref}`)}\n`);
   }
+  // Sealed: the image's own seccomp profile, saved next to the settings before anything is paired.
+  mkdirSync(c.gdir, { recursive: true, mode: 0o700 });
+  const profile = before.install?.profile ?? SECCOMP_IN_IMAGE;
+  let seccomp: string | undefined;
+  if (sandbox) {
+    const prof = await c.docker(['run', '--rm', '--entrypoint', 'cat', ref, profile]);
+    if (prof.code === 0 && prof.out.trim().startsWith('{')) {
+      seccomp = path.join(c.gdir, 'seccomp.json');
+      writeFileSync(seccomp, prof.out, { mode: 0o600 });
+    } else if (image.sandbox === 'choice') {
+      sandbox = false;
+      io.out(`  ${ui.grey(`This image has no seccomp profile, so its sandbox can't be sealed.`)}\n`);
+    } else {
+      io.err(`  ${ui.fail(`${ref} has no seccomp profile (${profile}), so it can't run sealed.`)}\n`);
+      return 1;
+    }
+  }
+  io.out(`  ${ui.ok(`${image.label}${image.sandbox === 'none' ? '' : sandbox ? ' · seccomp sandbox' : ' · no seccomp sandbox'}`)}\n`);
 
-  // 3. Pair: the console's one-time code, through its own route.
+  // 3. Pair: the console's one-time code and the server's install command, through its own route.
   step(3, 'Pair');
-  const before = await gatewayStatus(api);
   const manual = (why: string) => {
     io.err(`  ${ui.fail(why)}\n  Open Settings › Engine and gateway to pair: ${ui.blue(settingsPage(c.base))}\n`);
     return 1;
   };
   if (!before.available) return manual("Pairing a gateway isn't available for this account (GET /api/connector says it's off for this organization or plan).");
-  let code: string;
-  try { code = (await gatewayPairing(api, GATEWAY_IMAGES[image].pair)).code; } catch (e) {
+  const s: GatewaySettings = {
+    name, volume: str(f.volume) ?? DEFAULT_VOLUME, image: image.id, ref, ...(local ? { local: true } : {}),
+    ...(str(f.network) ? { network: str(f.network) } : {}), url: gatewayUrl(c.base), hostname: safeHost(io.hostname ?? hostname()),
+    ...(seccomp ? { seccomp } : {}), sandbox: !!sandbox,
+  };
+  let pairing: Awaited<ReturnType<typeof gatewayPairing>>;
+  try {
+    pairing = await gatewayPairing(api, {
+      image: image.id, ...(image.sandbox === 'choice' ? { sandbox: !!sandbox } : {}), url: s.url, hostname: s.hostname, name: s.name, volume: s.volume,
+      ...(s.network ? { network: s.network } : {}), ...(local ? { ref: local } : {}), ...(seccomp ? { seccompFile: seccomp } : {}),
+    });
+  } catch (e) {
     if (e instanceof ApiError && e.status !== 401) return manual(`The pairing code wasn't issued (POST /api/connector/pairing: ${e.status} ${e.message}).`);
     throw e;
   }
   io.out(`  ${ui.ok('One-time pairing code issued')} ${ui.grey('(from your account, no copy and paste)')}\n`);
 
-  // 4. Start, sealed.
+  // 4. Start: the server's command (an older server sends none: the CLI's own, as before).
   step(4, 'Start');
-  mkdirSync(c.gdir, { recursive: true, mode: 0o700 });
-  const s: GatewaySettings = {
-    name, volume: str(f.volume) ?? DEFAULT_VOLUME, image, ref, ...(local ? { local: true } : {}),
-    ...(str(f.network) ? { network: str(f.network) } : {}), url: gatewayUrl(c.base), hostname: safeHost(io.hostname ?? hostname()),
-  };
-  const prof = await c.docker(['run', '--rm', '--entrypoint', 'cat', ref, SECCOMP_IN_IMAGE]);
-  if (prof.code === 0 && prof.out.trim().startsWith('{')) {
-    s.seccomp = path.join(c.gdir, 'seccomp.json');
-    writeFileSync(s.seccomp, prof.out, { mode: 0o600 });
-  }
+  const args = pairing.install?.args ?? runArgs(s, pairing.code);
+  if (pairing.install) s.again = pairing.install.again;
   const started = Date.now();
-  const run = await c.docker(runArgs(s, code));
+  const run = await c.docker(args);
   await dockerOk(c, run, 'Could not start the gateway');
   writeSettings(c.gdir, s);
   const known = new Set(before.connectors.map((x) => x.id));
@@ -320,9 +378,9 @@ async function install(c: Ctx): Promise<number> {
   if (!on) { io.err(`  ${ui.fail('The gateway started but is not online yet.')} ${ui.grey('Check: aka gateway logs · aka gateway status')}\n`); return 1; }
   writeSettings(c.gdir, { ...s, connectorId: on.id });
   io.out(`  ${ui.ok(`Paired as ${ui.white(on.label)}`)}\n`);
-  const sandbox = await sandboxFromLog(c, name);
-  io.out(`  ${ui.ok(`Running, ${sandbox === 'sealed' ? 'sealed sandbox' : sandbox ? `${sandbox} sandbox` : 'sandbox not reported yet'}`)} ${ui.grey(`· data in the ${s.volume} volume · settings in ${tilde(c.gdir)}`)}\n`);
-  if (!s.seccomp) io.out(`  ${ui.grey(`This image has no seccomp profile, so its sandbox can't be sealed.`)}\n`);
+  const isolation = await sandboxFromLog(c, name);
+  io.out(`  ${ui.ok(`Running, ${isolation === 'sealed' ? 'sealed sandbox' : isolation ? `${isolation} sandbox` : 'sandbox not reported yet'}`)} ${ui.grey(`· data in the ${s.volume} volume · settings in ${tilde(c.gdir)}`)}\n`);
+  if (image.sandbox === 'none') io.out(`  ${ui.grey(`This image has no seccomp profile, so its sandbox can't be sealed.`)}\n`);
   io.out(`\n${onlineLine(ui, on, ['your keys stay on this machine'])}\n`);
   return 0;
 }
@@ -344,6 +402,7 @@ async function status(c: Ctx): Promise<number> {
   const saved = current(c);
   const name = containerName(c);
   const st = await gatewayStatus(api);
+  if (c.f.json === true) { io.out(`${JSON.stringify(st, null, 2)}\n`); return 0; }
   const local = await inspect(c, name).catch((e: Error) => ({ state: e.message === NO_DOCKER ? 'no Docker here' : 'unknown', image: '' }));
   if (!st.available) {
     io.out(`  ${ui.grey(`The gateway isn't available for this account. See ${settingsPage(c.base)}`)}\n`);
@@ -365,7 +424,7 @@ async function status(c: Ctx): Promise<number> {
     const iso = isThis ? sealed ?? apiIsolation : mine.length === 1 ? apiIsolation : null;
     const meta = [`connector ${g.version.replace(/^v/, '')}`, ...(g.wire ? [`wire ${g.wire}`] : []), ...(flavour ? [`${flavour} image`] : []), ...(iso ? [iso] : [])];
     io.out(`  ${dot}  ${ui.white(g.label)}  ${ui.grey(meta.join(' · '))}\n`);
-    const facts = [`${ui.grey('Tools')}     ${g.tools.length}`, ...(g.lastWork !== undefined ? [`${ui.grey('Last work')} ${ago(g.lastWork)}`] : []), ...(g.state !== 'online' ? [`${ui.grey('Last seen')} ${ago(g.lastSeen)}`] : []), ...(isThis ? [`${ui.grey('Folder')} ${tilde(c.gdir)}`] : [])];
+    const facts = [`${ui.grey('Tools')}     ${g.tools.length}`, ...(g.state !== 'online' ? [`${ui.grey('Last seen')} ${ago(g.lastSeen)}`] : []), ...(isThis ? [`${ui.grey('Folder')} ${tilde(c.gdir)}`] : [])];
     io.out(`  ${facts.join('  ·  ')}\n`);
   }
   io.out(`  ${ui.grey('Container')} ${name}  ${ui.grey('·')} ${local ? `${local.state === 'running' ? ui.green(local.state) : local.state}${local.image ? `  ${ui.grey('·')} ${local.image}` : ''}` : ui.grey('not on this machine')}\n`);
@@ -431,12 +490,68 @@ async function update(c: Ctx): Promise<number> {
   const startedAt = Date.now();
   // Same name, same /data volume: it reconnects as itself, no new pairing (as the console's Switch image).
   await c.docker(['rm', '-f', s.name]);
-  if (s.seccomp && !existsSync(s.seccomp)) delete s.seccomp;
-  const r = await c.docker(runArgs(s));
+  if (s.seccomp && !existsSync(s.seccomp)) { delete s.seccomp; delete s.again; }
+  // capability 20: the server's command without the code, as installed; installed before: the CLI's own
+  const r = await c.docker(s.again ?? runArgs(s));
   if (r.code !== 0) io.out('\n');
   await dockerOk(c, r, 'Could not start the gateway again');
   const on = await waitOnline(c, s.name, (st) => st.connectors.find((x) => (s.connectorId ? x.id === s.connectorId : true) && seenSince(x, startedAt)));
   if (!on) { io.out(` ${ui.amber('started, not online yet')}\n  ${ui.grey('Check: aka gateway logs')}\n`); return 1; }
   io.out(` ${ui.green(`${SYM.ok} online`)} ${ui.grey(`· connector ${on.version.replace(/^v/, '')}`)}\n`);
+  return 0;
+}
+
+// ---- secrets and disconnect (capability 20: the console's Keys and secrets page; the API's Disconnect) ------------------
+
+/** Settings › Keys and secrets: the gateway line, then each key with set or missing and the console's second line. The scan
+ *  runs on the gateway; values never leave it. The states (no gateway, offline, needs an update, no answer) exit 1. */
+async function secrets(c: Ctx): Promise<number> {
+  const { io, ui } = c;
+  const r = await gatewaySecrets(c.api());
+  if (c.f.json === true) { io.out(`${JSON.stringify(r, null, 2)}\n`); return r.status === 200 ? 0 : 1; }
+  const ok = r.status === 200;
+  const line = r.line ?? (r.status === 404
+    ? { title: 'Gateway not available here', sub: 'This engine does not check keys and secrets: it has no gateway support here, or it is older than this console.' }
+    : { title: ok ? 'Local gateway connected' : 'Scan failed', sub: ok ? `found ${r.keys.length} key${r.keys.length === 1 ? '' : 's'} in your agent files` : r.error ?? '' });
+  io.out(`  ${ok ? ui.green(SYM.agent) : ui.amber(SYM.agent)} ${ui.white(line.title)}  ${ui.grey(line.sub)}\n`);
+  if (ok) {
+    if (!r.keys.length) io.out(`  ${ui.grey('No agent, tool, MCP server, provider or channel file names a key yet.')}\n`);
+    const w = Math.max(0, ...r.keys.map((k) => k.name.length));
+    for (const k of r.keys) {
+      io.out(`\n  ${ui.white(k.name.padEnd(w))}  ${k.status === 'set' ? ui.green('set') : ui.amber('missing')}${k.auto ? ui.grey('  auto') : ''}\n  ${ui.grey(k.detail ?? '')}\n`);
+    }
+    const missing = r.keys.filter((k) => k.status === 'missing');
+    if (missing.length) io.out(`\n  ${ui.grey(`Add a value on your gateway (AgentKubeApp never sees it): a line ${missing[0].name}=… in /data/.env on its volume, or -e ${missing[0].name}=… when it starts. Then run aka gateway secrets again.`)}\n`);
+    return 0;
+  }
+  if (['no-connector', 'offline', 'update', 'timeout'].includes(r.reason ?? '')) io.out(`  ${ui.grey('The scan runs on your own gateway, so it needs the gateway online.')} ${ui.blue(settingsPage(c.base))}\n`);
+  return 1;
+}
+
+/** DELETE /api/connector/:id. The id given, else this machine's (install saved it), else the only one; with several, the list
+ *  and the usage. A person who may not is refused first, with the console's words, before any question. */
+async function disconnect(c: Ctx, rest: string[]): Promise<number> {
+  const { io, ui, f } = c;
+  if (rest.length > 1) throw new UsageError(`Usage: ${USAGE.disconnect}`);
+  const api = c.api();
+  const st = await gatewayStatus(api);
+  if (st.can?.disconnect && !st.can.disconnect.allowed) { io.err(`${ui.fail(st.can.disconnect.title)}\n`); return 1; }
+  const saved = readSettings(c.gdir)?.connectorId;
+  const want = rest[0];
+  const g = want ? st.connectors.find((x) => x.id === want || x.id.slice(0, 12) === want) : st.connectors.find((x) => x.id === saved) ?? (st.connectors.length === 1 ? st.connectors[0] : undefined);
+  if (!g) {
+    if (want) { io.err(`${ui.fail(`No paired gateway ${want}.`)} ${ui.grey('aka gateway status')}\n`); return 1; }
+    if (!st.connectors.length) { io.out(`  ${ui.grey('No gateway paired yet.')}\n`); return 0; }
+    for (const x of st.connectors) io.out(`  ${x.id}  ${x.label}  ${ui.grey(x.state)}\n`);
+    throw new UsageError(`Usage: ${USAGE.disconnect}`);
+  }
+  // The console's confirm and done line (the server's words; an older server: the same words here)
+  if (f.yes !== true) {
+    const q = g.confirm ?? `Disconnect ${g.label || 'this connector'}? It stops at once; to use it again you pair it with a new code.`;
+    const a = await io.ask(`  ${ui.needs(q)} ${ui.grey(`(${g.id.slice(0, 12)}) [y/N]`)} `);
+    if (!/^y/i.test((a ?? '').trim())) { io.out(`  ${ui.grey('Nothing changed.')}\n`); return 0; }
+  }
+  const r = await gatewayDisconnect(api, g.id);
+  io.out(`  ${ui.ok(r.message ?? `Disconnected ${g.label || 'your MCP server'}`)} ${ui.grey(`· ${g.id.slice(0, 12)} · its container keeps running until you stop it (aka gateway stop)`)}\n`);
   return 0;
 }

@@ -81,7 +81,26 @@ describe('the settings bar (§9.1)', () => {
     expect(t.status[0]).toEqual(['model anthropic/claude-opus-5-5 · complexity standard · mode manual · test on · files ask · $0.03', '/ for commands · Ctrl-C stops a turn']);
     expect(t.status).toHaveLength(2);
     expect(calls()).toEqual(['POST /api/sessions', 'GET /api/sessions/s1', 'GET /api/sessions/s1/context', 'POST /api/sessions/s1/messages', 'GET /api/sessions/s1', 'GET /api/sessions/s1/context']);
-    expect(stripAnsi(t.stdout)).toContain('● faq  · Try · new conversation\n');
+    // a create answer without the server's tags (an older runtime): the source word alone, as the list would say it
+    expect(stripAnsi(t.stdout)).toContain('● faq  · Members · new conversation\n');
+  });
+
+  it('capability 17 (M3): a memory proposal prints the console\'s card as a line with its two commands; the chat goes on', async () => {
+    session();
+    routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Noted.' }, { type: 'block', block: { type: 'memory', text: 'Closes at 5', proposed: true, id: 'm_7' } }, { type: 'memory_proposed', id: 'm_7', text: 'Closes at 5' }, { type: 'done' }] });
+    const t = io(['hello', null]);
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    const out = stripAnsi(t.stdout);
+    expect(out).toContain('Noted.\n  ↳ Wants to remember: Closes at 5\n    aka faq memory accept m_7 · aka faq memory dismiss m_7\n');
+    expect(calls()).toEqual(['POST /api/sessions', 'POST /api/sessions/s1/messages']);
+  });
+
+  it('capability 17 (tester\'s item 8): `aka <agent> run` prints the proposal line like chat', async () => {
+    session();
+    routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'ok' }, { type: 'memory_proposed', id: 'm_8', text: 'Visitors sign in' }, { type: 'done' }] });
+    const t = io([]);
+    expect(await main(['faq', 'run', 'remember: Visitors sign in'], t), t.stderr).toBe(0);
+    expect(stripAnsi(t.stdout)).toContain('↳ Wants to remember: Visitors sign in\n    aka faq memory accept m_8 · aka faq memory dismiss m_8\n');
   });
 
   it('piped (plain), there is no bar and no extra call', async () => {
@@ -174,7 +193,8 @@ describe('slash commands (§9.2)', () => {
       { name: 'Skills', items: 0, chars: 0 },
       { name: 'Memory entries', items: 3, chars: 240 },
       { name: 'Transcript', items: 6, chars: 900 },
-    ], usage: { totals: { calls: 4, input: 2000, cacheRead: 9800, cacheWrite: 0, output: 600, cost: 0.031 }, cacheHitRate: 0.8, turns: [], pricesAsOf: 'x' } } });
+    // capability 12: the total tokens are the server's (`totals.tokens`), not summed here (the parts below add up to 11,400)
+    ], usage: { totals: { calls: 4, input: 1000, cacheRead: 9800, cacheWrite: 0, output: 600, cost: 0.031, tokens: 12400 }, cacheHitRate: 0.8, turns: [], pricesAsOf: 'x' } } });
     const t = io(['/context', null]);
     expect(await main(['faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain([
@@ -193,7 +213,18 @@ describe('slash commands (§9.2)', () => {
     expect(await main(['faq', 'chat'], t)).toBe(0);
     expect(seen.filter((s) => s.path.endsWith('/context/clear')).map((s) => s.body)).toEqual([{ what: 'results' }, { what: 'transcript' }, { what: 'all' }]);
     expect(stripAnsi(t.stdout)).toContain('✓ Cleared the conversation.');
+    // `all` is the console's "Start over (files kept)" (the same call): its words
+    expect(stripAnsi(t.stdout)).toContain('✓ Start over (files kept): messages, facts and results are cleared. Files stay in Files.');
+    expect(stripAnsi(t.stdout)).toContain('all · Start over (files kept)');
     expect(stripAnsi(t.stderr)).toContain('Clear results, files, conversation or all');
+  });
+
+  it('the header names the conversation with the server\'s tags, as the list does ("Members · CLI")', async () => {
+    session();
+    routes['POST /api/sessions'] = () => ({ status: 201, json: { id: 's1', tagLine: 'Members · CLI' } });
+    const t = io([null]);
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(stripAnsi(t.stdout)).toContain('● faq  · Members · CLI · new conversation');
   });
 
   it('/stop, /new and an unknown command', async () => {

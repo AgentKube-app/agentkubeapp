@@ -25,7 +25,8 @@ export function contextLines(ui: Ui, r: ContextReport): string[] {
   const out = rows.map((x) => `  ${padEnd(ui.grey(x.label), wl)}${x.what.padEnd(ww)}${x.size.padStart(ws)}`);
   const t = r.usage?.totals;
   const cost = t && t.calls
-    ? `${t.calls} call${t.calls === 1 ? '' : 's'} · ${(t.input + t.cacheRead + t.cacheWrite + t.output).toLocaleString('en-US')} tokens (${t.cacheRead.toLocaleString('en-US')} cached) · $${(t.cost ?? 0).toFixed(3)}`
+    // capability 12: the total is the server's (`totals.tokens`); a runtime from before it gets the same sum here
+    ? `${t.calls} call${t.calls === 1 ? '' : 's'} · ${(t.tokens ?? t.input + t.cacheRead + t.cacheWrite + t.output).toLocaleString('en-US')} tokens (${t.cacheRead.toLocaleString('en-US')} cached) · $${(t.cost ?? 0).toFixed(3)}`
     : 'no model calls yet';
   out.push(`  ${padEnd(ui.grey('Cost so far'), wl)}${cost}`);
   return out;

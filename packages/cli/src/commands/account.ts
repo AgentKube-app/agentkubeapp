@@ -3,7 +3,12 @@
 // self-hosted) or the roles table, as the console's Settings › Teams and groups and Project team do. The roles, labels,
 // merged assignments and refusals are the server's; nothing about roles is worked out here.
 import { accessView, createGroup, deleteGroup, inviteMember, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type OrgMember, type RolesTableView } from '@agentkubeapp/core';
-import { client, fields, json, plural, rows, str, when, type Ctx } from './context.js';
+import {
+  ApiError, accessKeysView, addAccessOrigin, createAccessKey, removeAccessOrigin, revokeAccessKey, setEnforceOrigins, isKeyScope, isEmptyOrigin, KEY_SCOPE_LABELS,
+  NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText, addedOriginText, removedOriginText, ORIGIN_USED_BY, NO_ORIGINS_YET,
+  ENFORCE_OFF_WARNING, ENFORCE_OFF_EXPOSES, enforceStatusText, type KeysAllowed,
+} from '@agentkubeapp/core';
+import { client, fields, json, noAgent, plural, rows, str, when, type Ctx } from './context.js';
 import { padEnd } from '../ui/index.js';
 
 export async function whoami(ctx: Ctx): Promise<number> {
@@ -173,15 +178,155 @@ export function matrixText(ui: Ctx['ui'], t: RolesTableView): string {
 const masked = (key: string) => (key.length > 8 ? `${key.slice(0, 6)}…` : '…');
 
 export async function keys(ctx: Ctx): Promise<number> {
+  const sub = ctx.words[1];
+  if (sub === 'create') return await keysCreate(ctx);
+  if (sub === 'revoke') return await keysRevoke(ctx);
+  if (sub === 'origins') return await keysOrigins(ctx);
   if (ctx.words.length > 1) throw ctx.usage('Usage: aka keys');
-  const r = await accessView(client(ctx));
+  const r = await readAccess(() => accessView(client(ctx)));
   const list = (r.keys ?? []).map((k) => ({ ...k, key: masked(str(k.key)) }));
   if (json(ctx, { keys: list })) return 0;
-  if (!list.length) { ctx.io.out(`  No API keys. ${ctx.ui.grey('Create one in Settings › Access.')}\n`); return 0; }
+  // capability 22: the console's tab is "API keys"
+  if (!list.length) { ctx.io.out(`  No API keys. ${ctx.ui.grey('Create one in Settings › API keys.')}\n`); return 0; }
   const { ui } = ctx;
   ctx.io.out(rows(ui, list.map((k): [string, string] => {
-    const meta = [(k.scopes ?? []).join(', '), (k.agents ?? []).join(', ') || 'all agents', k.created ? `created ${when(k.created)}` : '', k.key].filter(Boolean);
+    const meta = [scopeWords(k.scopes), (k.agents ?? []).join(', ') || 'all agents', k.created ? `created ${when(k.created)}` : '', k.key].filter(Boolean);
     return [str(k.label) || k.key, ui.grey(meta.join(' · '))];
   })));
   return 0;
+}
+
+// ---- capability 22: the console's Settings › API keys and Domain restrictions controls, on the same routes ----
+// Who may use a control is the server's (`GET /api/access?view=1` says it with the console's faded title); a person who may
+// not is refused with it before anything is asked or sent. The rules and words are spec's (access-keys.ts), as the console's.
+// A new key's value is printed once, as the console shows it once; no other command prints a value.
+const CREATE_USAGE = 'Usage: aka keys create [--label <label>] [--scope widget,mcp,api] [--agent <agent>,…] [--json]';
+const REVOKE_USAGE = 'Usage: aka keys revoke <label> [--yes]';
+const ORIGINS_USAGE = 'Usage: aka keys origins [add <origin> | remove <origin> | enforce on|off [--yes]] [--json]';
+
+/** A read the person may not make: the server's labelled refusal as it is ("API keys · needs read on Settings (you are
+ *  Viewer)"), as `aka models` prints its page's (exit 1). */
+async function readAccess<T>(f: () => Promise<T>): Promise<T> {
+  try { return await f(); } catch (e) {
+    if (e instanceof ApiError && e.status === 403) throw new Error(e.message);
+    throw e;
+  }
+}
+const keysView = (c: Parameters<typeof accessKeysView>[0]) => readAccess(() => accessKeysView(c));
+/** The scopes as the console's pills word them (widget, MCP, API). */
+const scopeWords = (scopes: readonly string[] | undefined) => (scopes ?? []).map((s) => (isKeyScope(s) ? KEY_SCOPE_LABELS[s] : s)).join(', ');
+
+/** Who may not use a control: the console's faded title, nothing asked or sent. */
+function keysRefused(ctx: Ctx, may: KeysAllowed | undefined): boolean {
+  if (!may || may.allowed) return false;
+  ctx.io.err(`${ctx.ui.fail(may.title)}\n`);
+  return true;
+}
+/** A refused or failed write: the server's text (exit 1). */
+function keysFailed(ctx: Ctx, e: unknown): number {
+  if (!(e instanceof ApiError) || e.status === 401) throw e;
+  ctx.io.err(`${ctx.ui.fail(e.message)}\n`);
+  return 1;
+}
+/** y/N; true for y. */
+async function yes(ctx: Ctx, question: string): Promise<boolean> {
+  const a = ((await ctx.io.ask(`  ${ctx.ui.needs(question)} ${ctx.ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
+  return a === 'y' || a === 'yes';
+}
+
+/** Create key: the form's Label, Scopes (widget unless named) and Agents (none = all); the value is printed once. */
+async function keysCreate(ctx: Ctx): Promise<number> {
+  const { ui, io } = ctx;
+  if (ctx.words.length > 2) throw ctx.usage(CREATE_USAGE);
+  const scopes = ctx.flags.scope !== undefined ? list(ctx.flags.scope) : ['widget'];
+  const bad = scopes.find((s) => !isKeyScope(s));
+  if (bad || !scopes.length) throw ctx.usage(`A scope is widget, mcp or api${bad ? ` (not "${bad}")` : ''}. ${CREATE_USAGE}`);
+  const agents = list(ctx.flags.agent);
+  const c = client(ctx);
+  const v = await keysView(c);
+  if (keysRefused(ctx, v.can?.create)) return 1;
+  // the console's Create stays faded with this line until the organization is set
+  if (!v.org) { io.err(`${ui.fail(NO_ORG_FOR_KEY)}\n`); return 1; }
+  // the form offers the organization's agents only
+  if (agents.length) {
+    const names = (await ctx.sdk().agents()).map((a) => String(a.name));
+    const unknown = agents.find((a) => !names.includes(a));
+    if (unknown) throw noAgent(ctx, unknown, names);
+  }
+  let r;
+  try { r = await createAccessKey(c, { label: (ctx.flags.label ?? '').trim(), scopes, agents }); } catch (e) { return keysFailed(ctx, e); }
+  if (json(ctx, { key: r.key })) return 0;
+  io.out(`  ${ui.white(NEW_KEY_TITLE)}\n  ${str(r.key.key)}\n  ${ui.grey(NEW_KEY_NOTE)}\n  ${ui.ok(KEY_CREATED)} ${ui.grey(`· ${str(r.key.label)} · ${scopeWords(r.key.scopes)} · ${(r.key.agents ?? []).join(', ') || 'all agents'}`)}\n`);
+  return 0;
+}
+
+/** Revoke: a key by its label (the console's row), the console's confirm as y/N, the same route (by the key's value). */
+async function keysRevoke(ctx: Ctx): Promise<number> {
+  const { ui, io } = ctx;
+  const [, , label, ...extra] = ctx.words;
+  if (!label || extra.length) throw ctx.usage(REVOKE_USAGE);
+  const c = client(ctx);
+  const v = await keysView(c);
+  if (keysRefused(ctx, v.can?.revoke)) return 1;
+  const found = (v.keys ?? []).filter((k) => str(k.label) === label);
+  // not found exits 1, as an unknown origin on remove and the other CLI removes
+  if (!found.length) { io.err(`${ui.fail(`No key labelled "${label}".`)} ${ui.grey('(aka keys)')}\n`); return 1; }
+  if (found.length > 1) { io.err(`${ui.fail(`${found.length} keys are labelled "${label}"; revoke the one you mean in Settings › API keys.`)}\n`); return 1; }
+  if (!ctx.flags.yes) {
+    io.out(`  ${revokeKeyQuestion(label)}\n`);
+    if (!(await yes(ctx, 'Revoke?'))) { io.out(`  ${ui.grey('Not revoked.')}\n`); return 1; }
+  }
+  try { await revokeAccessKey(c, str(found[0].key)); } catch (e) { return keysFailed(ctx, e); }
+  if (json(ctx, { revoked: label })) return 0;
+  io.out(`  ${ui.ok(revokedKeyText(label))}\n`);
+  return 0;
+}
+
+/** Domain restrictions: the list (Origin / Used by / Added, as the console draws them), Add origin, an origin's Remove
+ *  origin, and the Disable domain restrictions switch (turning it off asks first and says what it exposes). */
+async function keysOrigins(ctx: Ctx): Promise<number> {
+  const { ui, io } = ctx;
+  const [, , op, arg, ...extra] = ctx.words;
+  const c = client(ctx);
+  if (!op) {
+    const v = await keysView(c);
+    if (json(ctx, { allowed_origins: v.allowed_origins, enforce_origins: v.enforce_origins !== false, ...(v.origins_added ? { origins_added: v.origins_added } : {}) })) return 0;
+    const origins = v.allowed_origins ?? [];
+    if (!origins.length) io.out(`  ${ui.grey(NO_ORIGINS_YET)}\n`);
+    // the console draws "—" in Added (its date is a step 2 item); the CLI shows the same
+    else io.out(rows(ui, origins.map((o): [string, string] => [o, ui.grey(`${ORIGIN_USED_BY} · added —`)])));
+    const on = v.enforce_origins !== false;
+    io.out(`\n${fields(ui, [['Domain restrictions', on ? ui.green('on') : ui.amber('off')]])}`);
+    if (!on) io.out(`  ${ui.needs(ENFORCE_OFF_WARNING)}\n`);
+    io.out(`\n  ${ui.grey('Add one: aka keys origins add <origin>')}\n`);
+    return 0;
+  }
+  if (op === 'add' || op === 'remove') {
+    if (!arg || extra.length) throw ctx.usage(`Usage: aka keys origins ${op} <origin>`);
+    if (op === 'add' && isEmptyOrigin(arg)) throw ctx.usage('Usage: aka keys origins add <origin>');
+    const v = await keysView(c);
+    if (keysRefused(ctx, op === 'add' ? v.can?.addOrigin : v.can?.removeOrigin)) return 1;
+    let r;
+    try { r = op === 'add' ? await addAccessOrigin(c, arg) : await removeAccessOrigin(c, arg); } catch (e) { return keysFailed(ctx, e); }
+    if (json(ctx, { origin: r.origin, allowed_origins: r.allowed_origins })) return 0;
+    io.out(`  ${ui.ok(op === 'add' ? addedOriginText(r.origin) : removedOriginText(r.origin))}\n`);
+    return 0;
+  }
+  if (op === 'enforce') {
+    if ((arg !== 'on' && arg !== 'off') || extra.length) throw ctx.usage('Usage: aka keys origins enforce on|off [--yes]');
+    const v = await keysView(c);
+    if (keysRefused(ctx, v.can?.enforce)) return 1;
+    const on = arg === 'on';
+    if (on === (v.enforce_origins !== false)) { io.out(`  ${ui.grey(`Domain restrictions are already ${arg}.`)}\n`); return 0; }
+    if (!on && !ctx.flags.yes) {
+      io.out(`  ${ui.needs(ENFORCE_OFF_EXPOSES)}\n`);
+      if (!(await yes(ctx, 'Disable domain restrictions?'))) { io.out(`  ${ui.grey('Not changed.')}\n`); return 1; }
+    }
+    let r;
+    try { r = await setEnforceOrigins(c, on); } catch (e) { return keysFailed(ctx, e); }
+    if (json(ctx, { enforce_origins: r.enforce_origins !== false })) return 0;
+    io.out(`  ${ui.ok(enforceStatusText(on))}\n`);
+    return 0;
+  }
+  throw ctx.usage(ORIGINS_USAGE);
 }

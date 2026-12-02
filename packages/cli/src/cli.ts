@@ -2,7 +2,7 @@
 // through @agentkubeapp/core and prints what comes back; the API decides everything. How it looks is
 // cli-look-and-feel.md; the drawing helpers are in ./ui.
 import {
-  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, clearToken, configDir, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig,
+  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, channelVendor, clearToken, configDir, loadKey, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig,
   type BuilderBlock, type PendingApproval, type StreamEvent,
 } from '@agentkubeapp/core';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command } from './commands.js';
@@ -53,9 +53,29 @@ const plainMessage = (ui: Ui, message: string) => (/no provider for model/i.test
 /** Exit code of a "not available yet" command, so a script can tell it did nothing. */
 export const EXIT_NOT_AVAILABLE = 2;
 
-export interface Flags { base?: string; project?: string; file?: string; type?: string; agent?: string; role?: string; args?: string; members?: string; example?: boolean; 'require-approval'?: boolean; 'keep-memory'?: boolean; 'remove-memory'?: boolean; branch?: string; yes?: boolean; help?: boolean; plain?: boolean; json?: boolean }
-const VALUE_FLAGS = new Set(['base', 'project', 'file', 'type', 'agent', 'role', 'args', 'members', 'branch']);
-const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'plain', 'json']);
+export interface Flags { base?: string; project?: string; file?: string; filter?: string; step?: string; type?: string; agent?: string; role?: string; args?: string; members?: string; example?: boolean; 'require-approval'?: boolean; 'keep-memory'?: boolean; 'remove-memory'?: boolean; branch?: string; yes?: boolean; help?: boolean; plain?: boolean; json?: boolean;
+  /** capability 12: `aka conversations` filters (the console's Conversations list). */
+  source?: string; channel?: string; status?: string; search?: string; date?: string; environment?: string;
+  /** capability 13: where `aka conversation <id> files save` keeps a file in the repository. */
+  path?: string;
+  /** capability 15: `aka teams add` (the Hand-off teams form's fields). */
+  name?: string; channels?: string; email?: string; hours?: string; pick?: string;
+  /** capability 18: `aka tools save` (New tool's form) and `aka mcp add` (Add an MCP server's form, Add the demo MCP). */
+  description?: string; kind?: string; method?: string; url?: string; headers?: string; body?: string; sql?: string; connection?: string; command?: string; inputs?: string; notes?: string; header?: string; demo?: boolean;
+  /** capability 16: `aka knowledge add-source` (the Add source form's Id, Only under and Refresh); `--all`: Index now
+   *  (`aka knowledge refresh --all`) and capability 17's Accept all / Dismiss all. */
+  id?: string; include?: string; refresh?: string; all?: boolean;
+  /** capability 22: `aka keys create` (the New key form's Label and Scopes; its Agents are `--agent a,b`). */
+  label?: string; scope?: string;
+  /** capability 23: `aka env define` / `aka deploy` (the Where card, the folder the deploy files are saved in); capability
+   *  24: `aka golive --env` (Widget snippet per environment's chip). */
+  target?: string; out?: string; env?: string;
+  /** capability 27: `aka gallery` (the category chip) and `aka publish` (the dialog's Title, Category, Sample output; its
+   *  Description is `--description`, its Who sees it `--scope`); `aka gallery create` renames (`--tool a=b,…`, `--skill a=b,…`). */
+  category?: string; title?: string; sample?: string; tool?: string; skill?: string }
+const VALUE_FLAGS = new Set(['base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
+  'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill']);
+const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'plain', 'json', 'demo', 'all']);
 
 export function parseArgs(argv: string[]): { words: string[]; flags: Flags } {
   const words: string[] = []; const flags: Flags = {};
@@ -211,62 +231,11 @@ export async function main(argv: string[], io0: Io): Promise<number> {
       case 'build': return w1 === 'agent'
         ? await build(sdk, rest[0], rest.slice(1).join(' ').trim(), flags, ui, io, needSignIn, 'build agent')
         : await build(sdk, w1, rest.join(' ').trim(), flags, ui, io, needSignIn);
-      case 'test': case 'deploy': case 'promote': case 'rollback': case 'notify': case 'audit': return notYet(w0);
-      case 'env': {
-        needSignIn();
-        const { environments } = await sdk().environments();
-        const shown = w1 ? environments.filter((e) => e.name === w1) : environments;
-        if (w1 && !shown.length) throw new UsageError(`No environment named ${w1}.`);
-        if (flags.json) io.out(`${JSON.stringify(w1 ? shown[0] : { environments: shown })}\n`);
-        else if (w1) io.out(JSON.stringify(shown[0], null, 2) + '\n');
-        else for (const e of shown) io.out(`${e.name}\n`);
-        return 0;
-      }
-      case 'inbox': {
-        needSignIn();
-        const { items } = await sdk().inbox(cfg.email ?? '');
-        if (flags.json) { io.out(`${JSON.stringify({ items })}\n`); return 0; }
-        if (!items.length) io.out('Nothing waiting.\n');
-        for (const it of items) io.out(`${String(it.id)}  ${String(it.state ?? '')}  ${String(it.agent ?? '')}  ${String(it.teamName ?? it.team ?? '')}  ${String(it.reason ?? '')}\n`);
-        return 0;
-      }
-      case 'pick': {
-        if (!w1) throw new UsageError(`Usage: ${command('pick')!.usage}`);
-        needSignIn();
-        await sdk().pick(w1, cfg.email ?? '');
-        io.out(`Picked ${w1}.\n`);
-        return 0;
-      }
-      case 'approve': case 'changes': {
-        const note = rest.join(' ').trim();
-        if (!w1 || (w0 === 'changes' && !note)) throw new UsageError(`Usage: ${command(w0)!.usage}`);
-        needSignIn();
-        await sdk().decide(w1, cfg.email ?? '', w0 === 'approve' ? 'approved' : 'changes', note || undefined);
-        io.out(w0 === 'approve' ? `Approved ${w1}.\n` : `Requested changes on ${w1}.\n`);
-        return 0;
-      }
-      case 'schedule': {
-        const action = rest[0];
-        if (!w1 || (action !== 'pause' && action !== 'resume')) throw new UsageError(`Usage: ${command('schedule')!.usage}`);
-        needSignIn();
-        const api = sdk();
-        const list = (await api.schedules(w1)).schedules ?? [];
-        if (!list.length) { io.out(`${w1} has no schedules.\n`); return 0; }
-        for (const s of list) await api.setSchedule(w1, s.id, action);
-        io.out(`${action === 'pause' ? 'Paused' : 'Resumed'} ${list.length} schedule${list.length > 1 ? 's' : ''} of ${w1}.\n`);
-        return 0;
-      }
-      case 'knowledge': {
-        const source = rest.join(' ').trim();
-        if (w1 !== 'refresh' || !source) throw new UsageError(`Usage: ${command('knowledge refresh')!.usage}`);
-        needSignIn();
-        const api = sdk();
-        const found = ((await api.knowledge()).sources ?? []).find((s) => s.id === source || s.name === source);
-        if (!found) throw new UsageError(`No knowledge source ${source}.`);
-        const { job } = await api.indexSource(found.id);
-        io.out(`Re-indexing ${found.name ?? found.id}${job?.id ? ` (job ${String(job.id)})` : ''}.\n`);
-        return 0;
-      }
+      // capability 23: `aka env` and `aka deploy` are commands/release.ts (runAreaCommand above); promote and rollback stay
+      // "not available yet" (a real deploy, promote or rollback is a separate product decision)
+      case 'test': case 'promote': case 'rollback': case 'notify': case 'audit': return notYet(w0);
+      // capability 14: inbox, pick, approve and changes are commands/inbox.ts (runAreaCommand above)
+      // capability 19: schedule (one schedule's Pause / Resume) is commands/schedules.ts (runAreaCommand above)
       case 'connect': {
         if (!w1) throw new UsageError(`Usage: ${command('connect')!.usage}`);
         // capability 6: GitHub is linked for the organization on the console's Repository page (not Channels)
@@ -277,6 +246,9 @@ export async function main(argv: string[], io0: Io): Promise<number> {
           try { await io.open(modelsUrl); } catch { /* printed above */ }
           return 0;
         }
+        // capability 24: only a channel Settings › Channels offers (its cards and its Pick a channel list); another word is
+        // refused with that list, before anything opens
+        if (!channelVendor(w1)) throw new UsageError(unknownChannelText(w1));
         const url = `${base}/settings/channels`;
         io.out(`Opening ${url} to connect ${w1}. Secrets are entered there, never in the terminal.\n`);
         try { await io.open(url); } catch { /* printed above */ }
@@ -340,7 +312,9 @@ async function status(api: AgentKubeApp, cfg: ReturnType<typeof readConfig>, ui:
   await line('Agents', async () => (await api.agents()).map((a) => String(a.name)).join(', ') || ui.grey('none'));
   try { row('Environments', (await api.environments()).environments.map((e) => e.name).join(', ') || ui.grey('none')); } catch { row('Environments', ui.grey(NOT_AVAILABLE)); }
   await line('Waiting on you', async () => {
-    const n = (await api.inbox(cfg.email ?? '')).items.filter((i) => i.state !== 'done').length;
+    // capability 14: the server's waiting count (to do only, the console's badge); an older server: as before
+    const l = await api.inbox(cfg.email ?? '');
+    const n = l.counts?.waiting ?? l.items.filter((i) => i.state !== 'done').length;
     return n ? `${ui.amber(String(n))} ${ui.grey('· aka inbox')}` : ui.grey('0');
   });
   return 0;
@@ -369,7 +343,7 @@ export function describeApproval(ui: Ui, agent: string, a: PendingApproval): str
 export const approvalPrompt = (ui: Ui) => `${ui.needs('Approve? (y/n)')} `;
 
 /** Prints a turn's stream (§9.1, §9.5): the reply after `name ›`, tool runs, errors, files. `failed.errors` counts the errors. */
-export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix?: string; tools?: boolean; missing?: { agent?: string } } = {}) {
+export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix?: string; tools?: boolean; missing?: { agent?: string }; memory?: { agent: string } } = {}) {
   const failed = o.failed ?? { errors: 0 };
   let inText = false;
   let wait: { stop: () => void } | null = spinner(ui, io.out);
@@ -401,6 +375,12 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
       settle(); endText();
       const err = typeof ev.error === 'string' ? ev.error : '';
       io.out(`${ui.grey(`  ${SYM.tool} ${ev.skill}`)} ${err ? `${ui.red(`${SYM.fail} failed`)} ${ui.grey(err)}` : ui.green(SYM.ok)}\n`);
+    } else if (ev.type === 'memory_proposed' && o.memory && typeof ev.id === 'string' && typeof ev.text === 'string') {
+      // capability 17 (M3): the console's proposal card ("Wants to remember: …" with Accept / Dismiss) as a line with the
+      // two commands; the chat goes on (nothing waits for an answer)
+      settle(); endText();
+      const a = o.memory.agent;
+      io.out(`${ui.grey(`  ${SYM.result}`)} Wants to remember: ${ui.white(ev.text)}\n${ui.grey(`    aka ${a} memory accept ${ev.id} · aka ${a} memory dismiss ${ev.id}`)}\n`);
     } else if (ev.type === 'stopped') { settle(); endText(); io.out(`${ui.grey('[stopped]')}\n`); }
     else if (ev.type === 'approval_needed' || ev.type === 'done') { settle(); endText(); }
   };
@@ -426,13 +406,13 @@ function closest(word: string, names: string[]): string | undefined {
 
 async function runOnce(api: AgentKubeApp, agent: string, message: string, flags: Flags, ui: Ui, io: Io): Promise<number> {
   const missing: { agent?: string } = {};
-  let p = printer(ui, io, { tools: !ui.plain, missing });
+  let p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent } });
   const r = await api.run(agent, message, {
     onEvent: (ev) => p(ev),
     onApproval: async (a) => {
       p.end(); io.out(describeApproval(ui, agent, a));
       const ok = flags.yes ? true : yes(await io.ask(approvalPrompt(ui)));
-      p = printer(ui, io, { tools: !ui.plain, missing });
+      p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent } });
       return ok;
     },
   });
@@ -607,7 +587,8 @@ export async function appHeaderInfo(io: Pick<Io, 'env' | 'fetch'>): Promise<Head
   const [projects, agents, inbox] = await Promise.allSettled([api.projects(), api.agents(), api.inbox(cfg.email ?? '')]);
   if (projects.status === 'fulfilled') info.project = projects.value.default ?? String(projects.value.projects[0]?.slug ?? '–');
   if (agents.status === 'fulfilled') info.agents = agents.value.length;
-  if (inbox.status === 'fulfilled') info.waiting = inbox.value.items.filter((i) => i.state !== 'done').length;
+  // capability 14: the server's waiting count (to do only), the same number as the console's badge and aka status
+  if (inbox.status === 'fulfilled') info.waiting = inbox.value.counts?.waiting ?? inbox.value.items.filter((i) => i.state !== 'done').length;
   return info;
 }
 
@@ -621,4 +602,4 @@ export function appStatus(io: Pick<Io, 'env'>, model?: string): string {
 }
 
 /** Commands after which the app reads its header again. */
-export const refreshesHeader = (words: string[]) => ['signup', 'login', 'logout', 'build', 'new', 'approve', 'changes', 'pick'].includes(words[0]);
+export const refreshesHeader = (words: string[]) => ['signup', 'login', 'logout', 'build', 'new', 'approve', 'changes', 'pick', 'inbox'].includes(words[0]);

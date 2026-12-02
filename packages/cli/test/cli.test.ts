@@ -61,6 +61,17 @@ function io(answers: Array<string | null> = []): Io & { stdout: string; stderr: 
 }
 const calls = () => seen.map((s) => `${s.method} ${s.path}`);
 
+/** Capability 23: GET /api/environments?view=1 as the server answers it (a control plane with dev and prod). */
+const DEF = (name: string, target: string, tags: Record<string, string> = {}) => ({ org: 'acme', name, tags, target, components: ['runtime'], urls: {}, created: '', by: '', updated: '', runtimes: [] });
+const ALLOW = { allowed: true, title: '+ Define environment' };
+const ENV_VIEW = {
+  current: 'local', environments: [], scope: 'organization',
+  defined: { environments: [DEF('dev', 'appservice', { region: 'East US' }), DEF('prod', 'cloudrun', { tier: 'prod' })], unassigned: [] }, names: ['dev', 'prod'],
+  rows: [{ name: 'dev', where: 'Azure East US', version: 'v1.4', conn: 'connected', target: 'appservice', components: ['runtime'], implicit: false, branchless: true }, { name: 'prod', where: 'Google Cloud Run', version: '—', conn: 'waiting', target: 'cloudrun', components: ['runtime', 'memory'], implicit: false, branchless: true }],
+  choices: { local: ['local'], cloud: ['dev', 'prod'] }, prod: ['prod'],
+  can: { define: ALLOW, defineProd: ALLOW, deploy: { allowed: true, reason: '' }, deployProd: { allowed: true, reason: '' } },
+};
+
 describe('signed calls', () => {
   it('every API call carries the bearer token and a valid signature', async () => {
     signIn();
@@ -124,16 +135,18 @@ describe('command → operation', () => {
   const cases: Array<{ argv: string[]; routes: Record<string, Reply>; expect: string[]; body?: Record<string, unknown> }> = [
     { argv: ['new', 'project', 'Support', 'desk', '--agent', 'helper'], routes: { 'POST /api/projects': { status: 201, json: { project: { slug: 'support-desk' }, files: ['projects/support-desk/project.yaml'] } } }, expect: ['POST /api/projects'], body: { name: 'Support desk', type: 'steps', agent: 'helper', start: 'empty' } },
     { argv: ['project', 'support-desk'], routes: { 'GET /api/projects/support-desk': { json: { project: { slug: 'support-desk' } } } }, expect: ['GET /api/projects/support-desk'] },
-    { argv: ['env'], routes: { 'GET /api/org/environments/defined': { json: { environments: [{ name: 'dev' }, { name: 'prod' }] } } }, expect: ['GET /api/org/environments/defined'] },
-    { argv: ['env', 'prod'], routes: { 'GET /api/org/environments/defined': { json: { environments: [{ name: 'dev' }, { name: 'prod' }] } } }, expect: ['GET /api/org/environments/defined'] },
+    // capability 23: the server's environments view (the console's), one call
+    { argv: ['env'], routes: { 'GET /api/environments': { json: ENV_VIEW } }, expect: ['GET /api/environments'] },
+    { argv: ['env', 'prod'], routes: { 'GET /api/environments': { json: ENV_VIEW } }, expect: ['GET /api/environments'] },
     { argv: ['inbox'], routes: { 'GET /api/inbox': { json: { items: [{ id: 'i1', state: 'todo', agent: 'faq', team: 'support' }] } } }, expect: ['GET /api/inbox'] },
     { argv: ['pick', 'i1'], routes: { 'POST /api/inbox/i1/pick': { json: { item: {} } } }, expect: ['POST /api/inbox/i1/pick'], body: { as: 'a@acme.test' } },
     { argv: ['approve', 'i1', 'looks', 'good'], routes: { 'POST /api/inbox/i1/decision': { json: { item: {} } } }, expect: ['POST /api/inbox/i1/decision'], body: { as: 'a@acme.test', decision: 'approved', note: 'looks good' } },
     { argv: ['changes', 'i1', 'fix', 'the', 'price'], routes: { 'POST /api/inbox/i1/decision': { json: { item: {} } } }, expect: ['POST /api/inbox/i1/decision'], body: { as: 'a@acme.test', decision: 'changes', note: 'fix the price' } },
-    { argv: ['schedule', 'faq', 'pause'], routes: { 'GET /api/agents/faq/schedules': { json: { schedules: [{ id: 's1' }, { id: 's2' }] } }, 'POST /api/agents/faq/schedules/s1/pause': { json: { ok: true } }, 'POST /api/agents/faq/schedules/s2/pause': { json: { ok: true } } }, expect: ['GET /api/agents/faq/schedules', 'POST /api/agents/faq/schedules/s1/pause', 'POST /api/agents/faq/schedules/s2/pause'] },
-    { argv: ['schedule', 'faq', 'resume'], routes: { 'GET /api/agents/faq/schedules': { json: { schedules: [{ id: 's1' }] } }, 'POST /api/agents/faq/schedules/s1/resume': { json: { ok: true } } }, expect: ['GET /api/agents/faq/schedules', 'POST /api/agents/faq/schedules/s1/resume'] },
+    // capability 19: one schedule, as the console's row: the id given, or the agent's only one
+    { argv: ['schedule', 'faq', 'pause', 's2'], routes: { 'GET /api/agents': { json: [{ name: 'faq' }] }, 'GET /api/agents/faq/schedules': { json: { agent: 'faq', schedules: [{ id: 's1' }, { id: 's2' }], can: { pause: { allowed: true, title: 'Pause' }, resume: { allowed: true, title: 'Resume' } } } }, 'POST /api/agents/faq/schedules/s2/pause': { json: { ok: true, paused: true, id: 's2', changed: true, message: 'Paused s2 of faq.' } } }, expect: ['GET /api/agents', 'GET /api/agents/faq/schedules', 'POST /api/agents/faq/schedules/s2/pause'] },
+    { argv: ['schedule', 'faq', 'resume'], routes: { 'GET /api/agents': { json: [{ name: 'faq' }] }, 'GET /api/agents/faq/schedules': { json: { agent: 'faq', schedules: [{ id: 's1' }], can: { pause: { allowed: true, title: 'Pause' }, resume: { allowed: true, title: 'Resume' } } } }, 'POST /api/agents/faq/schedules/s1/resume': { json: { ok: true, paused: false, id: 's1', changed: true, message: 'Resumed s1 of faq.' } } }, expect: ['GET /api/agents', 'GET /api/agents/faq/schedules', 'POST /api/agents/faq/schedules/s1/resume'] },
     { argv: ['knowledge', 'refresh', 'Help site'], routes: { 'GET /api/knowledge': { json: { sources: [{ id: 'k1', name: 'Help site' }] } }, 'POST /api/knowledge/sources/k1/index': { json: { job: { id: 'j1' } } } }, expect: ['GET /api/knowledge', 'POST /api/knowledge/sources/k1/index'] },
-    { argv: ['status'], routes: { 'GET /api/projects': { json: { projects: [{ slug: 'default' }] } }, 'GET /api/agents': { json: [{ name: 'faq' }] }, 'GET /api/org/environments/defined': { json: { environments: [{ name: 'dev' }] } }, 'GET /api/inbox': { json: { items: [{ state: 'todo' }, { state: 'done' }] } } }, expect: ['GET /api/projects', 'GET /api/agents', 'GET /api/org/environments/defined', 'GET /api/inbox'] },
+    { argv: ['status'], routes: { 'GET /api/projects': { json: { projects: [{ slug: 'default' }] } }, 'GET /api/agents': { json: [{ name: 'faq' }] }, 'GET /api/environments': { json: ENV_VIEW }, 'GET /api/inbox': { json: { items: [{ state: 'todo' }, { state: 'done' }] } } }, expect: ['GET /api/projects', 'GET /api/agents', 'GET /api/environments', 'GET /api/inbox'] },
   ];
   for (const c of cases) {
     it(`aka ${c.argv.join(' ')} → ${c.expect.join(', ')}`, async () => {
@@ -161,9 +174,109 @@ describe('command → operation', () => {
     expect(await main(['connect', 'slack'], t)).toBe(0);
     expect(t.opened).toEqual([`${base}/settings/channels`]);
     expect(seen).toHaveLength(0);
+    // capability 24: any vendor Channels offers, by its id or its name
+    for (const w of ['teams', 'Telegram', 'google-chat', 'Zoom Team Chat']) { const x = io(); expect(await main(['connect', w], x), w).toBe(0); expect(x.stdout).toContain(`to connect ${w}.`); }
   });
 
-  const notYet = [['test', 'faq'], ['deploy', 'faq', 'dev'], ['promote', 'faq', 'prod'], ['rollback', 'faq', 'prod'], ['notify', 'support', 'hi'], ['audit', '10'], ['project', 'p', 'requirements', 'approve'], ['project', 'p', 'team', 'add', 'b@x.test', 'qa']];
+  it('capability 24: connect <unknown> refuses with the vendors Channels offers, opens nothing, calls nothing', async () => {
+    signIn();
+    const t = io();
+    expect(await main(['connect', 'nope'], t)).toBe(2);
+    expect(t.stderr).toContain('No channel called "nope". Channels offers: Slack, Microsoft Teams, WhatsApp, SMS, Voice, Email, Extensions, Google Chat, Zoom Team Chat, Telegram, VS Code extension, Google Workspace add-on.');
+    expect(t.opened).toEqual([]);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('capability 23: env prints the console\'s rows; env <name> one; env define on a target, refused first for a person who may not', async () => {
+    signIn();
+    routes['GET /api/environments'] = () => ({ json: ENV_VIEW });
+    const t = io();
+    expect(await main(['env'], t)).toBe(0);
+    expect(t.stdout).toMatch(/dev +Azure East US +v1\.4 +● connected/);
+    expect(t.stdout).toMatch(/prod +Google Cloud Run +— +○ waiting/);
+    const one = io();
+    expect(await main(['env', 'prod'], one)).toBe(0);
+    expect(one.stdout).toContain('Target and region');
+    expect(one.stdout).toContain('runtime, memory');
+    const none = io();
+    expect(await main(['env', 'nope'], none)).toBe(2);
+    expect(none.stderr).toContain('No environment named nope.');
+    routes['GET /api/deploy/targets'] = () => ({ json: [{ id: 'docker', name: 'Docker', note: '', status: 'ready' }, { id: 'cloudrun', name: 'Google Cloud Run', note: '', status: 'ready' }] });
+    routes['PUT /api/org/environments/staging-eu'] = () => ({ json: { name: 'staging-eu' } });
+    seen = [];
+    const d = io();
+    expect(await main(['env', 'define', 'Staging EU', '--target', 'cloudrun'], d), d.stderr).toBe(0);
+    expect(d.stdout).toContain('Defined staging-eu');
+    expect(seen.find((s) => s.method === 'PUT')).toMatchObject({ path: '/api/org/environments/staging-eu', body: { target: 'cloudrun', components: ['runtime'] } });
+    const bad = io();
+    expect(await main(['env', 'define', 'x', '--target', 'nope'], bad)).toBe(2);
+    expect(bad.stderr).toContain('No deploy target called "nope". Targets: docker, cloudrun.');
+    routes['GET /api/environments'] = () => ({ json: { ...ENV_VIEW, can: { ...ENV_VIEW.can, define: { allowed: false, title: '+ Define environment · needs write on Deploy (you are Viewer)' } } } });
+    seen = [];
+    const v = io();
+    expect(await main(['env', 'define', 'qa'], v)).toBe(1);
+    expect(v.stderr).toContain('+ Define environment · needs write on Deploy (you are Viewer)');
+    expect(seen.some((s) => s.method === 'PUT')).toBe(false);
+  });
+
+  it('capability 23: deploy renders and saves the deploy files and prints the command (never DB URLs, never a deploy)', async () => {
+    signIn();
+    const cwd = mkdtempSync(path.join(tmpdir(), 'aka-deploy-'));
+    routes['GET /api/environments'] = () => ({ json: ENV_VIEW });
+    routes['GET /api/deploy/targets'] = () => ({ json: [{ id: 'docker', name: 'Docker', note: '', status: 'ready' }, { id: 'cloudrun', name: 'Google Cloud Run', note: '', status: 'ready' }] });
+    routes['GET /api/deploy/latest'] = () => ({ json: { version: '1.4' } });
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    let query = '';
+    routes['GET /api/deploy/cloudrun'] = (_b, url) => { query = url.search; return { json: { target: { id: 'cloudrun' }, components: ['runtime', 'memory'], files: [{ name: 'service.yaml', content: 'image: agentkubeapp/connector:1.4\n' }, { name: 'memory-init.sh', content: '#!/bin/sh\n' }], commands: ['gcloud run services replace service.yaml'], steps: ['Run it.'], envKeys: [] } }; };
+    const t = io(); t.cwd = cwd;
+    expect(await main(['deploy', 'faq', 'prod'], t), t.stderr).toBe(0);
+    expect(new URLSearchParams(query).toString()).toBe('port=4000&components=runtime%2Cmemory&environment=prod');
+    expect(query).not.toMatch(/databaseUrl|image=/i);
+    expect(t.stdout).toContain('gcloud run services replace service.yaml');
+    expect(t.stdout).toContain('Deploy to Google · prod · files saved');
+    const { readFileSync } = await import('node:fs');
+    expect(readFileSync(path.join(cwd, 'out', 'deploy-cloudrun-prod', 'service.yaml'), 'utf8')).toBe('image: agentkubeapp/connector:1.4\n');
+    // a production cloud deploy needs the production role: refused first, with the button's label, nothing rendered
+    routes['GET /api/environments'] = () => ({ json: { ...ENV_VIEW, can: { ...ENV_VIEW.can, deployProd: { allowed: false, reason: 'needs write on Deploy in production (you are Developer)' } } } });
+    seen = [];
+    const p = io(); p.cwd = cwd;
+    expect(await main(['deploy', 'faq', 'prod'], p)).toBe(1);
+    expect(p.stderr).toContain('Deploy to Google · prod · needs write on Deploy in production (you are Developer)');
+    expect(seen.some((s) => s.path.startsWith('/api/deploy/cloudrun'))).toBe(false);
+    // the environment a target offers; an unknown agent
+    const env = io(); env.cwd = cwd;
+    expect(await main(['deploy', 'faq', 'qa9'], env)).toBe(2);
+    expect(env.stderr).toContain('qa9 is not an environment Docker offers. Env: local.');
+    const ag = io(); ag.cwd = cwd;
+    expect(await main(['deploy', 'ghost', 'local'], ag)).toBe(1);
+    expect(ag.stderr).toContain('No agent called "ghost"');
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it('capability 24: golive prints the console\'s cards for an agent and environment (the snippet as the server gives it)', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }, { name: 'intake' }] });
+    routes['GET /api/environments'] = () => ({ json: ENV_VIEW });
+    routes['GET /api/agents/faq/schedules'] = () => ({ json: { agent: 'faq', schedules: [{ id: 's1', every: 'day at 07:00', say: 'remind them', paused: false }], can: {} } });
+    let asked = '';
+    routes['GET /api/golive'] = (_b, url) => { asked = url.search; return { json: { project: 'default', scope: 'organization', environments: [], channels: [], ignored: [], reachability: { mode: 'cloud', reachable: true }, environmentNames: ['dev', 'prod'], agents: [{ agent: 'faq', state: 'Live', sessions: 2, stateText: 'Live · 2 conversations', base: 'https://c.test', inline: '<div id="agentkube-chat" style="height:520px"></div>\n<script src="https://c.test/w.js" data-agent="faq" data-inline="#agentkube-chat"></script>', link: 'https://c.test/chat/faq', snippet: 'S0', environments: { dev: { base: 'https://dev', snippet: 'S-dev' }, prod: { base: 'https://prod', snippet: 'S-prod' } }, keyLabel: null }] } }; };
+    const t = io();
+    expect(await main(['golive'], t), t.stderr).toBe(0);
+    expect(new URLSearchParams(asked).get('agent')).toBe('faq');
+    expect(new URLSearchParams(asked).get('origin')).toBe(new URL(base).origin);
+    for (const s of ['Intranet widget', 'Live · 2 conversations', 'data-agent="faq"', 'Hosted chat page', 'https://c.test/chat/faq', 'On. Visitors here are tagged Public.', 'Widget snippet per environment', '[prod]', 'S-prod', 'Every day at 07:00 · remind them. Runs are tagged Scheduled with the slot.']) expect(t.stdout, s).toContain(s);
+    const dev = io();
+    expect(await main(['golive', 'faq', '--env', 'dev'], dev)).toBe(0);
+    expect(dev.stdout).toContain('S-dev');
+    const bad = io();
+    expect(await main(['golive', 'faq', '--env', 'nope'], bad)).toBe(2);
+    expect(bad.stderr).toContain('No environment named nope. Environments: dev, prod.');
+    const ghost = io();
+    expect(await main(['golive', 'ghost'], ghost)).toBe(1);
+  });
+
+  // capability 23: `aka deploy` renders and saves the deploy files now; promote and rollback stay not available yet
+  const notYet = [['test', 'faq'], ['promote', 'faq', 'prod'], ['rollback', 'faq', 'prod'], ['notify', 'support', 'hi'], ['audit', '10'], ['project', 'p', 'requirements', 'approve'], ['project', 'p', 'team', 'add', 'b@x.test', 'qa']];
   for (const argv of notYet) {
     it(`aka ${argv.join(' ')} → not available yet (exit 2, stderr), no call`, async () => {
       signIn();
@@ -186,7 +299,7 @@ describe('command → operation', () => {
       expect(h.stdout).toContain(c.usage);
       if (c.operation === null) expect(h.stdout).toContain(NOT_AVAILABLE);
     }
-    expect(COMMANDS.filter((c) => c.operation === null).map((c) => c.name).sort()).toEqual(['audit', 'deploy', 'notify', 'project requirements approve', 'project team', 'promote', 'rollback', 'test'].sort());
+    expect(COMMANDS.filter((c) => c.operation === null).map((c) => c.name).sort()).toEqual(['audit', 'notify', 'project requirements approve', 'project team', 'promote', 'rollback', 'test'].sort());
   });
 });
 
@@ -414,7 +527,8 @@ describe('CLI E2E rough edges', () => {
     signIn();
     routes['GET /api/projects'] = () => ({ json: { projects: [] } });
     routes['GET /api/agents'] = () => ({ json: [] });
-    routes['GET /api/org/environments/defined'] = () => ({ status: 400, json: { error: 'no control plane configured (AGENTKUBEAPP_CONTROL_URL)' } });
+    // capability 23: the view says why the definitions cannot be read; the status row still says not available yet
+    routes['GET /api/environments'] = () => ({ json: { ...ENV_VIEW, defined: null, definedError: 'no control plane configured (AGENTKUBEAPP_CONTROL_URL)', names: null, rows: [] } });
     routes['GET /api/inbox'] = () => ({ json: { items: [] } });
     const t = io();
     expect(await main(['status'], t)).toBe(0);

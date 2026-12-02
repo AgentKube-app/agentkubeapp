@@ -36,6 +36,12 @@ export class Client {
     this.fetchImpl = o.fetch ?? fetch;
   }
 
+  /** The same client for another project (undefined: no project header, as the console's organization screens that list
+   *  every project). */
+  withProject(project: string | undefined): Client {
+    return new Client({ base: this.base, token: this.token, privateKey: this.privateKey, project, fetch: this.fetchImpl });
+  }
+
   /** The headers of one call: bearer, signature over (method, path, body), project. */
   headers(method: string, path: string, body: string, extra: Record<string, string> = {}): Record<string, string> {
     const h: Record<string, string> = { ...extra };
