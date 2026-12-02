@@ -30,6 +30,8 @@ export const PREVIEW_LIMITS = {
   chunkBytes: 4 * 1024 * 1024,
   /** One site file in one answer. */
   maxSiteFileBytes: 5 * 1024 * 1024,
+  /** The most bytes sent in for a conversion (one wire message, base64). */
+  maxSourceBytes: 6 * 1024 * 1024,
 } as const;
 
 export const CONVERTERS = ['office-pdf', 'docx-html', 'xlsx-html', 'pptx-html', 'heic-jpeg'] as const;
@@ -38,6 +40,9 @@ const OUT: Record<Converter, { ext: string; type: string }> = {
   'office-pdf': { ext: 'pdf', type: 'application/pdf' }, 'docx-html': { ext: 'html', type: 'text/html' }, 'xlsx-html': { ext: 'html', type: 'text/html' },
   'pptx-html': { ext: 'html', type: 'text/html' }, 'heic-jpeg': { ext: 'jpg', type: 'image/jpeg' },
 };
+/** The sandbox's name for conversions of bytes that are not a conversation's file (a repository file). */
+export const REPO_SESSION = 'previews-repo';
+
 /** A converted copy's key: the source's sha256 and the converter. */
 export const PREVIEW_KEY = /^[0-9a-f]{64}-[a-z-]{3,20}$/;
 
@@ -254,31 +259,85 @@ export class Previews {
     return { session, name, ref, file: path.join(this.d.sessions.dir(session), name) };
   }
 
-  /** previews.convert: { session, name, converter, packages?: { pip } } → { key, type, size, cached }. */
-  async convert(a: Record<string, unknown>): Promise<{ key: string; type: string; size: number; cached: boolean }> {
+  /** previews.convert: { session, name, converter, packages?: { pip } } → { key, type, size, cached }.
+   *  Or { source: { sha256, ext, data? }, converter, packages? } for bytes that are not a conversation's file (a
+   *  repository file): the bytes are checked against sha256 first (a mismatch is refused); the cache is the same (by
+   *  content); without `data` a cached copy answers, else { needsData: true } (the caller sends the bytes once). Converted in
+   *  the same sandbox under the gateway's own folder <data>/previews/.repo, whose work folder goes after each conversion. */
+  async convert(a: Record<string, unknown>): Promise<{ key: string; type: string; size: number; cached: boolean } | { needsData: true }> {
     const converter = a.converter as Converter;
+    if (a.source !== undefined) return this.convertBytes(a.source, converter, a);
     if (!(CONVERTERS as readonly string[]).includes(converter as string)) throw new Error(`converter must be one of ${CONVERTERS.join(', ')}`);
     const { session, name, ref, file } = await this.source(a.session, a.name);
     const key = `${ref.sha256}-${converter}`;
     if (!PREVIEW_KEY.test(key)) throw new Error('the file has no content fingerprint');
+    const hit = await this.cachedCopy(key, converter);
+    if (hit) return hit;
+    const sdir = this.d.sessions.dir(session);
+    const tmpRoot = path.join(sdir, '.tmp');
+    await fs.mkdir(tmpRoot, { recursive: true, mode: this.d.sessions.shared ? 0o770 : 0o700 });
+    return this.run({ key, converter, name, input: () => fs.readFile(file), session, sdir, tmpRoot, a });
+  }
+
+  /** The bytes form of previews.convert. */
+  private async convertBytes(src: unknown, converter: Converter, a: Record<string, unknown>): Promise<{ key: string; type: string; size: number; cached: boolean } | { needsData: true }> {
+    const s = (src && typeof src === 'object' ? src : {}) as { sha256?: unknown; ext?: unknown; data?: unknown };
+    if (typeof s.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(s.sha256)) throw new Error('source.sha256 must be the bytes\' sha256 (64 hex digits)');
+    let data: Buffer | null = null;
+    if (s.data !== undefined) {
+      if (typeof s.data !== 'string') throw new Error('source.data must be base64');
+      data = Buffer.from(s.data, 'base64');
+      // the bytes are checked before anything else: a mismatch is refused, nothing is cached or run
+      if (sha256Hex(data) !== s.sha256) throw new Error('the bytes do not match their sha256; nothing was converted');
+      if (data.length > PREVIEW_LIMITS.maxSourceBytes) throw new Error('the file is larger than 6 MB; nothing was converted');
+    }
+    if (!(CONVERTERS as readonly string[]).includes(converter as string)) throw new Error(`converter must be one of ${CONVERTERS.join(', ')}`);
+    const ext = typeof s.ext === 'string' ? s.ext.toLowerCase() : '';
+    if (!/^[a-z0-9]{0,8}$/.test(ext)) throw new Error('source.ext must be a file extension');
+    const key = `${s.sha256}-${converter}`;
+    const hit = await this.cachedCopy(key, converter);
+    if (hit) return hit;
+    // a converter this gateway cannot run never asks for the bytes
+    if (converter === 'office-pdf' && !this.d.commands().includes('soffice')) throw new NeedsError('needs soffice (LibreOffice), which this gateway image does not have');
+    if (!data) return { needsData: true };
+    const bytes = data;
+    const sdir = this.repoDir;
+    // made as a conversation's folder is (SessionStore.open); the sandbox shares it with its user while it runs
+    await fs.mkdir(sdir, { recursive: true, mode: 0o700 });
+    return this.run({ key, converter, name: `repository file.${ext || 'bin'}`, input: async () => bytes, session: REPO_SESSION, sdir, tmpRoot: sdir, a });
+  }
+
+  /** The gateway's own folder for converting bytes that are not a conversation's file (each conversion's work folder in
+   *  it goes when it ends). */
+  get repoDir(): string { return path.join(this.dir, '.repo'); }
+
+  /** A cached copy under `key`, touched so the sweep keeps it; null when there is none. */
+  private async cachedCopy(key: string, converter: Converter): Promise<{ key: string; type: string; size: number; cached: true } | null> {
     const out = OUT[converter];
     const cached = path.join(this.dir, `${key}.${out.ext}`);
     const hit = await fs.stat(cached).catch(() => null);
-    if (hit?.isFile()) { const now = new Date(); await fs.utimes(cached, now, now).catch(() => undefined); return { key, type: out.type, size: hit.size, cached: true }; }
+    if (!hit?.isFile()) return null;
+    const now = new Date(); await fs.utimes(cached, now, now).catch(() => undefined);
+    return { key, type: out.type, size: hit.size, cached: true };
+  }
+
+  /** Runs one conversion in a fresh work folder under `tmpRoot` (removed afterwards) and keeps the copy under `key`. */
+  private async run(o: { key: string; converter: Converter; name: string; input: () => Promise<Buffer>; session: string; sdir: string; tmpRoot: string; a: Record<string, unknown>; shared?: boolean }): Promise<{ key: string; type: string; size: number; cached: boolean }> {
+    const { key, converter, name, a, session, sdir, tmpRoot } = o;
+    const shared = o.shared ?? this.d.sessions.shared;
+    const out = OUT[converter];
+    const cached = path.join(this.dir, `${key}.${out.ext}`);
     if (converter === 'office-pdf' && !this.d.commands().includes('soffice')) throw new NeedsError('needs soffice (LibreOffice), which this gateway image does not have');
     const pip = Array.isArray((a.packages as { pip?: unknown } | undefined)?.pip) ? ((a.packages as { pip: unknown[] }).pip.filter((x): x is string => typeof x === 'string')) : [];
     if ((a.deps as { mode?: unknown } | undefined)?.mode === 'off' && pip.length) throw new NeedsError(`needs ${pip.join(', ')}, and automatic installs are off for this organization`);
     const pkg = pip.length ? await this.d.prepare(pip, { file: `Viewer: ${name}` }).catch((e: Error) => { throw new NeedsError(`needs ${pip.join(', ')}: ${e.message}`); }) : null;
-    const sdir = this.d.sessions.dir(session);
-    const tmpRoot = path.join(sdir, '.tmp');
-    await fs.mkdir(tmpRoot, { recursive: true, mode: this.d.sessions.shared ? 0o770 : 0o700 });
     const st = await fs.lstat(tmpRoot).catch(() => null);
     if (!st || st.isSymbolicLink() || !st.isDirectory()) throw new Error('the conversation\'s .tmp folder is not a folder');
     const work = await fs.mkdtemp(path.join(tmpRoot, 'preview-'));
     try {
-      await fs.chmod(work, this.d.sessions.shared ? 0o2770 : 0o700);
+      await fs.chmod(work, shared ? 0o2770 : 0o700);
       const inName = `in${path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g, '') || '.bin'}`;
-      await fs.writeFile(path.join(work, inName), await fs.readFile(file), { flag: 'wx', mode: this.d.sessions.shared ? 0o660 : 0o600 });
+      await fs.writeFile(path.join(work, inName), await o.input(), { flag: 'wx', mode: shared ? 0o660 : 0o600 });
       const base = this.d.env();
       const env: Record<string, string> = { PATH: base.PATH ?? '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', AKC_PREVIEW_PY: CONVERT_PY };
       if (pkg) env.PYTHONPATH = path.join(pkg.dir, 'pip');
@@ -349,7 +408,8 @@ export class Previews {
     let n = 0;
     for (const f of await fs.readdir(this.dir).catch(() => [] as string[])) {
       const p = path.join(this.dir, f); const st = await fs.stat(p).catch(() => null);
-      if (st && now - st.mtimeMs > days * 86_400_000) { await fs.rm(p, { force: true }); n++; }
+      // only the cached copies (the .repo work folder is not a copy; each conversion removes its own work in it)
+      if (st?.isFile() && now - st.mtimeMs > days * 86_400_000) { await fs.rm(p, { force: true }); n++; }
     }
     return n;
   }

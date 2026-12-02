@@ -2124,7 +2124,46 @@ describe('capability 11: aka files (the console\'s Repository)', () => {
     }
     const h = io(); expect(await main(['help', 'files'], h)).toBe(0);
     for (const u of ['aka files [path] [--json]', 'aka files show <path> [--json]', 'aka files history <path> [--json]', 'aka files save <path> --file <local> [--yes]', 'aka files delete <path> [--yes]']) expect(h.stdout).toContain(u);
-    expect(HELP_GROUPS.find((g) => g.title === 'Repository')?.items.map(([n]) => n)).toEqual(['files', 'files show', 'files history', 'files save', 'files delete']);
+    expect(HELP_GROUPS.find((g) => g.title === 'Repository')?.items.map(([n]) => n)).toEqual(['files', 'files show', 'files view', 'files history', 'files save', 'files delete']);
+    expect(h.stdout).toContain('aka files view <path> [--path <file in a zip>] [--open] [--json]');
+  });
+
+  // The Repository's Viewer in the terminal: the same answer and the same printing as `aka conversation <id> files view`
+  const inDir = async (argv: string[], code = 0) => { signIn(); const t = Object.assign(io(), { cwd: home }); const c = await main(argv, t); expect(c, t.stderr).toBe(code); return t; };
+  const A = (o: Record<string, unknown>) => ({ name: 'x', link: '/api/files/x?preview=content&r=code', note: '', type: 'text/plain', renderer: 'code', mode: 'as-is', size: 8, download: '/api/files/x?preview=content&r=download', ...o });
+  it('files view: a PDF saved to ./out/ from its link; a page printed; a tree with how to view one; the reason and Download when nothing fits; --json', async () => {
+    route({ 'GET /api/files/files/a/report.pdf': A({ name: 'files/a/report.pdf', kind: 'pdf', type: 'application/pdf', renderer: 'pdf', note: 'A PDF', size: 8, link: '/api/files/files/a/report.pdf?preview=content&r=pdf' }) });
+    let t = await inDir(['files', 'view', 'files/a/report.pdf']);
+    expect(seen.map((s) => `${s.method} ${s.path}${s.query}`)).toEqual(['GET /api/files/files/a/report.pdf?preview=1', 'GET /api/files/files/a/report.pdf?preview=content&r=pdf']);
+    expect(t.stdout).toContain('files/a/report.pdf  PDF · application/pdf · 8 B');
+    expect(t.stdout).toContain('Saved to out/report.pdf');
+    seen = [];
+    route({ 'GET /api/files/docs/a.md': A({ name: 'docs/a.md', kind: 'markdown', type: 'text/markdown', renderer: 'markdown', note: 'Markdown, shown as a page', link: '/api/files/docs/a.md?preview=content&r=markdown' }) });
+    t = await inDir(['files', 'view', 'docs/a.md']);
+    expect(t.stdout).toContain('Markdown, shown as a page');
+    route({ 'GET /api/files/files/code.zip': A({ name: 'files/code.zip', kind: 'tree', type: 'application/zip', entries: [{ name: 'src/', size: 0, dir: true }, { name: 'src/a.py', size: 3, dir: false, view: '…' }] }) });
+    t = await inDir(['files', 'view', 'files/code.zip']);
+    expect(t.stdout).toContain('src/a.py');
+    expect(t.stdout).toContain('View one: aka files view files/code.zip --path <file>');
+    route({ 'GET /api/files/files/blob.bin': A({ name: 'files/blob.bin', kind: 'download', type: 'application/octet-stream', renderer: 'download', note: 'No preview for this kind of file (application/octet-stream, 6 bytes). Download it to open it.', link: '/api/files/files/blob.bin?preview=content&r=download', download: '/api/files/files/blob.bin?preview=content&r=download', skipped: [{ renderer: 'docx-html', why: 'your gateway needs an update for converted previews' }] }) });
+    t = await inDir(['files', 'view', 'files/blob.bin']);
+    expect(t.stdout).toContain('No preview for this kind of file');
+    expect(t.stdout).toContain('(docx-html: your gateway needs an update for converted previews)');
+    expect(t.stdout).toContain('Saved to out/blob.bin');
+    t = await inDir(['files', 'view', 'files/a/report.pdf', '--json']);
+    expect(JSON.parse(t.stdout)).toMatchObject({ kind: 'pdf', link: '/api/files/files/a/report.pdf?preview=content&r=pdf' });
+    // a file inside a zip: --path, as for a conversation's file
+    seen = [];
+    route({ 'GET /api/files/files/code.zip': A({ name: 'src/a.py', kind: 'text', note: 'Python code', link: '/api/files/files/code.zip?preview=content&entry=src%2Fa.py&r=code' }) });
+    t = await inDir(['files', 'view', 'files/code.zip', '--path', 'src/a.py']);
+    expect(seen[0].query).toBe('?preview=1&entry=src%2Fa.py');
+    seen = [];
+    await run(['files', 'view'], [], { code: 2 });
+  });
+  it('files show: a file with no text view says how to view it (the console shows it in its Viewer)', async () => {
+    route({ 'GET /api/files/files/x/chart.png': { path: 'files/x/chart.png', mtime: FILE.mtime, view: VIEW('files/x/chart.png', { binary: true, noTextView: '[file] chart.png · no text view; open it from its conversation', editInChat: null, save: { offered: false, allowed: true, title: 'Save', message: 'Edited in file view' } }) } });
+    const b = await run(['files', 'show', 'files/x/chart.png'], ['GET /api/files/files/x/chart.png']);
+    expect(b.stdout).toContain('View it: aka files view files/x/chart.png');
   });
 });
 

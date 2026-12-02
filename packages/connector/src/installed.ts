@@ -7,7 +7,7 @@
 // it again). <data>/packages is outside tools/, so a tools bundle (which replaces tools/) never loses it.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { shippedVerified, verifiedLookup, type Ecosystem } from '@agentkubeapp/spec';
+import { INSTALLED_WAITING_HOW, shippedVerified, verifiedLookup, type Ecosystem, type HeldAdvisory } from '@agentkubeapp/spec';
 import { osvAdvisories, PACKAGES, type Advisory, type PackageMeta, type PackageStore } from './packages.js';
 import { PACKAGE_HASH, type InstalledAudit, type InstalledPackage, type InstalledRow, type InstalledWhy, type PackagesListResult } from './wire.js';
 
@@ -25,7 +25,18 @@ export const INSTALLED = {
 interface SetRecord { why: InstalledWhy[]; how?: string; lastUsed?: string; checkedAt?: string; advisories?: Advisory[] }
 interface Ledger { sets: Record<string, SetRecord>; image?: { checkedAt?: string; advisories?: Advisory[] } }
 /** A project's dependencies waiting for approval (deps.ts writes it with a copy of the manifest files). */
-export interface PendingMeta { hash: string; ecosystem: Ecosystem; rel: string; files: string[]; direct: string[]; total: number; why: InstalledWhy[]; at: string }
+export interface PendingMeta {
+  hash: string; ecosystem: Ecosystem; rel: string; files: string[]; direct: string[]; total: number; why: InstalledWhy[]; at: string;
+  /** refused for a CRITICAL / HIGH advisory and held for the organization's Owner: what refused it (with each spec as the
+   *  installer names it, for the approve-time check of exactly those pairs), the lockfile the installer made (so the approved
+   *  versions are exactly these; under lock/), and the conversations whose runs hit it. */
+  held?: 'advisory';
+  refused?: Array<HeldAdvisory & { spec: string }>;
+  lock?: string;
+  sessions?: string[];
+  /** held by the package checkpoint during a run (a download, no project manifest): only the pairs, approved as such. */
+  pairsOnly?: boolean;
+}
 
 /** "name@1.2.3" / "name==1.2.3" / "nuget:Name@1.2.3" → its parts. */
 export function specParts(spec: string): { ecosystem: Ecosystem; name: string; version: string } {
@@ -134,11 +145,16 @@ export class InstalledLedger {
         why: rec.why, installedAt: m.installedAt, how: rec.how ?? 'automatically', checkedAt: rec.checkedAt ?? null,
         advisories: (rec.advisories ?? []).filter((a) => !known.has(`${a.id}|${a.package}`)), size: m.size,
         lastUsed: rec.lastUsed ?? (st ? new Date(st.mtimeMs).toISOString() : null), removable: !inUse.has(m.hash),
+        ...(m.advisories?.length ? { atInstall: m.advisories } : {}),
       });
       for (const s of new Set([...m.resolved, ...direct])) { const p = specParts(s); all.push({ ecosystem: p.ecosystem, name: p.name, version: p.version, row: m.hash }); }
     }
     for (const p of await this.pending()) {
-      rows.push({ id: p.hash, kind: 'project', state: 'pending', packages: p.direct.map((s) => pkg(s, true)), total: p.total, why: p.why, installedAt: null, how: 'waiting for approval', checkedAt: null, advisories: [], size: null, lastUsed: null, removable: true });
+      rows.push({
+        id: p.hash, kind: 'project', state: 'pending', packages: p.direct.map((s) => pkg(s, true)), total: p.total, why: p.why, installedAt: null, how: INSTALLED_WAITING_HOW, checkedAt: null, advisories: [], size: null, lastUsed: null, removable: true,
+        // held for the Owner: what refused it (without the installer's own spec form) and the conversations it came from
+        ...(p.held ? { held: p.held, refused: (p.refused ?? []).map(({ spec: _s, ...a }) => a), sessions: p.sessions ?? [] } : {}),
+      });
     }
     rows.sort((a, b) => (b.installedAt ?? '9').localeCompare(a.installedAt ?? '9'));
     const img = await this.imageSpecs();

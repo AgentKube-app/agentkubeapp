@@ -45,6 +45,8 @@ const gw = (o: Partial<{ id: string; state: string; tools: number; lastSeen: str
  *  rules), so the tests check that the CLI runs exactly the server's argv. */
 type PairBody = { image?: string; sandbox?: boolean; url?: string; hostname?: string; name?: string; volume?: string; network?: string; ref?: string; seccompFile?: string };
 const REFS: Record<string, string> = { standard: 'agentkubeapp/connector:latest', dev: 'agentkubeapp/connector:dev', slim: 'agentkubeapp/connector:slim' };
+/** The gateway start command's app preview port and variable (the CLI's own docker run). */
+const PREVIEW = ['-p', '127.0.0.1:8800:8800', '-e', 'AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:8800'];
 function serverRun(b: PairBody, code?: string): string[] {
   const sealed = b.image === 'slim' ? false : b.image === 'dev' ? b.sandbox !== false : true;
   const file = sealed ? b.seccompFile ?? 'agentkube-seccomp.json' : null;
@@ -216,7 +218,7 @@ describe('aka gateway install', () => {
     const t = io(d.docker);
     expect(await main(['gateway', 'install', '--image', 'standard'], t)).toBe(0);
     const run = d.calls.find((a) => a[0] === 'run' && a[1] === '-d')!;
-    expect(run).toEqual(['run', '-d', '--name', 'agentkubeapp-connector', '--restart', 'unless-stopped', '--hostname', 'mac-studio', '--security-opt', `seccomp=${path.join(home, 'gateway', 'seccomp.json')}`, '-e', `AGENTKUBEAPP_URL=${new URL(base).origin}`, '-e', 'AGENTKUBEAPP_PAIR=acme.OLD', '-v', 'agentkubeapp-connector:/data', 'agentkubeapp/connector:latest']);
+    expect(run).toEqual(['run', '-d', '--name', 'agentkubeapp-connector', '--restart', 'unless-stopped', '--hostname', 'mac-studio', '--security-opt', `seccomp=${path.join(home, 'gateway', 'seccomp.json')}`, '-e', `AGENTKUBEAPP_URL=${new URL(base).origin}`, '-e', 'AGENTKUBEAPP_PAIR=acme.OLD', ...PREVIEW, '-v', 'agentkubeapp-connector:/data', 'agentkubeapp/connector:latest']);
   });
 
   it('when the pairing route is refused it says what is missing and points to Settings › Engine and gateway', async () => {
@@ -374,22 +376,25 @@ describe('aka gateway, the rest', () => {
     expect(g.stdout).toContain('aka gateway update');
   });
 
-  it('packages (2-3a): the Installed list as the console draws it; remove asks first; approve; the dependencies setting; the SBOM; refused first', async () => {
+  it('packages (2-3a): the Installed list as the console draws it; remove asks first; a waiting set points to the Inbox; the dependencies setting; the SBOM; refused first', async () => {
     signIn();
     const ID = 'a'.repeat(64); const PEND = 'b'.repeat(64);
     const yes = { allowed: true, title: 'x' };
-    const list = (can = { remove: yes, approve: yes, setting: yes }) => ({ json: {
+    const list = (can = { remove: yes, setting: yes }) => ({ json: {
       rows: [
         { id: ID, kind: 'project', state: 'installed', packages: [{ ecosystem: 'npm', name: 'vite', version: '5.4.10', direct: true, verified: 'verified' }, { ecosystem: 'npm', name: 'left-pad', version: '1.3.0', direct: true, verified: 'unlisted' }], total: 212, why: [{ tool: 'build-app', agent: 'react-lc', file: 'app/package.json' }], installedAt: '2026-12-02T03:11:00.000Z', how: 'automatically', checkedAt: '2026-12-03T03:11:00.000Z', advisories: [{ id: 'GHSA-x', severity: 'high', package: 'vite@5.4.10' }], size: 48 * 1048576, lastUsed: '2026-12-03T04:00:00.000Z', removable: true },
-        { id: PEND, kind: 'project', state: 'pending', packages: [{ ecosystem: 'nuget', name: 'xunit', version: '2.9.2', direct: true, verified: 'verified' }], total: 1, why: [{ tool: 'dotnet-workspace' }], installedAt: null, how: 'waiting for approval', checkedAt: null, advisories: [], size: null, lastUsed: null, removable: true },
+        { id: PEND, kind: 'project', state: 'pending', packages: [{ ecosystem: 'nuget', name: 'xunit', version: '2.9.2', direct: true, verified: 'verified' }], total: 1, why: [{ tool: 'dotnet-workspace' }], installedAt: null, how: 'waiting for approval in the Inbox', checkedAt: null, advisories: [], size: null, lastUsed: null, removable: true },
         { id: 'image:pypi', kind: 'image', state: 'installed', packages: [{ ecosystem: 'pypi', name: 'requests', version: '2.34.2', direct: true }], total: 1, why: [{ file: 'Python libraries in the image' }], installedAt: null, how: 'in the image', checkedAt: null, advisories: [], size: null, lastUsed: null, removable: false },
+        // a held set the Owner approved in the Inbox (the run again installed it): who, and the advisories accepted
+        { id: 'c'.repeat(64), kind: 'project', state: 'installed', packages: [{ ecosystem: 'npm', name: 'react-router', version: '6.28.0', direct: true }], total: 3, why: [{ tool: 'build-app' }], installedAt: '2026-12-02T04:00:00.000Z', how: 'approved by owner@example.test (advisories GHSA-y)', checkedAt: '2026-12-02T04:00:00.000Z', advisories: [], size: 1048576, lastUsed: null, removable: true },
       ],
       audit: [], dependencies: { mode: 'approve', label: 'after approval', problems: [] }, can, alerts: 1, alert: '1 package installed on your gateway has a new security advisory. Review them in Settings › Engine and gateway › Installed (aka gateway packages).', total: 214,
     } });
     routes['GET /api/connector/packages'] = () => list();
     const t = io(fakeDocker().docker);
     expect(await main(['gateway', 'packages'], t)).toBe(0);
-    for (const s of ['Installed  Project dependencies: after approval', 'has a new security advisory', 'vite 5.4.10, left-pad 1.3.0 +210 more (npm)', 'project dependency', 'tool build-app, agent react-lc, app/package.json', '2026-12-02 03:11 · automatically', '1 new advisory: GHSA-x (high)', 'no (warned): left-pad', '48 MB', 'waiting for approval', 'image built-in', 'in the image', 'aka gateway packages approve <id>']) expect(t.stdout).toContain(s);
+    for (const s of ['Installed  Project dependencies: after approval', 'has a new security advisory', 'vite 5.4.10, left-pad 1.3.0 +210 more (npm)', 'project dependency', 'tool build-app, agent react-lc, app/package.json', '2026-12-02 03:11 · automatically', '1 new advisory: GHSA-x (high)', 'no (warned): left-pad', '48 MB', 'waiting for approval in the Inbox', 'image built-in', 'in the image', 'aka inbox', '2026-12-02 04:00 · approved by owner@example.test (advisories GHSA-y)']) expect(t.stdout).toContain(s);
+    expect(t.stdout).not.toContain('packages approve');
     // remove: y/N first (nothing on N), then the server's words
     let removed = '';
     routes[`DELETE /api/connector/packages/${ID}`] = () => { removed = ID; return { json: { ok: true, message: 'Removed vite@5.4.10 (212 in all) · the next run that needs it installs it again' } }; };
@@ -402,10 +407,10 @@ describe('aka gateway, the rest', () => {
     const img = io(fakeDocker().docker);
     expect(await main(['gateway', 'packages', 'remove', 'image:pypi', '--yes'], img)).toBe(1);
     expect(img.stderr).toContain('part of the gateway image');
-    routes[`POST /api/connector/packages/${PEND}/approve`] = () => ({ json: { ok: true, message: 'Approved and installed 31 packages (checked)' } });
-    const a = io(fakeDocker().docker);
-    expect(await main(['gateway', 'packages', 'approve', PEND.slice(0, 12)], a)).toBe(0);
-    expect(a.stdout).toContain('Approved and installed 31 packages (checked)');
+    // a set waiting for approval is decided in the Inbox (aka approve), the run that asked for it then goes on: no approve here
+    expect(await main(['gateway', 'packages', 'approve', PEND.slice(0, 12)], io(fakeDocker().docker))).toBe(2);
+    // and the conversation's own packages card is gone with it (the Inbox item is the approval)
+    expect(await main(['conversation', 'sess_1', 'packages'], io(fakeDocker().docker))).toBe(2);
     routes['PUT /api/connector/packages/policy'] = () => ({ json: { ok: true, message: 'Project dependencies: automatic' } });
     const d = io(fakeDocker().docker);
     expect(await main(['gateway', 'packages', 'dependencies', 'auto'], d)).toBe(0);
@@ -416,7 +421,7 @@ describe('aka gateway, the rest', () => {
     expect(await main(['gateway', 'packages', '--sbom'], s)).toBe(0);
     expect(JSON.parse(s.stdout).bomFormat).toBe('CycloneDX');
     // refused first, with the console's faded title, before any question
-    routes['GET /api/connector/packages'] = () => list({ remove: { allowed: false, title: 'Remove · needs delete on Deploy (you are Viewer)' }, approve: yes, setting: { allowed: false, title: 'Change project dependencies · needs write on Deploy (you are Viewer)' } });
+    routes['GET /api/connector/packages'] = () => list({ remove: { allowed: false, title: 'Remove · needs delete on Deploy (you are Viewer)' }, setting: { allowed: false, title: 'Change project dependencies · needs write on Deploy (you are Viewer)' } });
     const v = io(fakeDocker().docker);
     expect(await main(['gateway', 'packages', 'remove', ID.slice(0, 12)], v)).toBe(1);
     expect(v.stderr).toContain('Remove · needs delete on Deploy (you are Viewer)');
@@ -480,7 +485,7 @@ describe('aka gateway, the rest', () => {
   });
 
   it('runArgs without seccomp (an image without the profile) and without a code', () => {
-    expect(runArgs({ name: 'n', volume: 'v', image: 'slim', ref: 'agentkubeapp/connector:slim', url: 'https://agentkube.app' })).toEqual(['run', '-d', '--name', 'n', '--restart', 'unless-stopped', '-e', 'AGENTKUBEAPP_URL=https://agentkube.app', '-v', 'v:/data', 'agentkubeapp/connector:slim']);
+    expect(runArgs({ name: 'n', volume: 'v', image: 'slim', ref: 'agentkubeapp/connector:slim', url: 'https://agentkube.app' })).toEqual(['run', '-d', '--name', 'n', '--restart', 'unless-stopped', '-e', 'AGENTKUBEAPP_URL=https://agentkube.app', ...PREVIEW, '-v', 'v:/data', 'agentkubeapp/connector:slim']);
     expect(existsSync(path.join(home, 'gateway'))).toBe(false);
   });
 });
@@ -572,7 +577,7 @@ describe('2-5 part 2: install order, Re-pair, status, secrets and switch', () =>
     const seccomp = path.join(home, 'gateway', 'seccomp.json');
     expect(yes.calls.map((c) => c.join(' '))).toEqual(expect.arrayContaining([
       `pull ${REFS.dev}`, `run --rm --entrypoint cat ${REFS.dev} /usr/share/agentkubeapp/seccomp.json`, 'rm -f agentkubeapp-connector',
-      `run -d --name agentkubeapp-connector --restart unless-stopped --hostname mac-studio --security-opt seccomp=${seccomp} -e AGENTKUBEAPP_URL=https://agentkube.app -v agentkubeapp-connector:/data ${REFS.dev}`,
+      `run -d --name agentkubeapp-connector --restart unless-stopped --hostname mac-studio --security-opt seccomp=${seccomp} -e AGENTKUBEAPP_URL=https://agentkube.app ${PREVIEW.join(' ')} -v agentkubeapp-connector:/data ${REFS.dev}`,
     ]));
     const saved = JSON.parse(readFileSync(path.join(home, 'gateway', 'gateway.json'), 'utf8'));
     expect(saved).toMatchObject({ image: 'dev', ref: REFS.dev, sandbox: true, seccomp, connectorId: 'acme.c1' });

@@ -4,7 +4,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import nodePath from 'node:path';
 import {
-  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, builderSessionKey, channelVendor, clearToken, configDir, healthView, loadKey, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig,
+  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, builderSessionKey, channelVendor, clearToken, configDir, healthView, inboxApprovalWaitText, loadKey, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig,
   type BuilderBlock, type BuilderSessionInfo, type PendingApproval, type StreamEvent,
 } from '@agentkubeapp/core';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command } from './commands.js';
@@ -93,10 +93,12 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   /** 2-4: `aka copies take --resolve <file>#<n>=org|project,…` (See changes' conflict choices). */
   resolve?: string;
   /** 2-3b: `aka conversation <id> files view <name> --open` (opens the saved file or the site's link). */
-  open?: boolean }
+  open?: boolean;
+  /** `aka conversation <id> files download --all --zip`: the files in one zip made on the spot (folders kept). */
+  zip?: boolean }
 const VALUE_FLAGS = new Set(['base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
   'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve']);
-const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open']);
+const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip']);
 
 export function parseArgs(argv: string[]): { words: string[]; flags: Flags } {
   const words: string[] = []; const flags: Flags = {};
@@ -529,6 +531,8 @@ async function runOnce(api: AgentKubeApp, agent: string, message: string, flags:
   });
   p.end();
   if (missing.agent) await noSuchAgent(api, ui, io, missing.agent);
+  // the run waits for an approval decided in the Inbox (nothing to answer here); it goes on by itself after it
+  if (r.approval?.request) io.out(`${ui.needs(inboxApprovalWaitText(r.approval.request.title))} ${ui.grey(`(aka inbox · aka conversation ${r.session})`)}\n`);
   // C12 (2-3b): the files the run made are saved to ./out/, as in the chat (--yes saves without asking; piped input never
   // waits on a question and says how to get them later)
   const made = r.files.filter((f) => f.from === 'agent');

@@ -73,10 +73,12 @@ export class Client {
     return data as T;
   }
 
-  /** A call answered with text/event-stream: onEvent per event, until the server ends the stream or `signal` aborts. */
-  async stream(method: string, path: string, body: unknown, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal): Promise<void> {
+  /** A call answered with text/event-stream: onEvent per event, until the server ends the stream or `signal` aborts.
+   *  `onOpen` runs once the server has answered and before the first event. */
+  async stream(method: string, path: string, body: unknown, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, onOpen?: () => void): Promise<void> {
     const res = await this.send(method, path, body, 'text/event-stream', signal);
     if (!res.ok) throw apiError(res, await readBody(res));
+    onOpen?.();
     await readEvents(res, onEvent);
   }
 }

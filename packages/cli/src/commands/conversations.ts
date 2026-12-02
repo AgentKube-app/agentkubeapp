@@ -2,7 +2,7 @@
 // console's Conversations screen: the list is GET /api/sessions?view=1 (both sources merged, each row as the console draws
 // it, the console's filters applied on the server), and one conversation is GET /api/sessions/:id?view=1 (its status,
 // source, who, the finished line, the team decisions and every file, worked out on the server as the console shows them).
-import { conversation as getConversation, conversationRows, deleteConversation, type ConversationFilters, type ConversationSummary } from '@agentkubeapp/core';
+import { APP_PREVIEW_WORDS, conversation as getConversation, conversationAppPreview, conversationRows, deleteConversation, type ConversationFilters, type ConversationSummary } from '@agentkubeapp/core';
 import { SYM, markdownAfter, padEnd, visibleWidth, wrapLine } from '../ui/index.js';
 import { client, json, oneLine, str, when, type Ctx } from './context.js';
 import { conversationFiles } from './conversation-files.js';
@@ -71,7 +71,9 @@ export async function conversation(ctx: Ctx): Promise<number> {
   if (id && extra[0] === 'files') return conversationFiles(ctx, id, extra.slice(1));
   // step 2 (S2-05): `aka conversation <id> delete [--yes]`, the console's Delete conversation
   if (id && extra[0] === 'delete' && extra.length === 1) return removeConversation(ctx, id);
-  if (!id || extra.length) throw ctx.usage('Usage: aka conversation <id> [--json] · aka conversation <id> delete [--yes] · aka conversation <id> files [--json] · files save <name> [--path <p>] · files delete-unsaved [--yes] · files view <name> · files download [<name> | --all]');
+  // App preview: the app the conversation's agent built, at its local link
+  if (id && extra[0] === 'preview' && extra.length === 1) return appPreview(ctx, id);
+  if (!id || extra.length) throw ctx.usage('Usage: aka conversation <id> [--json] · aka conversation <id> delete [--yes] · aka conversation <id> preview [--open] [--json] · aka conversation <id> files [--json] · files save <name> [--path <p>] · files delete-unsaved [--yes] · files view <name> · files download [<name> | --all]');
   const s = await getConversation(client(ctx), id, { view: true });
   if (json(ctx, s)) return 0;
   const { ui, io } = ctx;
@@ -112,6 +114,19 @@ async function removeConversation(ctx: Ctx, id: string): Promise<number> {
   const r = await deleteConversation(c, id);
   if (json(ctx, r)) return 0;
   io.out(`  ${ui.ok(DELETED_CONVERSATION)}\n`);
+  return 0;
+}
+
+/** App preview: the newest app preview of the conversation (the conversation answer's `appPreview`, read as the console's
+ *  Viewer reads it); `--open` opens it in this machine's browser. */
+async function appPreview(ctx: Ctx, id: string): Promise<number> {
+  const { ui, io } = ctx;
+  const s = await getConversation(client(ctx), id);
+  const p = conversationAppPreview(s) ?? null;
+  if (json(ctx, { preview: p })) return 0;
+  if (!p) { io.out(`  ${APP_PREVIEW_WORDS.none}\n`); return 1; }
+  io.out(`  ${ui.white(APP_PREVIEW_WORDS.title)}\n  ${ui.grey(APP_PREVIEW_WORDS.local.padEnd(7))}${p.localUrl}\n  ${ui.grey(APP_PREVIEW_WORDS.note)}\n`);
+  if (ctx.flags.open) await io.open(p.localUrl);
   return 0;
 }
 

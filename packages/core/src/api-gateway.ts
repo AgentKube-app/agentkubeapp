@@ -119,7 +119,10 @@ export async function gatewaySecrets(api: AgentKubeApp): Promise<GatewaySecrets>
 /** The list's words (spec, the console's too). */
 export {
   DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, installedAlertText,
+  // a set held for the Owner, as the Installed row lists it (decided in the Inbox)
+  heldRowText, heldWhat, type HeldAdvisory,
 } from '@agentkubeapp/spec';
+import type { HeldAdvisory } from '@agentkubeapp/spec';
 
 export interface GatewayInstalledPackage { ecosystem: 'npm' | 'pypi' | 'nuget'; name: string; version: string; direct: boolean; verified?: 'verified' | 'unlisted' | 'blocked' }
 export interface GatewayInstalledRow {
@@ -127,12 +130,14 @@ export interface GatewayInstalledRow {
   why: Array<{ tool?: string; agent?: string; project?: string; file?: string }>; installedAt: string | null; how: string; checkedAt: string | null;
   advisories: Array<{ id: string; severity: string; package: string }>; size: number | null; lastUsed: string | null; removable: boolean;
   gateway?: { id: string; label: string };
+  /** held for the Owner (refused for a security advisory), what refused it; advisories below HIGH at install. */
+  held?: 'advisory'; refused?: HeldAdvisory[]; atInstall?: Array<{ id: string; severity: string; package: string }>;
 }
 /** GET /api/connector/packages, an answer or a state (as Keys and secrets: no gateway, offline, needs an update, no answer). */
 export interface GatewayInstalled {
   status: number; rows: GatewayInstalledRow[]; audit: Array<Record<string, unknown>>; gateways?: Array<{ id: string; label: string }>; total?: number;
   dependencies?: { mode: 'auto' | 'approve' | 'off'; label: string; problems: string[] };
-  can?: { remove: GatewayAllowed; approve: GatewayAllowed; setting: GatewayAllowed };
+  can?: { remove: GatewayAllowed; setting: GatewayAllowed };
   alerts?: number; alert?: string; line?: string; error?: string; reason?: string;
 }
 export async function gatewayPackages(api: AgentKubeApp): Promise<GatewayInstalled> {
@@ -150,10 +155,6 @@ export async function gatewayPackages(api: AgentKubeApp): Promise<GatewayInstall
 /** DELETE /api/connector/packages/:id (Remove). */
 export function gatewayPackageRemove(api: AgentKubeApp, id: string): Promise<{ ok: boolean; message?: string }> {
   return api.client.request('DELETE', `/api/connector/packages/${encodeURIComponent(id)}`);
-}
-/** POST /api/connector/packages/:id/approve (Approve). */
-export function gatewayPackageApprove(api: AgentKubeApp, id: string): Promise<{ ok: boolean; message?: string }> {
-  return api.client.request('POST', `/api/connector/packages/${encodeURIComponent(id)}/approve`, {});
 }
 /** PUT /api/connector/packages/policy (Project dependencies: automatic, after approval, off). */
 export function gatewayDependencies(api: AgentKubeApp, mode: 'auto' | 'approve' | 'off'): Promise<{ ok: boolean; message?: string }> {

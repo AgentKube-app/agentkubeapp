@@ -196,6 +196,7 @@ export class OpenAIChatAdapter implements ProviderAdapter {
       if (this.config.capabilities?.tools === false) throw new ProviderError('invalid_request', `${this.id}: provider does not support tools`);
       body.tools = req.tools.map(toWireTool);
       if (req.toolChoice && req.toolChoice !== 'auto') body.tool_choice = typeof req.toolChoice === 'object' ? { type: 'function', function: { name: req.toolChoice.name } } : 'required';
+      if (req.parallelToolCalls === false) body.parallel_tool_calls = false;
     }
     if (req.temperature !== undefined) body.temperature = req.temperature;
     if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens;

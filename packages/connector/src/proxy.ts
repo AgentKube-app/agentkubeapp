@@ -5,6 +5,7 @@
 import http from 'node:http';
 import net from 'node:net';
 import { promises as fs } from 'node:fs';
+import { FRONT, FRONT_HOST, isRegistryHost, REGISTRY_DIRECT, type FrontRun, type RegistryGate } from './registry-gate.js';
 
 /** A host name or `*.example.com`, lower case; anything else (URLs with a path, ports) is reduced to its host or dropped. */
 export function normalizeHost(h: string): string | null {
@@ -40,16 +41,25 @@ export function hostAllowed(allow: Allow, host: string): boolean {
 
 export interface ProxyHandle { close(): Promise<void>; /** The TCP port, when listening on 127.0.0.1. */ port?: number; socket?: string }
 
-/** A proxy for one run. `listen`: a unix socket path (sealed) or 'tcp' (127.0.0.1, a free port). */
-export async function startProxy(allow: Allow, listen: string, log: (m: string) => void = () => undefined): Promise<ProxyHandle> {
+/** A proxy for one run. `listen`: a unix socket path (sealed) or 'tcp' (127.0.0.1, a free port). `front`: the package
+ *  checkpoint (registry-gate.ts) this run's package downloads go through, at http://registry.agentkube.internal/; the
+ *  public registries themselves are refused on every connection, listed or not (open egress too). */
+export async function startProxy(allow: Allow, listen: string, log: (m: string) => void = () => undefined, front?: { gate: RegistryGate; run: FrontRun }): Promise<ProxyHandle> {
   const conns = new Set<net.Socket>();
   const refused = (what: string) => log(`sandbox network: refused ${what.slice(0, 200)} (not in the tool's hosts)`);
   const server = http.createServer((req, res) => {
     req.on('error', () => undefined); res.on('error', () => undefined);
-    // Plain HTTP through a proxy: the request line carries the absolute URL.
+    // Plain HTTP through a proxy: the request line carries the absolute URL. A client that tunnels to the registry front
+    // (CONNECT registry.agentkube.internal:80, as Node's fetch does) sends origin-form requests on that tunnel.
     let url: URL;
-    try { url = new URL(req.url ?? ''); } catch { res.writeHead(400).end('proxy: absolute URL required'); return; }
+    try { url = (req.socket as net.Socket & { akcFront?: boolean }).akcFront && (req.url ?? '').startsWith('/') ? new URL(req.url ?? '/', FRONT) : new URL(req.url ?? ''); } catch { res.writeHead(400).end('proxy: absolute URL required'); return; }
     if (url.protocol !== 'http:') { res.writeHead(400).end('proxy: only http:// here; https goes through CONNECT'); return; }
+    if (url.hostname === FRONT_HOST) {
+      if (!front) { res.writeHead(403).end('proxy: this run has no package registry'); return; }
+      void front.gate.handle(req, res, url, front.run);
+      return;
+    }
+    if (isRegistryHost(url.hostname)) { log(`sandbox network: refused ${url.hostname} (${REGISTRY_DIRECT})`); res.writeHead(403).end(`proxy: ${REGISTRY_DIRECT}`); return; }
     if (!hostAllowed(allow, url.hostname)) { refused(url.hostname); res.writeHead(403).end(`proxy: ${url.hostname} is not in this tool's hosts`); return; }
     const headers = { ...req.headers }; delete headers['proxy-connection']; delete headers['proxy-authorization'];
     const up = http.request({ host: url.hostname, port: url.port || 80, method: req.method, path: url.pathname + url.search, headers }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); });
@@ -64,6 +74,15 @@ export async function startProxy(allow: Allow, listen: string, log: (m: string) 
     const m = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/.exec(req.url ?? '');
     if (!m) { client.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
     const host = m[1].replace(/^\[|\]$/g, ''); const port = Number(m[2]);
+    // a tunnel to the registry front (plain HTTP inside): served here, by this proxy's own HTTP handler, never connected out
+    if (host.toLowerCase() === FRONT_HOST && port === 80 && front) {
+      (client as net.Socket & { akcFront?: boolean }).akcFront = true;
+      client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head.length) client.unshift(head);
+      server.emit('connection', client);
+      return;
+    }
+    if (isRegistryHost(host)) { log(`sandbox network: refused ${host} (${REGISTRY_DIRECT})`); client.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\n\r\nproxy: ${REGISTRY_DIRECT}\n`); return; }
     if (!hostAllowed(allow, host)) { refused(host); client.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\n\r\nproxy: ${host} is not in this tool's hosts\n`); return; }
     const up = net.connect({ host, port }, () => {
       client.write('HTTP/1.1 200 Connection Established\r\n\r\n');

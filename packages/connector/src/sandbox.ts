@@ -16,6 +16,7 @@ import { procTable, treeOf, UID_POOL, type RunReply, type RunRequest, type Super
 import { startProxy, type Allow, type ProxyHandle, proxyEnv } from './proxy.js';
 import { BUSY_MESSAGE, NEW_SANDBOX_MB, HARD_PCT, memoryLimitMb, planBudget, type SandboxUse } from './sandbox-config.js';
 import type { InstallExec } from './packages.js';
+import { frontEnv, newFrontRun, type FrontRun, type RegistryGate } from './registry-gate.js';
 import type { Isolation, SandboxConfig } from './wire.js';
 
 export const SANDBOX = {
@@ -63,8 +64,11 @@ export interface SandboxCall {
   signal?: AbortSignal;
   /** the running agent's own state folder (<data>/state/<project>/<agent>); a sealed sandbox binds only it. */
   stateDir?: string;
+  /** The package checkpoint's view of this run (registry-gate.ts): what it held and refused is read after the run. */
+  front?: FrontRun;
 }
-export interface SandboxResult { code: number | null; stdout: string; stderr: string; reason?: RunReply['reason'] }
+/** `extra`: what the call left running (a server it started), for `keep`. */
+export interface SandboxResult { code: number | null; stdout: string; stderr: string; reason?: RunReply['reason']; extra?: string }
 
 interface Box {
   id: string;
@@ -82,6 +86,8 @@ interface Box {
   dotnet: boolean;
   running: number;
   lastEnd: number;
+  /** App preview: the sandbox stays open (not idle) until then, for the apps it keeps. */
+  keptUntil?: number;
   cold: boolean;
   closing?: Promise<void>;
   idleWaiters: Array<() => void>;
@@ -101,6 +107,8 @@ export interface SandboxManagerOptions {
    *  connector's keys under /data) only when this is true (AGENTKUBEAPP_SANDBOX_SAME_UID=1); otherwise every tool run is
    *  refused with a message that says why. Default: process.env.AGENTKUBEAPP_SANDBOX_SAME_UID. */
   sameUid?: boolean;
+  /** The package checkpoint every run's and every install's package downloads go through (registry-gate.ts). */
+  gate?: RegistryGate;
 }
 
 const exists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
@@ -414,7 +422,26 @@ export class SandboxManager {
   /** Idle sandboxes close. */
   async tick(now = Date.now()): Promise<void> {
     const idleMs = this.o.config().idleMinutes * 60_000;
-    for (const b of [...this.boxes.values()]) if (!b.running && now - b.lastEnd >= idleMs) await this.close(b.session, 'idle');
+    for (const b of [...this.boxes.values()]) if (!b.running && now - b.lastEnd >= idleMs && !((b.keptUntil ?? 0) > now)) await this.close(b.session, 'idle');
+  }
+
+  /** App preview: keeps what a call left running (`extra`, from its result) for `ms` with the call memory limit, forwarded
+   *  from a unix socket in the sandbox's own folder to 127.0.0.1:`port` inside it (the mirror of the outbound bridge: sealed
+   *  sandboxes have their own network). Answers the socket's path as the connector sees it. */
+  async keep(session: string, extra: string, port: number, ms: number): Promise<string> {
+    const b = this.boxes.get(session);
+    if (!b) throw new Error('the conversation sandbox has closed');
+    const name = `app-${randomBytes(6).toString('hex')}.sock`;
+    const inner = this.isolation === 'sealed' ? `${SANDBOX.runMount}/${name}` : path.join(b.dir, name);
+    await ask(b.sock, { op: 'keep', id: extra, port, sock: inner, memMb: this.o.config().callMemoryMb, ms });
+    b.keptUntil = Math.max(b.keptUntil ?? 0, Date.now() + ms);
+    return path.join(b.dir, name);
+  }
+
+  /** App preview: ends a kept app (its timer ran out, or a newer preview replaced it). */
+  async unkeep(session: string, extra: string): Promise<void> {
+    const b = this.boxes.get(session);
+    if (b) await ask(b.sock, { op: 'unkeep', id: extra }).catch(() => undefined);
   }
 
   /** Memory each open sandbox uses (RSS of its process tree) and the extras its calls left running. */
@@ -493,15 +520,21 @@ export class SandboxManager {
       // process died with "File size limit exceeded" (exit 153) under fsizeMb. Off for tool runs (the tool may set it): the
       // 200 MB limit stays; only .NET processes are affected, and only inside the sandbox.
       const env: Record<string, string> = { DOTNET_EnableWriteXorExecute: '0', ...c.env };
+      // A tool installs packages as on a developer's machine (devDependencies too): the image's NODE_ENV=production is the
+      // connector's own, never a tool run's.
+      delete env.NODE_ENV;
+      // Every package download goes through the package checkpoint (the registry front): npm, pip and friends point at it.
+      const front = this.o.gate ? { gate: this.o.gate, run: c.front ?? newFrontRun() } : undefined;
+      if (front) Object.assign(env, frontEnv());
       let bridge: RunRequest['bridge'];
       if (this.isolation === 'sealed') {
         const name = `proxy-${randomBytes(6).toString('hex')}.sock`;
-        proxy = await startProxy(c.allow, path.join(b.dir, name), (m) => this.log(m));
+        proxy = await startProxy(c.allow, path.join(b.dir, name), (m) => this.log(m), front);
         bridge = { sock: `${SANDBOX.runMount}/${name}`, port: 0 };
         Object.assign(env, proxyEnv(0), { HOME: '/tmp', TMPDIR: '/tmp' });
         if (c.pkg) Object.assign(env, remapLibs(env, c.pkg.dir, `${SANDBOX.pkgsMount}/${c.pkg.hash}`));
       } else {
-        proxy = await startProxy(c.allow, 'tcp', (m) => this.log(m));
+        proxy = await startProxy(c.allow, 'tcp', (m) => this.log(m), front);
         const home = path.join(b.dir, 'home');
         await fs.mkdir(home, { recursive: true, mode: 0o2770 }).catch(() => undefined);
         Object.assign(env, proxyEnv(proxy.port!), { HOME: home, TMPDIR: home });
@@ -519,13 +552,16 @@ export class SandboxManager {
       }
       const req: RunRequest = { op: 'run', cmd: c.cmd, env, cwd: c.cwd, stdin: c.stdin, timeoutMs: Math.min(c.timeoutMs, cfg.callSeconds * 1000), memMb: cfg.callMemoryMb, fsizeMb: SANDBOX.fsizeMb, nproc: SANDBOX.nproc, cold: b.cold, ...(bridge ? { bridge } : {}) };
       const r = await ask<RunReply>(b.sock, req, c.signal);
-      return { code: r.code, stdout: Buffer.from(r.stdout, 'base64').toString(), stderr: Buffer.from(r.stderr, 'base64').toString(), ...(r.reason ? { reason: r.reason } : {}) };
+      return { code: r.code, stdout: Buffer.from(r.stdout, 'base64').toString(), stderr: Buffer.from(r.stderr, 'base64').toString(), ...(r.reason ? { reason: r.reason } : {}), ...(r.extra ? { extra: r.extra } : {}) };
     } finally {
       await proxy?.close().catch(() => undefined);
       b.running--; b.lastEnd = Date.now();
       if (!b.running) for (const w of b.idleWaiters.splice(0)) w();
     }
   }
+
+  /** The package checkpoint every run's and every install's downloads go through (the Runner owns it). */
+  useGate(g: RegistryGate): void { this.o.gate = g; }
 
   /** tools.prepare's installer: in a sealed host, a one-off bubblewrap sandbox (as the connector's user, so the files are
    *  its own to make read-only) whose only network is the proxy to the registries; otherwise the proxy variables only. */
@@ -535,7 +571,8 @@ export class SandboxManager {
       const box = path.join(this.runDir, `install-${randomBytes(6).toString('hex')}`);
       await fs.mkdir(box, { mode: 0o700 });
       const sealed = this.isolation === 'sealed';
-      const proxy = await startProxy(o.allow, sealed ? path.join(box, 'proxy.sock') : 'tcp', (m) => this.log(m));
+      // the installers' downloads go through the same package checkpoint as a tool's (one set of rules)
+      const proxy = await startProxy(o.allow, sealed ? path.join(box, 'proxy.sock') : 'tcp', (m) => this.log(m), this.o.gate ? { gate: this.o.gate, run: o.front ?? newFrontRun() } : undefined);
       try {
         const port = 18_080;
         const env = { ...o.env, ...proxyEnv(sealed ? port : proxy.port!) };

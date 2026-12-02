@@ -2,6 +2,7 @@
 // and self-hosted; the grouping, each file's view (its language line, the form that owns it, Edit in chat, Save with its
 // message and who may, Delete, History) and every refusal are the server's (GET /api/folder?view=org, GET /api/files/<path>?view=1).
 import type { Client } from './client.js';
+import type { ViewAnswer } from './api-conversation-files.js';
 
 export { lineDiff, type DiffLine } from '@agentkubeapp/spec';
 
@@ -47,6 +48,10 @@ const encPath = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 export const repositoryFolder = (c: Client) => c.request<RepoFolder>('GET', '/api/folder?view=org');
 /** One file with the Repository editor's view of it. */
 export const repositoryFile = (c: Client, path: string) => c.request<RepoFile>('GET', `/api/files/${encPath(path)}?view=1`);
+/** GET /api/files/<path>?preview=1[&entry=]: how the Repository's Viewer shows the file (the same answer as a conversation's
+ *  file gets; `entry`: a file inside a zip). */
+export const viewRepositoryFile = (c: Client, path: string, entry?: string) =>
+  c.request<ViewAnswer>('GET', `/api/files/${encPath(path)}?preview=1${entry ? `&entry=${encodeURIComponent(entry)}` : ''}`);
 /** The console's Save: the whole text, as the file editor writes it (`replace`), with the message the server's view names. */
 export const saveRepositoryFile = (c: Client, path: string, content: string, message: string) =>
   c.request<RepoFileWrite>('PUT', `/api/files/${encPath(path)}`, { content, message, replace: true });

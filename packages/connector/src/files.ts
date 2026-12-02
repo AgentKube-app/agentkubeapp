@@ -48,13 +48,19 @@ export function checkSession(session: unknown): string {
   return session;
 }
 
-/** A safe basename: no folders, no climbing out, no hidden files, no control characters, at most 200 characters. */
-export function checkName(name: unknown): string {
+/** A safe name: a basename, or (an app's sources, kept folder by folder) a relative path of up to 12 such names joined by
+ *  "/". No climbing out, no hidden files or folders, no control characters, at most 200 characters. `folders: false`: a
+ *  basename only (an upload, files.put). */
+export function checkName(name: unknown, folders = true): string {
   if (typeof name !== 'string' || !name || name.length > 200) throw new Error('a file name of 1 to 200 characters is required');
+  const parts = name.split('/');
+  if (!folders && parts.length > 1) throw new Error(`file name not allowed: ${name.slice(0, 80)}`);
   // eslint-disable-next-line no-control-regex
-  if (/[/\\\x00-\x1f\x7f]/.test(name) || name.startsWith('.') || name.includes('..') || name.trim() !== name || path.basename(name) !== name) throw new Error(`file name not allowed: ${name.slice(0, 80)}`);
+  if (parts.length > 12 || parts.some((p) => !p || /[\\\x00-\x1f\x7f]/.test(p) || p.startsWith('.') || p.includes('..') || p.trim() !== p) || /^out-/.test(parts.length > 1 ? parts[0] : '')) throw new Error(`file name not allowed: ${name.slice(0, 80)}`);
   return name;
 }
+/** Folders a source folder never brings into Files (installed packages, build output, version control). */
+export const SOURCE_SKIP = new Set(['node_modules', 'dist', 'build', 'out', '.next', '.git', 'bin', 'obj', '__pycache__']);
 
 const int = (v: unknown, what: string, min: number, max: number): number => {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw new Error(`${what} must be a whole number from ${min} to ${max}`);
@@ -159,6 +165,7 @@ export class SessionStore {
       const onDisk = new Set(await fs.readdir(d).catch(() => [] as string[]));
       const final = uniqueName(name, (n) => onDisk.has(n) || files.some((f) => f.name === n));
       if (renamed && final !== name) renamed.push({ from: name, to: final });
+      if (final.includes('/')) await fs.mkdir(path.dirname(path.join(d, final)), { recursive: true, mode: this.dirMode });
       await fs.rename(src, path.join(d, final));
       await fs.chmod(path.join(d, final), this.fileMode).catch(() => undefined);
       const ref: FileRef = { name: final, type, size, sha256: sha, from };
@@ -171,7 +178,7 @@ export class SessionStore {
 
   /** files.put: parts 0..parts-1 in order; the file appears (atomically) only after the last one, which answers its FileRef. */
   async put(a: PutArgs): Promise<FileRef | { part: number; received: number }> {
-    const session = checkSession(a.session); const name = checkName(a.name);
+    const session = checkSession(a.session); const name = checkName(a.name, false);
     const parts = int(a.parts, 'parts', 1, 1000); const part = int(a.part, 'part', 0, parts - 1);
     const from = a.from === 'agent' ? 'agent' : a.from === 'user' || a.from === undefined ? 'user' : null;
     if (!from) throw new Error('from must be "user" or "agent"');
@@ -183,7 +190,7 @@ export class SessionStore {
     const key = `${session}/${name}`;
     const tmpDir = path.join(d, PARTS); const tmp = path.join(tmpDir, name);
     let st = this.puts.get(key);
-    if (part === 0) { st = { next: 0, size: 0 }; this.puts.set(key, st); await fs.mkdir(tmpDir, { recursive: true, mode: 0o700 }); await fs.writeFile(tmp, '', { mode: 0o600 }); }
+    if (part === 0) { st = { next: 0, size: 0 }; this.puts.set(key, st); await fs.mkdir(path.dirname(tmp), { recursive: true, mode: 0o700 }); await fs.writeFile(tmp, '', { mode: 0o600 }); }
     if (!st || st.next !== part) { this.puts.delete(key); throw new Error(`part ${part} of ${name} came out of order; send the file again from part 0`); }
     if (st.size + chunk.length > FILES.maxFileBytes) {
       this.puts.delete(key); await fs.rm(tmp, { force: true });
@@ -278,6 +285,45 @@ export class SessionStore {
     return refs;
   }
 
+  /** After a run that saved an app's sources into the conversation's own folder <session>/<folder>/ (the App preview
+   *  skill's tool says so with `sources: "<folder>"`): every regular file there becomes a conversation file named
+   *  <folder>/<path>, in place, folders kept (never node_modules, build output, hidden files or links; at most 10 MB a file
+   *  and 2000 files). The folder is the conversation's copy of the sources: names under it that are gone leave the list,
+   *  changed ones get this run's draft. `taken`: folder names it may not use (the work folder's). Answers the files. */
+  async adoptFolder(session: string, folder: unknown, taken: string[] = [], draft?: number): Promise<FileRef[]> {
+    const s = checkSession(session);
+    if (typeof folder !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(folder) || folder.includes('..') || /^out-/.test(folder) || taken.includes(folder)) throw new Error(`the sources folder is not allowed: ${String(folder).slice(0, 80)}`);
+    const d = this.dir(s); const root = path.join(d, folder);
+    const st = await fs.lstat(root).catch(() => null);
+    if (!st || !st.isDirectory()) throw new Error(`no sources folder ${folder} in this conversation`);
+    const found: Array<{ name: string; abs: string; size: number }> = [];
+    const walk = async (dir: string, rel: string) => {
+      for (const e of (await fs.readdir(dir, { withFileTypes: true }).catch(() => [])).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (e.name.startsWith('.') || SOURCE_SKIP.has(e.name) || found.length >= 2000) continue;
+        const abs = path.join(dir, e.name); const r = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) await walk(abs, r);
+        else if (e.isFile()) { const size = (await fs.lstat(abs)).size; try { checkName(`${folder}/${r}`); } catch { continue; } if (size <= FILES.maxFileBytes) found.push({ name: `${folder}/${r}`, abs, size }); }
+      }
+    };
+    await walk(root, '');
+    return this.locked(s, async () => {
+      const files = await this.list(s);
+      if (files.some((f) => f.name === folder)) throw new Error(`a file of this conversation is already called ${folder}`);
+      const run = draft ?? Math.max(0, ...files.map((f) => f.draft ?? 0)) + 1;
+      const kept = files.filter((f) => !f.name.startsWith(`${folder}/`));
+      const old = new Map(files.filter((f) => f.name.startsWith(`${folder}/`)).map((f) => [f.name, f]));
+      const refs: FileRef[] = [];
+      for (const f of found) {
+        const sha = await sha256File(f.abs);
+        const was = old.get(f.name);
+        const ref: FileRef = was && was.sha256 === sha ? { ...was } : { name: f.name, type: mediaTypeOf(f.name), size: f.size, sha256: sha, from: 'agent', draft: run };
+        refs.push(ref);
+      }
+      await this.writeIndex(s, [...kept, ...refs]);
+      return refs;
+    });
+  }
+
   /** The run's work folder, made if needed, with every file of the conversation reachable in it by name (a link to the
    *  session's own copy), so a tool or a block finds uploads and earlier drafts as plain file names. Links to files the
    *  conversation no longer has are removed; the tool's own files there are left alone. */
@@ -302,6 +348,8 @@ export class SessionStore {
       if (path.dirname(target) === d && (!files.has(path.basename(target)) || path.basename(target) !== e.name)) await fs.rm(p, { force: true });
     }
     for (const name of files) {
+      // an app's sources (a/b/c) stay in their own folder of the conversation; only plain names are linked in
+      if (name.includes('/')) continue;
       const p = path.join(work, name);
       const st = await fs.lstat(p).catch(() => null);
       if (st) continue; // a link already, or the tool's own file of that name

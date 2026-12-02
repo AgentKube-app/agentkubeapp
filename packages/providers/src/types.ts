@@ -13,6 +13,8 @@ export interface ToolDefinition {
   name: string;
   description: string;
   parameters: Record<string, unknown>; // JSON schema
+  /** The tool must be called one call per model reply (TOOL.md `sequential: true`). */
+  sequential?: boolean;
 }
 
 export interface ToolCall {
@@ -38,6 +40,9 @@ export interface CompletionRequest {
   tools?: ToolDefinition[];
   /** Force a tool: the model must call this tool ('required': any of them). Customer turns use it for the structured reply. */
   toolChoice?: 'auto' | 'required' | { name: string };
+  /** false: ask for at most one tool call per reply (Anthropic: tool_choice.disable_parallel_tool_use; OpenAI-compatible:
+   *  parallel_tool_calls). Adapters that cannot ask ignore it; the caller then runs only the first call. Unset: as before. */
+  parallelToolCalls?: boolean;
   responseFormat?: { type: 'json_schema'; name: string; schema: Record<string, unknown> } | { type: 'text' };
   temperature?: number;
   maxTokens?: number;

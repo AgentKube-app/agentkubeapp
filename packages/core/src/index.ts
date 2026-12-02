@@ -8,13 +8,18 @@ export { CLI_HEADERS, MAX_CLOCK_SKEW_MS, checkCliRequest, newCliKey, privateKeyF
 export { agentTypeOf, agentTypeOfFile } from './agent-type.js';
 export {
   gatewayPairing, gatewaySandbox, gatewayStatus, gatewaySecrets, gatewayDisconnect, gatewayPlacement, placeOf, type GatewayPlacement, type ToolPlace,
-  gatewayPackages, gatewayPackageRemove, gatewayPackageApprove, gatewayDependencies, gatewaySbom,
+  gatewayPackages, gatewayPackageRemove, gatewayDependencies, gatewaySbom,
   DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, installedAlertText,
+  heldRowText, heldWhat, type HeldAdvisory,
   type GatewayInstalled, type GatewayInstalledRow, type GatewayInstalledPackage,
   type GatewayPairImage, type GatewayPairing, type GatewaySandbox, type GatewayStatus, type GatewayTool, type GatewayView,
   type GatewayInstall, type GatewayInstallOption, type GatewayAllowed, type GatewayPairParams, type GatewaySecrets, type GatewaySecretKey,
 } from './api-gateway.js';
 export * from './api-chat.js';
+// App preview: the words, the gateway start command's port and how a conversation's results carry the app's local link
+export { APP_PREVIEW_WORDS, appPreviewRunArgs, conversationAppPreview, latestAppPreview, type AppPreview } from '@agentkubeapp/spec';
+// Download all (.zip): made on the spot from the conversation's files, folders kept; never saved
+export { DOWNLOAD_ALL_ZIP, conversationZipName } from '@agentkubeapp/spec';
 export {
   accessKeysView, createAccessKey, revokeAccessKey, addAccessOrigin, removeAccessOrigin, setEnforceOrigins,
   KEY_SCOPES, KEY_SCOPE_LABELS, isKeyScope, DEFAULT_KEY_LABEL, keyAgents, NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText,
@@ -23,7 +28,7 @@ export {
 } from './api-account.js';
 export { accessView, createGroup, deleteGroup, inviteMember, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type ApiKeyInfo, type Me, type OrgGroup, type OrgInvite, type OrgMember, type OrgMembers, type RoleAssignment, type RolesTableView, type ViaGroup } from './api-account.js';
 export { projectRequirements, updateRequirements, type RequirementsView } from './api-requirements.js';
-export { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, type DiffLine, type RepoFile, type RepoFileWrite, type RepoFolder, type RepoGroupView, type RepoTreeNode } from './api-files.js';
+export { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, type DiffLine, type RepoFile, type RepoFileWrite, type RepoFolder, type RepoGroupView, type RepoTreeNode } from './api-files.js';
 export { connectProjectRepo, disconnectProjectRepo, projectRepo, projectRepoChoices, type OrgGitHubLine, type ProjectRepoLine, type ProjectRepoMoved, type ProjectRepoStatus, type RepoChoice } from './api-repository.js';
 export { approvePendingGrants, cancelScheduledChange, importPolicy, pendingGrants, policyView, rejectPendingGrants, scheduledChanges, syncPolicy, type PendingGrantChange, type PolicyView, type ScheduledOwnerChange } from './api-policy.js';
 export {
@@ -53,7 +58,7 @@ export {
 export { agentMemory, memoryProposal, memoryOverview, decideMemoryProposals, type MemoryView, type MemoryOverview, type MemoryDecideAll } from './api-memory.js';
 export { agentSchedules, pauseAgentSchedule, type ScheduleAllowed, type ScheduleInfo, type ScheduleRunInfo, type SchedulesView, type SchedulePaused } from './api-schedules.js';
 export {
-  INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, inboxList, inboxItem, readInboxItem, pickInboxItem, replyInboxItem, handBackInboxItem, closeInboxItem,
+  INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, INBOX_APPROVAL_WAIT, inboxApprovalWaitText, INBOX_APPROVAL_QUEUED, inboxList, inboxItem, readInboxItem, pickInboxItem, replyInboxItem, handBackInboxItem, closeInboxItem,
   type InboxFilter, type InboxItemInfo, type InboxCountsInfo, type InboxListInfo, type InboxThreadInfo, type InboxFileInfo, type InboxItemDetail,
 } from './api-inbox.js';
 export {
