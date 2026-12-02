@@ -11,7 +11,7 @@ import {
   ApiError, agentSchedules, defineEnvironment, deployLatest, deployTargets, environmentsView, goLiveView, renderDeploy,
   deployActionLabel, deployCommandLead, environmentsErrorText, goLiveFile, defaultSnippetEnvironment, hostOf, slugEnv, targetCards, scheduleLine, noSchedulesText,
   goLiveOffText, goLiveSwitchesFor, isProdEnvironment,
-  NO_ENVIRONMENTS_YET, DEPLOY_FILES_NOTE, AWS_PLACEHOLDER_NOTE, WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS,
+  NO_ENVIRONMENTS_YET_CLI, DEPLOY_FILES_NOTE, AWS_PLACEHOLDER_NOTE, WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS,
   type EnvironmentsViewInfo, type EnvRow, type TargetCard,
 } from '@agentkubeapp/core';
 import { client, fields, json, noAgent, rows, type Ctx } from './context.js';
@@ -71,7 +71,8 @@ export async function env(ctx: Ctx): Promise<number> {
     return 0;
   }
   if (json(ctx, { environments: v.defined.environments })) return 0;
-  if (!v.rows.length) { io.out(`  ${ui.grey(NO_ENVIRONMENTS_YET)}\n  ${ui.grey('Define one: aka env define <name> [--target <target>]')}\n`); return 0; }
+  // S2-119 (2-10): the CLI's own line ("Define one with aka env define …"), not the console's "Define one below"
+  if (!v.rows.length) { io.out(`  ${ui.grey(NO_ENVIRONMENTS_YET_CLI)}\n`); return 0; }
   io.out(rows(ui, v.rows.map((r): [string, string] => [r.name, `${r.where.padEnd(Math.max(...v.rows.map((x) => x.where.length)) + 2)}${r.version.padEnd(8)}${connWord(ctx, r)}`])));
   return 0;
 }

@@ -1,11 +1,11 @@
 // `aka <agent> chat` (cli-look-and-feel.md §9): the conversation, the settings bar under the input (§9.1), the slash
 // commands (§9.2), files saved to ./out/, and the hand-off to a person (§9.7). Every setting, file and report is the API's.
 import {
-  clearContext, conversationEvents, createConversation, getContext, getConversation, listModels, patchSettings, sendWithFiles,
+  ApiError, clearContext, conversationEvents, createConversation, getContext, getConversation, listModels, patchSettings, sendWithFiles,
   type AgentKubeApp, type ContextClear, type FileRef, type SessionSettings, type SettingsPatch, type StreamEvent, type Upload,
 } from '@agentkubeapp/core';
-import { SYM, type Ui } from '../ui/index.js';
-import { approvalPrompt, describeApproval, noSuchAgent, printer, type Io } from '../cli.js';
+import { SYM, markdownAfter, visibleWidth, type Ui } from '../ui/index.js';
+import { approvalPrompt, describeApproval, noSuchAgent, printer, workerLine, type Io } from '../cli.js';
 import { barHint, settingsBar, type FilesMode } from './bar.js';
 import { contextLines } from './context.js';
 import { deliverFiles, readUpload, size } from './files.js';
@@ -38,6 +38,18 @@ const CLEARS: Array<[what: ContextClear, word: string, done: string]> = [
 ];
 /** What the /clear picker shows: the word to type, and for `all` the console's name for it. */
 const clearLabel = (c: (typeof CLEARS)[number]) => (c[0] === 'all' ? 'all · Start over (files kept)' : c[1]);
+
+/** R1 (step 2-2, follow-ups in a finished conversation): the line under a finished conversation, as the console's (its ENDED_TEXT and the
+ *  follow-up hint), with the CLI's command for a new conversation. */
+export function finishedLine(status: string): string {
+  return `${status === 'ended' ? 'The agent closed the conversation.' : 'The agent finished.'} Ask about what happened here, or /new to start a new conversation for new work.`;
+}
+
+/** C22: how long after a turn the bar reads the cost again (the console's CONTEXT_SETTLE_MS). */
+export const CONTEXT_SETTLE_MS = 1500;
+
+/** Step 2 (S2-05): /context and /clear before the first message (the conversation is made with it). */
+export const NO_MESSAGES_YET = 'No messages yet: the conversation starts with your first message.';
 
 const yes = (s: string | null) => !!s && /^y(es)?$/i.test(s.trim());
 const you = (ui: Ui) => `${ui.blue(`you ${SYM.prompt}`)} `;
@@ -76,21 +88,30 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
   /** The settings from the conversation, the cost from its context report. */
   const refresh = async () => {
     if (!showBar) return;
+    if (!st.id) { drawBar(); return; }
     const [s, c] = await Promise.allSettled([getConversation(api, st.id), getContext(api, st.id)]);
     if (s.status === 'fulfilled') { st.settings = s.value.settings ?? {}; st.test = !!s.value.test; }
     if (c.status === 'fulfilled') costOf(c.value.usage?.totals);
     drawBar();
   };
+  /** Step 2 (S2-05): a new conversation is made with the first message, as the console's (the settings chosen before it
+   *  travel with it), so a chat with settings only, or none, leaves no empty conversation behind. */
   const begin = async () => {
     st.waiting?.abort(); st.waiting = undefined;
-    const r = await createConversation(api, agent, { test: st.test, settings: st.settings });
-    st.id = r.id; costOf({ cost: 0 }); st.attached = [];
-    if (r.settings) st.settings = r.settings;
-    // the server's tags for this conversation (the create answer's `tagLine`), as `aka conversations` and the console's list
-    // show them ("Members · CLI", "Try · CLI" in test mode); a server without it: the source word alone
-    const tags = r.tagLine ?? (st.test ? 'Try' : 'Members');
+    st.id = ''; costOf({ cost: 0 }); st.attached = [];
+    // the tags the server gives a CLI conversation (`tagLine` on create, as `aka conversations` and the console's list show
+    // them): "Members · CLI", "Try · CLI" in test mode
+    const tags = `${st.test ? 'Try' : 'Members'} · CLI`;
     io.out(`${ui.blue(SYM.agent)} ${ui.white(agent)}  ${ui.grey(`· ${tags} · new conversation${io.setStatus ? '' : ' · / for commands · Ctrl-C stops a turn · an empty line or Ctrl-D ends'}`)}\n\n`);
     await refresh();
+  };
+  /** The conversation, made now if this is its first message. */
+  const ensure = async (): Promise<string> => {
+    if (st.id) return st.id;
+    const r = await createConversation(api, agent, { test: st.test, settings: st.settings });
+    st.id = r.id;
+    if (r.settings) st.settings = r.settings;
+    return st.id;
   };
 
   /** A list to choose from: ↑ ↓ and Enter inside the app, a number otherwise. */
@@ -102,8 +123,15 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
     return Number.isInteger(n) && n >= 1 && n <= labels.length ? n - 1 : null;
   };
   const setSettings = async (patch: SettingsPatch, said: string) => {
-    const r = await patchSettings(api, st.id, patch);
-    st.settings = r.settings ?? {};
+    if (st.id) {
+      const r = await patchSettings(api, st.id, patch);
+      st.settings = r.settings ?? {};
+    } else {
+      // S2-05: no message yet: kept here and sent with the first one (the console's "options chosen before the first message")
+      const next: Record<string, unknown> = { ...st.settings };
+      for (const [k, v] of Object.entries(patch)) { if (v === null || v === undefined || v === '') delete next[k]; else next[k] = v; }
+      st.settings = next as SessionSettings;
+    }
     io.out(`  ${ui.ok(said)}\n`);
     drawBar();
   };
@@ -172,20 +200,24 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
         return;
       }
       case '/context': {
+        // S2-05: the conversation is made with its first message
+        if (!st.id) { io.out(`  ${ui.grey(NO_MESSAGES_YET)}\n`); return; }
         io.out(`${contextLines(ui, await getContext(api, st.id)).join('\n')}\n`);
         return;
       }
       case '/clear': {
         let c = arg ? CLEARS.find((x) => x[1] === arg.toLowerCase() || x[0] === arg.toLowerCase()) : undefined;
         if (arg && !c) throw new Error('Clear results, files, conversation or all');
+        if (!st.id) { io.out(`  ${ui.grey(NO_MESSAGES_YET)}\n`); return; }
         if (!c) { const i = await choose('Clear (↑ ↓, Enter)', CLEARS.map(clearLabel), 0); if (i === null) return; c = CLEARS[i]; }
-        const r = await clearContext(api, st.id, c[0]);
+        const r =await clearContext(api, st.id, c[0]);
         if (r.usage?.totals) costOf(r.usage.totals);
         io.out(`  ${ui.ok(c[2])}\n`);
         drawBar();
         return;
       }
       case '/stop': {
+        if (!st.id) { io.out(`  ${ui.grey('Nothing is running.')}\n`); return; }
         const r = await api.stop(st.id);
         io.out(`  ${r.wasRunning ? ui.ok('Stopped the running turn.') : ui.grey('Nothing is running.')}\n`);
         return;
@@ -195,20 +227,52 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
     }
   };
 
-  /** §9.7: a person's replies, as they arrive, until the conversation is handed back. */
+  /** §9.7: a person's replies, as they arrive. N1 (step 2-2): the chat stays subscribed after the hand back, as the console
+   *  does, so the agent's turn after a team decision (its replies, tools, workers, files, a next hand-off) shows here live,
+   *  until the conversation finishes or a new one starts. */
   const waitForPerson = (team?: string) => {
-    if (st.waiting) return;
-    const ac = new AbortController(); st.waiting = ac;
     const t = teamWords(team);
     io.out(`${ui.needs(`Waiting for a person${t ? ` (${t})` : ''}. Their reply will appear here.`)}\n`);
+    if (st.waiting) return;
+    const ac = new AbortController(); st.waiting = ac;
+    const id = st.id;
     const say = (line: string) => io.out(asking ? `${ui.plain ? '\n' : '\r\x1b[2K'}${line}\n${you(ui)}` : `${line}\n`);
-    void conversationEvents(api, st.id, (ev: StreamEvent) => {
+    // the agent's turn that came from elsewhere: its lines are gathered and shown once it is done
+    let reply = '';
+    let lines: string[] = [];
+    const made: FileRef[] = [];
+    const workers = new Map<string, string>();
+    let ended: string | undefined;
+    /** C18 (2-10): the reply's Markdown drawn as in the turn's own stream (raw in plain output). */
+    const drawn = (text: string) => (ui.plain ? text : markdownAfter(ui, text, visibleWidth(`${agent} ${SYM.prompt} `), io.tty && io.columns ? io.columns : 0));
+    const flush = () => {
+      const out = [...lines, ...(reply.trim() ? [`${ui.white(`${agent} ${SYM.prompt}`)} ${drawn(reply.trim())}`] : [])];
+      reply = ''; lines = [];
+      if (out.length) say(out.join('\n'));
+    };
+    void conversationEvents(api, id, (ev: StreamEvent) => {
       if (ev.type === 'human' && typeof ev.text === 'string') {
         const who = `${typeof ev.name === 'string' && ev.name ? ev.name : 'A person'}${typeof ev.team === 'string' && ev.team ? ` (${ev.team})` : ''}`;
         say(`${ui.white(`${who} ${SYM.prompt}`)} ${ev.text}`);
       } else if (ev.type === 'handback') {
         say(ui.grey(`  ${agent} has the conversation again.`));
-        ac.abort(); if (st.waiting === ac) st.waiting = undefined;
+      } else if (ev.type === 'text' && typeof ev.delta === 'string') reply += ev.delta;
+      else if (ev.type === 'message_start' && reply.trim()) { lines.push(`${ui.white(`${agent} ${SYM.prompt}`)} ${drawn(reply.trim())}`); reply = ''; }
+      else if (ev.type === 'action' && typeof ev.skill === 'string') lines.push(`${ui.grey(`  ${SYM.tool} ${ev.skill}`)} ${typeof ev.error === 'string' && ev.error ? `${ui.red(`${SYM.fail} failed`)} ${ui.grey(ev.error)}` : ui.green(SYM.ok)}`);
+      else if (ev.type === 'worker_start' || ev.type === 'worker_end' || ev.type === 'collect') { const l = workerLine(ui, ev, workers); if (l) lines.push(l); }
+      else if (ev.type === 'files' && ev.agent === true && Array.isArray(ev.files)) { made.push(...(ev.files as FileRef[])); lines.push(`${ui.grey(`  ${SYM.result} files`)} ${(ev.files as Array<{ name: string }>).map((f) => f.name).join(', ')}`); }
+      else if (ev.type === 'error' && typeof ev.message === 'string') lines.push(ui.fail(ev.message));
+      else if (ev.type === 'runtime') { if (typeof ev.warning === 'string' && ev.warning) lines.push(ui.amber(`  ! ${ev.warning}`)); else if (ev.runtime === 'claude') lines.push(ui.grey('  runs on Claude')); }
+      else if (ev.type === 'handoff' || ev.type === 'inbox_item') { if (ev.type === 'inbox_item') { flush(); const tw = teamWords(typeof ev.team === 'string' ? ev.team : undefined); say(ui.needs(`Waiting for a person${tw ? ` (${tw})` : ''}. Their reply will appear here.`)); } }
+      else if (ev.type === 'state' && (ev.status === 'ended' || ev.status === 'resolved')) {
+        ended = String(ev.status);
+        // a close or a decision's last state arrives outside a turn: say it at once
+        if (!reply.trim() && !lines.length) { say(ui.grey(`  ${finishedLine(ended)}`)); ac.abort(); }
+      }
+      else if (ev.type === 'done') {
+        flush();
+        if (made.length) { const files = made.splice(0); void deliverFiles(api, id, files, st.files, ui, io, cwd).catch(() => undefined); }
+        if (ended) { say(ui.grey(`  ${finishedLine(ended)}`)); ac.abort(); }
       }
     }, ac.signal).catch(() => undefined).finally(() => { if (st.waiting === ac) st.waiting = undefined; });
   };
@@ -225,18 +289,26 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
         io.out('\n');
         continue;
       }
+      // S2-05: the first message makes the conversation (a refusal ends the chat with the server's words, as before)
+      await ensure();
       let stopping: Promise<unknown> | null = null;
       const off = io.onInterrupt(() => { stopping ??= api.stop(st.id).catch(() => undefined); });
       const missing: { agent?: string } = {};
       const made: FileRef[] = [];
       let handed: { team?: string } | null = null;
+      let finished: string | undefined;
       let p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } });
+      // step 2 (C22): the model calls this turn made (its turn_summary), so the bar's cost is read again until it has them
+      const callsBefore = st.calls ?? 0;
+      let turnCalls = 0;
       const onEvent = (ev: StreamEvent) => {
+        if (ev.type === 'turn_summary' && typeof ev.calls === 'number') turnCalls += ev.calls;
         // Files a tool made are listed (and saved) once the reply is done.
         if (ev.type === 'files' && ev.agent === true && Array.isArray(ev.files)) { made.push(...(ev.files as FileRef[])); return; }
         if (ev.type === 'handoff') handed = { team: (ev.packet as { team?: string } | undefined)?.team };
         else if (ev.type === 'inbox_item' && typeof ev.team === 'string') { handed ??= {}; handed.team ??= ev.team; }
         else if (ev.type === 'state' && ev.status === 'waiting_human') handed ??= {};
+        else if (ev.type === 'state') finished = ev.status === 'ended' || ev.status === 'resolved' ? String(ev.status) : undefined;
         else if (ev.type === 'queued' && typeof ev.text === 'string') { p.end(); io.out(`${ui.grey(`  ${ev.text}`)}\n`); }
         p(ev);
       };
@@ -250,16 +322,39 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
         },
       };
       const files = st.attached; st.attached = [];
+      let refused = false;
       try {
         if (files.length) await sendWithFiles(api, st.id, text, files, opts);
         else await api.chat(st.id).send(text, opts);
+      } catch (e) {
+        // P8 (2-3b): a message whose files are refused (a type the server does not take, a limit) is said, and the chat
+        // goes on
+        if (files.length && !(e instanceof ApiError && e.status === 409)) {
+          refused = true;
+          p.end();
+          io.err(`  ${ui.fail(`Not sent: ${(e as Error).message}`)}\n  ${ui.grey('Your message was not sent; send it again (attach the files again if you want them).')}\n`);
+        } else {
+          // R1 (step 2-2): a 409 (a finished conversation that takes no files, or an engine without follow-ups) never ends the
+          // chat: the server's words, what to do next, and the chat goes on.
+          if (!(e instanceof ApiError) || e.status !== 409) throw e;
+          refused = true;
+          p.end();
+          io.err(`  ${ui.fail(e.message)}\n`);
+          const b = e.body as { finished?: boolean; status?: string } | undefined;
+          if (b?.finished) io.out(`  ${ui.grey(finishedLine(String(b.status ?? 'resolved')))}\n`);
+          if (files.length) st.attached = files;
+        }
       } finally { p.end(); off(); await stopping; }
       if (missing.agent) await noSuchAgent(api, ui, io, missing.agent);
       if (made.length) await deliverFiles(api, st.id, made, st.files, ui, io, cwd);
       const h = handed as { team?: string } | null;
       if (h) waitForPerson(h.team);
+      if (!refused && finished) io.out(`  ${ui.grey(finishedLine(finished))}\n`);
       io.out('\n');
       await refresh();
+      // C22: the turn's `done` arrives before the server keeps its usage, so the first read can still be the turn before
+      // ("$0.00" after a paid turn): read once more when the server has kept it (the console's Context panel does the same)
+      if (showBar && turnCalls > 0 && (st.calls ?? 0) < callsBefore + turnCalls) { await new Promise((r) => setTimeout(r, CONTEXT_SETTLE_MS)); await refresh(); }
     }
   } finally { st.waiting?.abort(); }
 }

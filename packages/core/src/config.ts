@@ -21,7 +21,13 @@ export interface CliConfig {
   project?: string;
   /** off: no colour, as NO_COLOR (aka config colour off). */
   colour?: 'auto' | 'off';
+  /** 2-1b (C10): the builder conversation last used per agent, keyed `<org>/<project>/<agent>`, as the console keeps it per
+   *  organization and agent in the browser: `aka build agent X` again continues it. */
+  builderSessions?: Record<string, string>;
 }
+
+/** 2-1b (C10): the key a builder conversation is remembered under. */
+export const builderSessionKey = (org: string | undefined, project: string | undefined, agent: string) => `${org ?? '?'}/${project ?? '-'}/${agent}`;
 
 export const configDir = (env: NodeJS.ProcessEnv = process.env) => env.AGENTKUBEAPP_HOME || path.join(homedir(), '.agentkubeapp');
 const configFile = (dir: string) => path.join(dir, 'config.json');

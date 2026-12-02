@@ -31,6 +31,10 @@ export interface ConversationDerived {
   finish: { finished: boolean; over: boolean; line?: string; placeholder: string; afterSend: 'send' | 'team' | 'new' };
   decisions: Array<{ index: number; team: string; approved: boolean; note: string }>;
   files: Array<{ name: string; from?: string; draft?: number; saved?: string; type?: string; [k: string]: unknown }>;
+  /** Step 2 (S2-02): false when another member started it (the person's words are theirs, under `who`). */
+  mine?: boolean;
+  /** Step 2 (S2-05): Delete conversation: whether the server offers it, may this caller, the faded title, the question. */
+  delete?: { offered: boolean; allowed: boolean; title: string; question: string };
 }
 /** Capability 12: what the list's view adds: the person's name, how many rows before filtering, the filters' choices and the
  *  console's words for sources, statuses and channels. */
@@ -57,3 +61,5 @@ export const conversationRows = (c: Client, f: ConversationFilters = {}) => {
 };
 /** GET /api/sessions/:id: the transcript, status and files; `view` adds the derived view (capability 12). */
 export const conversation = (c: Client, id: string, o: { view?: boolean } = {}) => c.request<ConversationView>('GET', `/api/sessions/${encodeURIComponent(id)}${o.view ? '?view=1' : ''}`);
+/** Step 2 (S2-05): DELETE /api/sessions/:id, the console's Delete conversation. */
+export const deleteConversation = (c: Client, id: string) => c.request<{ ok: boolean; deleted: string }>('DELETE', `/api/sessions/${encodeURIComponent(id)}`);

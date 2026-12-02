@@ -10,8 +10,17 @@
 import { agentSchedules, pauseAgentSchedule, type ScheduleInfo, type SchedulesView } from '@agentkubeapp/core';
 import type { Ui } from '../ui/index.js';
 import { padEnd } from '../ui/index.js';
-import { client, json, type Ctx } from './context.js';
-import { listed } from './agent.js';
+import { client, json, noAgent, type Ctx } from './context.js';
+
+/** S2-42: the agent's name as the server has it, ignoring letter case (the server's rule): the exact name first, else
+ *  the only agent whose name differs in case alone; otherwise "No agent called …". */
+export async function listedAnyCase(ctx: Ctx, name: string): Promise<string> {
+  const names = (await ctx.sdk().agents()).map((a) => String(a.name));
+  if (names.includes(name)) return name;
+  const hits = names.filter((n) => n.toLowerCase() === name.toLowerCase());
+  if (hits.length === 1) return hits[0];
+  throw noAgent(ctx, name, names);
+}
 
 const LIST_USAGE = 'Usage: aka <agent> schedules [--json]';
 const PAUSE_USAGE = 'Usage: aka schedule <agent> pause|resume [<id>] [--json]';
@@ -32,17 +41,22 @@ export function scheduleRows(ui: Ui, v: SchedulesView): string {
   const pad = ' '.repeat(w + 2);
   return v.schedules.map((s: ScheduleInfo) => {
     const pill = s.paused ? ui.grey(s.state) : ui.green(s.state);
-    const next = `next ${s.paused ? '—' : s.next ? runTime(s.next) : 'none'}${s.last ? ` · last ${runTime(s.lastAt)} ${s.last.status}` : ''}`;
-    return `  ${padEnd(ui.white(s.id), w)}${s.when} ${ui.grey('·')} ${pill}\n${pad}${s.say}\n${pad}${ui.grey(next)}\n`;
+    const next = `next ${s.paused ? '—' : s.next ? runTime(s.next) : 'none'}${s.last ? ` · last ${runTime(s.lastAt)} ${s.last.status}` : ''}${s.lastNote ? ` · ${s.lastNote}` : ''}`;
+    // S2-39: the console's "Open conversation" link, as the command that opens it; the failed run's error
+    const open = s.conversation ? ` ${ui.grey('·')} ${ui.grey(`${s.conversation.label}:`)} ${ui.blue(`aka conversation ${s.conversation.id}`)}` : '';
+    const error = s.lastError ? `${pad}${ui.amber(s.lastError)}\n` : '';
+    // C14: due runs that did not run (the server's line; the first and last in this computer's time zone)
+    const missed = s.missedText && s.missedRuns ? `${pad}${ui.amber(`${s.missedText} · ${s.missedRuns.count === 1 ? runTime(s.missedRuns.first) : `${runTime(s.missedRuns.first)} – ${runTime(s.missedRuns.last)}`}`)}\n` : '';
+    return `  ${padEnd(ui.white(s.id), w)}${s.when} ${ui.grey('·')} ${pill}\n${pad}${s.say}\n${pad}${ui.grey(next)}${open}\n${error}${missed}`;
   }).join('');
 }
 
 /** `aka <agent> schedules`. */
 export async function schedules(ctx: Ctx): Promise<number> {
-  const [name, , ...extra] = ctx.words;
+  const [given, , ...extra] = ctx.words;
   if (extra.length) throw ctx.usage(LIST_USAGE);
   const c = client(ctx);
-  await listed(ctx, name);
+  const name = await listedAnyCase(ctx, given);
   const v = await agentSchedules(c, name);
   if (json(ctx, v)) return 0;
   const { ui, io } = ctx;
@@ -53,11 +67,11 @@ export async function schedules(ctx: Ctx): Promise<number> {
 
 /** `aka schedule <agent> pause|resume [<id>]`. */
 export async function schedule(ctx: Ctx): Promise<number> {
-  const [, name, action, id, ...extra] = ctx.words;
+  const [, given, action, id, ...extra] = ctx.words;
   // --all is a flag of other commands (memory, knowledge refresh); a schedule row has no "all", so it is a usage mistake here
-  if (!name || (action !== 'pause' && action !== 'resume') || extra.length || ctx.flags.all) throw ctx.usage(PAUSE_USAGE);
+  if (!given || (action !== 'pause' && action !== 'resume') || extra.length || ctx.flags.all) throw ctx.usage(PAUSE_USAGE);
   const c = client(ctx);
-  await listed(ctx, name);
+  const name = await listedAnyCase(ctx, given);
   const { ui, io } = ctx;
   const v = await agentSchedules(c, name);
   // who may not (the console fades the row's Pause / Resume): its title, nothing asked or sent

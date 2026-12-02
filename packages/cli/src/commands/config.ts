@@ -10,12 +10,22 @@ export async function config(ctx: Ctx): Promise<number> {
   const [, key, value, ...extra] = ctx.words;
   if (extra.length) throw ctx.usage(USAGE);
   if (key === 'project') {
-    if (!value) throw ctx.usage(USAGE);
+    // S2-117 (2-10): no slug shows the current project, as `aka config` does
+    if (!value) {
+      if (json(ctx, { project: cfg.project ?? null })) return 0;
+      io.out(fields(ui, [['Project', `${(cfg.project ?? 'the default project').padEnd(20)} ${ui.grey('(aka config project <slug> changes it)')}`]]));
+      return 0;
+    }
     updateConfig({ project: value }, ctx.dir);
     io.out(`  ${ui.ok(`Project: ${ui.white(value)} for every command (--project overrides it)`)}\n`);
     return 0;
   }
   if (key === 'colour' || key === 'color') {
+    if (!value) {
+      if (json(ctx, { colour: cfg.colour ?? 'auto' })) return 0;
+      io.out(fields(ui, [['Colour', `${(cfg.colour ?? 'auto').padEnd(20)} ${ui.grey('(aka config colour auto|off changes it)')}`]]));
+      return 0;
+    }
     if (value !== 'auto' && value !== 'off') throw ctx.usage(USAGE);
     updateConfig({ colour: value }, ctx.dir);
     io.out(`  ${ui.ok(`Colour: ${value}`)}\n`);

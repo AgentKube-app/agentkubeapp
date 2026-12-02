@@ -52,7 +52,8 @@ describe('aka inbox (capability 14)', () => {
     for (const [f, q] of [['forme', '&state=todo,in_progress&tag=for_me'], ['team', '&state=todo,in_progress&tag=team'], ['done', '&state=done'], ['all', '']]) {
       seen = [];
       expect(await main(['inbox', '--filter', f], io())).toBe(0);
-      expect(seen[0].query).toBe(`?as=a%40acme.test${q}`);
+      // R2 (2-4): the organization-wide Inbox, as the console's
+      expect(seen[0].query).toBe(`?as=a%40acme.test${q}&projects=all`);
     }
     expect(await main(['inbox', '--filter', 'mine'], io())).toBe(2);
   });
@@ -126,7 +127,7 @@ describe('aka inbox (capability 14)', () => {
     routes['GET /api/inbox'] = () => ({ json: { as: 'a@acme.test', name: 'A', teams: ['support'], items: [], counts: { all: 0, forme: 0, team: 0, done: 0, waiting: 0 } } });
     const t = io();
     expect(await main(['inbox', '--search', 'refund please', '--filter', 'team'], t)).toBe(0);
-    expect(seen[0].query).toBe('?as=a%40acme.test&q=refund%20please&state=todo,in_progress&tag=team');
+    expect(seen[0].query).toBe('?as=a%40acme.test&q=refund%20please&state=todo,in_progress&tag=team&projects=all');
     expect(t.stdout).toContain('No results for “refund please”');
     routes['GET /api/inbox'] = () => ({ json: { as: 'a@acme.test', name: 'A', teams: ['support'], items: [ITEM], counts: COUNTS } });
     const t2 = io();
@@ -174,6 +175,33 @@ describe('aka inbox (capability 14)', () => {
     t = io();
     expect(await main(['inbox', 'close', 'i1'], t)).toBe(1);
     expect(t.stderr).toContain('Jo took this over');
+  });
+  it('step 2-2 C9: hand back names the step and the others; a reply on a done item says so in words, not a raw 409', async () => {
+    routes['POST /api/inbox/i1/handback'] = () => ({ json: { item: ITEM, session: { step: 2 }, stepName: 'Collect details', steps: [{ n: 1, name: 'Greet' }, { n: 2, name: 'Collect details' }, { n: 3, name: 'Wrap up' }] } });
+    let t = io();
+    expect(await main(['inbox', 'handback', 'i1'], t)).toBe(0);
+    expect(t.stdout).toContain('Handed back i1 to faq at step 2 · Collect details.');
+    expect(t.stdout).toContain('To resume at another step: aka inbox handback <id> --step <n> (1 Greet · 3 Wrap up)');
+    routes['POST /api/inbox/i1/pick'] = () => ({ status: 409, json: { error: 'This item is done: it was handed back to the agent, which has the conversation again (item is returned)' } });
+    t = io();
+    expect(await main(['inbox', 'reply', 'i1', 'Hi'], t)).toBe(1);
+    expect(t.stderr).toContain('This item is done: it was handed back to the agent, which has the conversation again');
+    expect(t.stderr).not.toMatch(/Error 409|item is returned/);
+  });
+  it('step 2-2 S2-08: the list shows the server title; the item shows its title and the captured facts; a schedule prompt is not "customer"', async () => {
+    const it2 = { ...ITEM, title: 'Approval needed: Manager review', facts: [{ name: 'amount', value: '$1,450' }, { name: 'employee name', value: 'Ana' }], read: true };
+    routes['GET /api/inbox'] = () => ({ json: { as: 'a@acme.test', name: 'A', teams: ['support'], items: [it2], counts: COUNTS } });
+    let t = io();
+    expect(await main(['inbox'], t)).toBe(0);
+    expect(t.stdout).toContain('i1  todo  faq  Support  Approval needed: Manager review');
+    routes['GET /api/inbox/i1'] = () => ({ json: { item: it2, session: { id: 's1', status: 'active', step: 1 }, thread: [{ kind: 'customer', who: 'Schedule weekly', role: 'scheduled run', text: 'Run the weekly report', ts: '2026-11-30T10:00:00.000Z' }], files: [] } });
+    t = io();
+    expect(await main(['inbox', 'i1'], t)).toBe(0);
+    expect(t.stdout).toContain('Approval needed: Manager review');
+    expect(t.stdout).toContain('Facts');
+    expect(t.stdout).toContain('amount: $1,450');
+    expect(t.stdout).toContain('Schedule weekly · scheduled run');
+    expect(t.stdout).not.toContain('· customer');
   });
   it('aka status "Waiting on you" is the server waiting count (to do only), as the console badge', async () => {
     routes['GET /api/projects'] = () => ({ json: { projects: [] } });

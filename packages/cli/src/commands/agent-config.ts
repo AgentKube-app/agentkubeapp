@@ -12,10 +12,11 @@ import { readFileSync } from 'node:fs';
 import { agentKnowledge, agentSteps, attachAgentKnowledge, detachAgentKnowledge, saveAgentSteps, type AgentConfigWrite, type StepCard } from '@agentkubeapp/core';
 import { client, json, type Ctx } from './context.js';
 import { listed } from './agent.js';
+import { agentKnowledgeTest } from './knowledge.js';
 
 const STEPS_USAGE = 'Usage: aka <agent> steps [--json] | aka <agent> steps set --file <agent.md|steps.json> [--yes]';
 const SET_USAGE = 'Usage: aka <agent> steps set --file <agent.md|steps.json> [--yes]';
-const KNOWLEDGE_USAGE = 'Usage: aka <agent> knowledge [--json] | aka <agent> knowledge attach|detach <source>';
+const KNOWLEDGE_USAGE = 'Usage: aka <agent> knowledge [--json] | aka <agent> knowledge attach|detach <source> | aka <agent> knowledge test "<question>"';
 const VIA: Record<string, string> = { chat: 'Chat', email: 'Email', sms: 'SMS', voice: 'Voice' };
 
 /** One card as the console draws it open: number, name, mode; its text; chips; the hand-off lines; if / else lines. */
@@ -99,6 +100,14 @@ async function setSteps(ctx: Ctx, name: string, args: string[]): Promise<number>
 export async function knowledge(ctx: Ctx): Promise<number> {
   const [name, , sub, ...rest] = ctx.words;
   if (sub === 'attach' || sub === 'detach') return await attachDetach(ctx, name, sub, rest);
+  if (sub === 'test') {
+    // 2-10: Agent › Knowledge › Test a question, over this agent's sources (those that exist), as the console asks it
+    const query = rest.join(' ').trim();
+    if (!query) throw ctx.usage('Usage: aka <agent> knowledge test "<question>"');
+    await listed(ctx, name);
+    const v = await agentKnowledge(client(ctx), name);
+    return await agentKnowledgeTest(ctx, query, v.sources.filter((r) => !r.missing).map((r) => r.id));
+  }
   if (sub !== undefined) throw ctx.usage(KNOWLEDGE_USAGE);
   const c = client(ctx);
   await listed(ctx, name);

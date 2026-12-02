@@ -65,7 +65,9 @@ async function show(ctx: Ctx, path: string): Promise<number> {
   if (v?.binary || typeof f.content !== 'string') out += `  ${v?.noTextView ?? ''}\n`;
   else for (const l of f.content.replace(/\n$/, '').split('\n')) out += `  ${/^#/.test(l) ? ui.white(l) : l}\n`;
   const hints: string[] = [];
-  if (v?.editInChat) hints.push(`  ${ui.grey('Edit in chat:')} ${ui.blue(`aka build agent ${v.editInChat.agent}`)}`);
+  // S2-93: Edit in chat changes the agent file (the same write as Save), so it is offered only to who may save it, as the
+  // console fades it for the others
+  if (v?.editInChat && v.save.allowed) hints.push(`  ${ui.grey('Edit in chat:')} ${ui.blue(`aka build agent ${v.editInChat.agent}`)}`);
   if (v?.save.offered && v.save.allowed) hints.push(`  ${ui.grey('Change it:')} ${ui.blue(`aka files save ${f.path} --file <local>`)}`);
   if (hints.length) out += `\n${hints.join('\n')}\n`;
   io.out(out);

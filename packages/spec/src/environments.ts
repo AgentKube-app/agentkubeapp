@@ -206,7 +206,10 @@ export async function environmentsView(s: EnvironmentSources): Promise<Environme
 export const deployActionLabel = (local: boolean, target: string, env: string) => (local ? 'Start locally' : `Deploy to ${target} · ${env}`);
 /** The line the console shows when the definitions cannot be read. */
 export const environmentsErrorText = (error: string) => `Environments live in your AgentKubeApp account: ${error}.`;
-export const NO_ENVIRONMENTS_YET = 'No environments yet. Define one below; it shows here once its runtime checks in.';
+/** No environment yet, with where one is defined: the console's "below" (its form), the CLI's command (S2-119). */
+export const noEnvironmentsText = (define: string) => `No environments yet. Define one ${define}; it shows here once its runtime checks in.`;
+export const NO_ENVIRONMENTS_YET = noEnvironmentsText('below');
+export const NO_ENVIRONMENTS_YET_CLI = noEnvironmentsText('with aka env define <name> [--target <target>]');
 /** `aka deploy`: what it did, and what it did not (it never deploys). */
 export const DEPLOY_FILES_NOTE = 'Nothing was deployed. Run the command next to the files yourself.';
 const PROD_WORDS = new Set(['prod', 'production', 'prd', 'live']);

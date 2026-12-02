@@ -53,6 +53,12 @@ export interface SandboxCall {
   timeoutMs: number;
   /** The package set's hash and folder, when the tool brings packages. */
   pkg?: { hash: string; dir: string };
+  /** 2-3a: the work folder's project dependency sets (the automatic installer), mounted like the tool's own. */
+  extraPkgs?: Array<{ hash: string; dir: string }>;
+  /** 2-3a (P2): the tool needs dotnet (TOOL.md needs: [dotnet]). Sealed, its sandbox keeps the container's PID namespace (the
+   *  .NET CLI reads /proc/<its own pid>, and /proc is the container's) and runs as a user of its own from the pool, so it
+   *  cannot signal another conversation's sandbox; every other namespace, the network and the limits are as for any tool. */
+  dotnet?: boolean;
   allow: Allow;
   signal?: AbortSignal;
   /** the running agent's own state folder (<data>/state/<project>/<agent>); a sealed sandbox binds only it. */
@@ -72,6 +78,8 @@ interface Box {
   sock: string;
   proc: ChildProcess;
   hashes: Set<string>;
+  /** 2-3a: opened for a dotnet tool (sealed: no PID namespace of its own, a pool user). */
+  dotnet: boolean;
   running: number;
   lastEnd: number;
   cold: boolean;
@@ -130,10 +138,20 @@ export function nextPoolUid(last: number, taken: Set<number>, running: Set<numbe
 export function aclOpen(uid: number, dir: string): string[] { return ['-m', `u:${uid}:rwx,g::---,m::rwx`, dir]; }
 
 /** bubblewrap's arguments for one conversation's sandbox (pure, for tests). */
-export function bwrapArgs(o: { sessionDir: string; boxDir: string; pkgs: Array<{ hash: string; dir: string }>; node: string; script: string; exists?: (p: string) => boolean; link?: (p: string) => string | null; /** the running agent's own state folder (read-write), never <data>/state itself. */ stateDir?: string }): string[] {
+/** 2-3a: a sealed dotnet sandbox shares the PID namespace only as a user of its own; without one, the run is refused. */
+export const DOTNET_NEEDS_OWN_USER = 'This tool needs .NET, which runs only with separate sandbox users on a sealed gateway (this gateway cannot run tools as their own user).';
+/** Why a sandbox cannot open (null: it can): a sealed dotnet sandbox without a pool user of its own. */
+export function dotnetSandboxRefusal(o: { isolation: Isolation; dotnet: boolean; uid: number | undefined }): string | null {
+  return o.isolation === 'sealed' && o.dotnet && o.uid === undefined ? DOTNET_NEEDS_OWN_USER : null;
+}
+
+/** Every namespace bubblewrap unshares but the PID one (2-3a: a dotnet tool's sandbox). */
+export const ALL_BUT_PID = ['--unshare-user', '--unshare-ipc', '--unshare-net', '--unshare-uts', '--unshare-cgroup-try'] as const;
+
+export function bwrapArgs(o: { sessionDir: string; boxDir: string; pkgs: Array<{ hash: string; dir: string }>; node: string; script: string; exists?: (p: string) => boolean; link?: (p: string) => string | null; /** the running agent's own state folder (read-write), never <data>/state itself. */ stateDir?: string; /** 2-3a: keep the container's PID namespace (a dotnet tool). */ sharePid?: boolean }): string[] {
   const ex = o.exists ?? exists;
   const link = o.link ?? ((p: string) => { try { return lstatSync(p).isSymbolicLink() ? readlinkSync(p) : null; } catch { return null; } });
-  const a = ['--unshare-all', '--die-with-parent', '--new-session', '--ro-bind', '/usr', '/usr'];
+  const a = [...(o.sharePid ? ALL_BUT_PID : ['--unshare-all']), '--die-with-parent', '--new-session', '--ro-bind', '/usr', '/usr'];
   for (const d of ['/bin', '/sbin', '/lib', '/lib64', '/lib32']) {
     const l = link(d);
     if (l) a.push('--symlink', l, d); else if (ex(d)) a.push('--ro-bind', d, d);
@@ -323,8 +341,10 @@ export class SandboxManager {
   }
 
   /** A pool id for a new weak sandbox (none when sealed or without per-conversation users). */
-  private takeUid(): number | undefined {
-    if (!this.perConversationUser || this.isolation !== 'weak') return undefined;
+  private takeUid(dotnet = false): number | undefined {
+    // 2-3a (P2): a sealed dotnet sandbox shares the PID namespace, so it runs as a pool user of its own
+    const sealedDotnet = dotnet && this.isolation === 'sealed' && this.separateUser;
+    if (!sealedDotnet && (!this.perConversationUser || this.isolation !== 'weak')) return undefined;
     const uid = nextPoolUid(this.lastUid, this.uidsHeld, uidsRunning());
     if (uid === null) throw new Error('every sandbox user is in use; try again when a conversation\'s sandbox has closed');
     this.lastUid = uid; this.uidsHeld.add(uid);
@@ -335,8 +355,10 @@ export class SandboxManager {
     await this.makeRoom(c);
     const id = `${c.session}-${randomBytes(4).toString('hex')}`;
     const dir = path.join(this.runDir, id);
-    const uid = this.takeUid();
-    const box: Box = { id, session: c.session, uid, sessionDir: c.sessionDir, ...(c.stateDir ? { stateDir: c.stateDir } : {}), dir, sock: path.join(dir, 'sup.sock'), proc: undefined as unknown as ChildProcess, hashes, running: 0, lastEnd: Date.now(), cold: false, idleWaiters: [] };
+    const uid = this.takeUid(!!c.dotnet);
+    const refused = dotnetSandboxRefusal({ isolation: this.isolation, dotnet: !!c.dotnet, uid });
+    if (refused) throw new Error(refused);
+    const box: Box = { id, session: c.session, uid, sessionDir: c.sessionDir, ...(c.stateDir ? { stateDir: c.stateDir } : {}), dir, sock: path.join(dir, 'sup.sock'), proc: undefined as unknown as ChildProcess, hashes, dotnet: !!c.dotnet, running: 0, lastEnd: Date.now(), cold: false, idleWaiters: [] };
     try {
       await fs.mkdir(dir, { mode: 0o770 });
       if (this.separateUser && this.toolsGid !== null) { await fs.chown(dir, process.getuid!(), this.toolsGid).catch(() => undefined); await fs.chmod(dir, 0o2770); }
@@ -345,7 +367,7 @@ export class SandboxManager {
     } catch (e) { await this.cleanup(box); throw e; }
     const pkgs = [...hashes].map((h) => ({ hash: h, dir: path.join(this.o.dataDir, 'tools', h) }));
     let argv: string[];
-    if (this.isolation === 'sealed') argv = [SANDBOX.drop, SANDBOX.bwrap, ...bwrapArgs({ sessionDir: c.sessionDir, boxDir: dir, pkgs, node: this.node, script: this.script, ...(c.stateDir ? { stateDir: c.stateDir } : {}) })];
+    if (this.isolation === 'sealed') argv = [SANDBOX.drop, ...(uid !== undefined ? [`--uid=${uid}`] : []), SANDBOX.bwrap, ...bwrapArgs({ sessionDir: c.sessionDir, boxDir: dir, pkgs, node: this.node, script: this.script, ...(c.stateDir ? { stateDir: c.stateDir } : {}), ...(c.dotnet ? { sharePid: true } : {}) })];
     else argv = [...(this.separateUser ? [SANDBOX.drop, ...(uid !== undefined ? [`--uid=${uid}`] : [])] : []), this.node, this.script, '--akc-supervisor', path.join(dir, 'sup.sock')];
     const proc = spawn(argv[0], argv.slice(1), { cwd: dir, detached: true, stdio: ['pipe', 'ignore', 'pipe'], env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: dir, LANG: 'C.UTF-8' } });
     let err = '';
@@ -433,9 +455,11 @@ export class SandboxManager {
       if (pending) { await pending.catch(() => undefined); continue; }
       const b = this.boxes.get(c.session);
       // a sealed sandbox binds one agent's state folder; a call for another agent (a transfer) reopens it.
-      const sameState = this.isolation !== 'sealed' || b?.stateDir === c.stateDir;
-      if (b && sameState && (!c.pkg || b.hashes.has(c.pkg.hash) || this.isolation !== 'sealed')) {
-        if (c.pkg) b.hashes.add(c.pkg.hash);
+      // 2-3a: a dotnet tool's sandbox and any other tool's are never the same one when sealed
+      const sameState = this.isolation !== 'sealed' || (b?.stateDir === c.stateDir && b?.dotnet === !!c.dotnet);
+      const want = [...(c.pkg ? [c.pkg.hash] : []), ...(c.extraPkgs ?? []).map((p) => p.hash)];
+      if (b && sameState && (want.every((h) => b.hashes.has(h)) || this.isolation !== 'sealed')) {
+        for (const h of want) b.hashes.add(h);
         return b;
       }
       if (b) {
@@ -444,7 +468,7 @@ export class SandboxManager {
         if (b.running) { await new Promise<void>((r) => b.idleWaiters.push(r)); continue; }
         await this.close(c.session, sameState ? 'new packages' : 'another agent');
       }
-      const hashes = new Set([...(b?.hashes ?? []), ...(c.pkg ? [c.pkg.hash] : [])]);
+      const hashes = new Set([...(b?.hashes ?? []), ...want]);
       const p = this.open(c, hashes);
       this.opening.set(c.session, p);
       try {
@@ -465,7 +489,10 @@ export class SandboxManager {
     let proxy: ProxyHandle | undefined;
     try {
       const cfg = this.o.config();
-      const env: Record<string, string> = { ...c.env };
+      // 2-3a (P2): .NET's W^X double mapping pre-sizes a memory file far beyond any file-size limit, so every dotnet
+      // process died with "File size limit exceeded" (exit 153) under fsizeMb. Off for tool runs (the tool may set it): the
+      // 200 MB limit stays; only .NET processes are affected, and only inside the sandbox.
+      const env: Record<string, string> = { DOTNET_EnableWriteXorExecute: '0', ...c.env };
       let bridge: RunRequest['bridge'];
       if (this.isolation === 'sealed') {
         const name = `proxy-${randomBytes(6).toString('hex')}.sock`;
@@ -478,6 +505,17 @@ export class SandboxManager {
         const home = path.join(b.dir, 'home');
         await fs.mkdir(home, { recursive: true, mode: 0o2770 }).catch(() => undefined);
         Object.assign(env, proxyEnv(proxy.port!), { HOME: home, TMPDIR: home });
+      }
+      // 2-3a (P2): the dev image points the .NET CLI's and npm's homes at /data/work, which a sandbox cannot write (sealed: not
+      // even there); the .NET CLI then dies on its first-run setup ("NuGet-Migrations"). They follow the run's own home.
+      if (env.DOTNET_CLI_HOME) env.DOTNET_CLI_HOME = env.HOME;
+      if (env.NPM_CONFIG_CACHE) env.NPM_CONFIG_CACHE = `${env.HOME}/.npm`;
+      // NuGet runs its one-time migration under a named mutex, which cannot be opened in bubblewrap ("NuGet-Migrations"), and
+      // only when <XDG_DATA_HOME>/NuGet/Migrations/1 is missing (the migration only tidies caches a fresh sandbox has not):
+      // a dotnet run gets that marker in its sandbox's own folder.
+      if (c.dotnet) {
+        await fs.mkdir(path.join(b.dir, 'xdg', 'NuGet', 'Migrations'), { recursive: true }).then(() => fs.writeFile(path.join(b.dir, 'xdg', 'NuGet', 'Migrations', '1'), '')).catch(() => undefined);
+        env.XDG_DATA_HOME = this.isolation === 'sealed' ? `${SANDBOX.runMount}/xdg` : path.join(b.dir, 'xdg');
       }
       const req: RunRequest = { op: 'run', cmd: c.cmd, env, cwd: c.cwd, stdin: c.stdin, timeoutMs: Math.min(c.timeoutMs, cfg.callSeconds * 1000), memMb: cfg.callMemoryMb, fsizeMb: SANDBOX.fsizeMb, nproc: SANDBOX.nproc, cold: b.cold, ...(bridge ? { bridge } : {}) };
       const r = await ask<RunReply>(b.sock, req, c.signal);
@@ -505,8 +543,15 @@ export class SandboxManager {
         if (sealed) {
           const a = bwrapArgs({ sessionDir: o.rw, boxDir: box, pkgs: [], node: this.node, script: this.script }).slice(0, -5);
           const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-          const inner = `socat TCP-LISTEN:${port},bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:${SANDBOX.runMount}/proxy.sock & sleep 0.3; cd ${q(o.cwd)} && exec ${argv.map(q).join(' ')}`;
-          cmd = [SANDBOX.bwrap, ...a.filter((x) => x !== '--clearenv'), '--', '/bin/sh', '-c', inner];
+          // 2-3a: without its own PID namespace (sharePid) nothing ends the bridge with the sandbox, so the bridge is stopped
+          // when the command ends (it would hold the output open); with one, as before.
+          const inner = o.sharePid
+            ? `socat TCP-LISTEN:${port},bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:${SANDBOX.runMount}/proxy.sock </dev/null >/dev/null 2>&1 & akc_bridge=$!; sleep 0.3; cd ${q(o.cwd)} && ${argv.map(q).join(' ')}; akc_rc=$?; kill $akc_bridge 2>/dev/null; exit $akc_rc`
+            : `socat TCP-LISTEN:${port},bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:${SANDBOX.runMount}/proxy.sock & sleep 0.3; cd ${q(o.cwd)} && exec ${argv.map(q).join(' ')}`;
+          // 2-3a: the installer's own NuGet restore (a project it wrote itself, no package code runs) keeps the PID namespace:
+          // the .NET CLI reads /proc/<its pid>, and /proc here is the container's. Every other namespace stays unshared.
+          const ns = o.sharePid ? a.flatMap((x) => (x === '--unshare-all' ? [...ALL_BUT_PID] : [x])) : a;
+          cmd = [SANDBOX.bwrap, ...ns.filter((x) => x !== '--clearenv'), '--', '/bin/sh', '-c', inner];
         }
         const { plainExec } = await import('./packages.js');
         return await plainExec(cmd, { ...o, env });

@@ -10,7 +10,9 @@ import { htmlToText } from '@agentkubeapp/tools/html';
 
 export const WEB_LIMITS = { maxBytes: 2 * 1024 * 1024, timeoutMs: 10_000, maxRedirects: 5, maxLinks: 150, browserTimeoutMs: 20_000 };
 
-export interface PageResult { url: string; title?: string; text: string; links: string[]; rendered?: boolean; needsBrowser?: boolean }
+/** `unreadable` (step 2, C21): the content is built by scripts and could not be built here (no browser, or the browser's
+ *  page is still only the placeholder): the text is not the page's content, and the agent is told so. */
+export interface PageResult { url: string; title?: string; text: string; links: string[]; rendered?: boolean; needsBrowser?: boolean; unreadable?: boolean }
 
 export interface WebDeps {
   fetchImpl?: typeof fetch;
@@ -100,10 +102,12 @@ export async function readPage(args: { url?: unknown; allow?: unknown }, deps: W
     if (!/html|xml/i.test(type)) throw new Error(`${url} is ${type || 'not a web page'}, not a web page`);
     const page = htmlToText(body, url);
     if (looksScriptBuilt(body, page.text)) {
-      if (!deps.render) return { url, ...(page.title ? { title: page.title } : {}), text: page.text, links: page.links.slice(0, WEB_LIMITS.maxLinks), needsBrowser: true };
+      if (!deps.render) return { url, ...(page.title ? { title: page.title } : {}), text: page.text, links: page.links.slice(0, WEB_LIMITS.maxLinks), needsBrowser: true, unreadable: true };
       const dom = await deps.render(url, allow);
       const r = htmlToText(dom, url);
-      return { url, ...(r.title ? { title: r.title } : {}), text: r.text, links: r.links.slice(0, WEB_LIMITS.maxLinks), rendered: true };
+      // C21: a browser page that is still only the placeholder (its scripts on another site's CDN, a timeout) is said, not
+      // passed off as the page
+      return { url, ...(r.title ? { title: r.title } : {}), text: r.text, links: r.links.slice(0, WEB_LIMITS.maxLinks), rendered: true, ...(looksScriptBuilt(dom, r.text) ? { unreadable: true } : {}) };
     }
     return { url, ...(page.title ? { title: page.title } : {}), text: page.text, links: page.links.slice(0, WEB_LIMITS.maxLinks) };
   } finally { clearTimeout(timer); }

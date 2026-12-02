@@ -22,12 +22,28 @@ export function sequenceToString(s: Sequence): string {
   return [...s.actions.map(doToString), targetToString(s.target)].join(', ');
 }
 
+const SAY_EXACTLY_LINE = /^\s*Say exactly:\s*"[^"]*"/i;
+
+/** S2-18: a scripted step's `sayExactly` is written into its prose, so an edited "Say exactly" text survives Save
+ *  (the parser reads it back from that line). The existing line is replaced in place; with none, it goes first. */
+export function proseWithSayExactly(s: Pick<Step, 'mode' | 'prose' | 'sayExactly'>): string {
+  const prose = s.prose || '';
+  if (s.mode !== 'scripted' || s.sayExactly === undefined || !s.sayExactly.trim()) return prose;
+  const line = `Say exactly: "${s.sayExactly.replace(/"/g, '”')}"`;
+  const lines = prose ? prose.split('\n') : [];
+  const at = lines.findIndex((l) => SAY_EXACTLY_LINE.test(l));
+  if (at >= 0) lines[at] = lines[at].replace(SAY_EXACTLY_LINE, line);
+  else lines.unshift(line);
+  return lines.join('\n');
+}
+
 export function stepToMarkdown(s: Step): string {
   const out: string[] = [`# Step ${s.n}: ${s.name}`];
   if (s.mode !== 'guided') out.push(`mode: ${s.mode}`);
   if (s.instructionsFile) out.push(`instructions: ${s.instructionsFile}`);
   if (s.acknowledge) out.push(`acknowledge: ${s.acknowledge}`);
-  if (s.prose) out.push(s.prose);
+  const prose = proseWithSayExactly(s);
+  if (prose) out.push(prose);
   if (s.capture.length) out.push(`- capture: ${s.capture.join(', ')}`);
   for (const b of s.branches) out.push(`- if ${b.match} "${b.text}" -> ${sequenceToString(b.then)}`);
   for (const a of s.actions) out.push(`- ${doToString(a)}`);

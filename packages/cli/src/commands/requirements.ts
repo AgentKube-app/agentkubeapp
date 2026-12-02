@@ -5,7 +5,7 @@
 // Who may save, and the commit message, are the server's (GET/PUT /api/projects/:slug/requirements).
 import { readFileSync } from 'node:fs';
 import { projectRequirements, updateRequirements, type RequirementsView } from '@agentkubeapp/core';
-import { client, json, when, type Ctx } from './context.js';
+import { client, json, plural, when, type Ctx } from './context.js';
 
 const EMPTY = 'No requirements yet. Write what the project must do; the agent is built from it.';
 const UPDATE_USAGE = 'Usage: aka project <name> requirements update <text> | --file <path> [--yes]';
@@ -48,7 +48,8 @@ export async function projectRequirementsCommand(ctx: Ctx, slug: string, args: s
   if (!r.edit.allowed) { io.err(`${ui.fail(r.edit.title)}\n`); return 1; }
   // the console's Save is off while the text is unchanged
   if (r.exists && text === r.text) { io.out(`  ${ui.grey(`Nothing to save: the text is the same as ${r.path}.`)}\n`); return 0; }
-  const q = `Replace the requirements of ${r.project} (${r.path}, ${r.exists ? `${lineCount(r.text)} lines` : 'no file yet'} → ${lineCount(text)} lines)?`;
+  // S2-113 (2-10): "1 line", not "1 lines"
+  const q = `Replace the requirements of ${r.project} (${r.path}, ${r.exists ? plural(lineCount(r.text), 'line') : 'no file yet'} → ${plural(lineCount(text), 'line')})?`;
   if (!ctx.flags.yes) {
     const a = ((await io.ask(`  ${ui.needs(q)} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
     if (a !== 'y' && a !== 'yes') { io.out(`  ${ui.grey('Not saved.')}\n`); return 1; }

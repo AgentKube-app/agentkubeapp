@@ -58,7 +58,7 @@ describe('schedules in the frontmatter', () => {
       'schedule "g": deliver must be files or inbox',
       'schedule "g": missed must be once or skip',
       'schedules[9] needs an id of letters, digits, - and _ (up to 64)',
-      'schedules[10]: unknown key "colour" (id, every, cron, tz, say, deliver, missed)',
+      'schedules[10]: unknown key "colour" (id, every, cron, tz, say, deliver, team, missed)',
       'schedule "h": every must be a duration like 30s, 5m, 2h or 1d',
     ]);
     expect(checkSchedules({ id: 'x' }).errors[0]).toMatch(/must be a list/);

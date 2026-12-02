@@ -1,7 +1,8 @@
 // Capability 26, Monitor: the page's numbers in one call (GET /api/stats/summary). Capability 29, Health: the runtime's
 // connection, version and licence lines (GET /api/health?view=1). The server works both out; the CLI prints them.
 import type { Client } from './client.js';
-export { MONITOR_COSTS_NOTE, MONITOR_TITLE, COST_LIMIT, COST_ESTIMATE_NOTE, BUILDER_ROW_KEY, popoverCostLines, costText, hitText, savedText, NO_PRICE, allUnpriced, SAVED_LABEL, MONITOR_ORG_TITLE } from '@agentkubeapp/spec';
+import type { MonitorWindow } from '@agentkubeapp/spec';
+export { MONITOR_COSTS_NOTE, MONITOR_TITLE, MONITOR_WINDOWS, MONITOR_WINDOW_ERROR, DEFAULT_MONITOR_WINDOW, parseMonitorWindow, monitorWindowLabel, monitorCostsNote, monitorTitle, type MonitorWindow, COST_ESTIMATE_NOTE, BUILDER_ROW_KEY, popoverCostLines, costText, hitText, savedText, NO_PRICE, allUnpriced, SAVED_LABEL, MONITOR_ORG_TITLE } from '@agentkubeapp/spec';
 
 export interface MonitorSummaryInfo {
   view: {
@@ -21,15 +22,16 @@ export interface MonitorSummaryInfo {
   byModel: Array<{ provider: string; model: string; calls: number; [k: string]: unknown }>;
   byBuilder?: Record<string, unknown>;
   byEnvironment: Array<{ environment: string | null; conversations: number; calls: number; cost: number; [k: string]: unknown }>;
-  totals: { conversations: number; cost: number; calls: number };
-  window: { days: number; since: string; costLimit: number };
+  totals: { conversations: number; cost: number; calls: number; notCounted?: number };
+  /** Step 2 (S2-86): the one window every figure is over. */
+  window: { key: MonitorWindow; label: string; days: number | null; since: string | null };
 }
 export interface MonitorModelRowInfo { provider: string; model: string; calls: string; share?: string; input: string; cacheRead: string; cacheWrite: string; output: string; cache: string; cost: string; saved: string }
 export interface MonitorOrgInfo { projects: Array<{ project: string; calls: string; cache: string; cost: string; saved: string }>; models: MonitorModelRowInfo[]; mostUsed: string | null }
-/** GET /api/stats/summary. */
-export const monitorSummary = (c: Client) => c.request<MonitorSummaryInfo>('GET', '/api/stats/summary');
-/** GET /api/stats/organization: cost by project and the org-wide By model (the organization's Owner or Admin). */
-export const monitorOrganization = (c: Client) => c.request<MonitorOrgInfo & { window: { days: number; since: string } }>('GET', '/api/stats/organization');
+/** GET /api/stats/summary[?window=] (S2-86: 7d, 30d by default, 90d or all). */
+export const monitorSummary = (c: Client, window?: MonitorWindow) => c.request<MonitorSummaryInfo>('GET', `/api/stats/summary${window ? `?window=${window}` : ''}`);
+/** GET /api/stats/organization[?window=]: cost by project and the org-wide By model (the organization's Owner or Admin). */
+export const monitorOrganization = (c: Client, window?: MonitorWindow) => c.request<MonitorOrgInfo & { window: MonitorSummaryInfo['window'] }>('GET', `/api/stats/organization${window ? `?window=${window}` : ''}`);
 
 export interface HealthViewInfo {
   ok: boolean; agents?: number; workspace?: string;

@@ -24,3 +24,8 @@ export function inboxPickerOf(message: string | undefined): string | null {
 export const inboxTookOverText = (name: string): string => `${name} took this over`;
 /** Someone else holds the item (the console's Inbox command bar when it is not yours). */
 export const inboxHandlingText = (name: string): string => `${name} is handling this`;
+/** S2-09: the Conversation panel's words for the refusal "picked by <Name>" (it showed the server's raw text). */
+export const inboxPickedUpText = (name: string): string => `Picked up by ${name}`;
+/** A refused action's message as the Conversation panel shows it: "Picked up by <Name>" for the "picked by" refusal, else
+ *  the message as it is. */
+export const inboxRefusalText = (message: string): string => { const who = inboxPickerOf(message); return who ? inboxPickedUpText(who) : message; };

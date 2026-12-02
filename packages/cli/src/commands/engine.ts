@@ -1,11 +1,11 @@
 // Work package 2-1a: `aka agent-types [<type>]` (the agent types the builder chooses from, AgentTypes) and
 // `aka engine settings` (Settings › Engine › Orchestration's rows, EngineSettings). Read-only, as the console: the files
 // (agent-types/<type>.md, engine-settings.yaml, runtime.yaml) are edited in the repository.
-import { agentTypeView, agentTypesList, engineSettingsView, orchestrationCostLine } from '@agentkubeapp/core';
+import { agentTypeView, agentTypesList, engineRuntimeView, engineSettingsView, orchestrationCostLine, setEngineRuntime } from '@agentkubeapp/core';
 import { client, fields, json, type Ctx } from './context.js';
 
 const TYPES_USAGE = 'Usage: aka agent-types [<type>] [--json]';
-const ENGINE_USAGE = 'Usage: aka engine settings [--json]';
+const ENGINE_USAGE = 'Usage: aka engine settings [--json] | aka engine runtime [set ours|claude] [--json]';
 const SECTIONS = ['What it is', 'Required parts', 'Default steps', 'Questions the builder must ask'];
 
 export async function agentTypes(ctx: Ctx): Promise<number> {
@@ -36,9 +36,32 @@ export async function agentTypes(ctx: Ctx): Promise<number> {
   return 0;
 }
 
+/** Work package 2-12: `aka engine runtime` (Settings › Engine and gateway › Agent runtime's rows) and `aka engine runtime
+ *  set ours|claude` (its Change › Save). The words, the rows and every refusal (not available yet, Owner or Admin, Claude
+ *  needs an Anthropic key) are the server's, as the console shows them. */
+async function runtime(ctx: Ctx, rest: string[]): Promise<number> {
+  const { ui, io } = ctx;
+  if (rest.length === 0) {
+    const v = await engineRuntimeView(client(ctx));
+    if (json(ctx, v)) return 0;
+    if (!v.available) { io.out(`  ${ui.grey(v.message ?? '')}\n`); return 0; }
+    const w = Math.max(...v.rows.map((r) => r.k.length)) + 3;
+    const vw = Math.max(...v.rows.map((r) => r.v.length)) + 3;
+    for (const r of v.rows) io.out(`  ${ui.white(r.k.padEnd(w))}${r.v.padEnd(vw)}${ui.grey(r.d)}\n`);
+    io.out(`\n  ${ui.grey(v.can.set.allowed ? 'aka engine runtime set ours|claude to change it' : v.can.set.title)}\n`);
+    return 0;
+  }
+  if (rest[0] !== 'set' || rest.length !== 2) throw ctx.usage(ENGINE_USAGE);
+  const r = await setEngineRuntime(client(ctx), rest[1]);
+  if (json(ctx, r)) return 0;
+  io.out(`${ui.ok(r.message)}\n`);
+  return 0;
+}
+
 export async function engine(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
   const [, what, ...extra] = ctx.words;
+  if (what === 'runtime') return runtime(ctx, extra);
   if (what !== 'settings' || extra.length) throw ctx.usage(ENGINE_USAGE);
   const s = await engineSettingsView(client(ctx));
   if (json(ctx, s)) return 0;

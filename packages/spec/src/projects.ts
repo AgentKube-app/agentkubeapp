@@ -205,8 +205,7 @@ Life events, appeals and anything the guide does not answer go to HR Benefits th
 3. Report a life event (a new child): hand off to HR Benefits.
 
 ## 7. Agents
-- ${o.agent}
-
+${o.agent ? `- ${o.agent}\n` : ''}
 ## 8. Open questions
 - Who approves the final plan comparisons text?
 `;
@@ -231,8 +230,7 @@ Out of scope:
 ## 6. Test cases
 
 ## 7. Agents
-- ${o.agent}
-
+${o.agent ? `- ${o.agent}\n` : ''}
 ## 8. Open questions
 `;
 }

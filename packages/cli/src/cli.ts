@@ -1,9 +1,11 @@
 // The `agentkubeapp` / `aka` CLI, Cloud mode (open-source-cli.md §5, §5b). Every command calls one operation of the API
 // through @agentkubeapp/core and prints what comes back; the API decides everything. How it looks is
 // cli-look-and-feel.md; the drawing helpers are in ./ui.
+import { readFileSync, statSync } from 'node:fs';
+import nodePath from 'node:path';
 import {
-  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, channelVendor, clearToken, configDir, healthView, loadKey, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig,
-  type BuilderBlock, type PendingApproval, type StreamEvent,
+  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, builderSessionKey, channelVendor, clearToken, configDir, healthView, loadKey, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig,
+  type BuilderBlock, type BuilderSessionInfo, type PendingApproval, type StreamEvent,
 } from '@agentkubeapp/core';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command } from './commands.js';
 import { gateway } from './commands/gateway.js';
@@ -12,7 +14,8 @@ import { connectGitHub, projectRepository } from './commands/repository.js';
 import { projectRequirementsCommand } from './commands/requirements.js';
 import { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit, runAreaCommand } from './commands/index.js';
 import { lastChangeText } from './commands/context.js';
-import { SYM, cliVersion, header, headerLine, makeUi, padEnd, spinner, visibleWidth, wordWrap, type HeaderInfo, type Ui, type WordWrap } from './ui/index.js';
+import { deliverFiles } from './chat/files.js';
+import { SYM, cliVersion, header, headerLine, lineWrapper, makeUi, markdownStream, padEnd, renderMarkdown, spinner, visibleWidth, wordWrap, type HeaderInfo, type MarkdownStream, type Ui, type WordWrap } from './ui/index.js';
 import { chatScreen } from './chat/chat.js';
 import { runJson } from './chat/run-json.js';
 
@@ -44,12 +47,20 @@ export interface Io {
   pick?: (count: number, render: (i: number, selected: boolean) => string, initial?: number) => Promise<number | null>;
   /** Where ./out/ and /attach paths are; default the process's folder. */
   cwd?: string;
+  /** 2-1b (P7): the lines that came with the last answer (a paste into a terminal), taken off the input; none when piped. */
+  drain?: () => Promise<string[]>;
 }
 
 /** The message for a model that isn't set up (§22); other messages pass through. */
 const noModel = (ui: Ui) => `No model is set up for your account yet.\n  Add your key: ${ui.blue('aka connect models')} ${ui.grey('(opens Settings › Models and providers)')}`;
 export const NO_MODEL_MESSAGE = noModel(makeUi({ tty: false, env: {} }));
 const plainMessage = (ui: Ui, message: string) => (/no provider for model/i.test(message) ? noModel(ui) : isGatewayOffline(message) ? gatewayOffline(ui).replace(/^\S+ /, '') : message);
+/** S2-110: the first agent's name the console's New project suggests: the project's name as a slug, without a trailing year
+ *  ("Open enrollment 2027" → "open-enrollment"). */
+export const suggestedAgentName = (project: string): string => String(project ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63).replace(/-+$/, '').replace(/-?\d{4}$/, '');
+/** 2-10: the answers the console shows as a refusal in the server's words (no "Error N:"): not allowed, a conflict, a
+ *  file the server would not save. */
+export const isRefusal = (status: number) => status === 403 || status === 409 || status === 422;
 /** Exit code of a "not available yet" command, so a script can tell it did nothing. */
 export const EXIT_NOT_AVAILABLE = 2;
 
@@ -74,10 +85,18 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
    *  Description is `--description`, its Who sees it `--scope`); `aka gallery create` renames (`--tool a=b,…`, `--skill a=b,…`). */
   category?: string; title?: string; sample?: string; tool?: string; skill?: string;
   /** capability 26: `aka monitor` (the organization's view; the By project and By model tables). */
-  org?: boolean; 'by-project'?: boolean; 'by-model'?: boolean }
+  org?: boolean; 'by-project'?: boolean; 'by-model'?: boolean;
+  /** S2-110: `aka new project --no-agent` (the console's First agent unticked). */
+  'no-agent'?: boolean;
+  /** step 2 (S2-86): `aka monitor --window 7d|30d|90d|all`. */
+  window?: string;
+  /** 2-4: `aka copies take --resolve <file>#<n>=org|project,…` (See changes' conflict choices). */
+  resolve?: string;
+  /** 2-3b: `aka conversation <id> files view <name> --open` (opens the saved file or the site's link). */
+  open?: boolean }
 const VALUE_FLAGS = new Set(['base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
-  'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill']);
-const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model']);
+  'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve']);
+const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open']);
 
 export function parseArgs(argv: string[]): { words: string[]; flags: Flags } {
   const words: string[] = []; const flags: Flags = {};
@@ -128,8 +147,11 @@ function commandHelp(ui: Ui, words: string[]): string | null {
 
 /** Runs one command line. Resolves with the exit code. */
 export async function main(argv: string[], io0: Io): Promise<number> {
-  const io = withEcho(io0);
-  if (argv[0] === 'gateway') return gateway(argv.slice(1), io);
+  const io = withWrap(withEcho(io0), argv.includes('--plain') || argv.includes('--json'));
+  // 2-10: `aka --project p gateway status` is `aka gateway status --project p` (the options before the command go with it)
+  let at = 0;
+  while (at < argv.length && argv[at].startsWith('-')) at += /^--[a-z-]+$/.test(argv[at]) && VALUE_FLAGS.has(argv[at].slice(2)) ? 2 : 1;
+  if (argv[at] === 'gateway') return gateway([...argv.slice(at + 1), ...argv.slice(0, at)], io);
   let parsed: ReturnType<typeof parseArgs>;
   const dir = configDir(io.env);
   const cfg = readConfig(dir);
@@ -167,7 +189,8 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         const onUrl = (u: string) => {
           io.out(`  ${ui.grey(`If it doesn't open: ${u}`)}\n`);
           io.out(`  ${ui.grey(`Finish signing ${signup ? 'up' : 'in'} there. Waiting up to ${minutes} minute${minutes > 1 ? 's' : ''}…`)}\n`);
-          if (signup) io.out(`\n  ${ui.needs('Your account is waiting for approval.')}\n  ${ui.amber(`${SYM.needs} Run`)} ${ui.blue('aka login')} ${ui.amber("once it's approved. You'll get an email.")}\n`);
+          // S2-95: said as a condition; the person has not signed up yet, and the browser shows the approval page if it applies
+          if (signup) io.out(`\n  ${ui.needs('If your new account waits for approval, the browser says so.')}\n  ${ui.amber(`${SYM.needs} Then run`)} ${ui.blue('aka login')} ${ui.amber("once it's approved. You'll get an email.")}\n`);
         };
         const g = await browserSignIn({ base, mode: signup ? 'signup' : 'signin', publicKey: key.publicKey, open: io.open, fetch: io.fetch, timeoutMs: io.signinTimeoutMs, onUrl });
         updateConfig({ base, token: g.token, org: g.org, email: g.email, keyPath: key.keyPath }, dir);
@@ -198,21 +221,25 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         if (!name) throw new UsageError(`Usage: ${command('new project')!.usage}`);
         // the console shows "Require human approval" for a Workflow only; the CLI refuses it elsewhere instead of dropping it
         if (flags['require-approval'] && (flags.type ?? 'steps') !== 'workflow') throw new UsageError('--require-approval needs --type workflow (human approval is a Workflow option)');
+        if (flags['no-agent'] && flags.agent) throw new UsageError('--agent and --no-agent: pick one');
         needSignIn();
-        let agent = flags.agent?.trim();
-        if (!agent) {
-          // Piped: one line from stdin; empty or closed stdin gets the usage line.
-          agent = ((await io.ask(`  ${ui.needs('First agent name:')} `)) ?? '').trim();
-          if (!agent) throw new UsageError(`Usage: ${command('new project')!.usage}${io.interactive === false ? " (the first agent's name: --agent <name>)" : ''}`);
+        // S2-110: the first agent is optional, on by default (the console's First agent ticked, its name following the
+        // project's). --no-agent leaves it out; asked: Enter takes the suggested name, "-" leaves it out.
+        let agent = flags['no-agent'] ? '' : flags.agent?.trim() ?? '';
+        if (!agent && !flags['no-agent']) {
+          const suggested = suggestedAgentName(name);
+          const typed = ((await io.ask(`  ${ui.needs(`First agent name ${suggested ? `[${suggested}] (- for none)` : '(Enter for none)'}:`)} `)) ?? '').trim();
+          agent = typed === '-' ? '' : typed || suggested;
         }
         // Capability 5: the console's New project form ("Require human approval": --require-approval; the server keeps it for
-        // a Workflow only), then the new project becomes the current one, as the console opens it.
-        const r = await sdk().createProject({ name, type: flags.type ?? 'steps', agent, start: flags.example ? 'example' : 'empty', ...(flags['require-approval'] ? { requireApproval: true } : {}) });
+        // a Workflow only), then the new project becomes the current one, as the console opens it. S2-110: the first agent
+        // is named, not written: it is built with the builder's questions (aka build <agent>, the console's New agent).
+        const r = await sdk().createProject({ name, type: flags.type ?? 'steps', ...(agent ? { agent, agentFile: false } : {}), start: flags.example ? 'example' : 'empty', ...(flags['require-approval'] ? { requireApproval: true } : {}) });
         const slug = String(r.project.slug ?? name);
         io.out(`  ${ui.ok(`Created project ${ui.white(slug)}`)}\n${(r.files ?? []).map((f) => `    ${ui.grey(f)}\n`).join('')}`);
         updateConfig({ project: slug }, dir);
         io.out(`  ${ui.ok(`Project: ${ui.white(slug)} for every command (--project overrides it)`)}\n`);
-        io.out(`\n  Next: ${ui.blue(`aka build ${agent} "What it should do"`)}\n`);
+        io.out(agent ? `\n  Next: build its first agent: ${ui.blue(`aka build ${agent} "What it should do"`)}\n` : `\n  Next: ${ui.blue('aka build <agentname> "What it should do"')}\n`);
         return 0;
       }
       case 'project': {
@@ -225,8 +252,13 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         if (rest.length) throw new UsageError(`Usage: ${command('project')!.usage}`);
         needSignIn();
         const { project } = await sdk().project(w1);
+        // C19: opening a project switches to it, as the console's project picker does (a 404 above switches nothing)
+        const slug = String((project as { slug?: unknown }).slug ?? w1);
+        updateConfig({ project: slug }, dir);
         // Capability 5: a readable summary like the other show commands; --json the raw object
-        io.out(flags.json ? `${JSON.stringify(project)}\n` : projectSummary(ui, project));
+        if (flags.json) { io.out(`${JSON.stringify(project)}\n`); return 0; }
+        io.out(projectSummary(ui, project));
+        io.out(`  ${ui.ok(`Project: ${ui.white(slug)} for every command (--project overrides it)`)}\n`);
         return 0;
       }
       // capability 10: `aka build agent <name>` is the same command (the alias names what is built)
@@ -235,7 +267,7 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         : await build(sdk, w1, rest.join(' ').trim(), flags, ui, io, needSignIn);
       // capability 23: `aka env` and `aka deploy` are commands/release.ts (runAreaCommand above); promote and rollback stay
       // "not available yet" (a real deploy, promote or rollback is a separate product decision)
-      case 'test': case 'promote': case 'rollback': case 'notify': case 'audit': return notYet(w0);
+      case 'promote': case 'rollback': case 'notify': case 'audit': return notYet(w0);
       // capability 14: inbox, pick, approve and changes are commands/inbox.ts (runAreaCommand above)
       // capability 19: schedule (one schedule's Pause / Resume) is commands/schedules.ts (runAreaCommand above)
       case 'connect': {
@@ -274,12 +306,21 @@ export async function main(argv: string[], io0: Io): Promise<number> {
     if (e instanceof ApiError && isPlanLimit(e.message, e.body)) { io.err(`${planLimit(ui, e.message)}\n`); return 1; }
     if (e instanceof ApiError && isGatewayOffline(e.message)) { io.err(`${gatewayOffline(ui)}\n`); return 1; }
     if (e instanceof ApiError) {
-      io.err(`${ui.fail(e.status === 401 ? signedOut(ui) : `Error ${e.status}: ${plainMessage(ui, e.message)}`)}\n`);
+      // 2-10: a refusal (403, 409, 422) is the server's message alone, as the console shows it; other errors keep their status
+      io.err(`${ui.fail(e.status === 401 ? signedOut(ui) : isRefusal(e.status) ? plainMessage(ui, e.message) : `Error ${e.status}: ${plainMessage(ui, e.message)}`)}\n`);
       return 1;
     }
     io.err(`${ui.fail(plainMessage(ui, (e as Error).message))}\n`);
     return 1;
   }
+}
+
+/** S2-112 (2-10): on a terminal, a whole printed line longer than its width is broken at spaces (indented as it starts),
+ *  never mid-word by the terminal. Plain output (--plain, --json, piped) is left as it is. */
+function withWrap(io: Io, plain: boolean): Io {
+  if (plain || io.tty !== true || !(io.columns && io.columns > 0)) return io;
+  const wrap = lineWrapper(() => io.columns ?? 0);
+  return { ...io, out: (t) => io.out(wrap(t)), err: (t) => io.err(wrap(t)) };
 }
 
 /** When stdin isn't a terminal, each line read is printed after its prompt, so a scripted transcript shows what was asked. */
@@ -354,23 +395,69 @@ export function describeApproval(ui: Ui, agent: string, a: PendingApproval): str
 }
 export const approvalPrompt = (ui: Ui) => `${ui.needs('Approve? (y/n)')} `;
 
+/** C4 c (step 2-2): one line per worker event: started (agent, item, n of m), done or failed, and what was collected.
+ *  `names` keeps each worker's agent (and item) from its start for its end line. */
+export function workerLine(ui: Ui, ev: StreamEvent, names: Map<string, string>): string {
+  const id = typeof ev.id === 'string' ? ev.id : '';
+  if (ev.type === 'worker_start') {
+    const who = `${typeof ev.agent === 'string' ? ev.agent : 'worker'}${typeof ev.item === 'string' && ev.item ? ` · ${ev.item}` : ''}`;
+    names.set(id, who);
+    const n = typeof ev.index === 'number' && typeof ev.of === 'number' ? ` (${ev.index + 1} of ${ev.of})` : '';
+    return `${ui.grey(`  ${SYM.tool} worker ${who}${n}`)} ${ui.grey('started')}`;
+  }
+  if (ev.type === 'worker_end') {
+    const who = names.get(id) ?? 'worker';
+    return ev.ok === true ? `${ui.grey(`  ${SYM.tool} worker ${who}`)} ${ui.green(`${SYM.ok} done`)}` : `${ui.grey(`  ${SYM.tool} worker ${who}`)} ${ui.red(`${SYM.fail} failed`)} ${ui.grey(typeof ev.error === 'string' ? ev.error : '')}`;
+  }
+  if (ev.type === 'collect' && typeof ev.into === 'string') return ui.grey(`  ${SYM.result} collected ${typeof ev.count === 'number' ? `${ev.count} result${ev.count === 1 ? '' : 's'}` : 'results'} into ${ev.into}`);
+  return '';
+}
+
+/** A failed error's one line: its last meaningful line (a Python or Node traceback ends with the exception; an installer's
+ *  line comes before the error), at most 200 characters. */
+export function errorLine(text: string): string {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return '';
+  const pick = [...lines].reverse().find((l) => !/^(at |File "|\^+$|~+$|Traceback|…)/.test(l)) ?? lines[lines.length - 1];
+  return pick.length > 200 ? `${pick.slice(0, 199)}…` : pick;
+}
+/** P11 (2-3b): an action event's failure (null: it worked): its error, or its own result saying ok: false. */
+export function actionError(ev: { error?: unknown; result?: unknown; [k: string]: unknown }): string | null {
+  if (typeof ev.error === 'string' && ev.error) return errorLine(ev.error);
+  let r = ev.result;
+  if (typeof r === 'string') { try { r = JSON.parse(r); } catch { /* text: worked */ } }
+  if (r && typeof r === 'object' && !Array.isArray(r) && (r as { ok?: unknown }).ok === false) {
+    const o = r as { error?: unknown; message?: unknown; stderr?: unknown };
+    const why = [o.error, o.message, o.stderr].find((x): x is string => typeof x === 'string' && !!x.trim());
+    return why ? errorLine(why) : '';
+  }
+  return null;
+}
+
 /** Prints a turn's stream (§9.1, §9.5): the reply after `name ›`, tool runs, errors, files. `failed.errors` counts the errors. */
 export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix?: string; tools?: boolean; missing?: { agent?: string }; memory?: { agent: string } } = {}) {
   const failed = o.failed ?? { errors: 0 };
   let inText = false;
   let wait: { stop: () => void } | null = spinner(ui, io.out);
   const settle = () => { wait?.stop(); wait = null; };
-  /** On a terminal the reply wraps on word boundaries at its width; piped, it passes through. */
+  /** On a terminal the reply wraps on word boundaries at its width; piped, it passes through. C18 (2-10): on a terminal
+   *  its Markdown is drawn (bold, lists, tables, code); plain output (--plain, --json, piped, NO_COLOR) keeps the raw text. */
   const width = io.tty && io.columns ? io.columns : 0;
-  let wrap: WordWrap = wordWrap(0);
-  const endText = () => { if (inText) { io.out(`${wrap.flush()}\n`); inText = false; } };
+  let wrap: WordWrap | MarkdownStream = wordWrap(0);
+  const endText = () => {
+    if (!inText) return;
+    const rest = wrap.flush();
+    io.out('atLineStart' in wrap && (rest ? rest.endsWith('\n') : wrap.atLineStart()) ? rest : `${rest}\n`);
+    inText = false;
+  };
+  const workers = new Map<string, string>();
   const fn = (ev: StreamEvent) => {
     if (ev.type === 'text' && typeof ev.delta === 'string') {
       settle();
       if (!inText) {
         const prefix = o.prefix ? `${ui.white(`${o.prefix} ${SYM.prompt}`)} ` : '';
         if (prefix) io.out(prefix);
-        wrap = wordWrap(width, visibleWidth(prefix));
+        wrap = ui.plain ? wordWrap(width, visibleWidth(prefix)) : markdownStream(ui, width, visibleWidth(prefix));
         inText = true;
       }
       const text = wrap.push(ev.delta);
@@ -380,19 +467,31 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
       const nf = /^agent "(.+)" not found$/.exec(ev.message);
       if (nf && o.missing) { o.missing.agent = nf[1]; return; }
       endText(); io.err(`${ui.fail(plainMessage(ui, ev.message))}\n`);
+    } else if (ev.type === 'runtime') {
+      // 2-12: the console's notice (the server's warning when ours runs instead of Claude) or its "runs on Claude" line
+      settle(); endText();
+      if (typeof ev.warning === 'string' && ev.warning) io.out(`${ui.amber(`  ! ${ev.warning}`)}\n`);
+      else if (ev.runtime === 'claude') io.out(`${ui.grey('  runs on Claude')}\n`);
     } else if (ev.type === 'files' && Array.isArray(ev.files)) {
       settle(); endText();
       io.out(`${ui.grey(`  ${SYM.result} files`)} ${(ev.files as Array<{ name: string }>).map((f) => f.name).join(', ')}\n`);
     } else if (ev.type === 'action' && typeof ev.skill === 'string' && o.tools) {
       settle(); endText();
-      const err = typeof ev.error === 'string' ? ev.error : '';
-      io.out(`${ui.grey(`  ${SYM.tool} ${ev.skill}`)} ${err ? `${ui.red(`${SYM.fail} failed`)} ${ui.grey(err)}` : ui.green(SYM.ok)}\n`);
+      // P11 (2-3b): a tool whose own result says it failed ({ ok: false }) is a failure too, and a traceback is cut to its
+      // last line (the exception), as the console's tool row does
+      const err = actionError(ev);
+      io.out(`${ui.grey(`  ${SYM.tool} ${ev.skill}`)} ${err !== null ? `${ui.red(`${SYM.fail} failed`)}${err ? ` ${ui.grey(err)}` : ''}` : ui.green(SYM.ok)}\n`);
     } else if (ev.type === 'memory_proposed' && o.memory && typeof ev.id === 'string' && typeof ev.text === 'string') {
       // capability 17 (M3): the console's proposal card ("Wants to remember: …" with Accept / Dismiss) as a line with the
       // two commands; the chat goes on (nothing waits for an answer)
       settle(); endText();
       const a = o.memory.agent;
       io.out(`${ui.grey(`  ${SYM.result}`)} Wants to remember: ${ui.white(ev.text)}\n${ui.grey(`    aka ${a} memory accept ${ev.id} · aka ${a} memory dismiss ${ev.id}`)}\n`);
+    } else if (o.tools && (ev.type === 'worker_start' || ev.type === 'worker_end' || ev.type === 'collect')) {
+      // C4 c (step 2-2): the workers' progress, as the console's run row shows it (who, which item, n of m, done or failed)
+      settle(); endText();
+      const line = workerLine(ui, ev, workers);
+      if (line) io.out(`${line}\n`);
     } else if (ev.type === 'stopped') { settle(); endText(); io.out(`${ui.grey('[stopped]')}\n`); }
     else if (ev.type === 'approval_needed' || ev.type === 'done') { settle(); endText(); }
   };
@@ -430,6 +529,13 @@ async function runOnce(api: AgentKubeApp, agent: string, message: string, flags:
   });
   p.end();
   if (missing.agent) await noSuchAgent(api, ui, io, missing.agent);
+  // C12 (2-3b): the files the run made are saved to ./out/, as in the chat (--yes saves without asking; piped input never
+  // waits on a question and says how to get them later)
+  const made = r.files.filter((f) => f.from === 'agent');
+  if (made.length) {
+    if (flags.yes || io.interactive !== false) await deliverFiles(api, r.session, made, flags.yes ? 'always' : 'ask', ui, io, io.cwd ?? process.cwd());
+    else io.out(`${ui.grey(`  ${SYM.result} files`)} ${[...new Set(made.map((f) => f.name))].join(', ')} ${ui.grey(`(get them: aka conversation ${r.session} files download --all)`)}\n`);
+  }
   return r.errors.length ? 1 : 0;
 }
 
@@ -468,6 +574,38 @@ function proposedRows(ui: Ui, blocks: BuilderBlock[]): string[] {
   return rows.map((r) => `  ${r.mark} ${r.path.padEnd(w)}${ui.grey(r.note)}`);
 }
 
+const STRUCTURE_LINE = /^\**\s*structure\s*\**\s*:\s*\**\s*/i;
+/** The playback as the console's card shows it: the structure once (the block's own, else the summary's "Structure:" line),
+ *  then every other summary line, each indented (2-1a's record showed the structure twice and only the first line indented). */
+export function playbackLines(ui: Ui, pb: { summary?: string; structure?: string }): string {
+  const lines = String(pb.summary ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const own = (pb.structure ?? '').trim().replace(STRUCTURE_LINE, '');
+  const inSummary = lines.find((l) => STRUCTURE_LINE.test(l.replace(/^[-*•]\s*/, '')));
+  const structure = own || (inSummary ? inSummary.replace(/^[-*•]\s*/, '').replace(STRUCTURE_LINE, '').replace(/\*+$/, '').trim() : '');
+  const rest = lines.filter((l) => !STRUCTURE_LINE.test(l.replace(/^[-*•]\s*/, '')));
+  // C18, S2-112 (2-10): on a terminal each line's Markdown is drawn and wrapped on words at its width; plain: as written
+  const line = (l: string) => (ui.plain ? `  ${l}\n` : renderMarkdown(ui, l, ui.columns, 2));
+  return `${structure ? `  ${ui.grey('Structure')}  ${structure}\n` : ''}${rest.map(line).join('')}`;
+}
+
+/** Text files /attach sends in the builder chat (an agent definition, notes, requirements). */
+const ATTACH_TEXT = /\.(?:md|markdown|txt|ya?ml|json|csv|prompt|instructions)$/i;
+/** The most /attach sends in one message. */
+export const ATTACH_MAX_BYTES = 200_000;
+/** P7 (2-1b): `/attach <file> [what to do]` in the builder chat: the file's text, sent as the message. */
+function attachedMessage(file: string, ask: string | undefined, cwd: string, ui: Ui, io: Io): string {
+  const full = nodePath.resolve(cwd, file);
+  const st = statSync(full);
+  if (!st.isFile()) throw new Error(`${file} is not a file`);
+  if (!ATTACH_TEXT.test(full)) throw new Error(`${nodePath.basename(full)}: the builder reads text files (.md, .txt, .yaml, .json, .csv)`);
+  if (st.size > ATTACH_MAX_BYTES) throw new Error(`${nodePath.basename(full)} is ${Math.round(st.size / 1024)} KB; the builder reads up to ${ATTACH_MAX_BYTES / 1000} KB at once`);
+  const name = nodePath.basename(full);
+  const text = readFileSync(full, 'utf8').replace(/\r\n/g, '\n');
+  const n = text.split('\n').length;
+  io.out(`  ${ui.ok(`Attached ${name} (${n} line${n === 1 ? '' : 's'})`)}\n`);
+  return `${ask?.trim() || `Build an agent from ${name}.`}\n\n${name}:\n${text}`;
+}
+
 async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, description: string, flags: Flags, ui: Ui, io: Io, needSignIn: () => void, cmd: 'build' | 'build agent' = 'build'): Promise<number> {
   needSignIn();
   const name = (nameArg ?? (await io.ask(`  ${ui.needs('Agent name:')} `)) ?? '').trim();
@@ -482,36 +620,141 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
   // An existing agent opens the builder on it (change); a new name opens a new-agent builder, as the console's New agent
   // does, and the first message names the agent.
   const exists = (await api.agents()).some((a) => a.name === name);
-  const { id } = await api.createBuilderSession(exists ? name : undefined);
-  io.out(`${ui.blue(`${SYM.brand} Builder`)}  ${exists ? 'Changing' : 'Creating'} ${ui.white(name)}  ${ui.grey('· empty line or Ctrl-D ends')}\n\n`);
-  if (!exists && description) description = `Create a new agent named ${name}. ${description}`;
+  // 2-1b (C10): the builder conversation of this agent is remembered (as the console keeps it per organization and agent),
+  // so `aka build agent X` again continues it, with any proposal not applied yet offered again.
+  const dir = configDir(io.env);
+  const cfg = readConfig(dir);
+  const memo = builderSessionKey(cfg.org, flags.project ?? cfg.project, name);
+  let resumed: BuilderSessionInfo | null = null;
+  const savedId = cfg.builderSessions?.[memo];
+  if (savedId) resumed = await api.builderSession(savedId).catch(() => null);
+  const id = resumed ? resumed.id : (await api.createBuilderSession(exists ? name : undefined, { surface: 'cli' })).id;
+  if (!resumed || savedId !== id) updateConfig({ builderSessions: { ...(cfg.builderSessions ?? {}), [memo]: id } }, dir);
+  // A conversation that has spoken before is no longer "new": the agent's name was given in its first message.
+  const continuing = !!resumed && resumed.transcript.length > 0;
+  io.out(`${ui.blue(`${SYM.brand} Builder`)}  ${exists ? 'Changing' : 'Creating'} ${ui.white(name)}  ${ui.grey(`· ${continuing ? 'continuing your conversation · /new starts over · ' : ''}paste or /attach a file · empty line or Ctrl-D ends`)}\n\n`);
+  if (!exists && !continuing && description) description = `Create a new agent named ${name}. ${description}`;
   const failed = { errors: 0 };
   /** The options of the builder's last question: a bare number answers with that option (§8.2). */
   let options: string[] = [];
+  /** 2-1b (C1/P4): the last playback's guardrails, as the console's ticks: required ones on, suggestions picked by number. */
+  let rails: Array<{ text: string; required: boolean }> = [];
+  const suggestions = () => rails.filter((g) => !g.required);
   /** The next builder message; a bare y/n here has nothing to approve, so it isn't sent. */
   const askMessage = async (): Promise<string | null> => {
     for (;;) {
       const l = await io.ask(you(ui));
-      if (l === null || !yesOrNo(l)) {
-        const n = l === null ? NaN : Number(l.trim());
-        return Number.isInteger(n) && n >= 1 && n <= options.length ? options[n - 1] : l;
+      if (l === null) return null;
+      // P7: a pasted text (an agent definition) is one message, its empty lines included; """ … """ does the same when
+      // typed or piped; /attach <file> sends a text file's content.
+      let text = l;
+      if (l.trim() === '"""') {
+        const lines: string[] = [];
+        for (;;) { const m = await io.ask(''); if (m === null || m.trim() === '"""') break; lines.push(m); }
+        text = lines.join('\n');
+      } else {
+        const more = (await io.drain?.()) ?? [];
+        if (more.length) text = [l, ...more].join('\n');
+      }
+      if (text.includes('\n')) { io.out(`  ${ui.grey(`(${text.split('\n').length} lines pasted)`)}\n`); return text; }
+      if (!text.trim()) return text;
+      const attach = /^\/attach\s+(\S+)(?:\s+([\s\S]+))?$/.exec(text.trim());
+      if (attach) {
+        try { return attachedMessage(attach[1], attach[2], io.cwd ?? process.cwd(), ui, io); } catch (e) { io.err(`  ${ui.fail((e as Error).message)}\n`); continue; }
+      }
+      if (/^\/new\s*$/.test(text.trim())) return '/new';
+      if (/^\/attach\b/.test(text.trim())) { io.err(`  ${ui.fail('Usage: /attach <file> [what to do with it]')}\n`); continue; }
+      // the playback's guardrails: "go ahead 1 3" (or y 1 3, or just 1 3) keeps those suggestions, as ticking them
+      if (rails.length) {
+        const pick = /^(?:(?:y(?:es)?|go ahead|ok(?:ay)?|confirm(?:ed)?|looks good)\b[\s,.:]*)?((?:\d+[\s,]*)*)$/i.exec(text.trim());
+        if (pick && (pick[1].trim() || !yesOrNo(text) || /^y(es)?$/i.test(text.trim()))) {
+          const nums = (pick[1].match(/\d+/g) ?? []).map(Number);
+          const sug = suggestions();
+          const bad = nums.filter((n) => n < 1 || n > sug.length);
+          if (bad.length) { io.err(`  ${ui.fail(`No guardrail ${bad.join(', ')}: pick from 1 to ${sug.length}.`)}\n`); continue; }
+          const ticked = [...rails.filter((g) => g.required).map((g) => g.text), ...nums.map((n) => sug[n - 1].text)];
+          rails = [];
+          // the console's "Go ahead" (Playback.tsx goAheadText)
+          return ticked.length ? `Go ahead. Guardrails: ${[...new Set(ticked)].join('; ')}` : 'go ahead';
+        }
+      }
+      if (!yesOrNo(text)) {
+        const n = Number(text.trim());
+        return Number.isInteger(n) && n >= 1 && n <= options.length ? options[n - 1] : text;
       }
       io.out(`  ${ui.grey('Nothing to approve.')}\n`);
     }
   };
   const builderSays = `${ui.white(`Builder ${SYM.prompt}`)} `;
   const optionRow = (opts: string[]) => `  ${opts.map((x, i) => `${ui.blue(String(i + 1))} ${x}`).join('   ')}`;
-  let next: string | null = description || (await askMessage());
-  if (!exists && next && !description) next = `Create a new agent named ${name}. ${next}`;
   /** Follow-ups sent without the person typing (the console's automatic mode allows 5 rounds). */
   let autoRounds = 0;
   /** The cap: the server's (its answer to applying proposals), else 5. */
   let maxRounds = MAX_AUTO_ROUNDS;
+  /** Apply the proposals, as Apply all; the next message (the builder's follow-up), or null. */
+  const offer = async (blocks: BuilderBlock[], messageOf: Map<BuilderBlock, { text: string }>, spoke: boolean, title?: string): Promise<string | null> => {
+    const changes = blocks.some((b) => b.type === 'diff');
+    io.out(`${spoke ? '\n' : ''}${builderSays}${title ?? (changes ? 'Proposed changes:' : 'Proposed files:')}\n${proposedRows(ui, blocks).join('\n')}\n\n`);
+    let apply = !!flags.yes;
+    if (!apply) {
+      let prompt = `  ${ui.needs('Apply all? (y/n · d to see the changes)')} `;
+      for (;;) {
+        const a = await io.ask(prompt);
+        if (a !== null && /^d$/i.test(a.trim())) { io.out(showChanges(ui, blocks)); prompt = `  ${ui.needs('Apply all? (y/n)')} `; continue; }
+        // C10: leaving here (Ctrl-D, the end of input) is not a "no": nothing is dismissed, and the next aka build of this
+        // agent offers it again
+        if (a === null) { io.out(`\n  ${ui.grey(`Not applied yet: aka build agent ${name} offers it again.`)}\n`); return null; }
+        apply = yes(a);
+        break;
+      }
+    }
+    if (!apply) {
+      for (const b of blocks) if (b.type !== 'proposal') await api.builderReject(id, { blockType: b.type, path: b.path });
+      io.out(`  ${ui.grey('Not applied.')}\n`);
+      return null;
+    }
+    // Capability 10: the server applies them (the Proposals interface, the console's rules) and words the follow-ups.
+    const r = await api.applyProposals(id, blocks.map((x) => (x.type === 'diff' ? { ...x, text: messageOf.get(x)?.text ?? '' } : x)));
+    maxRounds = r.maxAutoRounds || MAX_AUTO_ROUNDS;
+    let after: string | null = null;
+    // the console's words: new files are Created, changes are Applied
+    if (r.created.length) io.out(`  ${ui.ok(`Created ${r.created.join(', ')}`)}\n`);
+    if (r.applied.length) io.out(`  ${ui.ok(`Applied ${r.applied.join(', ')}`)}\n`);
+    // 2-4 (C6): an organization tool or skill other projects use was copied into this project, not changed: the console's note
+    for (const n of r.notices ?? []) if (/ is also used by /.test(n.text)) io.out(`  ${ui.needs(n.text)}\n`);
+    if (r.failed.length) io.out(`  ${ui.fail(`Not applied: ${r.failed.join('; ')}.`)} ${ui.grey('Everything else was applied.')}\n`);
+    for (const h of r.held) io.out(`  ${ui.fail(`Not created: ${h.path}`)} ${ui.grey(`· waits for ${h.waitsFor.join(', ')}`)}\n`);
+    if (r.skipped.length) {
+      for (const s of r.skipped) io.out(`  ${ui.fail(`Not created: ${s.path}`)} ${ui.grey(`· ${s.reason}`)}\n`);
+      io.out(`  ${ui.grey('The builder was told and is fixing it…')}\n`);
+      after = r.followUp ?? null;
+    } else if (r.written.length) after = r.carryOn ?? null;
+    // only for an agent this apply created (the console then opens it, or lists it with Open), never for a change
+    for (const a of r.agents) io.out(`\n  Try it: ${ui.blue(`aka ${a} chat`)}\n`);
+    return after;
+  };
+  // C10: what the last visit proposed and was not applied comes back first.
+  if (continuing && resumed?.pending?.length) {
+    const blocks = resumed.pending.map((p): BuilderBlock => (p.type === 'diff' ? { type: 'diff', path: p.path, diff: p.diff, applies: true } : { type: 'source', path: p.path, content: p.content }));
+    const followUp = await offer(blocks, new Map(), false, 'Still waiting from last time:');
+    io.out('\n');
+    if (followUp && !description) description = followUp;
+  }
+  let next: string | null = description || (await askMessage());
+  // a pasted definition keeps its first line (its `---`) on a line of its own
+  if (!exists && !continuing && next && !description && next !== '/new') next = `Create a new agent named ${name}.${next.includes('\n') ? '\n\n' : ' '}${next}`;
   while (next && next.trim()) {
+    // C10: /new starts the builder conversation of this agent over (the console's New conversation)
+    if (next.trim() === '/new') {
+      const fresh = (await api.createBuilderSession(exists ? name : undefined, { surface: 'cli' })).id;
+      updateConfig({ builderSessions: { ...(readConfig(dir).builderSessions ?? {}), [memo]: fresh } }, dir);
+      io.out(`  ${ui.grey('A new builder conversation.')}\n\n`);
+      return build(sdk, name, '', flags, ui, io, () => undefined, cmd);
+    }
     const blocks: BuilderBlock[] = [];
     /** Capability 10: the text of the builder message each block came in (a change's commit message is its first line, as in the console). */
     let message = { text: '' }; const messageOf = new Map<BuilderBlock, { text: string }>();
-    options = [];
+    options = []; rails = [];
     let stopping: Promise<unknown> | null = null;
     const off = io.onInterrupt(() => { stopping ??= api.builderStop(id).catch(() => undefined); });
     const p = printer(ui, io, { failed, prefix: 'Builder' });
@@ -527,7 +770,7 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
         const b = ev.block as { type: string; text?: string; options?: string[]; questions?: Array<{ question: string; options: string[] }> };
         if (b.type === 'source' || b.type === 'diff' || b.type === 'proposal') { blocks.push(ev.block as BuilderBlock); messageOf.set(ev.block as BuilderBlock, message); }
         else if (b.type === 'question') { say(ui.needs(b.text ?? '')); if (b.options?.length) { options = b.options; io.out(`${optionRow(b.options)}\n`); } }
-        else if (b.type === 'notice') { say(b.text ?? ''); if (b.options?.length) io.out(`${optionRow(b.options)}\n`); }
+        else if (b.type === 'notice') { say(ui.plain ? b.text ?? '' : renderMarkdown(ui, b.text ?? '', 0).replace(/\n$/, '')); if (b.options?.length) io.out(`${optionRow(b.options)}\n`); }
         else if (b.type === 'ask') {
           const qs = b.questions ?? [];
           for (const q of qs) { say(ui.needs(q.question)); io.out(`${optionRow(q.options)}\n`); }
@@ -537,48 +780,19 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
           const pb = ev.block as { summary?: string; structure?: string; guardrails?: Array<{ text: string; required: boolean }> };
           p.end();
           if (!spoke) { io.out(`${builderSays}Here's what I'll build:\n`); spoke = true; }
-          if (pb.structure) io.out(`  ${ui.grey('Structure')}  ${pb.structure}\n`);
-          if (pb.summary) io.out(`  ${pb.summary}\n`);
-          if (pb.guardrails?.length) io.out(`\n  ${ui.white('Suggested guardrails')}\n${pb.guardrails.map((g) => `    ${ui.ok(g.text)}${g.required ? ` ${ui.grey('(required)')}` : ''}`).join('\n')}\n`);
-          io.out(`\n  ${ui.needs('Reply to confirm, or say what to change.')}\n`);
+          io.out(playbackLines(ui, pb));
+          // C1/P4: the console's ticks: required ones always kept; suggestions kept by number with the go-ahead
+          rails = (pb.guardrails ?? []).filter((g) => g && typeof g.text === 'string' && g.text.trim());
+          const sug = rails.filter((g) => !g.required);
+          if (rails.length) {
+            io.out(`\n  ${ui.white('Guardrails')}\n${rails.map((g) => (g.required ? `    ${ui.ok(g.text)} ${ui.grey('(required, always kept)')}` : `    ${ui.blue(String(sug.indexOf(g) + 1))} ${g.text}`)).join('\n')}\n`);
+          }
+          io.out(`\n  ${ui.needs(sug.length ? 'Reply "go ahead" (add the numbers of the guardrails to keep, e.g. go ahead 1 2), or say what to change.' : 'Reply to confirm, or say what to change.')}\n`);
         }
       });
     } finally { p.end(); off(); await stopping; }
     next = null;
-    if (blocks.length) {
-      const changes = blocks.some((b) => b.type === 'diff');
-      io.out(`${spoke ? '\n' : ''}${builderSays}${changes ? 'Proposed changes:' : 'Proposed files:'}\n${proposedRows(ui, blocks).join('\n')}\n\n`);
-      let apply = !!flags.yes;
-      if (!apply) {
-        let prompt = `  ${ui.needs('Apply all? (y/n · d to see the changes)')} `;
-        for (;;) {
-          const a = await io.ask(prompt);
-          if (a !== null && /^d$/i.test(a.trim())) { io.out(showChanges(ui, blocks)); prompt = `  ${ui.needs('Apply all? (y/n)')} `; continue; }
-          apply = yes(a);
-          break;
-        }
-      }
-      if (apply) {
-        // Capability 10: the server applies them (the Proposals interface, the console's rules) and words the follow-ups.
-        const r = await api.applyProposals(id, blocks.map((x) => (x.type === 'diff' ? { ...x, text: messageOf.get(x)?.text ?? '' } : x)));
-        maxRounds = r.maxAutoRounds || MAX_AUTO_ROUNDS;
-        // the console's words: new files are Created, changes are Applied
-        if (r.created.length) io.out(`  ${ui.ok(`Created ${r.created.join(', ')}`)}\n`);
-        if (r.applied.length) io.out(`  ${ui.ok(`Applied ${r.applied.join(', ')}`)}\n`);
-        if (r.failed.length) io.out(`  ${ui.fail(`Not applied: ${r.failed.join('; ')}.`)} ${ui.grey('Everything else was applied.')}\n`);
-        for (const h of r.held) io.out(`  ${ui.fail(`Not created: ${h.path}`)} ${ui.grey(`· waits for ${h.waitsFor.join(', ')}`)}\n`);
-        if (r.skipped.length) {
-          for (const s of r.skipped) io.out(`  ${ui.fail(`Not created: ${s.path}`)} ${ui.grey(`· ${s.reason}`)}\n`);
-          io.out(`  ${ui.grey('The builder was told and is fixing it…')}\n`);
-          next = r.followUp ?? null;
-        } else if (r.written.length) next = r.carryOn ?? null;
-        // only for an agent this apply created (the console then opens it, or lists it with Open), never for a change
-        for (const a of r.agents) io.out(`\n  Try it: ${ui.blue(`aka ${a} chat`)}\n`);
-      } else {
-        for (const b of blocks) if (b.type !== 'proposal') await api.builderReject(id, { blockType: b.type, path: b.path });
-        io.out(`  ${ui.grey('Not applied.')}\n`);
-      }
-    }
+    if (blocks.length) next = await offer(blocks, messageOf, spoke);
     io.out('\n');
     if (next && ++autoRounds > maxRounds) next = null;
     if (!next) { autoRounds = 0; next = await askMessage(); }
@@ -610,7 +824,8 @@ export function appHeader(ui: Ui, info: HeaderInfo, columns: number): string[] {
 /** The status bar (§4.1), with the default model when it is known. */
 export function appStatus(io: Pick<Io, 'env'>, model?: string): string {
   const cfg = readConfig(configDir(io.env));
-  return `Cloud mode · ${cfg.token ? cfg.org ?? '?' : 'not signed in'}${model ? ` · ${model}` : ''} · /help`;
+  // S2-111 (2-10): the fixed "Cloud mode" goes, as it went from aka status (capability 29)
+  return `${cfg.token ? cfg.org ?? '?' : 'not signed in'}${model ? ` · ${model}` : ''} · /help`;
 }
 
 /** Commands after which the app reads its header again. */

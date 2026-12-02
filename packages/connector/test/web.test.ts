@@ -54,7 +54,18 @@ describe('read_page on the connector', () => {
     let asked: string[] = [];
     const rendered = await readPage({ url: 'https://example.org/', allow: ['example.org'] }, { resolve: PUBLIC, fetchImpl: f, render: async (_u, allow) => { asked = allow; return '<body><p>Zuhr 11:37 AM</p></body>'; } });
     expect(rendered).toMatchObject({ rendered: true, text: 'Zuhr 11:37 AM' });
+    expect(rendered.unreadable).toBeUndefined();
     expect(asked).toEqual(['example.org']);
+  });
+
+  it('step 2 (C21): a script-built page that could not be built is marked unreadable, never passed off as the page', async () => {
+    const shell = '<html><body><div id="app">Loading…</div><script src="https://cdn.other.test/app.js"></script></body></html>';
+    const f = (async () => page(shell)) as unknown as typeof fetch;
+    const without = await readPage({ url: 'https://example.org/', allow: ['example.org'] }, { resolve: PUBLIC, fetchImpl: f, render: null });
+    expect(without).toMatchObject({ needsBrowser: true, unreadable: true, text: 'Loading…' });
+    // the browser ran, but the scripts (on another site) never built the page: still the placeholder
+    const still = await readPage({ url: 'https://example.org/', allow: ['example.org'] }, { resolve: PUBLIC, fetchImpl: f, render: async () => shell });
+    expect(still).toMatchObject({ rendered: true, unreadable: true });
   });
 
   it('is an allowed operation the runner answers', async () => {

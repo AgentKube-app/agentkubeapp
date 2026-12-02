@@ -18,6 +18,8 @@ export const PACKAGES = {
   osvVuln: 'https://api.osv.dev/v1/vulns/',
   npmRegistry: 'https://registry.npmjs.org/',
   pipIndex: 'https://pypi.org/simple',
+  /** 2-3a (P2): nuget.org, the third verified source (the automatic dependency installer's .csproj restores). */
+  nugetSource: 'https://api.nuget.org/v3/index.json',
   /** The installer's npm: not on any PATH (the standard image keeps no npm for tools). */
   installerNpm: '/opt/installer/bin/npm',
   pip: '/opt/venv/bin/python3',
@@ -43,8 +45,9 @@ export function checkPrepare(a: unknown): PrepareArgs {
   return { hash: o.hash, npm, pip };
 }
 
-/** npm "name@1.2.3" / pip "name==1.2.3" → OSV's package query. */
-export function osvQuery(spec: string): { package: { name: string; ecosystem: 'npm' | 'PyPI' }; version: string } {
+/** npm "name@1.2.3" / pip "name==1.2.3" / NuGet "nuget:Name@1.2.3" (2-3a) → OSV's package query. */
+export function osvQuery(spec: string): { package: { name: string; ecosystem: 'npm' | 'PyPI' | 'NuGet' }; version: string } {
+  if (spec.startsWith('nuget:')) { const s = spec.slice(6); const at = s.lastIndexOf('@'); return { package: { name: s.slice(0, at), ecosystem: 'NuGet' }, version: s.slice(at + 1) }; }
   const pip = /^(.+)==(.+)$/.exec(spec);
   if (pip) return { package: { name: pip[1].toLowerCase().replace(/[-_.]+/g, '-'), ecosystem: 'PyPI' }, version: pip[2] };
   const at = spec.lastIndexOf('@');
@@ -92,10 +95,52 @@ export function refusal(v: OsvVuln): 'malware' | 'critical' | 'high' | null {
   return null;
 }
 
+/** 2-3a: an advisory's severity as the Installed list shows it (the daily re-check records every advisory, not only those
+ *  that refuse an install). */
+export function severityOf(v: OsvVuln): string {
+  const r = refusal(v);
+  if (r) return r;
+  const named = [v.database_specific?.severity, ...(v.affected ?? []).flatMap((a) => [a.ecosystem_specific?.severity, a.database_specific?.severity])]
+    .filter((s): s is string => typeof s === 'string').map((s) => s.toLowerCase());
+  for (const s of ['moderate', 'medium', 'low']) if (named.includes(s)) return s === 'medium' ? 'moderate' : s;
+  for (const s of v.severity ?? []) { const n = s.type.startsWith('CVSS_V3') ? cvss3Score(s.score) : null; if (n !== null) return n >= 4 ? 'moderate' : 'low'; }
+  return 'unknown';
+}
+
+/** One advisory found for an installed package (the daily re-check, and the ones an install allowed: below HIGH). */
+export interface Advisory { id: string; severity: string; package: string }
+
+/** Every advisory OSV knows for these packages, with its severity. Throws when OSV is out of reach. */
+export async function osvAdvisories(specs: string[], fetchImpl: typeof fetch = fetch): Promise<Advisory[]> {
+  const found = new Map<string, Set<string>>();
+  for (let i = 0; i < specs.length; i += 500) {
+    const chunk = specs.slice(i, i + 500);
+    const r = await fetchImpl(PACKAGES.osvBatch, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ queries: chunk.map(osvQuery) }), signal: AbortSignal.timeout(30_000) });
+    if (!r.ok) throw new Error(`OSV answered ${r.status}`);
+    const j = (await r.json()) as { results?: Array<{ vulns?: Array<{ id: string }> }> };
+    (j.results ?? []).forEach((res, k) => { for (const v of res?.vulns ?? []) if (typeof v?.id === 'string') (found.get(v.id) ?? found.set(v.id, new Set()).get(v.id)!).add(chunk[k]); });
+  }
+  const out: Advisory[] = [];
+  for (const [id, pkgs] of found) {
+    let severity = /^MAL-/.test(id) ? 'malware' : 'unknown';
+    if (severity !== 'malware') {
+      const r = await fetchImpl(PACKAGES.osvVuln + encodeURIComponent(id), { signal: AbortSignal.timeout(30_000) });
+      if (r.ok) severity = severityOf((await r.json()) as OsvVuln);
+    }
+    for (const p of pkgs) out.push({ id, severity, package: p });
+  }
+  return out.sort((a, b) => a.package.localeCompare(b.package) || a.id.localeCompare(b.id));
+}
+
 /** Checks packages against OSV; throws "refused: …" naming the packages and advisory ids when any is malware or CRITICAL /
- *  HIGH. OSV out of reach also refuses (nothing unchecked is installed). */
+ *  HIGH. OSV out of reach also refuses (nothing unchecked is installed). 2-3a: answers the advisories it allowed (below
+ *  HIGH), so the Installed list knows which were there at install. */
 export async function osvCheck(specs: string[], fetchImpl: typeof fetch = fetch): Promise<void> {
-  if (!specs.length) return;
+  await osvCheckAllowed(specs, fetchImpl);
+}
+/** osvCheck, answering the advisories it allowed (below HIGH) with their severity. */
+export async function osvCheckAllowed(specs: string[], fetchImpl: typeof fetch = fetch): Promise<Advisory[]> {
+  if (!specs.length) return [];
   const post = async (queries: unknown[]) => {
     const r = await fetchImpl(PACKAGES.osvBatch, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ queries }), signal: AbortSignal.timeout(30_000) });
     if (!r.ok) throw new Error(`OSV answered ${r.status}`);
@@ -110,25 +155,30 @@ export async function osvCheck(specs: string[], fetchImpl: typeof fetch = fetch)
     }
   } catch (e) { throw new Error(`could not check the packages for known advisories (${(e as Error).message}); nothing was installed, try again`); }
   const bad = new Map<string, string[]>();
+  const allowed: Advisory[] = [];
   for (const [id, pkgs] of found) {
     let why: ReturnType<typeof refusal> = /^MAL-/.test(id) ? 'malware' : null;
+    let severity = why ?? 'unknown';
     if (!why) {
       try {
         const r = await fetchImpl(PACKAGES.osvVuln + encodeURIComponent(id), { signal: AbortSignal.timeout(30_000) });
         if (!r.ok) throw new Error(`OSV answered ${r.status}`);
-        why = refusal((await r.json()) as OsvVuln);
+        const v = (await r.json()) as OsvVuln;
+        why = refusal(v); severity = severityOf(v);
       } catch (e) { throw new Error(`could not read advisory ${id} (${(e as Error).message}); nothing was installed, try again`); }
     }
     if (why) for (const p of pkgs) (bad.get(p) ?? bad.set(p, []).get(p)!).push(id);
+    else for (const p of pkgs) allowed.push({ id, severity, package: p });
   }
   if (bad.size) throw new Error(`refused: ${[...bad].map(([p, ids]) => `${p} (${ids.join(', ')})`).join('; ')}: malware or a critical or high advisory`);
+  return allowed;
 }
 
 // ---- the package store ---------------------------------------------------------------------------------------------
 
 /** One installer command: argv, its working folder, environment and the hosts it may reach. */
 export interface InstallExec {
-  (argv: string[], o: { cwd: string; env: Record<string, string>; allow: Allow; rw: string; timeoutMs: number }): Promise<{ code: number | null; stdout: string; stderr: string }>;
+  (argv: string[], o: { cwd: string; env: Record<string, string>; allow: Allow; rw: string; timeoutMs: number; /** 2-3a: keep the container's PID namespace (the .NET CLI reads /proc/<its pid>; only for the installer's own trusted restore). */ sharePid?: boolean }): Promise<{ code: number | null; stdout: string; stderr: string }>;
 }
 
 /** Without a sandbox: the command with its proxy variables only (tests, and hosts without bubblewrap). */
@@ -149,12 +199,20 @@ export interface PackageStoreOptions {
   fetchImpl?: typeof fetch;
   exec?: InstallExec;
   log?: (m: string) => void;
+  /** 2-3a: told about each set the 30-day sweep removed (the Installed list's audit). */
+  onSweep?: (hash: string) => void;
 }
 
-export interface PackageMeta { hash: string; npm: string[]; pip: string[]; installed: string[]; resolved: string[]; installedAt: string; size: number }
+export interface PackageMeta {
+  hash: string; npm: string[]; pip: string[]; installed: string[]; resolved: string[]; installedAt: string; size: number;
+  /** 2-3a: 'project' for the automatic dependency installer's sets (absent: a tool's package set). */
+  kind?: 'tool' | 'project';
+  /** 2-3a: NuGet packages ("nuget:Name@1.2.3"), the manifest files it came from, and the advisories below HIGH at install. */
+  nuget?: string[]; manifests?: string[]; advisories?: Advisory[];
+}
 
 /** Make a tree read-only (files keep their execute bit; everyone may read: packages hold no secrets). */
-async function readOnly(p: string): Promise<void> {
+export async function readOnly(p: string): Promise<void> {
   const st = await fs.lstat(p);
   if (st.isSymbolicLink()) return;
   if (st.isDirectory()) { for (const e of await fs.readdir(p)) await readOnly(path.join(p, e)); await fs.chmod(p, 0o555); }
@@ -167,7 +225,7 @@ export async function writable(p: string): Promise<void> {
   await fs.chmod(p, (st.mode & 0o777) | 0o200).catch(() => undefined);
   if (st.isDirectory()) for (const e of await fs.readdir(p).catch(() => [] as string[])) await writable(path.join(p, e));
 }
-async function sizeOf(p: string): Promise<number> {
+export async function sizeOf(p: string): Promise<number> {
   const st = await fs.lstat(p).catch(() => null);
   if (!st) return 0;
   if (!st.isDirectory()) return st.size;
@@ -176,13 +234,15 @@ async function sizeOf(p: string): Promise<number> {
 }
 
 /** The registry and index hosts an install may reach. */
-export function registryHosts(env: Record<string, string | undefined>): { npm: string; pip: string; allow: Allow } {
+export function registryHosts(env: Record<string, string | undefined>): { npm: string; pip: string; nuget: string; allow: Allow; npmAllow: Allow; pipAllow: Allow; nugetAllow: Allow } {
   const npm = (env.AGENTKUBEAPP_NPM_REGISTRY ?? '').trim() || PACKAGES.npmRegistry;
   const pip = (env.AGENTKUBEAPP_PIP_INDEX ?? '').trim() || PACKAGES.pipIndex;
-  const hosts = [new URL(npm).hostname, new URL(pip).hostname];
+  const nuget = (env.AGENTKUBEAPP_NUGET_SOURCE ?? '').trim() || PACKAGES.nugetSource;
   // PyPI serves the files from its own file host.
-  if (!env.AGENTKUBEAPP_PIP_INDEX) hosts.push('files.pythonhosted.org');
-  return { npm, pip, allow: allowList(hosts) };
+  const pipHosts = [new URL(pip).hostname, ...(env.AGENTKUBEAPP_PIP_INDEX ? [] : ['files.pythonhosted.org'])];
+  const hosts = [new URL(npm).hostname, ...pipHosts];
+  // 2-3a: each installer reaches only its own registry; tools.prepare keeps npm + PyPI as before (NuGet is not added there).
+  return { npm, pip, nuget, allow: allowList(hosts), npmAllow: allowList([new URL(npm).hostname]), pipAllow: allowList(pipHosts), nugetAllow: allowList([new URL(nuget).hostname]) };
 }
 
 /** Everything an install pulled in: the npm lockfile's packages and pip's .dist-info folders. */
@@ -199,6 +259,17 @@ export async function resolvedOf(dir: string): Promise<string[]> {
   for (const e of await fs.readdir(path.join(dir, 'pip')).catch(() => [] as string[])) {
     const m = /^(.+)-([^-]+)\.dist-info$/.exec(e);
     if (m) out.add(`${m[1]}==${m[2]}`);
+  }
+  // 2-3a: NuGet's global packages folder (<id lower case>/<version>/)
+  const nu = path.join(dir, 'nuget', 'packages');
+  for (const id of await fs.readdir(nu).catch(() => [] as string[])) {
+    for (const v of await fs.readdir(path.join(nu, id)).catch(() => [] as string[])) {
+      // the .nuspec's <id> keeps the package's own spelling (the folder is lower case)
+      const spec = (await fs.readdir(path.join(nu, id, v)).catch(() => [] as string[])).find((f) => f.toLowerCase().endsWith('.nuspec'));
+      const text = spec ? await fs.readFile(path.join(nu, id, v, spec), 'utf8').catch(() => '') : '';
+      const m = /<id>\s*([^<\s]+)\s*<\/id>/i.exec(text); const ver = /<version>\s*([^<\s]+)\s*<\/version>/i.exec(text);
+      out.add(`nuget:${m ? m[1] : id}@${ver ? ver[1] : v}`);
+    }
   }
   return [...out].sort();
 }
@@ -231,7 +302,7 @@ export class PackageStore {
     if (await this.has(a.hash)) { await this.touch(a.hash); return { ready: true, hash: a.hash, installed: requested }; }
     const log = this.o.log ?? (() => undefined);
     const fetchImpl = this.o.fetchImpl ?? fetch;
-    await osvCheck(requested, fetchImpl);
+    const allowedAdv = await osvCheckAllowed(requested, fetchImpl);
     const env = this.o.env ?? process.env;
     const reg = registryHosts(env);
     const exec = this.o.exec ?? plainExec;
@@ -259,9 +330,9 @@ export class PackageStore {
       }
       // Everything the install pulled in is checked too.
       const resolved = await resolvedOf(stage);
-      await osvCheck(resolved.filter((x) => !requested.includes(x)), fetchImpl);
+      allowedAdv.push(...await osvCheckAllowed(resolved.filter((x) => !requested.includes(x)), fetchImpl));
       for (const junk of ['.home', '.npm-cache']) await fs.rm(path.join(stage, junk), { recursive: true, force: true });
-      const meta: PackageMeta = { hash: a.hash, npm: a.npm, pip: a.pip, installed: requested, resolved, installedAt: new Date().toISOString(), size: await sizeOf(stage) };
+      const meta: PackageMeta = { hash: a.hash, npm: a.npm, pip: a.pip, installed: requested, resolved, installedAt: new Date().toISOString(), size: await sizeOf(stage), kind: 'tool', ...(allowedAdv.length ? { advisories: allowedAdv } : {}) };
       await fs.writeFile(path.join(stage, 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
       await fs.rename(stage, final).catch(async (e) => { if (await this.has(a.hash)) return; throw e; });
       await readOnly(final);
@@ -285,9 +356,24 @@ export class PackageStore {
         : name.startsWith('.stage-') && now - st.mtimeMs > PACKAGES.dayMs;
       if (!stale) continue;
       await writable(p); await fs.rm(p, { recursive: true, force: true }); n++;
+      if (PACKAGE_HASH.test(name)) this.o.onSweep?.(name);
     }
     if (n) this.o.log?.(`removed ${n} tool package folder${n === 1 ? '' : 's'} unused for ${PACKAGES.unusedDays} days`);
     return n;
+  }
+
+  /** 2-3a: every installed set's meta (the Installed list). */
+  async metas(): Promise<PackageMeta[]> {
+    const out: PackageMeta[] = [];
+    for (const e of (await fs.readdir(this.o.root).catch(() => [] as string[])).sort()) if (PACKAGE_HASH.test(e)) { const m = await this.meta(e); if (m) out.push(m); }
+    return out;
+  }
+  /** 2-3a: removes one installed set now (the Installed list's Remove). False when there was none. */
+  async remove(hash: string): Promise<boolean> {
+    const d = this.dir(hash);
+    if (!await fs.lstat(d).then(() => true, () => false)) return false;
+    await writable(d); await fs.rm(d, { recursive: true, force: true });
+    return true;
   }
 }
 

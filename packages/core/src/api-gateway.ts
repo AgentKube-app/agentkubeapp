@@ -18,6 +18,8 @@ export interface GatewayView {
   lastSeen: string | null;
   created: string;
   tools: GatewayTool[];
+  /** R9: its sandbox's isolation, sealed or weak, as it last said (absent: not known). */
+  isolation?: 'sealed' | 'weak';
   /** Its image flavour and the commands it found; older gateways report none. */
   capabilities?: { flavour: string; commands: string[] };
   /** The wire version it reports (absent: an older gateway). */
@@ -37,8 +39,16 @@ export interface GatewayStatus {
   connectors: GatewayView[];
   /** The images offered at install and the default (absent from older servers). */
   install?: { default: GatewayPairImage; images: GatewayInstallOption[]; profile: string };
-  /** Pair a gateway / Re-pair, as the console fades them (absent from older servers). */
-  can?: { pair: GatewayAllowed; repair: GatewayAllowed; disconnect: GatewayAllowed };
+  /** Pair a gateway / Re-pair, as the console fades them (absent from older servers); the Image row's Switch per target. */
+  can?: { pair: GatewayAllowed; repair: GatewayAllowed; disconnect: GatewayAllowed; switch?: Record<'standard' | 'dev', GatewayAllowed> };
+  /** The newest gateway version the server ships, and the Update line (absent from older servers). */
+  latest?: string;
+  latestText?: string;
+  /** The Switch image commands per target (the console's text, sealed), and their line. */
+  images?: Record<'standard' | 'dev', { docker: string; podman: string }>;
+  switchText?: Record<'standard' | 'dev', string>;
+  /** Everything else the server answers (placement, the demo switch, …): `aka gateway status --json` prints it all. */
+  [field: string]: unknown;
 }
 /** The server's one install command, as argv for `docker` (the console prints the same as text). */
 export interface GatewayInstall {
@@ -50,6 +60,8 @@ export interface GatewayPairing { code: string; expiresAt: string | number; dock
 /** What the CLI tells the server about where the gateway runs; the server builds the command from it. */
 export interface GatewayPairParams {
   image: GatewayPairImage; sandbox?: boolean; url?: string; hostname?: string; name?: string; volume?: string; network?: string; ref?: string; seccompFile?: string;
+  /** Re-pair: the gateway the new one replaces (it is disconnected when the code is used), so the plan's limit allows it. */
+  replaces?: string;
 }
 /** `isolation`: 'sealed' or 'weak'; null while no gateway is online. */
 export interface GatewaySandbox { online: boolean; paired: boolean; isolation: 'sealed' | 'weak' | null }
@@ -59,6 +71,8 @@ export interface GatewaySecretKey { name: string; status: 'set' | 'missing'; sou
 export interface GatewaySecrets {
   status: number; keys: GatewaySecretKey[]; error?: string; reason?: string;
   line?: { title: string; sub: string }; connector?: { id: string; label: string; version: string };
+  /** Who may use Add value (guidance only), as the console fades it (absent from older servers: everyone). */
+  can?: { addValue: GatewayAllowed };
 }
 
 const OFF: GatewayStatus = { available: false, max: 0, connectors: [] };
@@ -67,10 +81,8 @@ const OFF: GatewayStatus = { available: false, max: 0, connectors: [] };
 export async function gatewayStatus(api: AgentKubeApp): Promise<GatewayStatus> {
   try {
     const s = await api.client.request<Partial<GatewayStatus>>('GET', '/api/connector');
-    return {
-      available: !!s?.available, max: Number(s?.max ?? 0), connectors: Array.isArray(s?.connectors) ? s.connectors : [],
-      ...(s?.install ? { install: s.install } : {}), ...(s?.can ? { can: s.can } : {}),
-    };
+    // S2-51: the whole answer (as the console reads it), with the three fields it always has made safe
+    return { ...(s && typeof s === 'object' ? s : {}), available: !!s?.available, max: Number(s?.max ?? 0), connectors: Array.isArray(s?.connectors) ? s.connectors : [] };
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) return OFF;
     throw e;
@@ -100,6 +112,68 @@ export async function gatewaySecrets(api: AgentKubeApp): Promise<GatewaySecrets>
     }
     throw e;
   }
+}
+
+// ---- 2-3a: "Installed on this gateway", the console's Settings › Engine and gateway › Installed ---------------
+
+/** The list's words (spec, the console's too). */
+export {
+  DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, installedAlertText,
+} from '@agentkubeapp/spec';
+
+export interface GatewayInstalledPackage { ecosystem: 'npm' | 'pypi' | 'nuget'; name: string; version: string; direct: boolean; verified?: 'verified' | 'unlisted' | 'blocked' }
+export interface GatewayInstalledRow {
+  id: string; kind: 'tool' | 'project' | 'viewer' | 'image'; state: 'installed' | 'pending'; packages: GatewayInstalledPackage[]; total: number;
+  why: Array<{ tool?: string; agent?: string; project?: string; file?: string }>; installedAt: string | null; how: string; checkedAt: string | null;
+  advisories: Array<{ id: string; severity: string; package: string }>; size: number | null; lastUsed: string | null; removable: boolean;
+  gateway?: { id: string; label: string };
+}
+/** GET /api/connector/packages, an answer or a state (as Keys and secrets: no gateway, offline, needs an update, no answer). */
+export interface GatewayInstalled {
+  status: number; rows: GatewayInstalledRow[]; audit: Array<Record<string, unknown>>; gateways?: Array<{ id: string; label: string }>; total?: number;
+  dependencies?: { mode: 'auto' | 'approve' | 'off'; label: string; problems: string[] };
+  can?: { remove: GatewayAllowed; approve: GatewayAllowed; setting: GatewayAllowed };
+  alerts?: number; alert?: string; line?: string; error?: string; reason?: string;
+}
+export async function gatewayPackages(api: AgentKubeApp): Promise<GatewayInstalled> {
+  try {
+    const r = await api.client.request<Omit<GatewayInstalled, 'status'>>('GET', '/api/connector/packages');
+    return { ...r, status: 200, rows: Array.isArray(r?.rows) ? r.rows : [], audit: Array.isArray(r?.audit) ? r.audit : [] };
+  } catch (e) {
+    if (e instanceof ApiError && e.status !== 401 && e.status !== 403) {
+      const b = (e.body && typeof e.body === 'object' ? e.body : {}) as Partial<GatewayInstalled>;
+      return { ...b, status: e.status, rows: [], audit: [], error: typeof b.error === 'string' ? b.error : e.message };
+    }
+    throw e;
+  }
+}
+/** DELETE /api/connector/packages/:id (Remove). */
+export function gatewayPackageRemove(api: AgentKubeApp, id: string): Promise<{ ok: boolean; message?: string }> {
+  return api.client.request('DELETE', `/api/connector/packages/${encodeURIComponent(id)}`);
+}
+/** POST /api/connector/packages/:id/approve (Approve). */
+export function gatewayPackageApprove(api: AgentKubeApp, id: string): Promise<{ ok: boolean; message?: string }> {
+  return api.client.request('POST', `/api/connector/packages/${encodeURIComponent(id)}/approve`, {});
+}
+/** PUT /api/connector/packages/policy (Project dependencies: automatic, after approval, off). */
+export function gatewayDependencies(api: AgentKubeApp, mode: 'auto' | 'approve' | 'off'): Promise<{ ok: boolean; message?: string }> {
+  return api.client.request('PUT', '/api/connector/packages/policy', { dependencies: mode });
+}
+/** GET /api/connector/packages/sbom: CycloneDX JSON. */
+export function gatewaySbom(api: AgentKubeApp): Promise<Record<string, unknown>> {
+  return api.client.request('GET', '/api/connector/packages/sbom');
+}
+
+/** Where a tool runs (Settings › MCP › a gateway tool's "Runs on"): AgentKubeApp (hosted) or the customer's gateway. */
+export type ToolPlace = 'hosted' | 'connector';
+/** GET /api/connector's `placement`: the default and each tool's own choice. */
+export interface GatewayPlacement { default: ToolPlace; tools: Record<string, ToolPlace> }
+/** A tool's place: its own, else the default (the console's `placeOf`). */
+export const placeOf = (p: GatewayPlacement, tool: string): ToolPlace => p.tools?.[tool] ?? p.default;
+/** PUT /api/connector/placement: the console's Runs on (the whole placement, one tool changed). The server checks write on
+ *  Deploy and refuses with the console's faded title ("Runs on · needs write on Deploy (you are …)"). */
+export function gatewayPlacement(api: AgentKubeApp, placement: GatewayPlacement): Promise<{ ok: boolean; placement: GatewayPlacement }> {
+  return api.client.request('PUT', '/api/connector/placement', placement);
 }
 
 /** DELETE /api/connector/:id: disconnect one gateway (it stops being paired; its container is left alone). */

@@ -12,7 +12,7 @@
 // refused with it before anything is asked or sent. The rules and words are spec's (provider-settings.ts), as the console's.
 import {
   ApiError, CARD_STATE_WORDS, MODEL_ROLES, cardState, effectiveBuilder, keyEnv, liveModels, modelChips, providerRegistry, providerRemovalRefusal, providerSchemas, providersView,
-  removeProvider, removeProviderQuestion, roleChoices, setProviderRoles, settingsProblems, testProvider, testProviderOf,
+  removeProvider, removeProviderQuestion, roleChoices, roleClearRefusal, setProviderRoles, settingsProblems, testProvider, testProviderOf,
   type CardState, type Client, type ModelRole, type ModelsAllowed, type ProvidersView,
 } from '@agentkubeapp/core';
 import { SYM, padEnd, type Ui } from '../ui/index.js';
@@ -132,7 +132,9 @@ async function setRole(ctx: Ctx): Promise<number> {
   const v = await view(ctx, c);
   if (refused(ctx, v.can?.[CAN_OF[k]])) return 1;
   const current = k === 'builder' ? (v.effective?.builder ?? effectiveBuilder(v)) : (v[k] ?? null);
-  if (none && k !== 'embedding' && current) { io.err(`${ui.fail(`The ${role} model can't be cleared here; choose another model.`)} ${ui.grey('(aka models)')}\n`); return 1; }
+  // S2-58: the server's refusal and words (spec), checked first so nothing is sent
+  const noClear = none ? roleClearRefusal(k, { [k]: current }) : null;
+  if (noClear) { io.err(`${ui.fail(noClear)} ${ui.grey('(aka models)')}\n`); return 1; }
   if ((none ? null : ref) === (current || null)) { io.out(`  ${ui.grey(`${role === 'default' ? 'Default' : role === 'builder' ? 'Builder' : 'Embedding'} model is already ${current ?? 'not set'}.`)}\n`); return 0; }
   if (!none) {
     const live = await checks(c, v);

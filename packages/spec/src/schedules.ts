@@ -16,6 +16,8 @@ export interface Schedule {
   say: string;
   /** Where the result is announced: saved to files (default) or an Inbox item. */
   deliver?: 'files' | 'inbox';
+  /** X4 (2-4): with `deliver: inbox`, the hand-off team that gets the item (a team id; default: the agent's hand-off team). */
+  team?: string;
   /** After the gateway was down: fire the last missed slot once (default), or skip it. */
   missed?: 'once' | 'skip';
 }
@@ -160,7 +162,7 @@ export function checkSchedules(v: unknown): { schedules: Schedule[]; errors: str
     const where = `schedules[${i + 1}]`;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { errors.push(`${where} must be a mapping with id, every or cron, and say`); return; }
     const r = raw as Record<string, unknown>;
-    const known = ['id', 'every', 'cron', 'tz', 'say', 'deliver', 'missed'];
+    const known = ['id', 'every', 'cron', 'tz', 'say', 'deliver', 'team', 'missed'];
     for (const k of Object.keys(r)) if (!known.includes(k)) errors.push(`${where}: unknown key "${k}" (${known.join(', ')})`);
     const id = typeof r.id === 'string' ? r.id.trim() : typeof r.id === 'number' ? String(r.id) : '';
     const name = id ? `schedule "${id}"` : where;
@@ -194,10 +196,17 @@ export function checkSchedules(v: unknown): { schedules: Schedule[]; errors: str
     else if (say.length > MAX_SAY_LENGTH) { errors.push(`${name}: say is longer than ${MAX_SAY_LENGTH} characters`); ok = false; }
     if (r.deliver !== undefined && r.deliver !== 'files' && r.deliver !== 'inbox') { errors.push(`${name}: deliver must be files or inbox`); ok = false; }
     if (r.missed !== undefined && r.missed !== 'once' && r.missed !== 'skip') { errors.push(`${name}: missed must be once or skip`); ok = false; }
+    // X4 (2-4): the hand-off team that gets a `deliver: inbox` run's item
+    let team: string | undefined;
+    if (r.team !== undefined && r.team !== null && r.team !== '') {
+      if (typeof r.team !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(r.team.trim())) { errors.push(`${name}: team must be a team id (letters, digits and dashes)`); ok = false; }
+      else if (r.deliver !== 'inbox') { errors.push(`${name}: team goes with deliver: inbox`); ok = false; }
+      else team = r.team.trim();
+    }
     if (!ok) return;
     out.push({
       id, ...(every ? { every } : {}), ...(cron ? { cron } : {}), ...(tz ? { tz } : {}), say,
-      ...(r.deliver ? { deliver: r.deliver as Schedule['deliver'] } : {}), ...(r.missed ? { missed: r.missed as Schedule['missed'] } : {}),
+      ...(r.deliver ? { deliver: r.deliver as Schedule['deliver'] } : {}), ...(team ? { team } : {}), ...(r.missed ? { missed: r.missed as Schedule['missed'] } : {}),
     });
   });
   return { schedules: out, errors };

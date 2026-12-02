@@ -34,6 +34,16 @@ export type BuilderBlock =
   | { type: 'diff'; path: string; diff: string; applies?: boolean; diagnostics?: Array<{ level: string; message: string }>; /** The builder message the change came in (its first line is the commit message). */ text?: string }
   | { type: 'proposal'; id: string; agents: Array<{ name: string; path: string; content: string }>; files: Array<{ path: string; content: string }> };
 
+/** 2-1b (C10): a builder conversation as GET /api/builder/sessions/:id answers it (the fields the CLI reads). */
+export interface BuilderSessionInfo {
+  id: string;
+  focus?: string;
+  status?: string;
+  transcript: Array<{ role: string; text: string; ts?: string }>;
+  /** The proposals not applied yet (an engine without them answers none). */
+  pending?: Array<{ type: 'source'; path: string; content: string } | { type: 'diff'; path: string; diff: string; add?: number; del?: number }>;
+}
+
 /** The server's answer to applying proposals (capability 10, spec-cloud `ProposalAnswer`; the fields the CLI reads). */
 interface AppliedAnswer {
   written: string[];
@@ -82,7 +92,8 @@ export class AgentKubeApp {
   // ---- projects (3) ----
   projects() { return this.c.request<{ projects: Array<Record<string, unknown>>; default?: string }>('GET', '/api/projects'); }
   project(slug: string) { return this.c.request<{ project: Record<string, unknown> }>('GET', `/api/projects/${enc(slug)}`); }
-  createProject(body: { name: string; type: string; agent?: string; start?: 'empty' | 'example'; requireApproval?: boolean }) { return this.c.request<{ project: Record<string, unknown>; files: string[] }>('POST', '/api/projects', body); }
+  /** S2-110: `agentFile: false` names the first agent without writing its skeleton file; the builder makes it (New agent). */
+  createProject(body: { name: string; type: string; agent?: string; agentFile?: boolean; start?: 'empty' | 'example'; requireApproval?: boolean }) { return this.c.request<{ project: Record<string, unknown>; files: string[]; agent?: string }>('POST', '/api/projects', body); }
 
   // ---- agents (4) ----
   agents() { return this.c.request<Array<Record<string, unknown>>>('GET', '/api/agents'); }
@@ -142,7 +153,10 @@ export class AgentKubeApp {
   }
 
   // ---- builder (5) ----
-  createBuilderSession(agent?: string) { return this.c.request<{ id: string }>('POST', '/api/builder/sessions', agent ? { agent } : {}); }
+  /** 2-1b: `surface: 'cli'` tells the builder it speaks to the CLI (aka commands, never the console's tabs and clicks). */
+  createBuilderSession(agent?: string, opts: { surface?: 'cli' } = {}) { return this.c.request<{ id: string }>('POST', '/api/builder/sessions', { ...(agent ? { agent } : {}), ...(opts.surface ? { surface: opts.surface } : {}) }); }
+  /** 2-1b (C10): a builder conversation again: its transcript, and the proposals not applied yet (`pending`). */
+  builderSession(id: string) { return this.c.request<BuilderSessionInfo>('GET', `/api/builder/sessions/${enc(id)}`); }
   builderSend(id: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) { return this.c.stream('POST', `/api/builder/sessions/${enc(id)}/messages`, { text }, onEvent, signal); }
   builderStop(id: string) { return this.c.request<{ ok: boolean; wasRunning: boolean }>('POST', `/api/builder/sessions/${enc(id)}/stop`); }
   builderReject(id: string, body: { blockType: string; path?: string; reason?: string }) { return this.c.request<{ ok: boolean }>('POST', `/api/builder/sessions/${enc(id)}/reject`, body); }
@@ -183,7 +197,8 @@ export class AgentKubeApp {
   }
 
   // ---- inbox and decisions (8): `as` is the signed-in person's email ----
-  inbox(as: string) { return this.c.request<{ items: Array<Record<string, unknown>>; counts?: { waiting: number } }>('GET', `/api/inbox?as=${enc(as)}`); }
+  // R2 (2-4): the organization-wide Inbox (every project the person sees), as the console's badge counts it
+  inbox(as: string) { return this.c.request<{ items: Array<Record<string, unknown>>; counts?: { waiting: number } }>('GET', `/api/inbox?as=${enc(as)}&projects=all`); }
   pick(id: string, as: string) { return this.c.request<{ item: Record<string, unknown> }>('POST', `/api/inbox/${enc(id)}/pick`, { as }); }
   decide(id: string, as: string, decision: 'approved' | 'changes', note?: string) { return this.c.request<{ item: Record<string, unknown> }>('POST', `/api/inbox/${enc(id)}/decision`, { as, decision, ...(note ? { note } : {}) }); }
 

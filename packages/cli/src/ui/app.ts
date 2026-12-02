@@ -5,6 +5,7 @@
 import { emitKeypressEvents } from 'node:readline';
 import { SYM, rule, stripAnsi, truncate, visibleWidth } from './box.js';
 import type { Ui } from './ui.js';
+import { wrapLine } from './wrap.js';
 
 export interface AppTerminal {
   input: NodeJS.ReadableStream & { setRawMode?: (raw: boolean) => unknown; isTTY?: boolean };
@@ -76,12 +77,15 @@ export function runApp(o: AppOptions): Promise<number> {
   let statusLines: string[] | null = null;
   const bottomRows = () => INPUT_ROWS + (statusLines?.length ?? 1);
   let picking: { count: number; render: (i: number, sel: boolean) => string; sel: number; done: (i: number | null) => void } | null = null;
+  /** Where the last question's prompt ends, so its answer is wrapped from there. */
+  let promptCol = 0;
 
   const drawBottom = () => {
     const { cols, rows } = size();
     const room = Math.max(1, cols - 3);
     const start = Math.max(0, cur - room + 1);
-    const shown = buf.slice(start, start + room).join('');
+    // 2-1b (P7): a pasted line break shows as ⏎ on the one input line
+    const shown = buf.slice(start, start + room).join('').replace(/\n/g, '⏎');
     const status = statusLines ?? [ui.grey(truncate(o.status(), cols - 1))];
     const input = rows - status.length - 1;
     out(`\x1b[${input - 1};1H\x1b[2K${ui.grey(rule(cols))}`);
@@ -121,8 +125,8 @@ export function runApp(o: AppOptions): Promise<number> {
     closed = true;
     term.input.off?.('keypress', onKeyGuarded as never);
     term.output.off?.('resize', onResize);
-    // Back to the whole screen, the cursor after the last result, the input area cleared.
-    out('\x1b[r\x1b8\x1b[J\x1b[0m\x1b[?25h');
+    // Back to the whole screen, the cursor after the last result, the input area cleared, bracketed paste off.
+    out('\x1b[?2004l\x1b[r\x1b8\x1b[J\x1b[0m\x1b[?25h');
     try { term.input.setRawMode?.(false); } catch { /* not a terminal any more */ }
     (term.input as { pause?: () => void }).pause?.();
   };
@@ -157,6 +161,7 @@ export function runApp(o: AppOptions): Promise<number> {
     err: write,
     ask: (prompt) => {
       if (closed) return Promise.resolve(null);
+      promptCol = visibleWidth(prompt.slice(prompt.lastIndexOf('\n') + 1));
       write(prompt);
       return new Promise((res) => { asking = (l) => { asking = null; res(l); }; });
     },
@@ -173,7 +178,7 @@ export function runApp(o: AppOptions): Promise<number> {
   };
 
   const submit = async (line: string) => {
-    write(`${ui.blue(SYM.prompt)} ${line}\n`);
+    write(`${ui.blue(SYM.prompt)} ${wrapLine(line, size().cols, 2)}\n`);
     const t = line.trim();
     if (t === '/exit') { leave(0); return; }
     let words = t === '/help' ? ['help'] : splitLine(t);
@@ -188,9 +193,14 @@ export function runApp(o: AppOptions): Promise<number> {
     if (o.refreshAfter?.(words)) { try { await layout(false); } catch { /* keep the old header */ } }
   };
 
+  /** 2-1b (P7): inside a bracketed paste, Enter is a line break of the pasted text, not the end of the answer. */
+  let pasting = false;
   const onKey = (str: string | undefined, key: Key = {}) => {
     if (closed) return;
     const name = key.name;
+    if (name === 'paste-start') { pasting = true; return; }
+    if (name === 'paste-end') { pasting = false; drawBottom(); return; }
+    if (pasting && !picking && (name === 'return' || name === 'enter')) { buf.splice(cur, 0, '\n'); cur++; return; }
     if (picking) {
       const p = picking;
       if (name === 'up') p.sel = (p.sel + p.count - 1) % p.count;
@@ -207,7 +217,8 @@ export function runApp(o: AppOptions): Promise<number> {
       if (!buf.length) { if (asking) asking(null); else if (!running) { leave(0); return; } }
     } else if (name === 'return' || name === 'enter') {
       const line = buf.join('');
-      if (asking) { buf = []; cur = 0; write(`${line}\n`); asking(line); } else if (!running) { buf = []; cur = 0; void submit(line); return; }
+      // S2-112: the answer is echoed once after its prompt, wrapped on word boundaries at the terminal's width
+      if (asking) { buf = []; cur = 0; const ls = line.split('\n'); write(`${wrapLine(ls[0], size().cols, promptCol)}${ls.length > 1 ? ui.grey(` (+${ls.length - 1} lines)`) : ''}\n`); asking(line); } else if (!running) { buf = []; cur = 0; void submit(line); return; }
     } else if (name === 'backspace') { if (cur > 0) { buf.splice(cur - 1, 1); cur--; } }
     else if (name === 'delete') buf.splice(cur, 1);
     else if (name === 'left') cur = Math.max(0, cur - 1);
@@ -229,6 +240,8 @@ export function runApp(o: AppOptions): Promise<number> {
     term.input.setRawMode?.(true);
     term.input.on('keypress', onKeyGuarded);
     term.output.on?.('resize', onResize);
+    // 2-1b (P7): bracketed paste, so a pasted agent definition arrives as one answer
+    out('\x1b[?2004h');
     (term.input as { resume?: () => void }).resume?.();
     // Ctrl-D, or the input closing (a pipe, a hang-up), leaves.
     term.input.on('end', () => leave(0));
