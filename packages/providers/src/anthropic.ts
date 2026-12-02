@@ -236,17 +236,20 @@ export class AnthropicAdapter implements ProviderAdapter {
     yield { type: 'stop', finishReason: finishReason ?? (sawToolCalls ? 'tool_calls' : 'stop') };
   }
 
-  async listModels(): Promise<ModelInfo[]> {
+  async listModels(o?: { strict?: boolean }): Promise<ModelInfo[]> {
     const caps = { ...ANTHROPIC_CAPABILITIES };
     const fallback = (): ModelInfo[] => (this.config.models ?? ANTHROPIC_FALLBACK_MODELS).map((id) => ({ id, capabilities: caps }));
+    let reached = false;
     try {
       const res = await this.doFetch(`${this.baseUrl()}/v1/models?limit=100`, { method: 'GET', headers: this.headers(false) });
+      reached = true;
       if (!res.ok) { const rejected = await keyRejected(res, this.id); if (rejected) throw rejected; return fallback(); }
       const data = (await res.json()) as { data?: Array<{ id?: string }> };
       const ids = (data.data ?? []).map((m) => m?.id).filter((id): id is string => typeof id === 'string');
       return ids.length ? ids.map((id) => ({ id, capabilities: caps })) : fallback();
     } catch (e) {
       if (e instanceof ProviderError && e.kind === 'auth') throw e; // a wrong key is not "connected"
+      if (o?.strict && !reached) throw e; // S2-59: not reached at all is not "connected"
       return fallback();
     }
   }

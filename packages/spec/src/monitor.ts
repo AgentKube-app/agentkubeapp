@@ -1,15 +1,42 @@
 // Capability 26, Monitor: the page's numbers, one copy for the server (which works them out in one call, GET
-// /api/stats/summary), the console (which draws the server's answer) and the CLI (`aka monitor`). Moved unchanged from the
-// console (apps/harness work2/lib.ts `monitorView`, `perDay`, `rangeLabel`, `money`); the windows are today's (all-time
-// counts, 30-day costs, the newest 60 conversations costed): making them one window is step 2.
+// /api/stats/summary), the console (which draws the server's answer) and the CLI (`aka monitor`).
+// Step 2 (2-9, S2-86): ONE window for every figure on the page, 30 days by default, chosen with 7d / 30d / 90d / all
+// (the console's Date selector, `aka monitor --window`). Conversations are counted by their Conversations tag (Public,
+// Members, Scheduled, Try, Test suite) from the stored conversations (no newest-60 cap); a conversation that never made a
+// model call (it failed or was refused before the model answered) is not counted. "Model cost" is every model call of the
+// window (the daily usage totals: agents and the builder), the same figure as the caching card's "All model calls"; the
+// builder's share is in "Build and try". Hand-offs are the project's hand-offs in the window.
 import { testsStatus, type TestRunCounts } from './tests.js';
 import { envRows, type DefinedEnvironments, type DeployTargetInfo } from './environments.js';
 
-/** Monitor costs at most this many conversations (one usage report each), newest first, within 30 days. */
-export const COST_LIMIT = 60;
 export const DAY_MS = 86_400_000;
-/** Monitor's window for costs and the per-environment table (the page's "Date · last 30 days"). */
+/** The default window (the page's "Date · last 30 days"). */
 export const MONITOR_DAYS = 30;
+
+// ---- the one window (S2-86) -----------------------------------------------------------------------------------------
+export type MonitorWindow = '7d' | '30d' | '90d' | 'all';
+export const MONITOR_WINDOWS: readonly MonitorWindow[] = ['7d', '30d', '90d', 'all'];
+export const DEFAULT_MONITOR_WINDOW: MonitorWindow = '30d';
+/** "7d", "7", "30d", "90d", "all" (any case) → the window; anything else → null. */
+export function parseMonitorWindow(x: unknown): MonitorWindow | null {
+  if (typeof x !== 'string') return null;
+  const v = x.trim().toLowerCase();
+  if (v === 'all') return 'all';
+  const m = /^(7|30|90)d?$/.exec(v);
+  return m ? (`${m[1]}d` as MonitorWindow) : null;
+}
+/** The window's days; null for all time. */
+export const monitorWindowDays = (w: MonitorWindow): number | null => (w === 'all' ? null : Number(w.slice(0, -1)));
+/** "last 30 days" or "all time". */
+export const monitorWindowLabel = (w: MonitorWindow): string => (w === 'all' ? 'all time' : `last ${monitorWindowDays(w)} days`);
+/** The selector's option words (console and CLI help). */
+export const MONITOR_WINDOW_OPTIONS: ReadonlyArray<{ key: MonitorWindow; label: string }> = MONITOR_WINDOWS.map((key) => ({ key, label: monitorWindowLabel(key) }));
+/** The window's first moment (ISO); undefined for all time. */
+export const monitorSince = (w: MonitorWindow, now = Date.now()): string | undefined => { const d = monitorWindowDays(w); return d === null ? undefined : new Date(now - d * DAY_MS).toISOString(); };
+/** The refusal of a window that is not one of the four. */
+export const MONITOR_WINDOW_ERROR = 'window must be 7d, 30d, 90d or all';
+/** The conversations-per-day chart covers the window, at most this many days (all time: the newest 90). */
+export const MONITOR_CHART_MAX_DAYS = 90;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayKey = (t: number) => new Date(t).toISOString().slice(0, 10);
 
@@ -46,11 +73,27 @@ export interface MonitorSession {
 }
 /** A test run summary as Monitor reads it. */
 export type MonitorRun = TestRunCounts & { run: number; startedAt: string; cost?: number };
+/** The Conversations tags (the server's sessionTag): Members (`use`), Try (`test`), Scheduled, Public, Test suite. */
+export type ConversationTag = 'use' | 'test' | 'schedule' | 'public' | 'suite';
+/** One tag's (or agent's) counted conversations over the window, and their model calls (workers' included). */
+export interface TagNumbers { conversations: number; cost: number; calls: number; unpriced: number }
+/** The project's conversations over the window, counted once each by their tag (a conversation with no model call is
+ *  not counted): per tag, per agent, per day (YYYY-MM-DD); `notCounted`: the conversations left out for having no call. */
+export interface ConversationStats {
+  byTag: Partial<Record<ConversationTag, TagNumbers>>;
+  byAgent: Record<string, TagNumbers>;
+  byDay: Record<string, number>;
+  notCounted: number;
+}
 export interface MonitorInput {
-  stats?: MonitorStats;
-  sessions: MonitorSession[];
+  /** The window's conversations by tag (absent: none read). */
+  conversations?: ConversationStats;
   runs: MonitorRun[];
-  inbox?: { total: number; waiting: number };
+  /** The project's hand-offs over the window. */
+  handoffs?: { total: number; waiting: number };
+  /** The window's model calls (the daily usage totals): all of them, and the builder's. */
+  usage?: { total: Pick<UsageNumbers, 'calls' | 'cost' | 'unpriced'>; builder?: Pick<UsageNumbers, 'calls' | 'cost' | 'unpriced'> };
+  window?: MonitorWindow;
   now?: number;
 }
 export interface MonitorView {
@@ -63,63 +106,72 @@ export interface MonitorView {
   testCost: string;
 }
 
-/** Everything the Monitor page draws, from:
- *  - /api/stats: the counted conversations per agent and source (widget, chat, use), no cost;
- *  - the Use and scheduled conversations and each one's usage: cost per conversation;
- *  - /api/tests: test runs and their cost; /api/inbox: hand-offs.
- *  Public conversations (widget, hosted page) report no cost today, so their cost shows as —. */
+/** Calls, cost and unpriced calls added up. */
+type Spend = { calls: number; cost: number; unpriced: number };
+const ZERO: Spend = { calls: 0, cost: 0, unpriced: 0 };
+const add = (...xs: Array<Partial<Spend> | undefined>): Spend => xs.reduce<Spend>((a, x) => ({ calls: a.calls + (x?.calls ?? 0), cost: a.cost + (x?.cost ?? 0), unpriced: a.unpriced + (x?.unpriced ?? 0) }), { ...ZERO });
+
+/** Everything the Monitor page draws, over ONE window (S2-86): the conversations by tag (each counted once, with its
+ *  model calls and those of its workers), the test runs, the project's hand-offs and the window's model calls (agents and
+ *  the builder). "Model cost" is all model calls (the caching card's "All model calls"); "Build and try" is the builder plus
+ *  the Try conversations. A figure made only of unpriced calls says "no price". */
 export function monitorView(i: MonitorInput): MonitorView {
   const now = i.now ?? Date.now();
-  const since = now - MONITOR_DAYS * DAY_MS;
-  const recent = i.sessions.filter((s) => new Date(s.created).getTime() >= since);
-  const runs = i.runs.filter((r) => new Date(r.startedAt).getTime() >= since);
-  const sum = (xs: { cost?: number }[]) => xs.reduce((a, x) => a + (x.cost ?? 0), 0);
-  const members = recent.filter((s) => s.source !== 'schedule' && !s.test);
-  const scheduled = recent.filter((s) => s.source === 'schedule');
-  const tries = recent.filter((s) => s.source !== 'schedule' && s.test);
-  const publicN = Object.values(i.stats?.agents ?? {}).reduce((a, x) => a + (x.sources?.widget ?? 0) + (x.sources?.chat ?? 0), 0);
-  const totalConv = Object.values(i.stats?.agents ?? {}).reduce((a, x) => a + (x.sessions ?? 0), 0);
-  const testCost = sum(runs);
-  const convCost = sum(recent);
-  const costed = recent.filter((s) => s.cost !== undefined);
+  const w = i.window ?? DEFAULT_MONITOR_WINDOW;
+  const sinceIso = monitorSince(w, now);
+  const label = monitorWindowLabel(w);
+  const runs = i.runs.filter((r) => !sinceIso || r.startedAt >= sinceIso);
+  const tag = (t: ConversationTag): TagNumbers => i.conversations?.byTag[t] ?? { conversations: 0, ...ZERO };
+  const [members, scheduled, tries, publics, suite] = (['use', 'schedule', 'test', 'public', 'suite'] as const).map(tag);
+  const runsSpend: Spend = { calls: runs.reduce((a, r) => a + ((r as { calls?: number }).calls ?? 0), 0), cost: runs.reduce((a, r) => a + (r.cost ?? 0), 0), unpriced: 0 };
+  const runsPriced = runs.some((r) => typeof r.cost === 'number');
+  const builder = add(i.usage?.builder);
+  // "no price": a figure whose calls are all unpriced (and none priced from a test run's reported cost)
+  const fig = (s: Spend, value = s.cost, digits = 2, priced = false) => (!priced && s.calls > 0 && s.unpriced >= s.calls ? NO_PRICE : money(value, digits));
   const last = testsStatus(i.runs);
-  // "no price" (approved for these figures too): a figure made only of unpriced model calls says so instead of $0.00.
-  // A conversation's usage says how many of its calls were priced; a test run that reports a cost is priced; anything that
-  // reports neither leaves the figure as before.
-  const sessionPriced = (s: MonitorSession) => s.calls !== undefined && s.calls - (s.unpriced ?? 0) > 0;
-  const sessionUnpricedOnly = (s: MonitorSession) => s.calls !== undefined && s.calls > 0 && (s.unpriced ?? 0) >= s.calls;
-  const fig = (ss: MonitorSession[], rs: MonitorRun[], value: number, digits = 2) =>
-    (ss.some(sessionUnpricedOnly) && !ss.some(sessionPriced) && !rs.some((r) => typeof r.cost === 'number') ? NO_PRICE : money(value, digits));
+  const conversations = members.conversations + scheduled.conversations + tries.conversations + publics.conversations + suite.conversations;
+  const useSched = add(members, scheduled);
+  const useSchedN = members.conversations + scheduled.conversations;
+  const cats: [string, Spend, string, boolean][] = [
+    ['Test runs', runsSpend, 'test suite', runsPriced],
+    ['Build and try', add(builder, tries), 'builder and Try conversations', false],
+    ['Public channels', add(publics), 'widget, hosted page', false],
+    ['Internal channels', useSched, 'harness Use, scheduled runs', false],
+  ];
+  const activityAll = add(...cats.map((c) => c[1]));
+  const modelCost = i.usage ? add(i.usage.total) : activityAll;
   const tiles = [
-    { l: 'Conversations', v: String(totalConv), d: 'all time' },
-    { l: 'Model cost', v: fig(recent, runs, convCost + testCost), d: `30 days · newest ${COST_LIMIT}` },
-    { l: 'Cost per conversation', v: fig(costed, [], costed.length ? sum(costed) / costed.length : 0, 3), d: 'Use and scheduled' },
-    { l: 'Hand-offs', v: i.inbox ? String(i.inbox.total) : '—', d: i.inbox ? (i.inbox.waiting ? `${i.inbox.waiting} waiting on team` : 'none waiting') : 'Inbox' },
+    { l: 'Conversations', v: String(conversations), d: label },
+    { l: 'Model cost', v: fig(modelCost, modelCost.cost, 2, !i.usage && runsPriced), d: i.usage ? `${label} · builder included` : label },
+    { l: 'Cost per conversation', v: useSchedN ? fig(useSched, useSched.cost / useSchedN, 3) : money(0, 3), d: 'Use and scheduled' },
+    { l: 'Hand-offs', v: i.handoffs ? String(i.handoffs.total) : '—', d: i.handoffs ? (i.handoffs.waiting ? `${i.handoffs.waiting} waiting on team` : 'none waiting') : 'Inbox' },
     { l: 'Failed checks', v: last ? String(last.fail) : '—', d: last ? `test suite · run ${last.run}` : 'no test runs yet' },
   ];
-  const days = perDay(recent.map((s) => s.created), now, 14);
+  const span = monitorWindowDays(w) ?? MONITOR_CHART_MAX_DAYS;
+  const days = perDayCounts(i.conversations?.byDay ?? {}, now, Math.min(span, MONITOR_CHART_MAX_DAYS));
   const max = Math.max(...days.map((d) => d.n), 1);
   const bars = days.map((d, k) => ({ h: `${Math.round((d.n / max) * 100)}%`, bg: k === days.length - 1 ? 'var(--accent)' : 'var(--accent-soft)', d: `${d.day} · ${d.n}` }));
   const range = rangeLabel(days[0].day, days[days.length - 1].day);
-  const cats: [string, number | null, string, MonitorSession[], MonitorRun[]][] = [
-    ['Test runs', testCost, 'test suite', [], runs],
-    ['Build and try', sum(tries), 'Try conversations', tries, []],
-    ['Public channels', null, 'widget, hosted page · no cost', [], []],
-    ['Internal channels', sum(members) + sum(scheduled), 'harness Use, scheduled runs', [...members, ...scheduled], []],
+  const catMax = Math.max(...cats.map((c) => c[1].cost), 0.01);
+  const activity = cats.map(([l, s, sub, priced]) => ({ l, sub, cost: fig(s, s.cost, 2, priced), w: `${Math.round((s.cost / catMax) * 100)}%` }));
+  const activityTotal = fig(activityAll, activityAll.cost, 2, runsPriced);
+  const src: [string, 'public' | 'members' | 'scheduled' | 'try' | 'test', number, Spend, boolean][] = [
+    ['Public', 'public', publics.conversations, add(publics), false],
+    ['Members', 'members', members.conversations, add(members), false],
+    ['Scheduled', 'scheduled', scheduled.conversations, add(scheduled), false],
+    ['Try', 'try', tries.conversations, add(tries), false],
+    ['Test suite', 'test', runs.length, runsSpend, runsPriced],
   ];
-  const catMax = Math.max(...cats.map((c) => c[1] ?? 0), 0.01);
-  const activity = cats.map(([l, c, sub, ss, rs]) => ({ l, sub, cost: c === null ? '—' : fig(ss, rs, c), w: `${Math.round(((c ?? 0) / catMax) * 100)}%` }));
-  const activityTotal = fig(recent, runs, cats.reduce((a, c) => a + (c[1] ?? 0), 0));
-  const src: [string, 'public' | 'members' | 'scheduled' | 'try' | 'test', number, number | null, MonitorSession[], MonitorRun[]][] = [
-    ['Public', 'public', publicN, null, [], []],
-    ['Members', 'members', members.length, sum(members), members, []],
-    ['Scheduled', 'scheduled', scheduled.length, sum(scheduled), scheduled, []],
-    ['Try', 'try', tries.length, sum(tries), tries, []],
-    ['Test suite', 'test', runs.length, testCost, [], runs],
-  ];
-  const srcMax = Math.max(...src.map((s) => s[3] ?? 0), 0.01);
-  const bySource = src.map(([l, s, n, c, ss, rs]) => ({ l, s, n: `${n} conv.`, cost: c === null ? '—' : fig(ss, rs, c), w: `${Math.round(((c ?? 0) / srcMax) * 100)}%` }));
-  return { tiles, bars, range, activity, activityTotal, bySource, testCost: money(testCost, 3) };
+  const srcMax = Math.max(...src.map((s) => s[3].cost), 0.01);
+  const bySource = src.map(([l, s, n, sp, priced]) => ({ l, s, n: `${n} conv.`, cost: fig(sp, sp.cost, 2, priced), w: `${Math.round((sp.cost / srcMax) * 100)}%` }));
+  return { tiles, bars, range, activity, activityTotal, bySource, testCost: money(runsSpend.cost, 3) };
+}
+
+/** Counted conversations per day over the last `days` days (oldest first), from a day → count map. */
+export function perDayCounts(byDay: Record<string, number>, now = Date.now(), days = 14): { day: string; n: number }[] {
+  const out: { day: string; n: number }[] = [];
+  for (let k = days - 1; k >= 0; k--) { const day = dayKey(now - k * DAY_MS); out.push({ day, n: byDay[day] ?? 0 }); }
+  return out;
 }
 
 /** One environment's numbers (GET /api/stats/environments' row). */
@@ -246,26 +298,27 @@ export const MONITOR_ORG_TITLE = 'Cost by project';
 
 // ---- the summary, worked out once (the server answers it; the harness tests use it on fixtures) -------------------
 
-/** Where Monitor's figures come from: the routes the page read, for the caller (a refused or failed read throws, and counts
- *  as the page counted it: nothing from that source), and the server's daily usage totals. */
+/** Where Monitor's figures come from, for the caller and the current project (a refused or failed read throws, and counts
+ *  as nothing from that source). `since`: the window's first moment (ISO), undefined for all time. */
 export interface MonitorSource {
   readonly kind: string;
-  stats(): Promise<MonitorStats>;
   tests(): Promise<{ enabled?: boolean; runs?: MonitorRun[] }>;
   environments(): Promise<{ defined: DefinedEnvironments | null; definedError?: string }>;
   targets(): Promise<DeployTargetInfo[]>;
-  me(): Promise<string | null>;
-  inbox(email: string): Promise<{ items: Array<{ status?: string }>; teams: unknown[]; counts?: { waiting?: number } }>;
-  sessions(source: 'use' | 'schedule'): Promise<MonitorSession[]>;
-  /** A conversation's cost (its usage report's total), or that with its calls and unpriced calls; undefined: no usage. */
-  cost(id: string): Promise<number | { cost?: number; calls?: number; unpriced?: number } | undefined>;
-  byEnvironment(since: string): Promise<Array<EnvironmentNumbers & Record<string, unknown>>>;
+  /** The project's conversations over the window, counted by tag (server: v3-data.ts `conversationStats`). */
+  conversations(since: string | undefined): Promise<ConversationStats>;
+  /** The project's hand-offs over the window (every Inbox item of its agents) and how many wait on a team. */
+  handoffs(since: string | undefined): Promise<{ total: number; waiting: number }>;
+  byEnvironment(since: string | undefined): Promise<Array<EnvironmentNumbers & Record<string, unknown>>>;
   /** The current project's daily totals over the window: per agent (the builder's under BUILDER_ROW_KEY), their sum, per
    *  provider and model, and per builder id. */
-  usage(since: string): Promise<{ byKey: Record<string, UsageNumbers>; total: UsageNumbers; byModel?: UsageModelNumbers[]; byBuilder?: Record<string, UsageNumbers> }>;
+  usage(since: string | undefined): Promise<{ byKey: Record<string, UsageNumbers>; total: UsageNumbers; byModel?: UsageModelNumbers[]; byBuilder?: Record<string, UsageNumbers> }>;
   /** The organization's totals by project and by model; undefined when the caller may not read them (org roles only). */
-  orgUsage?(since: string): Promise<OrgUsage | undefined>;
+  orgUsage?(since: string | undefined): Promise<OrgUsage | undefined>;
 }
+/** The window as the summary says it. */
+export interface MonitorWindowInfo { key: MonitorWindow; label: string; days: number | null; since: string | null }
+export const monitorWindowInfo = (w: MonitorWindow, now = Date.now()): MonitorWindowInfo => ({ key: w, label: monitorWindowLabel(w), days: monitorWindowDays(w), since: monitorSince(w, now) ?? null });
 
 export interface MonitorSummary {
   view: MonitorView;
@@ -278,77 +331,70 @@ export interface MonitorSummary {
   models: MonitorModelRow[];
   /** The organization's view (cost by project, the org-wide By model with each model's share): org roles only, else null. */
   org: MonitorOrgView | null;
-  /** The numbers behind them: per agent (counted conversations all time, the window's model calls), per environment, per
-   *  provider and model, per builder id (today only the platform's builder). */
+  /** The numbers behind them, over the window: per agent (counted conversations, their cost, the agent's model calls), per
+   *  environment, per provider and model, per builder id (today only the platform's builder). */
   byAgent: Array<{ agent: string; conversations: number; cost: number; usage?: UsageNumbers }>;
   byEnvironment: Array<EnvironmentNumbers & Record<string, unknown>>;
   byModel: UsageModelNumbers[];
   byBuilder: Record<string, UsageNumbers>;
-  totals: { conversations: number; cost: number; calls: number; usage?: UsageNumbers };
-  window: { days: number; since: string; costLimit: number };
+  /** `conversations` = the Conversations tile; `cost` = the Model cost tile (all model calls; without the usage totals the
+   *  activities' sum); `calls` = all model calls; `notCounted` = conversations with no model call (left out). */
+  totals: { conversations: number; cost: number; calls: number; notCounted: number; usage?: UsageNumbers };
+  window: MonitorWindowInfo;
 }
 
-export async function monitorSummary(src: MonitorSource, now = Date.now()): Promise<MonitorSummary> {
-  const sinceMs = now - MONITOR_DAYS * DAY_MS;
-  const since = new Date(sinceMs).toISOString();
-  const [stats, tests, env, targets, inbox, sessions, envStats, usage, org] = await Promise.all([
-    src.stats().catch(() => undefined),
+export async function monitorSummary(src: MonitorSource, now = Date.now(), win: MonitorWindow = DEFAULT_MONITOR_WINDOW): Promise<MonitorSummary> {
+  const since = monitorSince(win, now);
+  const [tests, env, targets, conversations, handoffs, envStats, usage, org] = await Promise.all([
     src.tests().catch(() => undefined),
     src.environments().then((v) => { if (!v.defined) throw new Error(v.definedError ?? 'unreadable'); return v.defined; }).catch(() => null),
     src.targets().catch(() => [] as DeployTargetInfo[]),
-    (async () => {
-      const email = await src.me();
-      if (!email) return null;
-      const v = await src.inbox(email);
-      // capability 14: the server's waiting count; worked out only for an older server (as the page did)
-      return { total: v.items.length, waiting: v.counts?.waiting ?? (v.teams.length ? v.items.filter((i) => i.status === 'waiting').length : 0) };
-    })().catch(() => null),
-    (async () => {
-      const lists = await Promise.all([src.sessions('use').catch(() => []), src.sessions('schedule').catch(() => [])]);
-      // one entry per conversation (an engine may list a conversation under both sources)
-      const all = [...new Map(lists.flat().map((s) => [s.id, s])).values()].filter((s) => new Date(s.created).getTime() >= sinceMs).sort((a, b) => (a.created < b.created ? 1 : -1));
-      const costed = await Promise.all(all.slice(0, COST_LIMIT).map((s) => src.cost(String(s.id)).then((r) => (r !== undefined && typeof r === 'object' ? { ...s, cost: r.cost, ...(r.calls !== undefined ? { calls: r.calls, unpriced: r.unpriced ?? 0 } : {}) } : { ...s, cost: r })).catch(() => s)));
-      return [...costed, ...all.slice(COST_LIMIT)];
-    })().catch(() => [] as MonitorSession[]),
+    src.conversations(since).catch(() => undefined),
+    src.handoffs(since).catch(() => undefined),
     src.byEnvironment(since).catch(() => null),
     src.usage(since).catch(() => null),
     (src.orgUsage ? src.orgUsage(since) : Promise.resolve(undefined)).catch(() => undefined),
   ]);
   const runs = tests?.runs ?? [];
-  const view = monitorView({ stats, sessions, runs, inbox: inbox ?? undefined, now });
-  const recent = sessions.filter((s) => new Date(s.created).getTime() >= sinceMs);
+  const builder = usage?.byKey[BUILDER_ROW_KEY];
+  const view = monitorView({ conversations, runs, handoffs, ...(usage ? { usage: { total: usage.total, ...(builder ? { builder } : {}) } } : {}), window: win, now });
   const rows = envRows(env ?? undefined, targets, now);
   const table = envStats ? monitorEnvRows(rows, envStats) : rows.map((r) => ({ name: r.name, where: r.where, version: r.version, conversations: '—', calls: '—', cost: '—' }));
-  const agents = Object.entries(stats?.agents ?? {});
-  const costOf = (agent: string) => recent.filter((s) => s.agent === agent).reduce((a, s) => a + (s.cost ?? 0), 0);
-  // the per-agent table counts the window's Use and scheduled conversations of each agent
-  const convs: Record<string, number> = {};
-  for (const s of recent) if (s.agent) convs[s.agent] = (convs[s.agent] ?? 0) + 1;
+  const perAgent = conversations?.byAgent ?? {};
+  const convs: Record<string, number> = Object.fromEntries(Object.entries(perAgent).map(([a, x]) => [a, x.conversations]));
+  const agentNames = [...new Set([...Object.keys(perAgent), ...Object.keys(usage?.byKey ?? {}).filter((k) => k !== BUILDER_ROW_KEY)])].sort();
+  const tags = Object.values(conversations?.byTag ?? {});
+  const tilesConv = tags.reduce((a, t) => a + (t?.conversations ?? 0), 0);
+  const span = monitorWindowDays(win) ?? MONITOR_CHART_MAX_DAYS;
+  const runsCost = runs.filter((r) => !since || r.startedAt >= since).reduce((a, r) => a + (r.cost ?? 0), 0);
   return {
     view,
-    days: perDay(recent.map((s) => s.created), now, 14),
+    days: perDayCounts(conversations?.byDay ?? {}, now, Math.min(span, MONITOR_CHART_MAX_DAYS)),
     environments: { rows: table, note: env === null ? MONITOR_ENV_UNREADABLE : rows.length === 0 ? MONITOR_NO_ENVIRONMENTS : null },
     caching: usage ? monitorCaching(usage.total) : null,
     agents: usage ? monitorAgentRows(usage.byKey, convs) : [],
     models: monitorModelRows(usage?.byModel ?? []),
     org: org ? monitorOrgView(org) : null,
-    byAgent: agents.map(([agent, x]) => ({ agent, conversations: x.sessions ?? 0, cost: costOf(agent), ...(usage?.byKey[agent] ? { usage: usage.byKey[agent] } : {}) })).sort((a, b) => a.agent.localeCompare(b.agent)),
+    byAgent: agentNames.map((agent) => ({ agent, conversations: perAgent[agent]?.conversations ?? 0, cost: perAgent[agent]?.cost ?? 0, ...(usage?.byKey[agent] ? { usage: usage.byKey[agent] } : {}) })),
     byEnvironment: envStats ?? [],
     byModel: usage?.byModel ?? [],
     byBuilder: usage?.byBuilder ?? {},
     totals: {
-      conversations: agents.reduce((a, [, x]) => a + (x.sessions ?? 0), 0),
-      cost: recent.reduce((a, s) => a + (s.cost ?? 0), 0) + runs.filter((r) => new Date(r.startedAt).getTime() >= sinceMs).reduce((a, r) => a + (r.cost ?? 0), 0),
-      calls: (envStats ?? []).reduce((a, e) => a + (e.calls ?? 0), 0),
+      conversations: tilesConv,
+      cost: usage ? usage.total.cost ?? 0 : tags.reduce((a, t) => a + (t?.cost ?? 0), 0) + (builder?.cost ?? 0) + runsCost,
+      calls: usage ? usage.total.calls : tags.reduce((a, t) => a + (t?.calls ?? 0), 0),
+      notCounted: conversations?.notCounted ?? 0,
       ...(usage ? { usage: usage.total } : {}),
     },
-    window: { days: MONITOR_DAYS, since, costLimit: COST_LIMIT },
+    window: monitorWindowInfo(win, now),
   };
 }
 /** The table's lines when there is no row. */
 export const MONITOR_ENV_UNREADABLE = 'Environments live in your AgentKubeApp account and could not be read here.';
 export const MONITOR_NO_ENVIRONMENTS = 'No environments yet.';
-/** The page's footer. */
-export const MONITOR_COSTS_NOTE = `Costs come from your own model keys: the last 30 days, newest ${COST_LIMIT} conversations. AgentKubeApp shows them and never stores the keys.`;
-/** The page's title line after "Monitor · <project>". */
-export const MONITOR_TITLE = 'usage and cost, last 30 days';
+/** The page's footer, for a window. */
+export const monitorCostsNote = (w: MonitorWindow = DEFAULT_MONITOR_WINDOW) => `Costs come from your own model keys: ${monitorWindowLabel(w)}, every conversation. AgentKubeApp shows them and never stores the keys.`;
+export const MONITOR_COSTS_NOTE = monitorCostsNote();
+/** The page's title line after "Monitor · <project>", for a window. */
+export const monitorTitle = (w: MonitorWindow = DEFAULT_MONITOR_WINDOW) => `usage and cost, ${monitorWindowLabel(w)}`;
+export const MONITOR_TITLE = monitorTitle();

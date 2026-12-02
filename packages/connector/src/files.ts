@@ -77,6 +77,9 @@ export function uniqueName(name: string, taken: (n: string) => boolean): string 
   for (let i = 2; ; i++) { const n = `${base} (${i})${ext}`; if (!taken(n)) return n; }
 }
 
+/** The name a numbered copy was made from: "page (5).png" → "page.png" (C21). */
+export const copyOf = (name: string): string => name.replace(/ \(\d+\)(\.[^.]*)?$/, '$1');
+
 /** The work folder tools run in (harness v2, W4): <data>/sessions/<session>/<folder>, "files" unless the conversation
  *  chose another. One to three folder names of letters, digits, spaces, `_`, `-` and `.`; never hidden, never `out-…` (a
  *  run's own out folder). */
@@ -141,14 +144,21 @@ export class SessionStore {
   }
 
   /** Move a finished file into the session under a unique name and record it. */
-  private add(session: string, src: string, name: string, type: string, from: 'user' | 'agent', draft?: number): Promise<FileRef> {
+  private add(session: string, src: string, name: string, type: string, from: 'user' | 'agent', draft?: number, renamed?: Array<{ from: string; to: string }>): Promise<FileRef> {
     return this.locked(session, async () => {
       const d = this.dir(session);
       const files = await this.list(session);
-      const onDisk = new Set(await fs.readdir(d).catch(() => [] as string[]));
-      const final = uniqueName(name, (n) => onDisk.has(n) || files.some((f) => f.name === n));
       const size = (await fs.stat(src)).size;
       const sha = await sha256File(src);
+      // C21 (2-3b): a tool that makes the very same file again (same name, same bytes) does not pile up "name (5).png"
+      // copies: the conversation's file of that content is the answer.
+      if (renamed) {
+        const same = files.find((f) => f.from === 'agent' && f.sha256 === sha && (f.name === name || copyOf(f.name) === name));
+        if (same) { await fs.rm(src, { force: true }); return { ...same }; }
+      }
+      const onDisk = new Set(await fs.readdir(d).catch(() => [] as string[]));
+      const final = uniqueName(name, (n) => onDisk.has(n) || files.some((f) => f.name === n));
+      if (renamed && final !== name) renamed.push({ from: name, to: final });
       await fs.rename(src, path.join(d, final));
       await fs.chmod(path.join(d, final), this.fileMode).catch(() => undefined);
       const ref: FileRef = { name: final, type, size, sha256: sha, from };
@@ -240,7 +250,7 @@ export class SessionStore {
 
   /** After a run: every regular file the tool left in its out folder becomes a numbered agent file (draft) of the session.
    *  Links and anything over 10 MB are left out. The out folder is removed. */
-  async adopt(session: string, out: string): Promise<FileRef[]> {
+  async adopt(session: string, out: string, renamed: Array<{ from: string; to: string }> = []): Promise<FileRef[]> {
     const found: string[] = [];
     const walk = async (dir: string) => {
       for (const e of (await fs.readdir(dir, { withFileTypes: true }).catch(() => [])).sort((x, y) => x.name.localeCompare(y.name))) {
@@ -261,7 +271,8 @@ export class SessionStore {
         let name = path.basename(p).replace(/^\.+/, '').replace(/[\\\x00-\x1f\x7f]/g, '_').replace(/\.\.+/g, '.').trim().slice(-200); // eslint-disable-line no-control-regex
         if (!name) name = 'file';
         try { checkName(name); } catch { name = `file${path.extname(name).replace(/[^A-Za-z0-9.]/g, '')}`; }
-        refs.push(await this.add(session, p, name, mediaTypeOf(name), 'agent', draft));
+        const ref = await this.add(session, p, name, mediaTypeOf(name), 'agent', draft, renamed);
+        if (!refs.some((r) => r.name === ref.name)) refs.push(ref);
       }
     } finally { await fs.rm(out, { recursive: true, force: true }); }
     return refs;

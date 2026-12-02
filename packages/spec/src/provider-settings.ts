@@ -54,6 +54,29 @@ export const removedProviderText = (id: string) => `Removed ${id}`;
 /** A role's note after a save: "Default model is now fake/fake-model", "Embedding model cleared". */
 export const modelRoleText = (role: ModelRole, ref: string | null | undefined) => (ref ? `${MODEL_ROLE_LABELS[role]} is now ${ref}` : `${MODEL_ROLE_LABELS[role]} cleared`);
 
+/** S2-58: the default and builder pickers offer no "not set" once a model is chosen (the console), and `aka models set-role
+ *  … none` refuses it; the roles route refuses clearing them with these words. Embedding can always be cleared. */
+export function roleClearRefusal(role: ModelRole, info: Partial<Roles> | undefined): string | null {
+  if (role === 'embedding' || !info?.[role]) return null;
+  return `The ${role} model can't be cleared; choose another model.`;
+}
+
+/** S2-56: each provider's key variable as providers.yaml names it (`api_key: ${VAR}`), read from the file's text (the
+ *  parsed file has the values put in). A provider whose key is not a `${VAR}` is left out. */
+export function providerKeyVars(yaml: string): Record<string, string> {
+  let data: unknown;
+  try { data = YAML.parse(yaml || '') ?? {}; } catch { return {}; }
+  const provs = (data as { providers?: unknown }).providers;
+  if (!provs || typeof provs !== 'object') return {};
+  const out: Record<string, string> = {};
+  for (const [id, p] of Object.entries(provs as Record<string, unknown>)) {
+    const k = p && typeof p === 'object' ? (p as { api_key?: unknown }).api_key : undefined;
+    const m = typeof k === 'string' ? /^\s*\$\{([A-Za-z_][A-Za-z0-9_]*)\}\s*$/.exec(k) : null;
+    if (m) out[id] = m[1];
+  }
+  return out;
+}
+
 /** The Builder picker's value: the builder model, else the default (the builder runs on the default when none is set). */
 export const effectiveBuilder = (info: Partial<Roles> | undefined): string | null => info?.builder ?? (info?.default ? info.default : null);
 

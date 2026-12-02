@@ -10,7 +10,7 @@
 //                                      Add the demo MCP (the server makes the .mcp.json entry and writes it), then reconnect
 // Who may write is the server's: the `?view=1` answers say it per control with the console's faded title, and a person who
 // may not is refused with it before anything is sent.
-import { ApiError, addMcpServer, mcpView, reconnectMcp, saveTool, skillsView, testTool, toolsView, type McpServer, type ToolForm, type ToolsAllowed } from '@agentkubeapp/core';
+import { ApiError, addMcpServer, gatewayPlacement, gatewayStatus, mcpView, placeOf, reconnectMcp, saveTool, skillsView, testTool, toolsView, type GatewayPlacement, type McpServer, type ToolForm, type ToolPlace, type ToolsAllowed } from '@agentkubeapp/core';
 import { SYM, type Ui } from '../ui/index.js';
 import { client, json, oneLine, plural, rows, seconds, str, when, type Ctx } from './context.js';
 import { gatewayOffline, isGatewayOffline } from './messages.js';
@@ -34,10 +34,53 @@ function refused(ctx: Ctx, may: ToolsAllowed | undefined): boolean {
   return true;
 }
 
+/** The console's two choices on a gateway tool's Runs on, and its toast's words. */
+const PLACE_LABEL: Record<ToolPlace, string> = { hosted: 'AgentKubeApp', connector: 'My server' };
+const PLACE_DONE: Record<ToolPlace, string> = { hosted: 'AgentKubeApp', connector: 'your MCP server' };
+const RUNS_ON_USAGE = 'Usage: aka tools runs-on [<tool> agentkubeapp|my-server] [--json]';
+const placeWord = (w: string): ToolPlace | null => (/^(agentkubeapp|hosted)$/i.test(w) ? 'hosted' : /^(my-?server|gateway|connector)$/i.test(w) ? 'connector' : null);
+
+/** 2-10 (the CLI twin of Settings › MCP › a gateway tool's "Runs on"): each tool your gateway serves and where it runs;
+ *  with a tool and a place, the console's switch (PUT /api/connector/placement, the whole placement with that tool
+ *  changed). Who may not is refused by the server with the console's faded title. */
+async function runsOn(ctx: Ctx): Promise<number> {
+  const [, , tool, where, ...extra] = ctx.words;
+  if (extra.length || (tool && !where)) throw ctx.usage(RUNS_ON_USAGE);
+  const place = where ? placeWord(where) : null;
+  if (where && !place) throw ctx.usage(`The place is agentkubeapp or my-server. ${RUNS_ON_USAGE}`);
+  ctx.needSignIn();
+  const api = ctx.sdk();
+  const st = await gatewayStatus(api);
+  const placement = st.placement as GatewayPlacement | undefined;
+  const { ui, io } = ctx;
+  const served = [...new Set(st.connectors.flatMap((g) => g.tools.map((t) => t.name)))];
+  if (!st.available || !placement || !st.connectors.length) {
+    if (json(ctx, { placement: placement ?? null, tools: [] })) return 0;
+    io.err(`${ui.fail('No gateway paired yet: every tool runs on AgentKubeApp.')} ${ui.grey('Install one: aka gateway install')}\n`);
+    return 1;
+  }
+  if (!tool) {
+    if (json(ctx, { placement, tools: served.map((name) => ({ name, place: placeOf(placement, name) })) })) return 0;
+    if (!served.length) { io.out(`  ${ui.grey('Your gateway serves no tools yet.')}\n`); return 0; }
+    io.out(`  ${ui.white('Runs on')} ${ui.grey('· the tools your gateway serves')}\n`);
+    io.out(rows(ui, served.map((name): [string, string] => [name, PLACE_LABEL[placeOf(placement, name)]])));
+    io.out(`\n  ${ui.grey('Change one:')} ${ui.blue('aka tools runs-on <tool> agentkubeapp|my-server')}\n`);
+    return 0;
+  }
+  if (!served.includes(tool)) throw ctx.usage(`Your gateway serves no tool called "${tool}". ${ui.grey('(aka tools runs-on)')}`);
+  if (placeOf(placement, tool) === place) { io.out(`  ${ui.grey(`${tool} already runs on ${PLACE_DONE[place!]}.`)}\n`); return 0; }
+  let r;
+  try { r = await gatewayPlacement(api, { default: placement.default, tools: { ...placement.tools, [tool]: place! } }); } catch (e) { return failed(ctx, e); }
+  if (json(ctx, r)) return 0;
+  io.out(`  ${ui.ok(`${tool} runs on ${PLACE_DONE[place!]}`)}\n`);
+  return 0;
+}
+
 export async function tools(ctx: Ctx): Promise<number> {
   if (ctx.words[1] === 'test') return await test(ctx);
   if (ctx.words[1] === 'save') return await save(ctx);
-  if (ctx.words.length > 1) throw ctx.usage('Usage: aka tools [test <tool> [--args \'{"name":"value"}\'] | save <name> --description <text> …]');
+  if (ctx.words[1] === 'runs-on') return await runsOn(ctx);
+  if (ctx.words.length > 1) throw ctx.usage('Usage: aka tools [test <tool> [--args \'{"name":"value"}\'] | save <name> --description <text> … | runs-on [<tool> agentkubeapp|my-server]]');
   const r = await toolsView(client(ctx));
   if (json(ctx, r)) return 0;
   const { ui, io } = ctx;
@@ -116,7 +159,8 @@ export async function skills(ctx: Ctx): Promise<number> {
   const list = r.skills ?? [];
   if (json(ctx, { skills: list.map(({ body: _body, ...s }) => s) })) return 0;
   const { ui, io } = ctx;
-  if (!list.length) { io.out('  No skills yet. + New skill opens the Build chat; the builder writes the SKILL.md.\n'); return 0; }
+  // S2-14 (2-10): the CLI's words for the console's "+ New skill opens the Build chat"
+  if (!list.length) { io.out(`  No skills yet. ${ui.grey('Ask the builder for one: aka build <agent> "add a skill that …"; it writes the SKILL.md.')}\n`); return 0; }
   // the console's columns: Skill (and its project), What it is for (or the file's error), Used by, Changed
   io.out(rows(ui, list.map((s): [string, string] => {
     const bad = (s.diagnostics ?? []).find((d) => d.level === 'error');
@@ -130,11 +174,24 @@ export async function skills(ctx: Ctx): Promise<number> {
 /** A server row in the MCP screen's words, which the server sends (`state`, `count`): "● connected · 5 tools", or
  *  "● needs attention · 0 tools · <why>". */
 function serverRows(ui: Ui, list: McpServer[]): string {
+  // S2-112 (2-10): on a terminal a row fits its width: the target (a URL or a command) is cut first, then the error
+  const nameW = Math.max(0, ...list.map((s) => [...s.name].length)) + 3 + 2;
   return rows(ui, list.map((s): [string, string] => {
     const ok = s.status === 'ok';
-    const state = (ok ? ui.green : ui.red)(`● ${str(s.state ?? s.status)}`);
-    const tail = ui.grey([s.count ? `· ${s.count}` : '', !ok && s.error ? `· ${oneLine(s.error, 60)}` : ''].filter(Boolean).join(' '));
-    return [s.name, `${ui.grey(`${str(s.target)} ·`)} ${state}${tail ? ` ${tail}` : ''}`];
+    const stateText = `● ${str(s.state ?? s.status)}`;
+    const state = (ok ? ui.green : ui.red)(stateText);
+    const count = s.count ? `· ${s.count}` : '';
+    let error = !ok && s.error ? oneLine(s.error, 60) : '';
+    let target = str(s.target);
+    if (!ui.plain) {
+      const fixed = nameW + 3 + stateText.length + (count ? count.length + 1 : 0) + 1;
+      const room = ui.columns - fixed - (error ? error.length + 3 : 0);
+      if ([...target].length > room) target = oneLine(target, Math.max(12, room));
+      const left = ui.columns - fixed - [...target].length - 3;
+      if (error && error.length > left) error = left >= 12 ? oneLine(error, left) : '';
+    }
+    const tail = ui.grey([count, error ? `· ${error}` : ''].filter(Boolean).join(' '));
+    return [s.name, `${ui.grey(`${target} ·`)} ${state}${tail ? ` ${tail}` : ''}`];
   }));
 }
 

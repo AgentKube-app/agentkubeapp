@@ -24,7 +24,7 @@ export const knowledgeSources = (c: Client, o: { everyProject?: boolean } = {}) 
 /** GET /api/knowledge/jobs/:id. */
 export const knowledgeJob = (c: Client, id: string) => c.request<IndexJob>('GET', `/api/knowledge/jobs/${enc(id)}`);
 /** POST /api/knowledge/test: the passages a question finds. */
-export const testKnowledge = (c: Client, query: string) => c.request<{ passages?: Passage[] }>('POST', '/api/knowledge/test', { query });
+export const testKnowledge = (c: Client, query: string, sources?: string[]) => c.request<{ passages?: Passage[] }>('POST', '/api/knowledge/test', sources?.length ? { query, sources } : { query });
 /** POST /api/knowledge/sources (Add source): a website or folder source, indexed at once. */
 export const addKnowledgeSource = (c: Client, body: { id?: string; kind: 'website' | 'folder'; url?: string; include?: string; path?: string; refresh?: string; formDefaults?: boolean }) =>
   c.request<{ source: KnowledgeSourceInfo; job?: IndexJob; message?: string }>('POST', '/api/knowledge/sources', body);

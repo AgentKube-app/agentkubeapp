@@ -14,6 +14,7 @@ import {
   ApiError, INBOX_FILTERS, closeInboxItem, handBackInboxItem, inboxHandlingText, inboxItem, inboxList, inboxPickerOf, inboxTookOverText, isInboxFilter, pickInboxItem, readInboxItem, replyInboxItem,
   type InboxItemDetail, type InboxItemInfo, type InboxListInfo, type InboxThreadInfo,
 } from '@agentkubeapp/core';
+import { renderMarkdown } from '../ui/index.js';
 import { client, json, shortWhen, str, when, type Ctx } from './context.js';
 
 const USAGE = 'Usage: aka inbox [--filter all|forme|team|done] [--search <text>] [--json] | aka inbox <id> [--json] | aka inbox reply <id> <text> | aka inbox handback <id> [note] | aka inbox handback <id> --step <n> | aka inbox close <id>';
@@ -26,6 +27,8 @@ const asOf = (ctx: Ctx) => ctx.cfg.email ?? '';
 /** Runs an action; the server's "picked by <Name>" refusal is printed in the console's words, exit 1. */
 async function acting(ctx: Ctx, fn: () => Promise<number>): Promise<number> {
   try { return await fn(); } catch (e) {
+    // C9 (step 2-2): a done item (handed back or closed) is told in the server's words, not as a raw "Error 409"
+    if (e instanceof ApiError && e.status === 409 && /^This item is done\b/.test(e.message)) { ctx.io.err(`${ctx.ui.fail(e.message.replace(/\s*\(item is \w+\)$/, ''))}\n`); return 1; }
     const name = e instanceof ApiError ? inboxPickerOf(e.message) : null;
     if (!name) throw e;
     ctx.io.err(`${ctx.ui.fail(inboxTookOverText(name))}\n`);
@@ -59,7 +62,8 @@ async function list(ctx: Ctx): Promise<number> {
   if (json(ctx, { items: l.items, ...(l.counts ? { counts: l.counts } : {}) })) return 0;
   if (l.counts) io.out(`${INBOX_FILTERS.map(([f, label]) => (f === filter ? ui.white(`${label} ${l.counts![f]}`) : ui.grey(`${label} ${l.counts![f]}`))).join(ui.grey(' · '))}\n\n`);
   if (!l.items.length) io.out(search && !(l.counts?.all ?? 0) ? `${ui.grey(`No results for “${search}”. Try another word, or clear the search.`)}\n` : filter === 'all' ? 'Nothing waiting.\n' : `${ui.grey(`No ${INBOX_FILTERS.find(([f]) => f === filter)![1].toLowerCase()} items.`)}\n`);
-  for (const it of l.items) io.out(`${str(it.id)}  ${str(it.state)}  ${str(it.agent)}  ${str(it.teamName ?? it.team)}  ${str(it.reason)}\n`);
+  // S2-08 (step 2-2): the console row's title (the server's), the reason on an older server
+  for (const it of l.items) io.out(`${str(it.id)}  ${str(it.state)}  ${str(it.agent)}  ${str(it.teamName ?? it.team)}  ${str(it.title ?? it.reason)}\n`);
   return 0;
 }
 
@@ -69,9 +73,11 @@ function threadLines(ctx: Ctx, t: InboxThreadInfo[]): string {
   const { ui } = ctx;
   return [...t].reverse().map((e) => {
     if (e.kind === 'line') return `  ${ui.grey(`— ${e.text}`)}${e.ts ? ` ${ui.grey(`· ${when(e.ts)}`)}` : ''}\n`;
-    const role = e.kind === 'customer' ? 'customer' : e.kind === 'agent' ? 'agent' : e.team || 'team';
+    const role = e.role ?? (e.kind === 'customer' ? 'customer' : e.kind === 'agent' ? 'agent' : e.team || 'team');
     const files = e.files?.length ? `    ${ui.grey(`Files: ${e.files.map((f) => f.name).join(', ')}`)}\n` : '';
-    return `  ${ui.white(e.who)} ${ui.grey(`· ${role}${e.ts ? ` · ${when(e.ts)}` : ''}`)}\n${e.text.split('\n').map((l) => `    ${l}\n`).join('')}${files}`;
+    // C18 (2-10): the message's Markdown drawn on a terminal (bold, lists, tables), wrapped on words; plain: as written
+    const text = ui.plain ? e.text.split('\n').map((l) => `    ${l}\n`).join('') : renderMarkdown(ui, e.text, ui.columns, 4);
+    return `  ${ui.white(e.who)} ${ui.grey(`· ${role}${e.ts ? ` · ${when(e.ts)}` : ''}`)}\n${text}${files}`;
   }).join('');
 }
 
@@ -88,8 +94,11 @@ async function show(ctx: Ctx, id: string): Promise<number> {
   const me = asOf(ctx).trim().toLowerCase();
   const size = v.teamSize;
   let out = `  ${ui.white(it.id)}  ${str(it.state)}  ${str(it.type)}  ${str(it.agent)}  ${str(it.teamName ?? it.team)}\n`;
+  if (it.title) out += `  ${ui.white(str(it.title))}\n`;
   out += `  ${ui.grey(`To: ${str(it.teamName || it.team)}${size ? ` (${size} member${size === 1 ? '' : 's'})` : ''}`)}\n`;
   if (it.reason) out += `  ${ui.grey(str(it.reason))}\n`;
+  // S2-08 (step 2-2): the facts the conversation captured, as the console's Facts list on the item
+  if (it.facts?.length) out += `  ${ui.white('Facts')}\n${it.facts.map((f) => `    ${ui.grey(`${f.name}:`)} ${f.value}\n`).join('')}`;
   if (it.status === 'picked' && it.pickedBy && it.pickedBy !== me) out += `  ${ui.amber(inboxHandlingText(it.pickedByName || it.pickedBy))}\n`;
   out += '\n';
   if (!v.session) out += `  ${ui.grey('The conversation is no longer kept.')}\n`;
@@ -130,7 +139,10 @@ async function handBack(ctx: Ctx, id: string, note: string): Promise<number> {
   return acting(ctx, async () => {
     const r = await handBackInboxItem(client(ctx), id, asOf(ctx), { ...(step !== undefined ? { step } : {}), ...(note ? { note } : {}) });
     if (json(ctx, r)) return 0;
-    ctx.io.out(`Handed back ${id} to ${str(r.item.agent)} at step ${str(r.session.step)}.\n`);
+    // C9 (step 2-2): the step by its name, and the other steps a hand back can choose (--step), as the console's step picker
+    ctx.io.out(`Handed back ${id} to ${str(r.item.agent)} at step ${str(r.session.step)}${r.stepName ? ` · ${r.stepName}` : ''}.\n`);
+    const others = (r.steps ?? []).filter((x) => x.n !== r.session.step);
+    if (step === undefined && others.length) ctx.io.out(`  ${ctx.ui.grey(`To resume at another step: aka inbox handback <id> --step <n> (${others.map((x) => `${x.n} ${x.name}`).join(' · ')})`)}\n`);
     return 0;
   });
 }

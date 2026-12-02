@@ -23,7 +23,7 @@ const chatInApp = argv.length >= 2 && argv[1] === 'chat' && !argv.includes('--pl
 if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.plain) {
   // The app: raw keys from the terminal, the screen drawn by runApp. The terminal is restored however it ends.
   let restoreNeeded = true;
-  const putBack = () => { if (restoreNeeded) { restoreNeeded = false; process.stdout.write('\x1b[r\x1b[0m\x1b[?25h'); try { process.stdin.setRawMode?.(false); } catch { /* gone */ } } };
+  const putBack = () => { if (restoreNeeded) { restoreNeeded = false; process.stdout.write('\x1b[?2004l\x1b[r\x1b[0m\x1b[?25h'); try { process.stdin.setRawMode?.(false); } catch { /* gone */ } } };
   process.on('exit', putBack);
   for (const sig of ['SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { putBack(); process.exit(128 + (sig === 'SIGTERM' ? 15 : 1)); });
   process.on('uncaughtException', (e) => { putBack(); process.stderr.write(`${e.message}\n`); process.exit(1); });
@@ -44,7 +44,7 @@ if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.pl
   restoreNeeded = false;
   process.exit(code);
 } else {
-  const { rl, ask } = lineReader(process.stdin, process.stdout, process.stdin.isTTY === true);
+  const { rl, ask, drain } = lineReader(process.stdin, process.stdout, process.stdin.isTTY === true);
 
   const interrupts: Array<() => void> = [];
   const onSigint = () => { const fn = interrupts[interrupts.length - 1]; if (fn) fn(); else { process.stdout.write('\n'); process.exit(130); } };
@@ -55,6 +55,7 @@ if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.pl
     out: (t) => { process.stdout.write(t); },
     err: (t) => { process.stderr.write(t); },
     ask,
+    drain,
     open: openBrowser,
     onInterrupt: (fn) => { interrupts.push(fn); return () => { const i = interrupts.lastIndexOf(fn); if (i >= 0) interrupts.splice(i, 1); }; },
     env: process.env,

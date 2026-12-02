@@ -151,6 +151,8 @@ export async function main(o: MainOptions = {}): Promise<number> {
   pkgSweep();
   const pkgSweeper = setInterval(pkgSweep, PACKAGES.dayMs);
   pkgSweeper.unref?.();
+  // 2-3a: every installed package is re-checked against OSV daily; new advisories show on the Installed list.
+  const stopRecheck = runner.installed.start();
   let toolsVersion = (await loadState(dataDir)).toolsVersion;
   const client = new AgentKubeClient({ url, identity: me, fetchImpl: o.fetchImpl, log });
   clientRef = client;
@@ -205,6 +207,7 @@ export async function main(o: MainOptions = {}): Promise<number> {
   }
   if (sweeper) clearInterval(sweeper);
   clearInterval(pkgSweeper);
+  stopRecheck();
   schedules.stop();
   // SIGTERM: let answers already running finish, briefly.
   await Promise.race([Promise.allSettled([...inFlight]), new Promise((r) => setTimeout(r, 5_000).unref())]);

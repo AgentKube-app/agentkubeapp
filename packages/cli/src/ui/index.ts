@@ -4,5 +4,6 @@ export { SYM, box, padEnd, rule, stripAnsi, truncate, visibleWidth, type BoxOpti
 export { HEADER_WIDTH, LOGO, TAGLINE, header, headerLine, logoRow, type HeaderInfo } from './header.js';
 export { makeUi, spinner, type Ui } from './ui.js';
 export { cliVersion } from './version.js';
-export { wordWrap, type WordWrap } from './wrap.js';
+export { lineWrapper, wordWrap, wrapLine, wrapPrinted, type WordWrap } from './wrap.js';
+export { markdownAfter, markdownStream, renderMarkdown, tableLines, type MarkdownStream } from './markdown.js';
 export { runApp, splitLine, type AppOptions, type AppTerminal } from './app.js';

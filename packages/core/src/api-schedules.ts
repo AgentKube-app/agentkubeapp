@@ -6,7 +6,7 @@ import type { Client } from './client.js';
 const enc = encodeURIComponent;
 export interface ScheduleAllowed { allowed: boolean; title: string }
 /** A scheduled run's outcome. */
-export interface ScheduleRunInfo { slot: string; at: string; session?: string; status: 'running' | 'done' | 'failed'; error?: string; delivered?: { files?: string[]; inbox?: string }; finishedAt?: string }
+export interface ScheduleRunInfo { slot: string; at: string; session?: string; status: 'running' | 'done' | 'failed'; error?: string; delivered?: { files?: string[]; inbox?: string }; finishedAt?: string; catchUp?: boolean; missedBefore?: number }
 /** One schedule as the card draws it. */
 export interface ScheduleInfo {
   id: string; every?: string; cron?: string; tz?: string; say: string;
@@ -16,6 +16,13 @@ export interface ScheduleInfo {
   last: ScheduleRunInfo | null;
   /** The card's first line ("every day at 7:00 AM (UTC)"), its pill, and when the last run started. */
   when: string; state: 'paused' | 'active'; lastAt: string | null;
+  /** Step 2, 2-5 (optional: older servers omit them): the failed last run's error (S2-39), its note (S2-40: a catch-up), its
+   *  conversation with the console's link words (S2-39), and the due runs that did not run with their line (C14). */
+  lastError?: string | null;
+  lastNote?: string | null;
+  conversation?: { id: string; label: string } | null;
+  missedRuns?: { count: number; first: string; last: string; clock: 'gateway' | 'runtime' } | null;
+  missedText?: string | null;
 }
 /** GET /api/agents/:name/schedules. */
 export interface SchedulesView { agent: string; schedules: ScheduleInfo[]; can: { pause: ScheduleAllowed; resume: ScheduleAllowed }; empty?: string }

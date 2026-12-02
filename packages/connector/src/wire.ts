@@ -8,6 +8,9 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, ran
  *  and tools.run names the copy's project in `toolProject`. AgentKubeApp sends both only to connectors that report wire 2 or
  *  later with their polls; an older connector never gets them, and a run of a project's edited copy is refused for it. */
 export const WIRE_VERSION = 2;
+/** The gateway version this build ships (AgentKubeApp answers it as the newest gateway, so the console and `aka gateway
+ *  status` can say when a gateway is older). */
+export { VERSION as CONNECTOR_VERSION } from './version.js';
 /** The first wire version that runs a project's copy of a tool (tools.run `toolProject`). */
 export const PROJECT_COPIES_WIRE = 2;
 /** The version in every signed text: unchanged by the wire version, so connectors of every version keep verifying. */
@@ -17,7 +20,9 @@ const SIGNED_WIRE = 1;
  * files.* and work.cancel (phase C, AgentKubeApp's internal notes): a session's files live on the connector, in
  * /data/sessions/<session>/; an older connector answers "operation not allowed" for them. `secrets.inventory` (Keys
  *  and secrets): the organization's ${NAME} references, where each is used and whether this gateway has a value; names only. */
-export const CONNECTOR_OPERATIONS = ['meta.hello', 'mcp.listTools', 'mcp.run', 'mcp.describe', 'tools.run', 'secrets.names', 'web.read', 'files.put', 'files.get', 'files.drop', 'files.remove', 'work.cancel', 'tools.prepare', 'sandbox.config', 'schedules.sync', 'secrets.inventory'] as const;
+export const CONNECTOR_OPERATIONS = ['meta.hello', 'mcp.listTools', 'mcp.run', 'mcp.describe', 'tools.run', 'secrets.names', 'web.read', 'files.put', 'files.get', 'files.drop', 'files.remove', 'work.cancel', 'tools.prepare', 'sandbox.config', 'schedules.sync', 'secrets.inventory', 'packages.list', 'packages.remove', 'packages.approve',
+  // 2-3b: Previews (previews.ts): a viewable copy made in the sandbox, its bytes, and one file of a site
+  'previews.convert', 'previews.get', 'previews.site'] as const;
 export type ConnectorOperation = (typeof CONNECTOR_OPERATIONS)[number];
 export const isConnectorOperation = (op: unknown): op is ConnectorOperation => typeof op === 'string' && (CONNECTOR_OPERATIONS as readonly string[]).includes(op);
 
@@ -161,6 +166,43 @@ export const PIP_EXACT = /^[A-Za-z0-9][A-Za-z0-9._-]*==\d+\.\d+\.\d+$/;
 /** The package set's hash: sha256 hex of JSON.stringify({ npm, pip }) with both lists sorted (the runtime's packageHash). */
 export const packageSetHash = (npm: string[], pip: string[]) => createHash('sha256').update(JSON.stringify({ npm: [...npm].sort(), pip: [...pip].sort() })).digest('hex');
 export const PACKAGE_HASH = /^[0-9a-f]{64}$/;
+
+// ---- 2-3a: the automatic dependency installer and the "Installed on this gateway" report ---------------------------
+
+/** tools.run's `deps` (sent by AgentKubeApp from the organization's packages.yaml): the installer's mode ('cached': an end
+ *  customer's run, which uses what is installed and never installs), the organization's verified additions and blocks, and
+ *  who started the run (for "approved by"). Absent: 'auto' with the shipped list only. */
+export interface DepsArgs {
+  mode?: 'auto' | 'approve' | 'off' | 'cached';
+  verified?: Array<{ ecosystem: string; name: string }>;
+  blocked?: Array<{ ecosystem: string; name: string }>;
+}
+/** Why a set is on the gateway: the tool, agent and project that asked (and, for a project, its manifest file). */
+export interface InstalledWhy { tool?: string; agent?: string; project?: string; file?: string }
+export interface InstalledPackage { ecosystem: 'npm' | 'pypi' | 'nuget'; name: string; version: string; direct: boolean; verified?: 'verified' | 'unlisted' | 'blocked' }
+/** One row of packages.list: an installed set (a tool's packages, a project's dependencies), one waiting for approval, or
+ *  the image's own libraries. Sizes in bytes; times ISO. */
+export interface InstalledRow {
+  id: string;
+  kind: 'tool' | 'project' | 'viewer' | 'image';
+  state: 'installed' | 'pending';
+  /** The direct packages (what the tool or manifest named), each with its version. */
+  packages: InstalledPackage[];
+  /** How many packages in all (with everything they pulled in). */
+  total: number;
+  why: InstalledWhy[];
+  installedAt: string | null;
+  /** 'automatically', 'approved by <who>', or 'in the image'. */
+  how: string;
+  checkedAt: string | null;
+  /** Advisories found since install (the daily re-check); empty when clean. */
+  advisories: Array<{ id: string; severity: string; package: string }>;
+  size: number | null;
+  lastUsed: string | null;
+  removable: boolean;
+}
+export interface InstalledAudit { at: string; action: 'install' | 'remove' | 'refuse' | 'approve' | 'pending' | 'sweep' | 'advisory'; id?: string; what: string; by?: string }
+export interface PackagesListResult { rows: InstalledRow[]; audit: InstalledAudit[]; /** Every installed package, for the SBOM: ecosystem, name, version, and the row it belongs to. */ all: Array<{ ecosystem: string; name: string; version: string; row: string }> }
 
 // ---- what may be shipped -------------------------------------------------------------------------------------------
 

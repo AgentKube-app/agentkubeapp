@@ -58,7 +58,9 @@ export async function projectRepository(ctx: Ctx, slug: string, sub: string, arg
   const [vendor, target, ...extra] = args;
   if (sub === 'connect' && vendor === 'repository') return await connectRepository(ctx, slug, target, extra);
   if (sub === 'connect') {
-    if (vendor !== 'github' || extra.length) throw ctx.usage('Usage: aka project <name> connect github [owner/repo] [--branch <branch>] [--yes]');
+    // S2-118 (2-10): both connects are named (a repository where the deployment has no GitHub)
+    if (vendor !== 'github') throw ctx.usage('Usage: aka project <name> connect github [owner/repo] [--branch <branch>] [--yes] | aka project <name> connect repository [<folder>] [--yes]');
+    if (extra.length) throw ctx.usage('Usage: aka project <name> connect github [owner/repo] [--branch <branch>] [--yes]');
     const c = client(ctx);
     const s = await projectRepo(c, slug);
     const l = s.line;

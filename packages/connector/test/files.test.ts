@@ -153,11 +153,12 @@ describe('tools.run with a session', () => {
       { name: 'flyer.png', type: 'image/png', size: 15, sha256: hex(Buffer.from('flyer from LOGO')), from: 'agent', draft: 1 },
       { name: 'notes.md', type: 'text/markdown', size: 4, sha256: hex(Buffer.from('# hi')), from: 'agent', draft: 1 },
     ]);
-    // Again: unique names; one run is one draft, and the next run is the next draft; the out folders are gone.
+    // Again with the same result (2-3b, C21): the very same files are the conversation's existing ones, no "(2)" copies;
+    // the out folders are gone. (A different file of the same name still gets "(2)": previews.test.ts.)
     const b = await r.handle('tools.run', { name: 'make-flyer', args: {}, session: 'sess_1' }) as { files: FileRef[] };
-    expect(b.files.map((f) => [f.name, f.draft])).toEqual([['flyer (2).png', 2], ['notes (2).md', 2]]);
+    expect(b.files.map((f) => [f.name, f.draft])).toEqual([['flyer.png', 1], ['notes.md', 1]]);
     expect((await fs.readdir(path.join(dir, 'sessions', 'sess_1'))).filter((n) => n.startsWith('out-'))).toEqual([]);
-    expect((await getAll(r, 'sess_1', 'flyer (2).png')).data.toString()).toBe('flyer from LOGO');
+    expect((await r.sessions.list('sess_1')).map((f) => f.name).sort()).toEqual(['flyer.png', 'logo.png', 'notes.md']);
   });
 
   it('without a session answers exactly as before', async () => {

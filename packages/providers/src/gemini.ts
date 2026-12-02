@@ -147,15 +147,17 @@ export class GeminiAdapter implements ProviderAdapter {
     yield { type: 'stop', finishReason: finishReason ?? (sawToolCalls ? 'tool_calls' : 'stop') };
   }
 
-  async listModels(): Promise<ModelInfo[]> {
+  async listModels(o?: { strict?: boolean }): Promise<ModelInfo[]> {
     const caps = { tools: true, json_schema: true, streaming: true, vision: true };
     const fallback = (): ModelInfo[] => (this.config.models ?? GEMINI_FALLBACK_MODELS).map((id) => ({ id, capabilities: caps }));
+    let reached = false;
     try {
       const ids: string[] = [];
       let pageToken: string | undefined;
       for (let page = 0; page < 3; page++) {
         const url = `${this.baseUrl()}/models?pageSize=200${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
         const res = await this.doFetch(url, { method: 'GET', headers: this.headers(false) });
+        reached = true;
         if (!res.ok) { const rejected = await keyRejected(res, this.id); if (rejected) throw rejected; return fallback(); }
         const data = (await res.json()) as WireModelList;
         for (const m of data.models ?? []) {
@@ -171,6 +173,7 @@ export class GeminiAdapter implements ProviderAdapter {
       return ids.length ? ids.map((id) => ({ id, capabilities: caps })) : fallback();
     } catch (e) {
       if (e instanceof ProviderError && e.kind === 'auth') throw e; // a wrong key is not "connected"
+      if (o?.strict && !reached) throw e; // S2-59: not reached at all is not "connected"
       return fallback();
     }
   }

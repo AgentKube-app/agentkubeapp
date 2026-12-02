@@ -25,5 +25,24 @@ export const agentTypeView = (c: Client, type: string) => c.request<AgentTypeInf
 /** GET /api/engine-settings. */
 export const engineSettingsView = (c: Client) => c.request<EngineSettingsInfo>('GET', '/api/engine-settings');
 
+/** Work package 2-12: the agent runtime (GET /api/engine/runtime), as the server words it: the organization's setting,
+ *  whether Claude is offered and why not, who may change it; with an agent, its Runtime line. */
+export interface EngineRuntimeInfo {
+  available: boolean;
+  message?: string;
+  setting: 'ours' | 'claude';
+  label: string;
+  source: 'runtime.yaml' | 'default';
+  runtimes: Array<{ kind: 'ours' | 'claude'; label: string; installed: boolean; offered: boolean; reason?: string }>;
+  claude: { offered: boolean; reason?: string };
+  rows: Array<{ k: string; v: string; d: string }>;
+  can: { set: { allowed: boolean; title: string } };
+  agent?: { name: string; runtime: 'ours' | 'claude'; requested: 'ours' | 'claude'; source: string; label: string; line: string; warning?: string };
+}
+/** GET /api/engine/runtime[?agent=]. */
+export const engineRuntimeView = (c: Client, agent?: string) => c.request<EngineRuntimeInfo>('GET', `/api/engine/runtime${agent ? `?agent=${enc(agent)}` : ''}`);
+/** PUT /api/engine/runtime: the console's Agent runtime › Save. The server refuses with the console's words. */
+export const setEngineRuntime = (c: Client, runtime: string) => c.request<EngineRuntimeInfo & { message: string }>('PUT', '/api/engine/runtime', { runtime });
+
 /** The line under the orchestration rows (the console's words). */
 export const orchestrationCostLine = (atOnce: number) => `Cost scales with workers: ${atOnce} workers on your default model use about ${atOnce} times the tokens of one turn. Set the limits in runtime.yaml.`;

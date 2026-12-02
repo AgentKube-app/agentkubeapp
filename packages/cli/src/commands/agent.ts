@@ -4,16 +4,9 @@
 //   aka <agent> packages [--json]                                          Steps › Tool packages
 //   aka <agent> packages remove <tool>                                     Tool packages › Remove (asks nothing, as the console)
 // Who may delete or remove, the dialog's words and the Committed line are the server's (GET /api/agents/:name, …/packages).
-import { agentDetail, agentPackages, deleteAgent, removeAgentPackages, type AgentTarget } from '@agentkubeapp/core';
+import { agentDetail, agentPackages, agentSteps, deleteAgent, removeAgentPackages } from '@agentkubeapp/core';
 import { client, fields, json, lastChangeText, noAgent, plural, str, type Ctx } from './context.js';
 
-const target = (t: AgentTarget | undefined): string => {
-  if (!t) return '';
-  if (t.kind === 'step') return `step ${t.n}`;
-  if (t.kind === 'agent') return `agent ${str(t.name)}`;
-  if (t.kind === 'handoff') return 'hand off';
-  return t.kind;
-};
 const list = (v: unknown) => (Array.isArray(v) && v.length ? v.map(String).join(', ') : 'none');
 const DELETE_USAGE = 'Usage: aka <agent> delete [--yes] [--keep-memory | --remove-memory]';
 const PACKAGES_USAGE = 'Usage: aka <agent> packages [--json] | aka <agent> packages remove <tool>';
@@ -48,18 +41,23 @@ export async function show(ctx: Ctx): Promise<number> {
   const head = [str(b.type ?? row.type), str(row.project), `model ${str(fm.model) || 'default'}`].filter(Boolean);
   io.out(`${ui.white(name)} ${ui.grey(`· ${head.join(' · ')}`)}\n`);
   if (fm.description) io.out(`  ${fm.description}\n`);
-  const steps = d.parsed?.steps ?? [];
-  if (steps.length) io.out('\n');
-  for (const s of steps) {
-    const meta = [s.mode, s.instructionsFile ? `instructions ${s.instructionsFile}` : ''].filter(Boolean);
-    io.out(`  ${ui.white(`Step ${s.n}`)} ${s.name}${meta.length ? ` ${ui.grey(`· ${meta.join(' · ')}`)}` : ''}\n`);
-    for (const br of s.branches ?? []) io.out(`    ${ui.grey(`"${br.text}" → ${target(br.then?.target)}`)}\n`);
-    if (s.else?.target) io.out(`    ${ui.grey(`else → ${target(s.else.target)}`)}\n`);
+  // S2-19: the steps as the server's Steps view words them (the same cards as `aka <agent> steps` and the console), not a
+  // summary of its own: number, name, mode, the hand-off line, the `if` / `else` routing
+  const cards = d.parsed?.steps?.length ? (await agentSteps(c, name).catch(() => null))?.steps ?? [] : [];
+  if (cards.length) io.out('\n');
+  for (const s of cards) {
+    const file = d.parsed?.steps?.find((x) => x.n === s.n)?.instructionsFile;
+    io.out(`  ${ui.white(`Step ${s.n}`)} ${s.name} ${ui.grey(`· ${[s.mode, file ? `instructions ${file}` : ''].filter(Boolean).join(' · ')}`)}\n`);
+    for (const l of s.lines) io.out(`    ${ui.grey(`${l.k}: ${l.target}${l.branches.map((b) => ` · ${b.cond} → ${b.to}`).join('')}`)}\n`);
+    for (const t of s.teamHandoff) io.out(`    ${ui.grey(`${t} → handoff`)}\n`);
+    for (const b of s.branches) io.out(`    ${ui.grey(b.else ? `else → ${b.to}` : `if ${b.cond} → ${b.to}`)}\n`);
   }
   io.out('\n');
   const parts = `${d.parsed?.guardrails?.length ?? 0} · ${ui.grey('Tools')} ${list(fm.tools)} · ${ui.grey('Knowledge')} ${list(fm.knowledge)} · ${ui.grey('Memory')} ${str(b.memory ?? fm.memory) || 'none'}`;
   const line = committed(d.lastChange);
-  io.out(fields(ui, [['Guardrails', parts], ['File', str(row.path) || `agents/${name}.md`], ...(line ? [['Committed', line] as [string, string]] : [])]));
+  // 2-12: the agent page's read-only Runtime line (the server sends it only while the agent runtime choice is switched on)
+  const runtimeLine = (d as { runtime?: { line?: string } }).runtime?.line ?? '';
+  io.out(fields(ui, [['Guardrails', parts], ...(runtimeLine ? [['Runtime', runtimeLine] as [string, string]] : []), ['File', str(row.path) || `agents/${name}.md`], ...(line ? [['Committed', line] as [string, string]] : [])]));
   const errors = (d.diagnostics ?? []).filter((x) => x.level === 'error');
   if (errors.length) io.out(`  ${ui.fail(`${plural(errors.length, 'problem')}: ${errors.map((x) => x.message).join('; ')}`)}\n`);
   return 0;
@@ -85,11 +83,15 @@ export async function remove(ctx: Ctx): Promise<number> {
   let keepMemory = answered ?? boxDefault;
   if (!ctx.flags.yes) {
     io.out(`  ${ui.white(del?.question ?? `Delete ${name}?`)}\n`);
+    // S2-116 (2-10): the dialog's text first (for the box as it stands), then its "Keep this agent's memory" box; the
+    // text again only when the answer changes what goes
+    const said = keepMemory;
+    if (del) io.out(`  ${ui.grey(keepMemory ? del.text.keepMemory : del.text.everything)}\n`);
     if (answered === undefined) {
       const a = ((await io.ask(`  ${ui.needs(`${del?.keepMemoryLabel ?? "Keep this agent's memory"}?`)} ${ui.grey(boxDefault ? '[Y/n]' : '[y/N]')} `)) ?? '').trim().toLowerCase();
       keepMemory = a === '' ? boxDefault : a === 'y' || a === 'yes';
     }
-    if (del) io.out(`  ${ui.grey(keepMemory ? del.text.keepMemory : del.text.everything)}\n`);
+    if (del && keepMemory !== said) io.out(`  ${ui.grey(keepMemory ? del.text.keepMemory : del.text.everything)}\n`);
     const button = del ? (keepMemory ? del.confirm.keepMemory : del.confirm.everything) : 'Delete';
     const typed = ((await io.ask(`  ${ui.needs(`${button}? This can't be undone. Type the name to confirm:`)} `)) ?? '').trim();
     if (typed !== name) { io.out(`  ${ui.grey('Not deleted.')}\n`); return 1; }

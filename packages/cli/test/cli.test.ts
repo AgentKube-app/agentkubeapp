@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkCliRequest, loadOrCreateKey, readConfig, updateConfig } from '@agentkubeapp/core';
 import { PassThrough } from 'node:stream';
-import { NO_MODEL_MESSAGE, main, printer, type Io } from '../src/cli.js';
+import { NO_MODEL_MESSAGE, main, playbackLines, printer, type Io } from '../src/cli.js';
 import { makeUi } from '../src/ui/index.js';
 import { lineReader } from '../src/lines.js';
 import { COMMANDS, NOT_AVAILABLE } from '../src/commands.js';
@@ -146,7 +146,7 @@ describe('sign-in commands', () => {
 
 describe('command → operation', () => {
   const cases: Array<{ argv: string[]; routes: Record<string, Reply>; expect: string[]; body?: Record<string, unknown> }> = [
-    { argv: ['new', 'project', 'Support', 'desk', '--agent', 'helper'], routes: { 'POST /api/projects': { status: 201, json: { project: { slug: 'support-desk' }, files: ['projects/support-desk/project.yaml'] } } }, expect: ['POST /api/projects'], body: { name: 'Support desk', type: 'steps', agent: 'helper', start: 'empty' } },
+    { argv: ['new', 'project', 'Support', 'desk', '--agent', 'helper'], routes: { 'POST /api/projects': { status: 201, json: { project: { slug: 'support-desk' }, files: ['projects/support-desk/project.yaml'] } } }, expect: ['POST /api/projects'], body: { name: 'Support desk', type: 'steps', agent: 'helper', agentFile: false, start: 'empty' } },
     { argv: ['project', 'support-desk'], routes: { 'GET /api/projects/support-desk': { json: { project: { slug: 'support-desk' } } } }, expect: ['GET /api/projects/support-desk'] },
     // capability 23: the server's environments view (the console's), one call
     { argv: ['env'], routes: { 'GET /api/environments': { json: ENV_VIEW } }, expect: ['GET /api/environments'] },
@@ -162,7 +162,8 @@ describe('command → operation', () => {
     // capability 29: the connection, version and licence lines first (GET /api/health?view=1)
     { argv: ['status'], routes: { 'GET /api/health': { json: HEALTH_VIEW }, 'GET /api/projects': { json: { projects: [{ slug: 'default' }] } }, 'GET /api/agents': { json: [{ name: 'faq' }] }, 'GET /api/environments': { json: ENV_VIEW }, 'GET /api/inbox': { json: { items: [{ state: 'todo' }, { state: 'done' }] } } }, expect: ['GET /api/health', 'GET /api/projects', 'GET /api/agents', 'GET /api/environments', 'GET /api/inbox'] },
     // capability 26: Monitor in one call
-    { argv: ['monitor'], routes: { 'GET /api/stats/summary': { json: MONITOR } }, expect: ['GET /api/stats/summary'] },
+    // 2-3a: and the Installed list's new-advisory alert (as the console's Monitor shows it)
+    { argv: ['monitor'], routes: { 'GET /api/stats/summary': { json: MONITOR }, 'GET /api/connector/packages': { json: { rows: [], audit: [] } } }, expect: ['GET /api/stats/summary', 'GET /api/connector/packages'] },
   ];
   for (const c of cases) {
     it(`aka ${c.argv.join(' ')} → ${c.expect.join(', ')}`, async () => {
@@ -338,7 +339,7 @@ describe('command → operation', () => {
   });
 
   // capability 23: `aka deploy` renders and saves the deploy files now; promote and rollback stay not available yet
-  const notYet = [['test', 'faq'], ['promote', 'faq', 'prod'], ['rollback', 'faq', 'prod'], ['notify', 'support', 'hi'], ['audit', '10'], ['project', 'p', 'requirements', 'approve'], ['project', 'p', 'team', 'add', 'b@x.test', 'qa']];
+  const notYet = [['promote', 'faq', 'prod'], ['rollback', 'faq', 'prod'], ['notify', 'support', 'hi'], ['audit', '10'], ['project', 'p', 'requirements', 'approve'], ['project', 'p', 'team', 'add', 'b@x.test', 'qa']];
   for (const argv of notYet) {
     it(`aka ${argv.join(' ')} → not available yet (exit 2, stderr), no call`, async () => {
       signIn();
@@ -361,7 +362,7 @@ describe('command → operation', () => {
       expect(h.stdout).toContain(c.usage);
       if (c.operation === null) expect(h.stdout).toContain(NOT_AVAILABLE);
     }
-    expect(COMMANDS.filter((c) => c.operation === null).map((c) => c.name).sort()).toEqual(['audit', 'notify', 'project requirements approve', 'project team', 'promote', 'rollback', 'test'].sort());
+    expect(COMMANDS.filter((c) => c.operation === null).map((c) => c.name).sort()).toEqual(['audit', 'notify', 'project requirements approve', 'project team', 'promote', 'rollback'].sort());
   });
 });
 
@@ -435,7 +436,7 @@ describe('build', () => {
     const t = io(['faq', 'Answers FAQs', 'y', null]);
     expect(await main(['build'], t), t.stderr).toBe(0);
     expect(calls()).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b1/messages', 'POST /api/builder/sessions/b1/apply', 'POST /api/builder/sessions/b1/messages']);
-    expect(seen[2].body).toEqual({ agent: 'faq' });
+    expect(seen[2].body).toEqual({ agent: 'faq', surface: 'cli' }); // 2-1b: the builder speaks the CLI's words
     expect((seen[3].body as { text: string }).text).toBe('Answers FAQs');
     expect(seen[4].body).toEqual({
       mode: 'all',
@@ -462,7 +463,7 @@ describe('build', () => {
     routes['POST /api/builder/sessions/b4/apply'] = () => ({ json: { written: [], broken: [], held: [], failed: [], notices: [], maxAutoRounds: 5, stopped: { path: 'agents/h.md', status: 403, error: 'forbidden', body: { error: 'forbidden', need: 'agents.write', message: 'This · needs write on Agents (you are Viewer)' } } } });
     const t2 = io([null]);
     expect(await main(['build', 'h', 'x', '--yes'], t2)).toBe(1);
-    expect(t2.stderr).toContain('Error 403: This · needs write on Agents (you are Viewer)');
+    expect(t2.stderr).toContain('✗ This · needs write on Agents (you are Viewer)');
   });
 
   it('capability 10: aka build agent <name> is aka build <name>', async () => {
@@ -489,7 +490,7 @@ describe('build', () => {
     expect(await main(['build', 'a1', 'A', 'two', 'agent', 'desk', '--yes'], t)).toBe(0);
     expect(calls().slice(0, 5)).toEqual(['GET /api/health', 'GET /api/agents', 'POST /api/builder/sessions', 'POST /api/builder/sessions/b2/messages', 'POST /api/builder/sessions/b2/apply']);
     expect(seen[4].body).toEqual({ mode: 'all', proposal: { files: [{ path: 'knowledge/x.md', content: 'K' }], agents: [{ name: 'a1', path: 'agents/a1.md', content: 'A' }] } });
-    expect(seen[2].body).toEqual({});
+    expect(seen[2].body).toEqual({ surface: 'cli' });
     expect(seen[3].body).toEqual({ text: 'Create a new agent named a1. A two agent desk' });
     // capability 10: a proposal's Create sends no Carry on (as the console); Try it for the agent it created
     expect(calls().filter((c) => c.endsWith('/messages')).length).toBe(1);
@@ -572,16 +573,35 @@ describe('CLI E2E rough edges', () => {
     expect(t.stdout).toContain('When are you open?\n');
   });
 
-  it('item 7: new project without --agent asks for the first agent, or fails with a usage line when piped stdin is empty', async () => {
+  it('item 7 / S2-110: new project without --agent asks for the first agent (optional, the suggested name by default; "-" or --no-agent: none)', async () => {
     signIn();
     routes['POST /api/projects'] = () => ({ status: 201, json: { project: { slug: 'oss-demo' }, files: [] } });
     const t = io(['faq-bot']);
+    const prompts: string[] = []; const ask0 = t.ask; t.ask = async (p: string) => { prompts.push(p); return ask0(p); };
     expect(await main(['new', 'project', 'OSS', 'demo'], t), t.stderr).toBe(0);
-    expect(seen[0].body).toMatchObject({ name: 'OSS demo', agent: 'faq-bot' });
+    // one marked line, no second bar before the colon (as it printed piped on akv5)
+    expect(prompts).toEqual(['  ┃ First agent name [oss-demo] (- for none): ']);
+    expect(seen[0].body).toEqual({ name: 'OSS demo', type: 'steps', agent: 'faq-bot', agentFile: false, start: 'empty' });
+    expect(t.stdout).toContain('Next: build its first agent: aka build faq-bot "What it should do"');
+    // piped stdin that is empty: the suggested name, as the console's ticked First agent follows the project's name
     seen = [];
     const p = io(); p.interactive = false;
-    expect(await main(['new', 'project', 'OSS', 'demo'], p)).toBe(2);
-    expect(p.stderr).toContain('Usage: aka new project');
+    expect(await main(['new', 'project', 'Open', 'enrollment', '2027'], p), p.stderr).toBe(0);
+    expect(seen[0].body).toMatchObject({ name: 'Open enrollment 2027', agent: 'open-enrollment', agentFile: false });
+    // "-": no first agent
+    seen = [];
+    const n = io(['-']);
+    expect(await main(['new', 'project', 'OSS', 'demo'], n), n.stderr).toBe(0);
+    expect(seen[0].body).toEqual({ name: 'OSS demo', type: 'steps', start: 'empty' });
+    expect(n.stdout).toContain('Next: aka build <agentname> "What it should do"');
+    // --no-agent: no question, no first agent; with --agent it is a usage error
+    seen = [];
+    const q = io();
+    expect(await main(['new', 'project', 'OSS', 'demo', '--no-agent'], q), q.stderr).toBe(0);
+    expect(seen[0].body).toEqual({ name: 'OSS demo', type: 'steps', start: 'empty' });
+    seen = [];
+    const u = io();
+    expect(await main(['new', 'project', 'OSS', '--no-agent', '--agent', 'x'], u)).toBe(2);
     expect(seen).toHaveLength(0);
   });
 
@@ -604,7 +624,9 @@ describe('CLI E2E rough edges', () => {
     t.open = async (u: string) => { const q = new URL(u).searchParams; await fetch(`http://127.0.0.1:${q.get('cli')}/callback?code=c&state=${q.get('state')}`); };
     expect(await main(['signup', '--base', base], t)).toBe(0);
     expect(t.stdout).toContain('Finish signing up there. Waiting up to 10 minutes…');
-    expect(t.stdout).toContain('┃ Your account is waiting for approval.\n  ┃ Run aka login once it\'s approved.');
+    // S2-95: said as a condition, since the person has not signed up yet
+    expect(t.stdout).toContain('┃ If your new account waits for approval, the browser says so.\n  ┃ Then run aka login once it\'s approved.');
+    expect(t.stdout).not.toContain('Your account is waiting for approval.');
   });
 });
 
@@ -653,7 +675,139 @@ describe('builder playback', () => {
     expect(await main(['build', 'hours-bot', 'Opening hours'], t)).toBe(0);
     expect(t.stdout).toContain('prompt-based: one step');
     expect(t.stdout).toContain('One open step that answers hours questions.');
-    expect(t.stdout).toContain('    ✓ Never guess holiday hours');
+    // 2-1b (C1/P4): a suggestion is numbered (kept with "go ahead 1"), as an unticked box in the console
+    expect(t.stdout).toContain('    1 Never guess holiday hours');
+  });
+
+  it('2-1b: the structure once, every summary line indented (2-1a\'s quirk)', () => {
+    const ui = makeUi({ tty: false, env: {} });
+    expect(playbackLines(ui, { structure: 'Structure: prompt-based: no hand-off', summary: 'Structure: prompt-based: no hand-off\nRead the sales sheet\nWrite the weekly summary file\nTools: read-sales-sheet' }))
+      .toBe('  Structure  prompt-based: no hand-off\n  Read the sales sheet\n  Write the weekly summary file\n  Tools: read-sales-sheet\n');
+    expect(playbackLines(ui, { summary: '- Structure: 2 steps: approval\n1. Collect\n2. Approve' })).toBe('  Structure  2 steps: approval\n  1. Collect\n  2. Approve\n');
+  });
+
+  it('2-1b (C1/P4): "go ahead 1" keeps the required guardrails and suggestion 1, as the console\'s Go ahead with that box ticked', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'g1' } });
+    let turn = 0;
+    routes['POST /api/builder/sessions/g1/messages'] = () => (++turn === 1
+      ? { sse: [{ type: 'block', block: { type: 'playback', id: 'pb1', agentType: 'support', summary: 'Answers.', structure: 'prompt-based: x', guardrails: [{ text: 'Read the order back', required: true }, { text: 'Never quote a date', required: false }, { text: 'Be brief', required: false }] } }, { type: 'done' }] }
+      : { sse: [{ type: 'text', delta: 'ok' }, { type: 'done' }] });
+    const t = io(['go ahead 1', 'n', null]);
+    expect(await main(['build', 'desk', 'A desk'], t), t.stderr).toBe(0);
+    expect(t.stdout).toContain('    ✓ Read the order back (required, always kept)\n    1 Never quote a date\n    2 Be brief');
+    expect(t.stdout).toContain('Reply "go ahead" (add the numbers of the guardrails to keep, e.g. go ahead 1 2), or say what to change.');
+    expect((seen.filter((s) => s.path.endsWith('/messages'))[1].body as { text: string }).text).toBe('Go ahead. Guardrails: Read the order back; Never quote a date');
+    // a bare y keeps the required ones only; a number out of range is refused and asked again
+    turn = 0; seen = [];
+    const t2 = io(['3', 'y', null]);
+    expect(await main(['build', 'desk2', 'A desk'], t2), t2.stderr).toBe(0);
+    expect(t2.stderr).toContain('No guardrail 3: pick from 1 to 2.');
+    expect((seen.filter((s) => s.path.endsWith('/messages'))[1].body as { text: string }).text).toBe('Go ahead. Guardrails: Read the order back');
+  });
+});
+
+describe('2-1b C10: aka build agent X again continues the conversation', () => {
+  it('the session is remembered per agent; again, its unapplied proposal is offered first; /new starts over', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'r1' } });
+    routes['POST /api/builder/sessions/r1/messages'] = () => ({ sse: [{ type: 'block', block: { type: 'diff', path: 'agents/faq.md', diff: '@@ -1 +1 @@\n-a\n+b', add: 1, del: 1, applies: true, diagnostics: [] } }, { type: 'done' }] });
+    routes['POST /api/builder/sessions/r1/reject'] = () => ({ json: { ok: true } });
+    // the person leaves at "Apply all?" (end of input)
+    const t0 = io([null]);
+    expect(await main(['build', 'faq', 'change it'], t0)).toBe(0);
+    expect(readConfig(home).builderSessions).toEqual({ 'acme/-/faq': 'r1' });
+    // leaving is not a "no": nothing is dismissed
+    expect(calls()).not.toContain('POST /api/builder/sessions/r1/reject');
+    expect(t0.stdout).toContain('Not applied yet: aka build agent faq offers it again.');
+    seen = [];
+    routes['GET /api/builder/sessions/r1'] = () => ({ json: { id: 'r1', focus: 'faq', transcript: [{ role: 'user', text: 'change it' }, { role: 'assistant', text: 'Proposed a change to agents/faq.md (+1 -1).' }], pending: [{ type: 'diff', path: 'agents/faq.md', diff: '@@ -1 +1 @@\n-a\n+b', add: 1, del: 1 }] } });
+    routes['POST /api/builder/sessions/r1/apply'] = () => ({ json: { written: ['agents/faq.md'], results: [{ path: 'agents/faq.md', kind: 'diff', state: 'applied' }], agents: [], broken: [], held: [], failed: [], notices: [], maxAutoRounds: 5 } });
+    const t = io(['y', null]);
+    expect(await main(['build', 'agent', 'faq'], t), t.stderr).toBe(0);
+    expect(calls()).toEqual(['GET /api/health', 'GET /api/agents', 'GET /api/builder/sessions/r1', 'POST /api/builder/sessions/r1/apply']);
+    expect(t.stdout).toContain('continuing your conversation · /new starts over');
+    expect(t.stdout).toContain('Still waiting from last time:');
+    expect(t.stdout).toContain('✓ Applied agents/faq.md');
+    // /new: a new builder conversation for this agent
+    seen = [];
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'r2' } });
+    routes['GET /api/builder/sessions/r2'] = () => ({ json: { id: 'r2', transcript: [], pending: [] } });
+    routes['GET /api/builder/sessions/r1'] = () => ({ json: { id: 'r1', transcript: [{ role: 'user', text: 'x' }], pending: [] } });
+    const t3 = io(['/new', null]);
+    expect(await main(['build', 'agent', 'faq'], t3), t3.stderr).toBe(0);
+    expect(t3.stdout).toContain('A new builder conversation.');
+    expect(readConfig(home).builderSessions?.['acme/-/faq']).toBe('r2');
+  });
+
+  it('a session the server no longer has starts a new one', async () => {
+    signIn();
+    updateConfig({ builderSessions: { 'acme/-/faq': 'gone' } }, home);
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'n1' } });
+    routes['POST /api/builder/sessions/n1/messages'] = () => ({ sse: [{ type: 'text', delta: 'ok' }, { type: 'done' }] });
+    expect(await main(['build', 'faq', 'hi'], io([null]))).toBe(0);
+    expect(calls()).toEqual(['GET /api/health', 'GET /api/agents', 'GET /api/builder/sessions/gone', 'POST /api/builder/sessions', 'POST /api/builder/sessions/n1/messages']);
+    expect(readConfig(home).builderSessions?.['acme/-/faq']).toBe('n1');
+  });
+});
+
+describe('2-1b P7: a whole agent definition in the CLI builder', () => {
+  const DEF = '---\ndescription: Expert C# developer\nmode: subagent\n---\n\nYou are an expert C# developer.\n\n## Rules\n- Write tests first.';
+  it('a paste (lines that came together) is one message, its empty lines included', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'p1' } });
+    routes['POST /api/builder/sessions/p1/messages'] = () => ({ sse: [{ type: 'text', delta: 'ok' }, { type: 'done' }] });
+    const lines = DEF.split('\n');
+    const t = io([lines[0], null]);
+    let drained = false;
+    t.drain = async () => (drained ? [] : ((drained = true), lines.slice(1)));
+    expect(await main(['build', 'csharp-expert'], t), t.stderr).toBe(0);
+    expect((seen.find((s) => s.path.endsWith('/messages'))!.body as { text: string }).text).toBe(`Create a new agent named csharp-expert.\n\n${DEF}`);
+    expect(t.stdout).toContain(`(${lines.length} lines pasted)`);
+  });
+
+  it('lineReader.drain: in a terminal the lines that came with the answer; piped, none', async () => {
+    const input = new PassThrough(); const output = new PassThrough(); output.resume();
+    const term = lineReader(input, output, true);
+    const first = term.ask('> ');
+    input.write('---\ndescription: x\n---\n');
+    expect(await first).toBe('---');
+    expect(await term.drain()).toEqual(['description: x', '---']);
+    term.rl.close();
+    const pin = new PassThrough();
+    const piped = lineReader(pin, output, false);
+    const a = piped.ask('> ');
+    pin.write('one\ntwo\n');
+    expect(await a).toBe('one');
+    expect(await piped.drain()).toEqual([]);
+    expect(await piped.ask('> ')).toBe('two');
+    piped.rl.close();
+  });
+
+  it('""" … """ joins typed or piped lines; /attach sends a text file', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'p2' } });
+    routes['POST /api/builder/sessions/p2/messages'] = () => ({ sse: [{ type: 'text', delta: 'ok' }, { type: 'done' }] });
+    const t = io(['"""', ...DEF.split('\n'), '"""', null]);
+    expect(await main(['build', 'cs1'], t), t.stderr).toBe(0);
+    expect((seen.find((s) => s.path.endsWith('/messages'))!.body as { text: string }).text).toBe(`Create a new agent named cs1.\n\n${DEF}`);
+    seen = [];
+    writeFileSync(path.join(home, 'csharp.agent.md'), DEF);
+    const t2 = io([`/attach ${path.join(home, 'csharp.agent.md')} Import this agent`, null]);
+    expect(await main(['build', 'cs2'], t2), t2.stderr).toBe(0);
+    expect((seen.find((s) => s.path.endsWith('/messages'))!.body as { text: string }).text).toBe(`Create a new agent named cs2.\n\nImport this agent\n\ncsharp.agent.md:\n${DEF}`);
+    expect(t2.stdout).toContain('✓ Attached csharp.agent.md');
+    seen = [];
+    writeFileSync(path.join(home, 'logo.png'), 'x');
+    const t3 = io([`/attach ${path.join(home, 'logo.png')}`, null]);
+    expect(await main(['build', 'cs3'], t3)).toBe(0);
+    expect(t3.stderr).toContain('logo.png: the builder reads text files');
+    expect(seen.some((s) => s.path.endsWith('/messages'))).toBe(false);
   });
 });
 
@@ -685,6 +839,17 @@ describe('final fix', () => {
     const piped = io(); const q = printer(makeUi({ tty: false, env: {} }), piped);
     q({ type: 'text', delta: 'two diff' }); q({ type: 'text', delta: 'erent words' }); q.end();
     expect(piped.stdout).toBe('two different words\n');
+  });
+
+  it('2-12: a turn\'s runtime line, as the console: the warning when ours runs instead of Claude, "runs on Claude" otherwise', () => {
+    const t = io(); const p = printer(makeUi({ tty: false, env: {} }), t, { prefix: 'designer' });
+    p({ type: 'runtime', agent: 'designer', runtime: 'ours', requested: 'claude', warning: 'Claude needs an Anthropic key: add one in Settings › Models and providers first. This turn runs on ours.' });
+    p({ type: 'text', delta: 'Hello.' });
+    p.end();
+    expect(t.stdout).toBe('  ! Claude needs an Anthropic key: add one in Settings › Models and providers first. This turn runs on ours.\ndesigner › Hello.\n');
+    const c = io(); const q = printer(makeUi({ tty: false, env: {} }), c);
+    q({ type: 'runtime', agent: 'designer', runtime: 'claude', requested: 'claude' }); q({ type: 'runtime', agent: 'designer', runtime: 'ours', requested: 'ours' }); q.end();
+    expect(c.stdout).toBe('  runs on Claude\n');
   });
 
   it('login and signup print the same header, differing only in the title', async () => {

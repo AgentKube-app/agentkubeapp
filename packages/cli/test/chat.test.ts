@@ -64,34 +64,50 @@ const session = (extra: Record<string, unknown> = {}) => {
   routes['POST /api/sessions'] = () => ({ status: 201, json: { id: 's1' } });
   routes['GET /api/sessions/s1'] = () => ({ json: { id: 's1', agent: 'faq', status: 'active', ...extra } });
   routes['GET /api/sessions/s1/context'] = () => ({ json: { agent: 'faq', sections: [], totalChars: 0, approxTokens: 0, usage: { totals: { calls: 2, input: 100, cacheRead: 50, cacheWrite: 0, output: 20, cost: 0.031 }, cacheHitRate: 0.3, turns: [], pricesAsOf: 'x' } } });
+  // step 2 (S2-05): the conversation is made with its first message, so the slash command tests send one
+  routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Hi' }, { type: 'done' }] });
 };
 
 describe('the settings bar (§9.1)', () => {
   it('model, complexity, mode, test mode, files and the cost', () => {
     const ui = makeUi({ tty: false, env: {} });
-    expect(settingsBar(ui, { settings: {}, test: false, files: 'ask', cost: 0.031 })).toBe('model default · complexity standard · mode auto · test off · files ask · $0.03');
-    expect(settingsBar(ui, { settings: { model: 'openai/gpt-5', effort: 'high', mode: 'manual' }, test: true, files: 'never' })).toBe('model openai/gpt-5 · complexity high · mode manual · test on · files never · $0.00');
+    // C22: to a tenth of a cent, as the console's Context popover (a $0.003 turn read "$0.00")
+    expect(settingsBar(ui, { settings: {}, test: false, files: 'ask', cost: 0.031 })).toBe('model default · complexity standard · mode auto · test off · files ask · $0.031');
+    expect(settingsBar(ui, { settings: {}, test: false, files: 'ask', cost: 0.003, calls: 1 })).toBe('model default · complexity standard · mode auto · test off · files ask · $0.003');
+    expect(settingsBar(ui, { settings: { model: 'openai/gpt-5', effort: 'high', mode: 'manual' }, test: true, files: 'never' })).toBe('model openai/gpt-5 · complexity high · mode manual · test on · files never · $0.000');
   });
 
   it('inside the app it is under the input, read from the conversation and its context, and redrawn after each turn', async () => {
     session({ test: true, settings: { model: 'anthropic/claude-opus-5-5', mode: 'manual' } });
-    routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Hi' }, { type: 'done' }] });
     const t = io(['hello', null], { tty: true, app: true });
     expect(await main(['faq', 'chat'], t), t.stderr).toBe(0);
-    expect(t.status[0]).toEqual(['model anthropic/claude-opus-5-5 · complexity standard · mode manual · test on · files ask · $0.03', '/ for commands · Ctrl-C stops a turn']);
+    // S2-05: before the first message there is no conversation yet: the bar shows the defaults, nothing is read
+    expect(t.status[0]).toEqual(['model default · complexity standard · mode auto · test off · files ask · $0.000', '/ for commands · Ctrl-C stops a turn']);
+    expect(t.status[1]).toEqual(['model anthropic/claude-opus-5-5 · complexity standard · mode manual · test on · files ask · $0.031', '/ for commands · Ctrl-C stops a turn']);
     expect(t.status).toHaveLength(2);
-    expect(calls()).toEqual(['POST /api/sessions', 'GET /api/sessions/s1', 'GET /api/sessions/s1/context', 'POST /api/sessions/s1/messages', 'GET /api/sessions/s1', 'GET /api/sessions/s1/context']);
-    // a create answer without the server's tags (an older runtime): the source word alone, as the list would say it
-    expect(stripAnsi(t.stdout)).toContain('● faq  · Members · new conversation\n');
+    expect(calls()).toEqual(['POST /api/sessions', 'POST /api/sessions/s1/messages', 'GET /api/sessions/s1', 'GET /api/sessions/s1/context']);
+    // the tags the server gives a CLI conversation, before it exists
+    expect(stripAnsi(t.stdout)).toContain('● faq  · Members · CLI · new conversation\n');
+  });
+
+  it('C22: a paid turn whose usage the server has not kept yet is read once more (never "$0.000" for it)', async () => {
+    session();
+    let reads = 0;
+    routes['GET /api/sessions/s1/context'] = () => { reads++; const calls = reads > 1 ? 1 : 0; return { json: { agent: 'faq', sections: [], totalChars: 0, approxTokens: 0, usage: { totals: { calls, input: 10, cacheRead: 0, cacheWrite: 0, output: 2, cost: calls ? 0.003 : 0 }, cacheHitRate: 0, turns: [], pricesAsOf: 'x' } } }; };
+    routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Hi' }, { type: 'turn_summary', calls: 1, ms: 5, outcome: 'completed' }, { type: 'done' }] });
+    const t = io(['hello', null], { tty: true, app: true });
+    expect(await main(['faq', 'chat'], t), t.stderr).toBe(0);
+    expect(reads).toBe(2);
+    expect(t.status.at(-1)?.[0]).toContain('· $0.003');
   });
 
   it('capability 26: "no price" when every model call so far had no price (as /context and the console\'s popover), never $0.00', async () => {
     const ui = makeUi({ tty: false, env: {} });
     const bar = (o: { cost?: number; calls?: number; unpriced?: number }) => settingsBar(ui, { settings: {}, test: false, files: 'ask', ...o }).split(' · ').at(-1);
     expect(bar({ cost: 0, calls: 2, unpriced: 2 })).toBe('no price');
-    expect(bar({ cost: 0.031, calls: 3, unpriced: 1 })).toBe('$0.03');
-    expect(bar({ cost: 0, calls: 0, unpriced: 0 })).toBe('$0.00');
-    expect(bar({})).toBe('$0.00');
+    expect(bar({ cost: 0.031, calls: 3, unpriced: 1 })).toBe('$0.031');
+    expect(bar({ cost: 0, calls: 0, unpriced: 0 })).toBe('$0.000');
+    expect(bar({})).toBe('$0.000');
     // in the app: the context report's totals (calls and unpriced) drive it
     session();
     routes['GET /api/sessions/s1/context'] = () => ({ json: { agent: 'faq', sections: [], totalChars: 0, approxTokens: 0, usage: { totals: { calls: 2, input: 40, cacheRead: 0, cacheWrite: 0, output: 4, cost: 0, unpriced: 2 }, cacheHitRate: 0, turns: [], pricesAsOf: 'x' } } });
@@ -132,8 +148,9 @@ describe('the settings bar (§9.1)', () => {
     const env = { AGENTKUBEAPP_HOME: home } as NodeJS.ProcessEnv;
     const model = await defaultModel({ env });
     expect(model).toBe('anthropic/claude-sonnet-5-5');
-    expect(appStatus({ env }, model)).toBe('Cloud mode · acme · anthropic/claude-sonnet-5-5 · /help');
-    expect(appStatus({ env })).toBe('Cloud mode · acme · /help');
+    // S2-111 (2-10): no fixed "Cloud mode"
+    expect(appStatus({ env }, model)).toBe('acme · anthropic/claude-sonnet-5-5 · /help');
+    expect(appStatus({ env })).toBe('acme · /help');
   });
 });
 
@@ -144,14 +161,31 @@ describe('slash commands (§9.2)', () => {
     expect(await main(['faq', 'chat'], t)).toBe(0);
     for (const c of ['/model', '/complexity', '/mode', '/test', '/files', '/attach', '/context', '/clear', '/stop', '/new', '/exit']) expect(t.stdout).toContain(c);
     expect(t.stdout).toContain("test mode on or off (test conversations aren't counted)");
-    expect(calls()).toEqual(['POST /api/sessions']);
+    // S2-05: no message, no conversation left behind
+    expect(calls()).toEqual([]);
+  });
+
+  it('S2-05: settings chosen before the first message leave no empty conversation, and go with the first message', async () => {
+    session();
+    routes['GET /api/models'] = () => ({ json: { default: 'a/b', models: [{ id: 'a/b' }, { id: 'c/d' }] } });
+    const quiet = io(['/model c/d', '/complexity high', '/context', '/clear results', '/stop', null]);
+    expect(await main(['faq', 'chat'], quiet)).toBe(0);
+    expect(calls()).toEqual(['GET /api/models']);
+    expect(quiet.stdout).toContain('✓ Model: c/d for this conversation');
+    expect(quiet.stdout).toContain('No messages yet: the conversation starts with your first message.');
+    expect(quiet.stdout).toContain('Nothing is running.');
+    seen = [];
+    const t = io(['/mode plan', 'hello', null]);
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(seen.filter((s) => s.method === 'POST' && s.path === '/api/sessions').map((s) => s.body)).toEqual([{ agent: 'faq', source: 'use', channel: 'cli', settings: { mode: 'plan' } }]);
+    expect(seen.some((s) => s.method === 'PATCH')).toBe(false);
   });
 
   it('/model: the picker from GET /api/models (§9.3), then PATCH settings; "default" clears it', async () => {
     session();
     routes['GET /api/models'] = () => ({ json: { default: 'anthropic/claude-sonnet-5-5', models: [{ id: 'anthropic/claude-sonnet-5-5' }, { id: 'anthropic/claude-opus-5-5' }, { id: 'openai/gpt-5' }] } });
     routes['PATCH /api/sessions/s1/settings'] = (b) => ({ json: { settings: b } });
-    const t = io(['/model', '/model default', null], { tty: true, app: true, picks: [1] });
+    const t = io(['hello', '/model', '/model default', null], { tty: true, app: true, picks: [1] });
     expect(await main(['faq', 'chat'], t), t.stderr).toBe(0);
     const out = stripAnsi(t.stdout);
     expect(out).toContain('Choose a model for this conversation (↑ ↓, Enter)');
@@ -167,7 +201,7 @@ describe('slash commands (§9.2)', () => {
     session();
     routes['GET /api/models'] = () => ({ json: { default: 'a/b', models: [{ id: 'a/b' }, { id: 'c/d' }] } });
     routes['PATCH /api/sessions/s1/settings'] = (b) => ({ json: { settings: b } });
-    const t = io(['/model', '2', null]);
+    const t = io(['hello', '/model', '2', null]);
     expect(await main(['faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain('  1 default (a/b) (now)\n  2 c/d\n');
     expect(seen.find((s) => s.method === 'PATCH')?.body).toEqual({ model: 'c/d' });
@@ -176,7 +210,7 @@ describe('slash commands (§9.2)', () => {
   it('/complexity and /mode: PATCH effort and mode; the defaults clear them; a wrong word is refused', async () => {
     session();
     routes['PATCH /api/sessions/s1/settings'] = (b) => ({ json: { settings: Object.fromEntries(Object.entries(b as object).filter(([, v]) => v !== null)) } });
-    const t = io(['/complexity high', '/complexity standard', '/mode manual', '/mode auto', '/mode fast', null]);
+    const t = io(['hello', '/complexity high', '/complexity standard', '/mode manual', '/mode auto', '/mode fast', null]);
     expect(await main(['faq', 'chat'], t)).toBe(0);
     expect(seen.filter((s) => s.method === 'PATCH').map((s) => s.body)).toEqual([{ effort: 'high' }, { effort: null }, { mode: 'manual' }, { mode: null }]);
     expect(t.stdout).toContain('✓ Mode: manual (approve each tool)');
@@ -186,10 +220,11 @@ describe('slash commands (§9.2)', () => {
   it('/test: test mode starts a new conversation marked as a test, keeping the settings (as the console)', async () => {
     session();
     routes['PATCH /api/sessions/s1/settings'] = (b) => ({ json: { settings: b } });
-    const t = io(['/mode plan', '/test', '/test on', null]);
+    const t = io(['hello', '/mode plan', '/test', '/test on', 'hello again', null]);
     expect(await main(['faq', 'chat'], t)).toBe(0);
     const creates = seen.filter((s) => s.method === 'POST' && s.path === '/api/sessions').map((s) => s.body);
     expect(creates).toEqual([{ agent: 'faq', source: 'use', channel: 'cli' }, { agent: 'faq', source: 'use', channel: 'cli', test: true, settings: { mode: 'plan' } }]);
+    expect(t.stdout).toContain('· Try · CLI · new conversation');
     expect(t.stdout).toContain("✓ Test mode on (test conversations aren't counted): a new conversation");
     expect(t.stdout).toContain('Test mode is already on.');
   });
@@ -211,7 +246,7 @@ describe('slash commands (§9.2)', () => {
       { name: 'Transcript', items: 6, chars: 900 },
     // capability 12: the total tokens are the server's (`totals.tokens`), not summed here (the parts below add up to 11,400)
     ], usage: { totals: { calls: 4, input: 1000, cacheRead: 9800, cacheWrite: 0, output: 600, cost: 0.031, tokens: 12400 }, cacheHitRate: 0.8, turns: [], pricesAsOf: 'x' } } });
-    const t = io(['/context', null]);
+    const t = io(['hello', '/context', null]);
     expect(await main(['faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain([
       '  Agent file      agents/invoice-final.md, AGENTS.md  1.7k chars',
@@ -236,7 +271,7 @@ describe('slash commands (§9.2)', () => {
   it('/clear: POST /context/clear with results, files, transcript or all', async () => {
     session();
     routes['POST /api/sessions/s1/context/clear'] = () => ({ json: { agent: 'faq', sections: [], totalChars: 0, approxTokens: 0 } });
-    const t = io(['/clear results', '/clear conversation', '/clear', '/clear everything', null], { tty: true, app: true, picks: [3] });
+    const t = io(['hello', '/clear results', '/clear conversation', '/clear', '/clear everything', null], { tty: true, app: true, picks: [3] });
     expect(await main(['faq', 'chat'], t)).toBe(0);
     expect(seen.filter((s) => s.path.endsWith('/context/clear')).map((s) => s.body)).toEqual([{ what: 'results' }, { what: 'transcript' }, { what: 'all' }]);
     expect(stripAnsi(t.stdout)).toContain('✓ Cleared the conversation.');
@@ -257,9 +292,10 @@ describe('slash commands (§9.2)', () => {
   it('/stop, /new and an unknown command', async () => {
     session();
     routes['POST /api/sessions/s1/stop'] = () => ({ json: { ok: true, wasRunning: false } });
-    const t = io(['/stop', '/new', '/nope', null]);
+    const t = io(['hello', '/stop', '/new', '/nope', null]);
     expect(await main(['faq', 'chat'], t)).toBe(0);
-    expect(calls()).toEqual(['POST /api/sessions', 'POST /api/sessions/s1/stop', 'POST /api/sessions']);
+    // S2-05: /new makes no conversation until its first message
+    expect(calls()).toEqual(['POST /api/sessions', 'POST /api/sessions/s1/messages', 'POST /api/sessions/s1/stop']);
     expect(t.stdout).toContain('Nothing is running.');
     expect(t.stdout.match(/new conversation/g)).toHaveLength(2);
     expect(t.stderr).toContain('Unknown: /nope. Type / for the list.');
@@ -324,6 +360,59 @@ describe('handed to a person (§9.7)', () => {
     expect(t.stdout).toContain('faq has the conversation again.');
     expect(calls()).toContain('GET /api/sessions/s1/events');
   });
+  it('step 2-2 N1: after the hand back the chat keeps listening: the agent\'s turn after the team decision shows, then the finish', async () => {
+    session();
+    routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Sent to the managers.' }, { type: 'handoff', packet: { team: 'managers' } }, { type: 'state', status: 'waiting_human' }, { type: 'done' }] });
+    routes['GET /api/sessions/s1/events'] = () => ({ sse: [
+      { type: 'handback', step: 3 },
+      { type: 'message_start', id: 'm1', role: 'assistant' }, { type: 'text', delta: 'Your expense is approved.' },
+      { type: 'action', skill: 'record_expense', args: {} },
+      { type: 'files', agent: true, files: [{ name: 'receipt.pdf' }] },
+      { type: 'turn_summary', calls: 1 }, { type: 'state', step: 3, status: 'resolved' }, { type: 'done' },
+    ] });
+    routes['GET /api/sessions/s1/files/receipt.pdf'] = () => ({ bytes: Buffer.from('%PDF') });
+    const t = io(['/files never', 'claim $1,450', null], { delayMs: 120 });
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(t.stdout).toContain('faq has the conversation again.');
+    expect(t.stdout).toContain('faq › Your expense is approved.');
+    expect(t.stdout).toContain('record_expense');
+    expect(t.stdout).toContain('files receipt.pdf');
+    expect(t.stdout).toContain('The agent finished. Ask about what happened here, or /new to start a new conversation for new work.');
+  });
+  it('step 2-2 R1: a 409 never ends the chat; a finished turn says what to do next', async () => {
+    session();
+    let n = 0;
+    routes['POST /api/sessions/s1/messages'] = () => (n++ === 0
+      ? { sse: [{ type: 'text', delta: 'All done.' }, { type: 'state', status: 'resolved' }, { type: 'done' }] }
+      : { status: 409, json: { error: 'This conversation is finished — start a new one', finished: true, status: 'resolved', afterSend: 'new' } });
+    const t = io(['do it', 'and one more', 'still here?', null]);
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(t.stdout).toContain('The agent finished. Ask about what happened here, or /new to start a new conversation for new work.');
+    expect(t.stderr).toContain('This conversation is finished — start a new one');
+    expect(calls().filter((c) => c === 'POST /api/sessions/s1/messages')).toHaveLength(3);
+  });
+});
+
+describe('step 2-2 C4 c: worker progress in the chat, as the console\'s run row', () => {
+  it('started (agent, item, n of m), done or failed, and what was collected', async () => {
+    session();
+    routes['POST /api/sessions/s1/messages'] = () => ({ sse: [
+      { type: 'worker_start', id: 'w1', agent: 'writer', item: 'LinkedIn', index: 0, of: 2 },
+      { type: 'worker_start', id: 'w2', agent: 'writer', item: 'X', index: 1, of: 2 },
+      { type: 'worker_end', id: 'w1', ok: true, collected: { post: 'p' } },
+      { type: 'worker_end', id: 'w2', ok: false, error: 'no result after 12 steps' },
+      { type: 'collect', into: 'posts', count: 2 },
+      { type: 'text', delta: 'Here are your posts.' }, { type: 'done' },
+    ] });
+    const t = io(['write posts', null]);
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(t.stdout).toContain('worker writer · LinkedIn (1 of 2) started');
+    expect(t.stdout).toContain('worker writer · X (2 of 2) started');
+    expect(t.stdout).toMatch(/worker writer · LinkedIn ✓ done/);
+    expect(t.stdout).toMatch(/worker writer · X ✗ failed no result after 12 steps/);
+    expect(t.stdout).toContain('collected 2 results into posts');
+    expect(t.stdout).toContain('faq › Here are your posts.');
+  });
 });
 
 describe('run --json (§10)', () => {
@@ -342,6 +431,49 @@ describe('run --json (§10)', () => {
     expect(await main(['faq', 'run', 'send', '--json'], t)).toBe(1);
     expect(JSON.parse(t.stdout).reply).toBe('');
     expect(t.stderr).toContain('Waiting for approval: send-email (add --yes to approve)');
+  });
+});
+
+describe('step 2 (2-14): one conversation', () => {
+  const view = (extra: Record<string, unknown> = {}) => ({ statusLabel: 'open', sourceLabel: 'Try', who: 'V4 Owner', mine: false, decisions: [], files: [], finish: { finished: false, over: false, placeholder: '', afterSend: 'send' }, status: 'open', source: 'try', delete: { offered: true, allowed: true, title: 'Delete conversation', question: 'Delete this conversation? Its messages and its files that are not saved to the repository are removed. This cannot be undone.' }, ...extra });
+  it('S2-02: another member\'s conversation shows their words under their name; S2-06: a team reply under the person and the team', async () => {
+    routes['GET /api/sessions/s1'] = () => ({ json: { id: 's1', agent: 'faq', status: 'active', transcript: [{ role: 'user', text: 'Hi' }, { role: 'human', name: 'Dana', team: 'Billing', text: 'On it' }], view: view() } });
+    const t = io([]);
+    expect(await main(['conversation', 's1'], t), t.stderr).toBe(0);
+    const out = stripAnsi(t.stdout);
+    expect(out).toContain('V4 Owner › Hi');
+    expect(out).not.toContain('you › Hi');
+    expect(out).toContain('Dana · Billing › On it');
+  });
+  it('S2-05: `aka conversation <id> delete` asks the console\'s question, then deletes; n keeps it; a refusal sends nothing', async () => {
+    routes['GET /api/sessions/s1'] = () => ({ json: { id: 's1', agent: 'faq', status: 'active', transcript: [], view: view() } });
+    routes['DELETE /api/sessions/s1'] = () => ({ json: { ok: true, deleted: 's1' } });
+    const no = io(['n']);
+    expect(await main(['conversation', 's1', 'delete'], no)).toBe(1);
+    expect(no.stdout).toContain('Delete this conversation?');
+    expect(no.stdout).toContain('Not deleted.');
+    expect(seen.some((s) => s.method === 'DELETE')).toBe(false);
+    const y = io(['y']);
+    expect(await main(['conversation', 's1', 'delete'], y)).toBe(0);
+    expect(stripAnsi(y.stdout)).toContain('✓ Deleted the conversation.');
+    expect(seen.filter((s) => s.method === 'DELETE').map((s) => s.path)).toEqual(['/api/sessions/s1']);
+    seen = [];
+    routes['GET /api/sessions/s1'] = () => ({ json: { id: 's1', agent: 'faq', status: 'active', transcript: [], view: view({ delete: { offered: true, allowed: false, title: 'Delete conversation · needs delete on Conversations (you are Viewer)', question: 'q' } }) } });
+    const v = io([]);
+    expect(await main(['conversation', 's1', 'delete', '--yes'], v)).toBe(1);
+    expect(stripAnsi(v.stderr)).toContain('Delete conversation · needs delete on Conversations (you are Viewer)');
+    expect(seen.some((s) => s.method === 'DELETE')).toBe(false);
+  });
+});
+
+describe('step 2 (2-14): S2-108 teams notes', () => {
+  it('`aka teams add` prints the saved team\'s notes, not the whole file\'s warnings again', async () => {
+    routes['GET /api/teams'] = () => ({ json: { teams: [], can: { newTeam: { allowed: true, title: 'New team' }, editTeam: { allowed: true, title: 'Edit team' }, removeTeam: { allowed: true, title: 'Remove' } } } });
+    routes['PUT /api/teams/front-desk'] = () => ({ json: { ok: true, teams: [], team: { id: 'front-desk', name: 'Front desk' }, message: 'Saved team Front desk', diagnostics: [{ level: 'warning', message: 'teams.yaml: team "billing": member "bob" is not an email; skipped' }], notes: [] } });
+    const t = io([]);
+    expect(await main(['teams', 'add', 'front-desk', '--members', 'jo@x.test'], t), t.stderr).toBe(0);
+    expect(stripAnsi(t.stdout)).toContain('✓ Saved team Front desk');
+    expect(t.stdout).not.toContain('bob');
   });
 });
 

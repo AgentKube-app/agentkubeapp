@@ -167,7 +167,16 @@ async function schedule(ctx: Ctx): Promise<number> {
 async function test(ctx: Ctx): Promise<number> {
   const query = ctx.words.slice(2).join(' ').trim();
   if (!query) throw ctx.usage('Usage: aka knowledge test "<question>"');
-  const r = await testKnowledge(client(ctx), query);
+  return passagesFound(ctx, await testKnowledge(client(ctx), query));
+}
+
+/** 2-10: Agent › Knowledge › Test a question: the same question, over the sources this agent reads (the console sends
+ *  their ids; none: every source, as there). */
+export async function agentKnowledgeTest(ctx: Ctx, query: string, sources: string[]): Promise<number> {
+  return passagesFound(ctx, await testKnowledge(client(ctx), query, sources));
+}
+
+async function passagesFound(ctx: Ctx, r: Awaited<ReturnType<typeof testKnowledge>>): Promise<number> {
   if (json(ctx, r)) return 0;
   const { ui, io } = ctx;
   const ps = r.passages ?? [];

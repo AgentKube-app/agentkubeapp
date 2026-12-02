@@ -1,13 +1,16 @@
 // @agentkubeapp/core: the SDK on AgentKubeApp's token-authenticated API (open-source-cli.md §3). A thin client: all logic
 // (turns, steps, routing, the builder, prompts) runs on the API.
 export { ApiError, Client, parseFrame, type ClientOptions, type StreamEvent } from './client.js';
-export { AgentKubeApp, type AppliedProposals, type BuilderBlock, type FileRef, type PendingApproval, type RunOptions, type TurnResult } from './api.js';
+export { AgentKubeApp, type AppliedProposals, type BuilderBlock, type BuilderSessionInfo, type FileRef, type PendingApproval, type RunOptions, type TurnResult } from './api.js';
 export { browserSignIn, listenForCallback, newState, sameState, signinUrl, deviceLabel, SIGNED_IN_PAGE, SIGNIN_TIMEOUT_MS, TIMEOUT_MESSAGE, type Callback, type TokenGrant } from './auth.js';
-export { DEFAULT_BASE, clearToken, configDir, keyFile, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig, writeConfig, type CliConfig } from './config.js';
+export { DEFAULT_BASE, builderSessionKey, clearToken, configDir, keyFile, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig, writeConfig, type CliConfig } from './config.js';
 export { CLI_HEADERS, MAX_CLOCK_SKEW_MS, checkCliRequest, newCliKey, privateKeyFromPem, publicKeyFromRaw, rawPublicKey, requestText, signCliRequest, signText, verifyText } from './sign.js';
 export { agentTypeOf, agentTypeOfFile } from './agent-type.js';
 export {
-  gatewayPairing, gatewaySandbox, gatewayStatus, gatewaySecrets, gatewayDisconnect,
+  gatewayPairing, gatewaySandbox, gatewayStatus, gatewaySecrets, gatewayDisconnect, gatewayPlacement, placeOf, type GatewayPlacement, type ToolPlace,
+  gatewayPackages, gatewayPackageRemove, gatewayPackageApprove, gatewayDependencies, gatewaySbom,
+  DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, installedAlertText,
+  type GatewayInstalled, type GatewayInstalledRow, type GatewayInstalledPackage,
   type GatewayPairImage, type GatewayPairing, type GatewaySandbox, type GatewayStatus, type GatewayTool, type GatewayView,
   type GatewayInstall, type GatewayInstallOption, type GatewayAllowed, type GatewayPairParams, type GatewaySecrets, type GatewaySecretKey,
 } from './api-gateway.js';
@@ -25,21 +28,22 @@ export { connectProjectRepo, disconnectProjectRepo, projectRepo, projectRepoChoi
 export { approvePendingGrants, cancelScheduledChange, importPolicy, pendingGrants, policyView, rejectPendingGrants, scheduledChanges, syncPolicy, type PendingGrantChange, type PolicyView, type ScheduledOwnerChange } from './api-policy.js';
 export {
   providers, testProvider, providersView, testProviderOf, liveModels, providerRegistry, providerSchemas, setProviderRoles, removeProvider,
-  MODEL_ROLES, MODEL_ROLE_LABELS, CARD_STATE_WORDS, removeProviderQuestion, providerRemovalRefusal, effectiveBuilder, roleChoices, isModelRef, cardState, keyRejected, vendorLabel, settingsProblems, modelChips, keyEnv,
+  MODEL_ROLES, MODEL_ROLE_LABELS, CARD_STATE_WORDS, removeProviderQuestion, providerRemovalRefusal, effectiveBuilder, roleChoices, isModelRef, cardState, keyRejected, vendorLabel, settingsProblems, modelChips, keyEnv, roleClearRefusal,
   type ProviderInfo, type ProvidersInfo, type ProviderTest, type ProvidersView, type ModelsAllowed, type RegistryEntryInfo, type ProviderWrite, type ModelRole, type CardState,
   type ProviderSettingsSchema, type ProviderSettingField,
 } from './api-models.js';
 export { agentDetail, deleteAgent, agentPackages, removeAgentPackages, type AgentDetail, type AgentTarget, type AgentLastChange, type AgentDeleteView, type AgentDeleted, type AgentToolPackages, type AgentPackagesView } from './api-agents.js';
 export { agentSteps, saveAgentSteps, agentKnowledge, attachAgentKnowledge, detachAgentKnowledge, type AgentStepsView, type StepCard, type AgentConfigWrite, type KnowledgeRow, type AgentKnowledgeView } from './api-agent-config.js';
-export { conversation, conversations, conversationRows, type ConversationSummary, type ConversationView, type ConversationRow, type ConversationPerson, type ConversationDerived, type ConversationFilters, type ConversationRowsView } from './api-conversations.js';
-export { conversationFileList, deleteUnsavedFiles, saveConversationFile, type ConversationFileEntry, type DeleteUnsavedView } from './api-conversation-files.js';
+export { conversation, conversations, conversationRows, deleteConversation, type ConversationSummary, type ConversationView, type ConversationRow, type ConversationPerson, type ConversationDerived, type ConversationFilters, type ConversationRowsView } from './api-conversations.js';
+export { conversationFileList, deleteUnsavedFiles, saveConversationFile, viewConversationFile, type ConversationFileEntry, type DeleteUnsavedView, type ViewAnswer } from './api-conversation-files.js';
 export { handoffTeams, saveHandoffTeam, removeHandoffTeam, type HandoffTeam, type HandoffTeamInput, type HandoffTeamsView, type HandoffTeamWrite, type TeamsDiagnostic } from './api-teams.js';
+export { COPY_KINDS, listCopies, copyIntoProject, copyChanges, takeOrgUpdate, keepMyCopy, type CopyKind, type CopyInfo, type CopyChanges, type CopyFileInfo, type CopyResolutions } from './api-copies.js';
 export {
-  testCases, testCase, testRun, failedChecks, newestRun, testPasses, testVerdict, verdictText, TESTS_NOT_ON,
-  type TestCaseSummary, type TestRunSummary, type TestsView, type TestCaseView, type TestRunView, type TestVerdict,
+  testCases, testCase, testRun, testRunEstimate, startTestRun, testJob, failedChecks, newestRun, testPasses, testVerdict, verdictText, TESTS_NOT_ON,
+  type TestCaseSummary, type TestRunSummary, type TestsView, type TestCaseView, type TestRunView, type TestVerdict, type TestRunEstimateInfo, type TestJobInfo,
 } from './api-tests.js';
 export {
-  monitorSummary, monitorOrganization, healthView, MONITOR_COSTS_NOTE, MONITOR_TITLE, MONITOR_ORG_TITLE, COST_LIMIT, COST_ESTIMATE_NOTE, BUILDER_ROW_KEY, popoverCostLines, costText, hitText, savedText, NO_PRICE, allUnpriced, SAVED_LABEL,
+  monitorSummary, monitorOrganization, healthView, MONITOR_COSTS_NOTE, MONITOR_TITLE, MONITOR_ORG_TITLE, MONITOR_WINDOWS, MONITOR_WINDOW_ERROR, DEFAULT_MONITOR_WINDOW, parseMonitorWindow, monitorWindowLabel, monitorCostsNote, monitorTitle, type MonitorWindow, COST_ESTIMATE_NOTE, BUILDER_ROW_KEY, popoverCostLines, costText, hitText, savedText, NO_PRICE, allUnpriced, SAVED_LABEL,
   type MonitorSummaryInfo, type MonitorModelRowInfo, type MonitorOrgInfo, type HealthViewInfo,
 } from './api-monitor.js';
 export {
@@ -55,7 +59,7 @@ export {
 export {
   environmentsView, defineEnvironment, deployTargets, deployLatest, deployComponents, renderDeploy, goLiveView,
   GOLIVE_OFF_ANSWER, goLiveOffText, goLiveSwitchesFor, isProdEnvironment, DEPLOY_OFF_TEXT, type GoLiveSwitchesInfo,
-  imageFor, targetCards, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, DEPLOY_FILES_NOTE, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE, slugEnv,
+  imageFor, targetCards, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, NO_ENVIRONMENTS_YET_CLI, DEPLOY_FILES_NOTE, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE, slugEnv,
   goLiveFile, WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS, noSchedulesText, scheduleLine, defaultSnippetEnvironment, hostOf,
   CHANNEL_VENDORS, channelVendor, unknownChannelText,
   type EnvironmentsViewInfo, type EnvAllowed, type EnvAllowedReason, type DeployRenderedInfo, type GoLiveViewInfo, type DeployTargetInfo, type EnvRow, type TargetCard, type GoLiveAgentView,
@@ -70,7 +74,7 @@ export {
   type GalleryScope, type GalleryCheckLike, type GalleryNameState, type GalleryFile, type GalleryTemplate, type GalleryTemplateBody, type GallerySnapshot, type GalleryCreateView, type GalleryNameStates, type GallerySubmission,
 } from './api-gallery.js';
 export { cloudAccounts, type CloudAccountInfo } from './api-cloud-accounts.js';
-export { agentTypesList, agentTypeView, engineSettingsView, orchestrationCostLine, type AgentTypeRowInfo, type AgentTypeInfo, type AgentTypesInfo, type EngineSettingsInfo } from './api-engine.js';
+export { agentTypesList, agentTypeView, engineSettingsView, engineRuntimeView, setEngineRuntime, orchestrationCostLine, type AgentTypeRowInfo, type AgentTypeInfo, type AgentTypesInfo, type EngineSettingsInfo, type EngineRuntimeInfo } from './api-engine.js';
 export { mcpServers, reconnectMcp, skillList, testTool, toolList, toolsView, saveTool, skillsView, mcpView, addMcpServer, type McpServer, type SkillEntry, type ToolEntry, type ToolTest, type ToolsAllowed, type ToolForm, type McpServerInput } from './api-tools.js';
 
 import { AgentKubeApp } from './api.js';

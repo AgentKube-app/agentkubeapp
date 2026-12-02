@@ -194,7 +194,7 @@ export async function keys(ctx: Ctx): Promise<number> {
   if (!list.length) { ctx.io.out(`  No API keys. ${ctx.ui.grey('Create one in Settings › API keys.')}\n`); return 0; }
   const { ui } = ctx;
   ctx.io.out(rows(ui, list.map((k): [string, string] => {
-    const meta = [scopeWords(k.scopes), k.agents.join(', ') || 'all agents', k.created ? `created ${when(k.created)}` : '', k.masked, k.id].filter(Boolean);
+    const meta = [scopeWords(k.scopes), k.agents.join(', ') || 'all agents', k.created ? `created ${day(k.created)}` : '', k.masked, k.id].filter(Boolean);
     return [k.label || k.id, ui.grey(meta.join(' · '))];
   })));
   return 0;

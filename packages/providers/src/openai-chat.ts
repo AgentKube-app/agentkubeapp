@@ -145,10 +145,12 @@ export class OpenAIChatAdapter implements ProviderAdapter {
     yield { type: 'stop', finishReason: finishReason ?? 'stop' };
   }
 
-  async listModels(): Promise<ModelInfo[]> {
+  async listModels(o?: { strict?: boolean }): Promise<ModelInfo[]> {
     const fallback = (): ModelInfo[] => (this.config.models ?? []).map((id) => ({ id }));
+    let reached = false;
     try {
       const res = await this.doFetch(`${this.baseUrl()}/models`, { method: 'GET', headers: this.headers(false) });
+      reached = true;
       if (!res.ok) { const rejected = await keyRejected(res, this.id); if (rejected) throw rejected; return fallback(); }
       const data = (await res.json()) as { data?: Array<{ id?: string }> } | Array<{ id?: string }>;
       const list = Array.isArray(data) ? data : data.data ?? [];
@@ -156,6 +158,7 @@ export class OpenAIChatAdapter implements ProviderAdapter {
       return ids.length ? ids.map((id) => ({ id })) : fallback();
     } catch (e) {
       if (e instanceof ProviderError && e.kind === 'auth') throw e; // a wrong key is not "connected"
+      if (o?.strict && !reached) throw e; // S2-59: not reached at all is not "connected"
       return fallback();
     }
   }

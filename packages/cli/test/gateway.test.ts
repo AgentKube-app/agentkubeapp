@@ -1,6 +1,6 @@
 // `aka gateway …` against a mock of the API (the console's gateway routes) and a mocked Docker.
 import { createServer, type Server } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -368,10 +368,63 @@ describe('aka gateway, the rest', () => {
     const h = io(fakeDocker().docker);
     expect(await main(['help'], h)).toBe(0);
     expect(h.stdout).toContain('gateway install');
-    expect(COMMANDS.filter((c) => c.name.startsWith('gateway ')).map((c) => c.name)).toEqual(['gateway install', 'gateway status', 'gateway start', 'gateway stop', 'gateway logs', 'gateway update', 'gateway secrets', 'gateway disconnect']);
+    expect(COMMANDS.filter((c) => c.name.startsWith('gateway ')).map((c) => c.name)).toEqual(['gateway install', 'gateway status', 'gateway start', 'gateway stop', 'gateway logs', 'gateway update', 'gateway secrets', 'gateway disconnect', 'gateway switch', 'gateway packages']);
     const g = io(fakeDocker().docker);
     expect(await main(['gateway'], g)).toBe(0);
     expect(g.stdout).toContain('aka gateway update');
+  });
+
+  it('packages (2-3a): the Installed list as the console draws it; remove asks first; approve; the dependencies setting; the SBOM; refused first', async () => {
+    signIn();
+    const ID = 'a'.repeat(64); const PEND = 'b'.repeat(64);
+    const yes = { allowed: true, title: 'x' };
+    const list = (can = { remove: yes, approve: yes, setting: yes }) => ({ json: {
+      rows: [
+        { id: ID, kind: 'project', state: 'installed', packages: [{ ecosystem: 'npm', name: 'vite', version: '5.4.10', direct: true, verified: 'verified' }, { ecosystem: 'npm', name: 'left-pad', version: '1.3.0', direct: true, verified: 'unlisted' }], total: 212, why: [{ tool: 'build-app', agent: 'react-lc', file: 'app/package.json' }], installedAt: '2026-12-02T03:11:00.000Z', how: 'automatically', checkedAt: '2026-12-03T03:11:00.000Z', advisories: [{ id: 'GHSA-x', severity: 'high', package: 'vite@5.4.10' }], size: 48 * 1048576, lastUsed: '2026-12-03T04:00:00.000Z', removable: true },
+        { id: PEND, kind: 'project', state: 'pending', packages: [{ ecosystem: 'nuget', name: 'xunit', version: '2.9.2', direct: true, verified: 'verified' }], total: 1, why: [{ tool: 'dotnet-workspace' }], installedAt: null, how: 'waiting for approval', checkedAt: null, advisories: [], size: null, lastUsed: null, removable: true },
+        { id: 'image:pypi', kind: 'image', state: 'installed', packages: [{ ecosystem: 'pypi', name: 'requests', version: '2.34.2', direct: true }], total: 1, why: [{ file: 'Python libraries in the image' }], installedAt: null, how: 'in the image', checkedAt: null, advisories: [], size: null, lastUsed: null, removable: false },
+      ],
+      audit: [], dependencies: { mode: 'approve', label: 'after approval', problems: [] }, can, alerts: 1, alert: '1 package installed on your gateway has a new security advisory. Review them in Settings › Engine and gateway › Installed (aka gateway packages).', total: 214,
+    } });
+    routes['GET /api/connector/packages'] = () => list();
+    const t = io(fakeDocker().docker);
+    expect(await main(['gateway', 'packages'], t)).toBe(0);
+    for (const s of ['Installed  Project dependencies: after approval', 'has a new security advisory', 'vite 5.4.10, left-pad 1.3.0 +210 more (npm)', 'project dependency', 'tool build-app, agent react-lc, app/package.json', '2026-12-02 03:11 · automatically', '1 new advisory: GHSA-x (high)', 'no (warned): left-pad', '48 MB', 'waiting for approval', 'image built-in', 'in the image', 'aka gateway packages approve <id>']) expect(t.stdout).toContain(s);
+    // remove: y/N first (nothing on N), then the server's words
+    let removed = '';
+    routes[`DELETE /api/connector/packages/${ID}`] = () => { removed = ID; return { json: { ok: true, message: 'Removed vite@5.4.10 (212 in all) · the next run that needs it installs it again' } }; };
+    const n = io(fakeDocker().docker, ['n']);
+    expect(await main(['gateway', 'packages', 'remove', ID.slice(0, 12)], n)).toBe(0);
+    expect(n.stdout).toContain('Nothing changed.'); expect(removed).toBe('');
+    const y = io(fakeDocker().docker);
+    expect(await main(['gateway', 'packages', 'remove', ID.slice(0, 12), '--yes'], y)).toBe(0);
+    expect(y.stdout).toContain('Removed vite@5.4.10 (212 in all) · the next run that needs it installs it again');
+    const img = io(fakeDocker().docker);
+    expect(await main(['gateway', 'packages', 'remove', 'image:pypi', '--yes'], img)).toBe(1);
+    expect(img.stderr).toContain('part of the gateway image');
+    routes[`POST /api/connector/packages/${PEND}/approve`] = () => ({ json: { ok: true, message: 'Approved and installed 31 packages (checked)' } });
+    const a = io(fakeDocker().docker);
+    expect(await main(['gateway', 'packages', 'approve', PEND.slice(0, 12)], a)).toBe(0);
+    expect(a.stdout).toContain('Approved and installed 31 packages (checked)');
+    routes['PUT /api/connector/packages/policy'] = () => ({ json: { ok: true, message: 'Project dependencies: automatic' } });
+    const d = io(fakeDocker().docker);
+    expect(await main(['gateway', 'packages', 'dependencies', 'auto'], d)).toBe(0);
+    expect(d.stdout).toContain('Project dependencies: automatic');
+    expect(await main(['gateway', 'packages', 'dependencies', 'sometimes'], io(fakeDocker().docker))).toBe(2);
+    routes['GET /api/connector/packages/sbom'] = () => ({ json: { bomFormat: 'CycloneDX', specVersion: '1.5', components: [] } });
+    const s = io(fakeDocker().docker);
+    expect(await main(['gateway', 'packages', '--sbom'], s)).toBe(0);
+    expect(JSON.parse(s.stdout).bomFormat).toBe('CycloneDX');
+    // refused first, with the console's faded title, before any question
+    routes['GET /api/connector/packages'] = () => list({ remove: { allowed: false, title: 'Remove · needs delete on Deploy (you are Viewer)' }, approve: yes, setting: { allowed: false, title: 'Change project dependencies · needs write on Deploy (you are Viewer)' } });
+    const v = io(fakeDocker().docker);
+    expect(await main(['gateway', 'packages', 'remove', ID.slice(0, 12)], v)).toBe(1);
+    expect(v.stderr).toContain('Remove · needs delete on Deploy (you are Viewer)');
+    // the states exit 1 with the console's line
+    routes['GET /api/connector/packages'] = () => ({ status: 503, json: { rows: [], audit: [], reason: 'offline', line: 'The Installed list comes from your gateway, so it needs the gateway online.' } });
+    const off = io(fakeDocker().docker);
+    expect(await main(['gateway', 'packages'], off)).toBe(1);
+    expect(off.stdout).toContain('needs the gateway online');
   });
 
   it('secrets: the console\'s gateway line and rows (the server\'s words), the hint for a missing value; the states exit 1', async () => {
@@ -429,5 +482,102 @@ describe('aka gateway, the rest', () => {
   it('runArgs without seccomp (an image without the profile) and without a code', () => {
     expect(runArgs({ name: 'n', volume: 'v', image: 'slim', ref: 'agentkubeapp/connector:slim', url: 'https://agentkube.app' })).toEqual(['run', '-d', '--name', 'n', '--restart', 'unless-stopped', '-e', 'AGENTKUBEAPP_URL=https://agentkube.app', '-v', 'v:/data', 'agentkubeapp/connector:slim']);
     expect(existsSync(path.join(home, 'gateway'))).toBe(false);
+  });
+});
+
+describe('2-5 part 2: install order, Re-pair, status, secrets and switch', () => {
+  const save = (s: Record<string, unknown>) => { mkdirSync(path.join(home, 'gateway'), { recursive: true }); writeFileSync(path.join(home, 'gateway', 'gateway.json'), JSON.stringify(s)); };
+  const SWITCH = { standard: { allowed: true, title: 'Switch to standard' }, dev: { allowed: true, title: 'Switch to standard + app development' } };
+  const IMAGES = { standard: { docker: 'docker run --rm … latest > agentkube-seccomp.json\ndocker rm -f agentkubeapp-connector && docker run … agentkubeapp/connector:latest', podman: 'podman … latest' }, dev: { docker: 'docker run --rm … dev > agentkube-seccomp.json\ndocker rm -f agentkubeapp-connector && docker run … agentkubeapp/connector:dev', podman: 'podman … dev' } };
+  const LINE = { standard: 'Switches the running gateway to Standard, keeping its data (no new pairing):', dev: 'Switches the running gateway to Standard + app development, keeping its data (no new pairing):' };
+
+  it('S2-50: the image is asked before Docker is checked; without Docker it stops after the choice', async () => {
+    signIn();
+    routes['GET /api/connector'] = () => ({ json: { available: true, max: 10, install: OFFER, can: ALLOWED, connectors: [] } });
+    const t = io(fakeDocker({ version: { code: 127, out: '', err: 'no docker' } }).docker, ['1']);
+    expect(await main(['gateway', 'install'], t)).toBe(1);
+    expect(t.stdout.indexOf('[1/4] Image')).toBeGreaterThan(-1);
+    expect(t.stdout.indexOf('Which image?')).toBeLessThan(t.stdout.indexOf('[2/4] Docker'));
+    expect(t.stderr).toContain("Docker isn't installed or isn't running here.");
+  });
+
+  it('S2-46: installing again on this machine replaces the gateway aka paired here (a Re-pair), so the plan allows it', async () => {
+    signIn();
+    save({ name: 'agentkubeapp-connector', volume: 'agentkubeapp-connector', image: 'standard', ref: REFS.standard, url: 'https://agentkube.app', connectorId: 'acme.c1' });
+    let paired = false;
+    routes['GET /api/connector'] = () => ({ json: { available: true, max: 1, install: OFFER, can: ALLOWED, connectors: paired ? [gw({ id: 'acme.new' })] : [gw({ id: 'acme.c1' })] } });
+    routes['POST /api/connector/pairing'] = pairRoute('acme.CODE9');
+    const d = fakeDocker({ 'run -d': () => { paired = true; return { code: 0, out: 'cid', err: '' }; } });
+    expect(await main(['gateway', 'install', '--image', 'standard'], io(d.docker))).toBe(0);
+    expect(seen.find((s) => s.key === 'POST /api/connector/pairing')?.body).toMatchObject({ image: 'standard', replaces: 'acme.c1' });
+  });
+
+  it('S2-51 and S2-45: --json is the whole answer; an older gateway gets the Update line', async () => {
+    signIn();
+    const answer = { available: true, max: 1, install: OFFER, can: { ...ALLOWED, switch: SWITCH }, connectors: [gw({ version: '0.0.9' })], placement: { default: 'hosted', tools: {} }, demoSwitch: false, images: IMAGES, latest: '0.1.0', latestText: 'Gateway 0.1.0 is available: pull its image again and start it, keeping its pairing and data (aka gateway update does both).', switchText: LINE };
+    routes['GET /api/connector'] = () => ({ json: answer });
+    routes['GET /api/connector/sandbox'] = () => ({ json: { online: true, paired: true, isolation: 'sealed' } });
+    const j = io(fakeDocker().docker);
+    expect(await main(['gateway', 'status', '--json'], j)).toBe(0);
+    expect(JSON.parse(j.stdout)).toEqual(answer);
+    const t = io(fakeDocker().docker);
+    expect(await main(['gateway', 'status'], t)).toBe(0);
+    expect(t.stdout).toContain(answer.latestText);
+    routes['GET /api/connector'] = () => ({ json: { ...answer, connectors: [gw({ version: '0.1.0' })] } });
+    const u = io(fakeDocker().docker);
+    expect(await main(['gateway', 'status'], u)).toBe(0);
+    expect(u.stdout).not.toContain('is available');
+  });
+
+  it('S2-49: the Add value guidance only for someone who may; the others see the console\'s faded title', async () => {
+    signIn();
+    const keys = [{ name: 'K', usedBy: [], status: 'missing', source: null, detail: 'a · not set on your gateway' }];
+    routes['GET /api/connector/secrets'] = () => ({ json: { paired: true, online: true, keys, line: { title: 'Local gateway connected', sub: 'found 1 key' }, can: { addValue: { allowed: false, title: 'Add value · needs write on Settings (you are Viewer)' } } } });
+    const v = io(fakeDocker().docker);
+    expect(await main(['gateway', 'secrets'], v)).toBe(0);
+    expect(v.stdout).toContain('Add value · needs write on Settings (you are Viewer)');
+    expect(v.stdout).not.toContain('Add a value on your gateway');
+    routes['GET /api/connector/secrets'] = () => ({ json: { paired: true, online: true, keys, line: { title: 'Local gateway connected', sub: 'found 1 key' }, can: { addValue: { allowed: true, title: 'Add value' } } } });
+    const o = io(fakeDocker().docker);
+    expect(await main(['gateway', 'secrets'], o)).toBe(0);
+    expect(o.stdout).toContain('Add a value on your gateway (AgentKubeApp never sees it): a line K=…');
+  });
+
+  it('switch: refused first with the console\'s title; not installed here: the console\'s line and commands; installed: switched, sealed, same name and volume', async () => {
+    signIn();
+    const view = (can: unknown, connectors = [gw({ id: 'acme.c1' })]) => ({ json: { available: true, max: 1, install: OFFER, can, connectors, images: IMAGES, switchText: LINE } });
+    routes['GET /api/connector'] = () => view({ ...VIEWER, switch: { standard: { allowed: false, title: 'Switch to standard · needs write on Deploy (you are Viewer)' }, dev: { allowed: false, title: 'Switch to standard + app development · needs write on Deploy (you are Viewer)' } } });
+    const refused = fakeDocker();
+    const r = io(refused.docker);
+    expect(await main(['gateway', 'switch', 'dev'], r)).toBe(1);
+    expect(r.stderr).toContain('Switch to standard + app development · needs write on Deploy (you are Viewer)');
+    expect(refused.calls).toEqual([]);
+    expect(await main(['gateway', 'switch', 'slim'], io(fakeDocker().docker))).toBe(2);
+
+    routes['GET /api/connector'] = () => view({ ...ALLOWED, switch: SWITCH });
+    const elsewhere = io(fakeDocker().docker);
+    expect(await main(['gateway', 'switch', 'dev'], elsewhere)).toBe(0);
+    expect(elsewhere.stdout).toContain(LINE.dev);
+    expect(elsewhere.stdout).toContain('docker rm -f agentkubeapp-connector && docker run … agentkubeapp/connector:dev');
+
+    save({ name: 'agentkubeapp-connector', volume: 'agentkubeapp-connector', image: 'standard', ref: REFS.standard, url: 'https://agentkube.app', hostname: 'mac-studio', sandbox: true, connectorId: 'acme.c1', again: ['old'] });
+    const d = fakeDocker();
+    const t = io(d.docker, ['n']);
+    expect(await main(['gateway', 'switch', 'dev'], t)).toBe(0);
+    expect(t.stdout).toContain('Nothing changed.');
+    expect(d.calls).toEqual([]);
+    const yes = fakeDocker();
+    const y = io(yes.docker);
+    expect(await main(['gateway', 'switch', 'dev', '--yes'], y)).toBe(0);
+    const seccomp = path.join(home, 'gateway', 'seccomp.json');
+    expect(yes.calls.map((c) => c.join(' '))).toEqual(expect.arrayContaining([
+      `pull ${REFS.dev}`, `run --rm --entrypoint cat ${REFS.dev} /usr/share/agentkubeapp/seccomp.json`, 'rm -f agentkubeapp-connector',
+      `run -d --name agentkubeapp-connector --restart unless-stopped --hostname mac-studio --security-opt seccomp=${seccomp} -e AGENTKUBEAPP_URL=https://agentkube.app -v agentkubeapp-connector:/data ${REFS.dev}`,
+    ]));
+    const saved = JSON.parse(readFileSync(path.join(home, 'gateway', 'gateway.json'), 'utf8'));
+    expect(saved).toMatchObject({ image: 'dev', ref: REFS.dev, sandbox: true, seccomp, connectorId: 'acme.c1' });
+    expect(saved.again).toBeUndefined();
+    expect(y.stdout).toContain('online');
+    expect(await main(['gateway', 'switch', 'dev', '--yes'], io(fakeDocker().docker))).toBe(0); // already: nothing to do
   });
 });

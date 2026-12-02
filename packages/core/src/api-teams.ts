@@ -22,12 +22,15 @@ export interface HandoffTeamsView {
 }
 export interface TeamAllowed { allowed: boolean; title: string }
 /** The answer of one team's Save or Remove: the note the console shows, and the file's diagnostics. */
-export interface HandoffTeamWrite { ok: boolean; teams: HandoffTeam[]; diagnostics: TeamsDiagnostic[]; scope?: string; team: { id: string; name: string }; message: string }
+export interface HandoffTeamWrite { ok: boolean; teams: HandoffTeam[]; diagnostics: TeamsDiagnostic[]; /** S2-108: the notes about this team only. */ notes?: TeamsDiagnostic[]; scope?: string; team: { id: string; name: string }; message: string }
 
 /** Project team › Hand-off teams as the console loads it. */
 export const handoffTeams = (c: Client) => c.request<HandoffTeamsView>('GET', '/api/teams?scope=project&view=1');
 /** The form's Save (New team: `isNew`, the id as typed; Edit team: the team's id). */
 export const saveHandoffTeam = (c: Client, id: string, team: HandoffTeamInput, isNew: boolean) =>
-  c.request<HandoffTeamWrite>('PUT', `/api/teams/${enc(id || ' ')}?scope=project`, { team, ...(isNew ? { new: true } : {}) });
+  // S2-108: an empty id is never sent (it went as one space); the server's words, nothing sent
+  id.trim()
+    ? c.request<HandoffTeamWrite>('PUT', `/api/teams/${enc(id)}?scope=project`, { team, ...(isNew ? { new: true } : {}) })
+    : Promise.reject(new Error('The team needs an id (letters, digits, dashes)'));
 /** The form's Remove. */
 export const removeHandoffTeam = (c: Client, id: string) => c.request<HandoffTeamWrite>('DELETE', `/api/teams/${enc(id)}?scope=project`);

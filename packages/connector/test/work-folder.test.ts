@@ -85,6 +85,23 @@ describe('the work folder', () => {
     expect(await fs.readdir(path.join(dir, 'sessions', 's4', 'files'))).not.toContain('.tmp');
   });
 
+  it('N3: a run that answers ok:false (or a non-zero exit code) with exit 0 is logged as failed, as the console shows it', async () => {
+    const soft = TOOL('soft', '```sh\nnode -e "console.log(JSON.stringify({ok:false,error:\'no such order\'}))"\n```', 'kind: command\n');
+    const coded = TOOL('coded', '```sh\nnode -e "console.log(JSON.stringify({exit_code:4,stdout:\'\'}))"\n```', 'kind: command\n');
+    const fine = TOOL('fine', '```sh\nnode -e "console.log(JSON.stringify({ok:true}))"\n```', 'kind: command\n');
+    const logs: string[] = [];
+    const r = new Runner({ dataDir: dir, env: {}, timeoutMs: 20_000, log: (m) => logs.push(m) });
+    await r.install({ version: 'v1', files: [{ path: 'tools/soft/TOOL.md', content: soft }, { path: 'tools/coded/TOOL.md', content: coded }, { path: 'tools/fine/TOOL.md', content: fine }] });
+    // The answers themselves are unchanged (the engine and the console read them); only the log line says failed.
+    expect(await r.handle('tools.run', { name: 'soft', args: {}, session: 's5' })).toMatchObject({ result: { ok: false, error: 'no such order' } });
+    await r.handle('tools.run', { name: 'coded', args: {}, session: 's5' });
+    await r.handle('tools.run', { name: 'fine', args: {}, session: 's5' });
+    await r.handle('tools.run', { name: 'soft', args: {} });
+    expect(logs.filter((l) => l.startsWith('tool soft:'))).toEqual([expect.stringMatching(/^tool soft: \d+ ms, failed, 0 files$/), expect.stringMatching(/^tool soft: \d+ ms, failed, 0 files$/)]);
+    expect(logs.find((l) => l.startsWith('tool coded:'))).toMatch(/^tool coded: \d+ ms, failed \(exit 4\), 0 files$/);
+    expect(logs.find((l) => l.startsWith('tool fine:'))).toMatch(/^tool fine: \d+ ms, ok, 0 files$/);
+  });
+
   it('removes links to files the conversation no longer has', async () => {
     const r = new Runner({ dataDir: dir, env: {} });
     await put(r, 's3', 'a.txt', 'A');

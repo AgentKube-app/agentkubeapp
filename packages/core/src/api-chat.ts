@@ -43,8 +43,12 @@ export function clearContext(api: AgentKubeApp | Client, id: string, what: Conte
 
 /** One file of a conversation, as bytes (GET /api/sessions/:id/files/:name). */
 export async function getFile(api: AgentKubeApp | Client, id: string, name: string): Promise<Uint8Array> {
+  return getBytes(api, `/api/sessions/${enc(id)}/files/${enc(name)}`);
+}
+
+/** 2-3b: the bytes of any API path (a file, a view answer's link). */
+export async function getBytes(api: AgentKubeApp | Client, path: string): Promise<Uint8Array> {
   const c = clientOf(api);
-  const path = `/api/sessions/${enc(id)}/files/${enc(name)}`;
   // The client's own fetch (the one the SDK was given), so a test's or a proxy's fetch is used here too.
   const f = (c as unknown as { fetchImpl: typeof fetch }).fetchImpl ?? fetch;
   const res = await f(c.base + path, { method: 'GET', headers: c.headers('GET', path, '', { accept: '*/*' }) });

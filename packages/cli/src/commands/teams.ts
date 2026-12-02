@@ -56,7 +56,8 @@ export async function teams(ctx: Ctx): Promise<number> {
     let w;
     try { w = await saveHandoffTeam(c, id, team, !existing); } catch (e) { return failed(ctx, e); }
     if (json(ctx, w)) return 0;
-    io.out(`  ${ui.ok(w.message)}\n${diagnosticLines(ctx, w.diagnostics)}`);
+    // S2-108: the notes about this team (the server's `notes`), not every warning of the whole file again
+    io.out(`  ${ui.ok(w.message)}\n${diagnosticLines(ctx, w.notes ?? w.diagnostics)}`);
     return 0;
   }
   if (sub === 'remove') {
@@ -74,7 +75,7 @@ export async function teams(ctx: Ctx): Promise<number> {
     let w;
     try { w = await removeHandoffTeam(c, id); } catch (e) { return failed(ctx, e); }
     if (json(ctx, w)) return 0;
-    io.out(`  ${ui.ok(w.message)}\n${diagnosticLines(ctx, w.diagnostics)}`);
+    io.out(`  ${ui.ok(w.message)}\n${diagnosticLines(ctx, w.notes ?? w.diagnostics)}`);
     return 0;
   }
   if (sub) throw ctx.usage(USAGE);

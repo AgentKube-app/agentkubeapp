@@ -2,7 +2,7 @@
 import type { Client } from './client.js';
 export {
   MODEL_ROLES, MODEL_ROLE_LABELS, CARD_STATE_WORDS, removeProviderQuestion, providerRemovalRefusal, effectiveBuilder, roleChoices, isModelRef, cardState, keyRejected,
-  vendorLabel, settingsProblems, modelChips, keyEnv, type ModelRole, type CardState, type ProviderSettingsSchema, type ProviderSettingField,
+  vendorLabel, settingsProblems, modelChips, keyEnv, roleClearRefusal, type ModelRole, type CardState, type ProviderSettingsSchema, type ProviderSettingField,
 } from '@agentkubeapp/spec';
 
 export interface ProviderInfo { id: string; hasKey?: boolean; models?: string[]; protocol?: string; [k: string]: unknown }

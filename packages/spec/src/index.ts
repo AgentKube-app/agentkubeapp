@@ -21,12 +21,12 @@ export {
 } from './projects.js';
 export { DEFAULT_WAIT, MIN_WAIT_SECONDS, MAX_WAIT_SECONDS, MAX_WAIT_MESSAGE, waitSeconds, parseWait, waitToString, type WaitSetting } from './wait.js';
 export { lineDiff, type DiffLine } from './line-diff.js';
-export { INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, type InboxFilter } from './inbox-words.js';
+export { INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, inboxPickedUpText, inboxRefusalText, type InboxFilter } from './inbox-words.js';
 export {
   MODEL_ROLES, MODEL_ROLE_LABELS, PROVIDERS_YAML_UNPARSED, BEDROCK_NOTICE, CARD_STATE_WORDS, KEY_NEEDED, KEY_HAS_SPACES, VENDOR_NAMES,
   setModelRef, removeProviderBlock, providerAssignments, providerRemovalRefusal, removeProviderQuestion, providerNotListedText, removedProviderText,
   modelRoleText, effectiveBuilder, modelChips, testModelOf, keyEnv, roleChoices, isModelRef, vendorFor, alsoAvailable, vendorLabel, keyRejected, cardState,
-  providerSettingsSchema, settingsProblems,
+  providerSettingsSchema, settingsProblems, roleClearRefusal, providerKeyVars,
   type ModelRole, type Vendor, type CardState, type LiveCheck, type ProviderSettingField, type ProviderSettingsSchema,
 } from './provider-settings.js';
 export {
@@ -45,7 +45,7 @@ export {
 export { SHARED_STEPS_DIR, isMemoryPath, memoryOwner, containsMemoryFolder, instructionsFilePath, memorySettings, type InstructionsPath, type MemorySettings } from './memory-paths.js';
 export {
   DEPLOY_IMAGE, DEFAULT_DEPLOY_PORT, imageFor, TARGET_CARDS, targetCards, envChoices, slugEnv, CONNECTED_MS, connection, envRows, tagsOf, defsFromFiles, projectDefs,
-  environmentsView, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, DEPLOY_FILES_NOTE, DEPLOY_OFF_TEXT, isProdEnvironment, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE,
+  environmentsView, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, NO_ENVIRONMENTS_YET_CLI, noEnvironmentsText, DEPLOY_FILES_NOTE, DEPLOY_OFF_TEXT, isProdEnvironment, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE,
   type DeployTargetInfo, type RuntimeInfo, type EnvironmentDefinition, type EnvironmentFileInfo, type DefinedEnvironments, type TargetCard, type Conn, type EnvRow,
   type ProjectEnvironmentFiles, type EnvironmentSources, type EnvironmentsView,
 } from './environments.js';
@@ -57,7 +57,9 @@ export {
 } from './golive.js';
 export { failedChecks, testVerdict, testPasses, newestRun, testsStatus, verdictText, TESTS_NOT_ON, type TestRunCounts, type TestVerdict } from './tests.js';
 export {
-  COST_LIMIT, DAY_MS, MONITOR_DAYS, perDay, rangeLabel, money, monitorView, monitorEnvRows, MONITOR_ENV_UNREADABLE, MONITOR_NO_ENVIRONMENTS, MONITOR_COSTS_NOTE, MONITOR_TITLE,
+  DAY_MS, MONITOR_DAYS, perDay, perDayCounts, rangeLabel, money, monitorView,
+  MONITOR_WINDOWS, DEFAULT_MONITOR_WINDOW, MONITOR_WINDOW_OPTIONS, MONITOR_WINDOW_ERROR, MONITOR_CHART_MAX_DAYS, parseMonitorWindow, monitorWindowDays, monitorWindowLabel, monitorSince, monitorWindowInfo, monitorCostsNote, monitorTitle,
+  type MonitorWindow, type MonitorWindowInfo, type ConversationTag, type TagNumbers, type ConversationStats, monitorEnvRows, MONITOR_ENV_UNREADABLE, MONITOR_NO_ENVIRONMENTS, MONITOR_COSTS_NOTE, MONITOR_TITLE,
   NO_PRICE, SAVED_LABEL, COST_ESTIMATE_NOTE, allUnpriced, costText, hitText, savedText, popoverCostLines, monitorCaching, monitorAgentRows, BUILDER_ROW_KEY, BUILDER_ROW_LABEL, monitorSummary,
   monitorModelRows, mostUsedText, monitorOrgView, MONITOR_ORG_TITLE, type UsageModelNumbers, type MonitorModelRow, type MonitorOrgView, type OrgUsage,
   type MonitorStats, type MonitorSession, type MonitorRun, type MonitorInput, type MonitorView, type EnvironmentNumbers, type MonitorEnvRow,
@@ -67,3 +69,14 @@ export { hostedConnection, runtimeConnection, licenceText, isNewer, updateText, 
 export {
   CHANNEL_VENDORS, channelVendor, unknownChannelText, CHANNELS_NOT_AVAILABLE, channelSettingsProblems, type ChannelSettingField, type ChannelSettingsSchema,
 } from './channels.js';
+export {
+  ECOSYSTEMS, OSV_ECOSYSTEM, ECOSYSTEM_LABEL, DEPS_MODES, DEPS_MODE_LABEL, isDepsMode, packageKey, parseVerifiedFile, PACKAGES_YAML, withDepsMode, VERIFIED_PACKAGES_YAML,
+  shippedVerified, verifiedLookup, INSTALLED_KINDS, INSTALLED_KIND_LABEL, INSTALLED_COLUMNS, INSTALLED_TITLE, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_NEEDS_UPDATE,
+  INSTALLED_REMOVE_NOTE, DEPS_SETTING_LABEL, depsInstalledLine, depsRefusedLine, DEPS_OFF_LINE, depsApprovalLine, checksText, whenHowText, sizeText, installedAlertText, installedRowText,
+  type InstalledRowLike, type Ecosystem, type VerifiedSource, type VerifiedEntry, type DepsMode, type VerifiedFile, type InstalledKind,
+} from './verified-packages.js';
+export {
+  VIEW_KINDS, RENDER_MODES, CONVERTERS, CONVERTER_OUTPUT, RENDERERS_YAML, FILE_RENDERERS_YAML, parseRenderers, shippedRenderers, mergeRenderers, rendererTakes, renderersFor,
+  zipNames, unsafeZipPath, siteRoot, CODE_LANGUAGES, languageLabel, textEncoding, detectFile, splitFrontMatter, viewNote, humanBytes,
+  type ViewKind, type RenderMode, type Converter, type RendererNeeds, type RendererEntry, type RendererFile, type ZipName, type Detected, type ViewAnswer,
+} from './file-renderers.js';

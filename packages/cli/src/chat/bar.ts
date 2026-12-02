@@ -9,11 +9,12 @@ export type FilesMode = 'ask' | 'always' | 'never';
  *  its model calls and how many had no price, from the usage report's totals). */
 export interface BarState { settings: SessionSettings; test: boolean; files: FilesMode; cost?: number; calls?: number; unpriced?: number }
 
-/** `$0.03`: dollars to the cent. */
-export const dollars = (n: number | undefined) => `$${(n ?? 0).toFixed(2)}`;
+/** `$0.003`: dollars to a tenth of a cent, as the console's Context popover and `/context` show them. Step 2 (C22): to the
+ *  cent, a paid turn under half a cent showed "$0.00". */
+export const dollars = (n: number | undefined) => `$${(n ?? 0).toFixed(3)}`;
 
 /** The cost so far: "no price" when every model call so far had no price (as `/context` and the console's popover), else
- *  dollars to the cent. */
+ *  dollars to a tenth of a cent. */
 export const barCost = (s: Pick<BarState, 'cost' | 'calls' | 'unpriced'>) => (allUnpriced({ calls: s.calls ?? 0, unpriced: s.unpriced }) ? NO_PRICE : dollars(s.cost));
 
 export function settingsBar(ui: Ui, s: BarState): string {

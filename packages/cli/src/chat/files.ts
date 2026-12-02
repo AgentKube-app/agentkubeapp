@@ -31,20 +31,30 @@ export async function deliverFiles(api: AgentKubeApp, session: string, files: Fi
   return saved;
 }
 
-const TYPES: Record<string, string> = {
+/** What the chat accepts (the server's UPLOAD_TYPES, the same list): 2-3b (P8) adds text and code files. */
+export const TYPES: Record<string, string> = {
   '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
-  '.txt': 'text/plain', '.md': 'text/markdown', '.csv': 'text/csv', '.json': 'application/json', '.html': 'text/html',
+  '.txt': 'text/plain', '.md': 'text/markdown', '.csv': 'text/csv', '.json': 'application/json', '.html': 'text/html', '.htm': 'text/html',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.yaml': 'application/yaml', '.yml': 'application/yaml', '.xml': 'application/xml',
+  ...Object.fromEntries(['py', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'cs', 'csproj', 'java', 'go', 'rs', 'rb', 'php', 'c', 'h', 'cpp', 'hpp', 'kt', 'swift', 'sh', 'ps1',
+    'sql', 'bicep', 'tf', 'tfvars', 'hcl', 'toml', 'ini', 'cfg', 'env', 'log', 'tsv', 'ipynb', 'css', 'scss'].map((e) => [`.${e}`, 'text/plain'])),
 };
+/** The most a file and a message may be (the server's FILE_LIMITS). */
+const MAX_FILE = 10 * 1024 * 1024;
+export const ATTACH_TYPES_TEXT = 'images (PNG, JPEG, WebP, GIF), PDF, Word, Excel, CSV, text, Markdown, JSON, YAML, HTML and code files (.py, .cs, .ts, .sql, .bicep, .tf, …)';
 
-/** A local file read for sending; the API checks its type and size. */
+/** A local file read for sending. Refused here, before anything is sent, when the chat would not take it (P8). */
 export function readUpload(file: string, cwd: string): Upload & { size: number } {
   const full = path.resolve(cwd, file);
   const st = statSync(full);
   if (!st.isFile()) throw new Error(`${file} is not a file`);
-  const data = readFileSync(full);
   const name = path.basename(full);
-  return { name, type: TYPES[path.extname(name).toLowerCase()] ?? 'application/octet-stream', data: data.toString('base64'), size: data.length };
+  const type = TYPES[path.extname(name).toLowerCase()];
+  if (!type) throw new Error(`${name} can't be shared: only ${ATTACH_TYPES_TEXT}.`);
+  if (st.size > MAX_FILE) throw new Error(`${name} is ${size(st.size)}; the limit is 10 MB a file.`);
+  const data = readFileSync(full);
+  return { name, type, data: data.toString('base64'), size: data.length };
 }
 
 /** `12 KB`. */

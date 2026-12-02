@@ -101,7 +101,9 @@ export interface ProviderAdapter {
   readonly protocol?: import('@agentkubeapp/spec').ProviderConfig['protocol'];
   complete(req: CompletionRequest, signal?: AbortSignal): Promise<CompletionResponse>;
   stream(req: CompletionRequest, signal?: AbortSignal): AsyncIterable<StreamDelta>;
-  listModels(): Promise<ModelInfo[]>;
+  /** The provider's model list; on failure, the configured models. `strict` (the live check, S2-59): a provider that cannot
+   *  be reached at all throws instead, so it is not shown as connected. */
+  listModels(o?: { strict?: boolean }): Promise<ModelInfo[]>;
   countTokens(messages: Message[]): Promise<{ count: number; estimated: boolean }>;
   /** Embed texts for knowledge retrieval, one vector per text in order. `model` overrides the provider's `embedding_model` or its default.
    *  Adapters whose protocol has no embeddings throw ProviderError('invalid_request', 'no embeddings'). */
