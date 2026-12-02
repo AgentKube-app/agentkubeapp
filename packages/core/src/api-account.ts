@@ -21,7 +21,9 @@ export interface OrgMembers { members?: OrgMember[]; invites?: OrgInvite[]; proj
 export interface OrgGroup { id: string; name: string; source?: string; externalId?: string | null; members: string[]; roles: string[]; labels?: string[]; [k: string]: unknown }
 /** The roles table (GET /api/access/roles-table): the sections and every role's cells in that order. */
 export interface RolesTableView { sections: string[]; roles: Array<{ id: string; label: string; description: string; cells: string[] }> }
-export interface ApiKeyInfo { key: string; label?: string; scopes?: string[]; agents?: string[]; created?: string; [k: string]: unknown }
+/** A key as the server lists it (S2-63): its id, the masked `ak_…abcd`, and the value only for a widget-only key; a new
+ *  key's value is in the create answer once (`key`, `new_keys`). */
+export interface ApiKeyInfo { id?: string; masked?: string; key?: string; label?: string; scopes?: string[]; agents?: string[]; created?: string; [k: string]: unknown }
 
 /** GET /api/auth/me: the signed-in person, their role and permissions. */
 export const whoAmI = (c: Client) => c.request<Me>('GET', '/api/auth/me');
@@ -65,9 +67,9 @@ export interface AccessKeysView {
 /** GET /api/access?view=1: the view plus who may use each control. */
 export const accessKeysView = (c: Client) => c.request<AccessKeysView>('GET', '/api/access?view=1');
 /** POST /api/access/keys: Create key (the answer carries the new key's value, once). */
-export const createAccessKey = (c: Client, body: { label?: string; scopes: string[]; agents: string[] }) => c.request<AccessKeysView & { key: ApiKeyInfo }>('POST', '/api/access/keys', body);
+export const createAccessKey = (c: Client, body: { label?: string; scopes: string[]; agents: string[] }) => c.request<AccessKeysView & { key: ApiKeyInfo; new_keys?: ApiKeyInfo[] }>('POST', '/api/access/keys', body);
 /** DELETE /api/access/keys/<key>: Revoke (by the key's value, as the console). */
-export const revokeAccessKey = (c: Client, key: string) => c.request<AccessKeysView>('DELETE', `/api/access/keys/${encodeURIComponent(key)}`);
+export const revokeAccessKey = (c: Client, id: string) => c.request<AccessKeysView>('DELETE', `/api/access/keys/${encodeURIComponent(id)}`);
 /** POST /api/access/origins {add} / {remove}: the server normalises the origin and refuses a duplicate. */
 export const addAccessOrigin = (c: Client, origin: string) => c.request<AccessKeysView & { origin: string }>('POST', '/api/access/origins', { add: origin });
 export const removeAccessOrigin = (c: Client, origin: string) => c.request<AccessKeysView & { origin: string }>('POST', '/api/access/origins', { remove: origin });

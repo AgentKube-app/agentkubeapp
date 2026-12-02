@@ -103,6 +103,16 @@ export const HOSTED_PAGE_NOTE = 'On. Visitors here are tagged Public. Preview ch
 export const HOSTED_PAGE_ALWAYS_ON = 'Always on today';
 export const ALLOWED_ORIGINS_NOTE = 'Allowed origins are set in Settings › Domain restrictions.';
 export const NO_SNIPPET_ENVIRONMENTS = 'No environments defined yet.';
+/** Step 2 (S2-73): one environment's Go live switches, from its golive/<env>.yaml (`path` null: no file, both on). */
+export interface GoLiveSwitchesInfo { widget: boolean; hostedPage: boolean; path: string | null }
+/** What a visitor gets when the widget or the hosted page is turned off where they reach it (/w.js, /chat/…, the session). */
+export const GOLIVE_OFF_ANSWER = 'This chat is turned off.';
+/** The card's words for a switch that is off: "Off · golive/<env>.yaml" (the project's own file, as the header names it). */
+export const goLiveOffText = (path: string) => `Off · ${path.replace(/^projects\/[^/]+\//, '')}`;
+/** The switches the cards show: the selected environment's, else this runtime's own; both on when none is known. */
+export function goLiveSwitchesFor(g: { switches?: Record<string, GoLiveSwitchesInfo>; currentEnvironment?: string } | null | undefined, env: string | undefined): GoLiveSwitchesInfo {
+  return g?.switches?.[env ?? g?.currentEnvironment ?? ''] ?? { widget: true, hostedPage: true, path: null };
+}
 /** The Schedule card's line of a schedule: "Every day at 07:00 · remind …" (its when and what). */
 export function scheduleLine(s: { every?: string; cron?: string; tz?: string; say: string; paused: boolean }): string {
   const when = s.every ? `Every ${s.every}` : s.cron ? `cron ${s.cron}` : 'On a schedule';

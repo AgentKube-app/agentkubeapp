@@ -59,6 +59,8 @@ export async function memoryAll(ctx: Ctx): Promise<number> {
   const r = await memoryOverview(client(ctx));
   if (json(ctx, r)) return 0;
   const { ui, io } = ctx;
+  // S2-28: Settings › Memory's storage badge, the server's words
+  if (r.storageText) io.out(`  ${ui.grey(`Memory: ${r.storageText}`)}\n\n`);
   io.out(`  ${ui.white('Pending proposals')}  ${ui.grey(`(${r.pending.length})`)}\n`);
   if (!r.pending.length) io.out(`    ${ui.grey(r.nothingWaiting ?? 'Nothing waiting.')}\n`);
   for (const p of r.pending) io.out(`    ${p.agent}${p.project ? ui.grey(` [${p.project}]`) : ''}  ${p.id}  "${oneLine(p.text, 80)}"  ${ui.grey(`· ${p.src}`)}\n`);

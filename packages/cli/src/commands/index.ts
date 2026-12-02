@@ -14,18 +14,20 @@ import { models } from './models.js';
 import { projects } from './projects.js';
 import { teams } from './teams.js';
 import { tests } from './tests.js';
+import { monitor } from './monitor.js';
 import { mcp, skills, tools } from './tools.js';
 import { schedule, schedules } from './schedules.js';
 import { deploy, env, golive } from './release.js';
 import { gallery, publish } from './gallery.js';
 import { cloudAccountsCommand } from './cloud-accounts.js';
+import { agentTypes, engine } from './engine.js';
 import type { Ctx } from './context.js';
 
 export type { Ctx } from './context.js';
 export { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit } from './messages.js';
 
 type Run = (ctx: Ctx) => Promise<number>;
-const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, knowledge, memory: memoryAll, tools, skills, mcp, members, groups, roles, keys, policy, files, teams, inbox, pick, approve: decide, changes: decide, schedule, env, deploy, golive, gallery, publish, 'cloud-accounts': cloudAccountsCommand };
+const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, knowledge, memory: memoryAll, tools, skills, mcp, members, groups, roles, keys, policy, files, teams, inbox, pick, approve: decide, changes: decide, schedule, env, deploy, golive, gallery, publish, 'cloud-accounts': cloudAccountsCommand, monitor, 'agent-types': agentTypes, engine };
 /** `aka <agent> <word>`. */
 const AGENT: Record<string, Run> = { show, delete: remove, memory, packages, steps, knowledge: agentKnowledge, schedules };
 

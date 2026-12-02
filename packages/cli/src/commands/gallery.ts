@@ -16,13 +16,15 @@ import {
   GALLERY_CATEGORIES, GALLERY_CATEGORY_LABELS, GALLERY_CREATE_NOTE, GALLERY_NAME_STATE_TEXT, GALLERY_NEEDS_HOSTED, GALLERY_NEVER_SENT, GALLERY_NO_CATALOG, GALLERY_NO_TEMPLATES,
   GALLERY_NO_TOOL_TEMPLATES, GALLERY_NOT_HERE, GALLERY_SCOPE_LABELS, GALLERY_SECRET_NOT_CHECKED, GALLERY_TEAMS_NOTE, galleryBindsText, galleryCheckFailText, galleryCheckLine,
   galleryCreateTitle, galleryPublishedText, galleryPublishQuestion, galleryPublisherText, galleryScopeNote, galleryTitleOf, isGalleryCategory, isGalleryScope,
+  galleryReplaces, galleryReplacesText, galleryUnpublish, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_GLOBAL, GALLERY_UNPUBLISH_REFUSED,
   type Client, type GalleryNameState, type GalleryTemplate, type Me,
 } from '@agentkubeapp/core';
 import { client, fields, json, str, type Ctx } from './context.js';
 
-const GALLERY_USAGE = 'Usage: aka gallery [--kind all|agents|tools] [--category <category>] | aka gallery <template> | aka gallery create <template> [--agent <name>] [--tool <from>=<to>,…] [--skill <from>=<to>,…] [--yes]';
+const GALLERY_USAGE = 'Usage: aka gallery [--kind all|agents|tools] [--category <category>] | aka gallery <template> | aka gallery create <template> [--agent <name>] [--tool <from>=<to>,…] [--skill <from>=<to>,…] [--yes] | aka gallery unpublish <template> [--yes]';
 const CREATE_USAGE = 'Usage: aka gallery create <template> [--agent <name>] [--tool <from>=<to>,…] [--skill <from>=<to>,…] [--yes]';
-const PUBLISH_USAGE = 'Usage: aka publish <agent> [--scope org|global] [--title <title>] [--description <text>] [--category <category>] [--sample <text>] [--yes]';
+const UNPUBLISH_USAGE = 'Usage: aka gallery unpublish <template> [--yes]';
+const PUBLISH_USAGE ='Usage: aka publish <agent> [--scope org|global] [--title <title>] [--description <text>] [--category <category>] [--sample <text>] [--yes]';
 
 /** The signed-in person's organization and whether they approve their organization's Gallery (Owner or Admin). */
 async function whoIs(c: Client): Promise<{ org: string; approver: boolean }> {
@@ -85,6 +87,7 @@ const categoryLabel = (c: string) => (isGalleryCategory(c) ? GALLERY_CATEGORY_LA
 export async function gallery(ctx: Ctx): Promise<number> {
   const [, sub, ...rest] = ctx.words;
   if (sub === 'create') return await galleryCreateCommand(ctx, rest);
+  if (sub === 'unpublish') return await galleryUnpublishCommand(ctx, rest);
   if (sub && rest.length) throw ctx.usage(GALLERY_USAGE);
   const kind = ctx.flags.kind ?? 'all';
   if (!['all', 'agents', 'tools'].includes(kind)) throw ctx.usage(`--kind is all, agents or tools. ${GALLERY_USAGE}`);
@@ -196,6 +199,30 @@ async function galleryCreateCommand(ctx: Ctx, args: string[]): Promise<number> {
   return 0;
 }
 
+/** Step 2 (S2-82): Unpublish one of the organization's own templates, as the console's Preview: refused first for anyone
+ *  but its Owner or Admin (and for a template for everyone, which AgentKubeApp staff unpublish), then the console's
+ *  confirm as y/N, then the same route. */
+async function galleryUnpublishCommand(ctx: Ctx, args: string[]): Promise<number> {
+  const [name, ...extra] = args;
+  if (!name || extra.length) throw ctx.usage(UNPUBLISH_USAGE);
+  const { ui, io } = ctx;
+  const c = client(ctx);
+  const list = await templatesOf(ctx, c);
+  if (!list) return 1;
+  const t = findTemplate(ctx, list, name);
+  if (typeof t === 'number') return t;
+  const b = t.template.body;
+  const who = await whoIs(c);
+  if (b.scope !== 'org') { io.err(`${ui.fail(GALLERY_UNPUBLISH_GLOBAL)}\n`); return 1; }
+  if (!who.approver) { io.err(`${ui.fail(GALLERY_UNPUBLISH_REFUSED)}\n`); return 1; }
+  if (!ctx.flags.yes && !(await yes(ctx, galleryUnpublishQuestion(b.title, 'org')))) { io.out(`  ${ui.grey('Not unpublished.')}\n`); return 1; }
+  let r;
+  try { r = await galleryUnpublish(c, who.org, t.id); } catch (e) { return failed(ctx, e); }
+  if (json(ctx, r)) return 0;
+  io.out(`  ${ui.ok(galleryUnpublishedText(b.title))} ${ui.grey(`· ${t.id}`)}\n`);
+  return 0;
+}
+
 /** Publish to Gallery: the snapshot the server builds (refused first for a person without Agents write), what is sent, then a
  *  y/N that says who it reaches; the same submissions route (an Owner's or Admin's own organization-scope submission is
  *  published at once; everyone's waits for AgentKubeApp staff). */
@@ -226,10 +253,13 @@ export async function publish(ctx: Ctx): Promise<number> {
   io.out(`    Teams it hands off to (names only): ${s.teams.length ? s.teams.join(', ') : 'none'}\n`);
   io.out(`    Secrets it needs (names only): ${s.secrets.length ? s.secrets.join(', ') : 'none'}\n`);
   io.out(`    ${ui.grey(GALLERY_NEVER_SENT)}\n\n`);
+  // step 2 (S2-81): the published template this replaces (the same agent and scope), as the console's dialog says it
+  const prev = await galleryReplaces(c, who.org, s.agent, scope).then((r) => r.replaces, () => null);
+  if (prev) io.out(`  ${ui.amber(galleryReplacesText(prev))}\n\n`);
   if (!ctx.flags.yes && !(await yes(ctx, galleryPublishQuestion(agent, scope, who.approver)))) { io.out(`  ${ui.grey('Not published.')}\n`); return 1; }
   let r;
   try { r = await gallerySubmit(c, { agent, ...listing }); } catch (e) { return failed(ctx, e); }
-  if (json(ctx, r)) return 0;
+  if (json(ctx, prev ? { ...r, replaces: prev } : r)) return 0;
   io.out(`  ${ui.ok(galleryPublishedText(r.submission?.status === 'published', scope))} ${ui.grey(`· ${str(r.submission?.id)}`)}\n`);
   return 0;
 }

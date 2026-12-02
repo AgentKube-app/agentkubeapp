@@ -2,7 +2,7 @@
 // through @agentkubeapp/core and prints what comes back; the API decides everything. How it looks is
 // cli-look-and-feel.md; the drawing helpers are in ./ui.
 import {
-  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, channelVendor, clearToken, configDir, loadKey, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig,
+  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, channelVendor, clearToken, configDir, healthView, loadKey, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig,
   type BuilderBlock, type PendingApproval, type StreamEvent,
 } from '@agentkubeapp/core';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command } from './commands.js';
@@ -72,10 +72,12 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   target?: string; out?: string; env?: string;
   /** capability 27: `aka gallery` (the category chip) and `aka publish` (the dialog's Title, Category, Sample output; its
    *  Description is `--description`, its Who sees it `--scope`); `aka gallery create` renames (`--tool a=b,…`, `--skill a=b,…`). */
-  category?: string; title?: string; sample?: string; tool?: string; skill?: string }
+  category?: string; title?: string; sample?: string; tool?: string; skill?: string;
+  /** capability 26: `aka monitor` (the organization's view; the By project and By model tables). */
+  org?: boolean; 'by-project'?: boolean; 'by-model'?: boolean }
 const VALUE_FLAGS = new Set(['base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
   'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill']);
-const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'plain', 'json', 'demo', 'all']);
+const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model']);
 
 export function parseArgs(argv: string[]): { words: string[]; flags: Flags } {
   const words: string[] = []; const flags: Flags = {};
@@ -181,7 +183,7 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         io.out(`  ${ui.ok(revoked ? 'Signed out. The token is revoked and removed from this computer.' : 'Removed the token from this computer.')}\n`);
         return 0;
       }
-      case 'status': return await status(sdk(), cfg, ui, io, needSignIn);
+      case 'status': return await status(sdk(), cfg, ui, io, needSignIn, !!flags.json);
       case 'agents': {
         needSignIn();
         const list = await sdk().agents();
@@ -303,11 +305,21 @@ function agentRows(ui: Ui, list: Array<Record<string, unknown>>): string[] {
   });
 }
 
-async function status(api: AgentKubeApp, cfg: ReturnType<typeof readConfig>, ui: Ui, io: Io, needSignIn: () => void): Promise<number> {
+async function status(api: AgentKubeApp, cfg: ReturnType<typeof readConfig>, ui: Ui, io: Io, needSignIn: () => void, asJson = false): Promise<number> {
   needSignIn();
-  io.out(`${ui.white(cfg.email ?? '?')} ${ui.grey(`· ${cfg.org ?? '?'} · Cloud mode`)}\n\n`);
+  // --json: the server's health view as it answers it (GET /api/health?view=1), as the other commands' --json
+  if (asJson) { io.out(`${JSON.stringify(await healthView(api.client))}\n`); return 0; }
+  // capability 29: the fixed "Cloud mode" goes; the console's connection line (sidebar), Update and Licence rows (Settings ›
+  // Engine and gateway) come from the server's one rule (GET /api/health?view=1)
+  io.out(`${ui.white(cfg.email ?? '?')} ${ui.grey(`· ${cfg.org ?? '?'}`)}\n\n`);
   const row = (label: string, value: string) => io.out(`  ${ui.grey(label.padEnd(15))}${value}\n`);
   const line = async (label: string, f: () => Promise<string>) => { try { row(label, await f()); } catch (e) { row(label, ui.red((e as Error).message)); } };
+  try {
+    const h = await healthView(api.client);
+    row('Connection', h.connection.ok ? ui.green(`● ${h.connection.label}`) : ui.amber(`● ${h.connection.label}`));
+    row('Version', h.update);
+    row('Licence', h.licence);
+  } catch (e) { row('Connection', ui.red(`● ${(e as Error).message}`)); }
   await line('Projects', async () => (await api.projects()).projects.map((p) => String(p.slug ?? p.name)).join(', ') || ui.grey('none'));
   await line('Agents', async () => (await api.agents()).map((a) => String(a.name)).join(', ') || ui.grey('none'));
   try { row('Environments', (await api.environments()).environments.map((e) => e.name).join(', ') || ui.grey('none')); } catch { row('Environments', ui.grey(NOT_AVAILABLE)); }

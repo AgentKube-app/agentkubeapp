@@ -209,6 +209,30 @@ export const environmentsErrorText = (error: string) => `Environments live in yo
 export const NO_ENVIRONMENTS_YET = 'No environments yet. Define one below; it shows here once its runtime checks in.';
 /** `aka deploy`: what it did, and what it did not (it never deploys). */
 export const DEPLOY_FILES_NOTE = 'Nothing was deployed. Run the command next to the files yourself.';
+const PROD_WORDS = new Set(['prod', 'production', 'prd', 'live']);
+const PROD_TAG_KEYS = ['tier', 'env', 'environment', 'stage'];
+/**
+ * Whether an environment is production (task R round 1, kept by; moved here from spec-cloud roles.ts unchanged, S2-78).
+ * Today's environment data is a name (control `environments`, a runtime's AGENTKUBEAPP_ENVIRONMENT tag,
+ * `environments/<name>.yaml`) and the key:value tags given to it:
+ *   - the name is prod, production, prd or live, or starts or ends with one of them as a word (prod-eu, eu-prod, live-2);
+ *   - or a tag tier, env, environment or stage says prod, production, prd or live; or a tag `prod` says true or yes;
+ *   - an environment with no name counts as production (the safe side).
+ */
+export function isProdEnvironment(name: string | null | undefined, tags?: Record<string, string> | null): boolean {
+  const n = String(name ?? '').trim().toLowerCase();
+  if (!n) return true;
+  const words = n.split(/[^a-z0-9]+/).filter(Boolean);
+  if (PROD_WORDS.has(n) || (words.length && (PROD_WORDS.has(words[0]) || PROD_WORDS.has(words[words.length - 1])))) return true;
+  for (const [k, v] of Object.entries(tags ?? {})) {
+    const key = k.trim().toLowerCase(); const val = String(v).trim().toLowerCase();
+    if (PROD_TAG_KEYS.includes(key) && PROD_WORDS.has(val)) return true;
+    if (key === 'prod' && (val === 'true' || val === 'yes')) return true;
+  }
+  return false;
+}
+/** Step 2 (S2-75): Deploy's routes while the Deploy page is off here (hosted, or runtime.yaml `features: { deploy: off }`). */
+export const DEPLOY_OFF_TEXT = 'Deploy · turned off here';
 export const DEPLOY_HOW_NOTE = 'AgentKubeApp renders the deploy files for the target in step 2, without a pipeline. Good for local and dev.';
 /** The line above the command, as the console words it per kind of target. */
 export const deployCommandLead = (local: boolean) => (local ? 'Run this on your machine. The runtime pairs itself on first start.' : 'Run it from your cloud’s shell, next to the deploy files:');

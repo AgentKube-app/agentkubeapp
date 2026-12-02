@@ -765,6 +765,47 @@ paths:
       responses:
         default:
           description: The service answer.
+  /v1/orgs/{id}/catalog/templates/{tid}/unpublish:
+    post:
+      operationId: post_v1_orgs_id_catalog_templates_tid_unpublish
+      description: Step 2 (S2-82). Unpublish one of the organization's own templates (its Owner or Admin).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: tid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/catalog/replaces:
+    get:
+      operationId: get_v1_orgs_id_catalog_replaces
+      description: Step 2 (S2-81). The organization's published template a publish of `agent` for `scope` would replace.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agent
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: scope
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
   /v1/checkin:
     post:
       operationId: post_v1_checkin
