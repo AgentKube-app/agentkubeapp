@@ -3,7 +3,7 @@
 // reply, hand back, decide or close, and the refusals) are the server's; nothing is worked out here.
 import type { Client } from './client.js';
 
-export { INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, type InboxFilter } from '@agentkubeapp/spec';
+export { INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, INBOX_APPROVAL_WAIT, inboxApprovalWaitText, INBOX_APPROVAL_QUEUED, type InboxFilter } from '@agentkubeapp/spec';
 import { INBOX_FILTER_QUERY, type InboxFilter } from '@agentkubeapp/spec';
 
 /** An Inbox item as the server answers it (the fields the CLI reads; the rest passes through). */

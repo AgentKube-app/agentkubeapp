@@ -8,11 +8,12 @@ import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import {
   AgentKubeApp, ApiError, configDir, gatewayDisconnect, gatewayPairing, gatewaySandbox, gatewaySecrets, gatewayStatus, loadKey, readConfig, resolveBase,
-  gatewayPackages, gatewayPackageRemove, gatewayPackageApprove, gatewayDependencies, gatewaySbom,
+  gatewayPackages, gatewayPackageRemove, gatewayDependencies, gatewaySbom,
   type GatewayInstallOption, type GatewayPairImage, type GatewayStatus, type GatewayView,
 } from '@agentkubeapp/core';
 import {
-  DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode,
+  DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, heldRowText,
+  appPreviewRunArgs,
 } from '@agentkubeapp/core';
 import { COMMANDS } from '../commands.js';
 import { SYM, cliVersion, headerLine, makeUi, type Ui } from '../ui/index.js';
@@ -110,6 +111,8 @@ export function runArgs(s: GatewaySettings, pairCode?: string): string[] {
     ...(s.seccomp ? ['--security-opt', `seccomp=${s.seccomp}`] : []),
     '-e', `AGENTKUBEAPP_URL=${s.url}`,
     ...(pairCode ? ['-e', `AGENTKUBEAPP_PAIR=${pairCode}`] : []),
+    // App preview: the gateway's one local port (this machine only) and the variable that turns its router on
+    ...appPreviewRunArgs(sharedNet),
     '-v', `${s.volume}:/data`,
     s.ref,
   ];
@@ -126,7 +129,7 @@ const USAGE = {
   update: 'aka gateway update',
   secrets: 'aka gateway secrets [--json]',
   disconnect: 'aka gateway disconnect [<id>] [--yes]',
-  packages: 'aka gateway packages [--json | --sbom] | packages remove <id> [--yes] | packages approve <id> | packages dependencies [auto|approve|off]',
+  packages: 'aka gateway packages [--json | --sbom] | packages remove <id> [--yes] | packages dependencies [auto|approve|off]',
   switch: 'aka gateway switch standard|dev [--yes]',
 } as const;
 COMMANDS.push(
@@ -139,7 +142,7 @@ COMMANDS.push(
   { name: 'gateway secrets', usage: USAGE.secrets, does: 'the keys your agents, tools and channels need, set or missing on your gateway (Settings › Keys and secrets)', operation: 'GET /api/connector/secrets' },
   { name: 'gateway disconnect', usage: USAGE.disconnect, does: 'disconnect a paired gateway from your account (its container keeps running until you stop it)', operation: 'GET /api/connector; DELETE /api/connector/:id' },
   { name: 'gateway switch', usage: USAGE.switch, does: "Settings › Engine and gateway › Switch image: run your gateway on the other image, keeping its pairing and data (sealed as installed); for a gateway aka didn't install, the console's commands to run", operation: 'GET /api/connector; docker pull, run, rm' },
-  { name: 'gateway packages', usage: USAGE.packages, does: 'what is installed on your gateway (tool packages, project dependencies, image built-ins), why, checks and size; remove, approve, the project dependencies setting, and a CycloneDX SBOM (Settings › Engine and gateway › Installed)', operation: 'GET /api/connector/packages, /api/connector/packages/sbom; DELETE /api/connector/packages/:id; POST /api/connector/packages/:id/approve; PUT /api/connector/packages/policy' },
+  { name: 'gateway packages', usage: USAGE.packages, does: 'what is installed on your gateway (tool packages, project dependencies, image built-ins), why, checks and size; remove, the project dependencies setting, and a CycloneDX SBOM (Settings › Engine and gateway › Installed); a set waiting for approval is decided in the Inbox (aka inbox, aka approve)', operation: 'GET /api/connector/packages, /api/connector/packages/sbom; DELETE /api/connector/packages/:id; PUT /api/connector/packages/policy' },
 );
 
 const VALUE = new Set(['base', 'project', 'image', 'image-tag', 'name', 'volume', 'network', 'tail']);
@@ -631,7 +634,7 @@ async function packages(c: Ctx, rest: string[]): Promise<number> {
   const { io, ui, f } = c;
   const api = c.api();
   const [verb, arg, ...extra] = rest;
-  if (extra.length || (verb && !['remove', 'approve', 'dependencies'].includes(verb))) throw new UsageError(`Usage: ${USAGE.packages}`);
+  if (extra.length || (verb && !['remove', 'dependencies'].includes(verb))) throw new UsageError(`Usage: ${USAGE.packages}`);
   if (f.sbom === true) {
     if (verb) throw new UsageError(`Usage: ${USAGE.packages}`);
     io.out(`${JSON.stringify(await gatewaySbom(api), null, 2)}\n`);
@@ -648,27 +651,21 @@ async function packages(c: Ctx, rest: string[]): Promise<number> {
     io.out(`  ${ui.ok(out.message ?? `${DEPS_SETTING_LABEL}: ${DEPS_MODE_LABEL[arg]}`)}\n`);
     return 0;
   }
-  if (verb === 'remove' || verb === 'approve') {
+  if (verb === 'remove') {
     if (!arg) throw new UsageError(`Usage: aka gateway packages ${verb} <id>`);
-    const right = verb === 'remove' ? r.can?.remove : r.can?.approve;
+    const right = r.can?.remove;
     if (right && !right.allowed) { io.err(`${ui.fail(right.title)}\n`); return 1; }
     if (r.status !== 200) { io.err(`${ui.fail(r.line ?? r.error ?? `Error ${r.status}`)}\n`); return 1; }
     const found = pick(arg);
     if (found.length !== 1) { io.err(`${ui.fail(found.length ? `${arg} matches ${found.length} rows; give more of the id.` : `Nothing on the Installed list with id ${arg}.`)} ${ui.grey('aka gateway packages')}\n`); return 1; }
     const row = found[0];
-    if (verb === 'remove') {
-      if (!row.removable) { io.err(`${ui.fail(row.kind === 'image' ? 'This is part of the gateway image; it cannot be removed.' : 'An open conversation is using these packages now; try again later.')}\n`); return 1; }
-      if (f.yes !== true) {
-        const a = await io.ask(`  ${ui.needs(`Remove ${installedRowText(row).What}? ${INSTALLED_REMOVE_NOTE}.`)} ${ui.grey('[y/N]')} `);
-        if (!/^y/i.test((a ?? '').trim())) { io.out(`  ${ui.grey('Nothing changed.')}\n`); return 0; }
-      }
-      const out = await gatewayPackageRemove(api, row.id);
-      io.out(`  ${ui.ok(out.message ?? 'Removed')}\n`);
-      return 0;
+    if (!row.removable) { io.err(`${ui.fail(row.kind === 'image' ? 'This is part of the gateway image; it cannot be removed.' : 'An open conversation is using these packages now; try again later.')}\n`); return 1; }
+    if (f.yes !== true) {
+      const a = await io.ask(`  ${ui.needs(`Remove ${installedRowText(row).What}? ${INSTALLED_REMOVE_NOTE}.`)} ${ui.grey('[y/N]')} `);
+      if (!/^y/i.test((a ?? '').trim())) { io.out(`  ${ui.grey('Nothing changed.')}\n`); return 0; }
     }
-    if (row.state !== 'pending') { io.err(`${ui.fail('Only project dependencies waiting for approval can be approved.')}\n`); return 1; }
-    const out = await gatewayPackageApprove(api, row.id);
-    io.out(`  ${ui.ok(out.message ?? 'Approved')}\n`);
+    const out = await gatewayPackageRemove(api, row.id);
+    io.out(`  ${ui.ok(out.message ?? 'Removed')}\n`);
     return 0;
   }
   // the list: the console's header line, then one block per row with the columns
@@ -682,15 +679,18 @@ async function packages(c: Ctx, rest: string[]): Promise<number> {
   if (!r.rows.length) { io.out(`  ${ui.grey(r.line ?? INSTALLED_EMPTY)}\n`); return 0; }
   for (const row of r.rows) {
     const t = installedRowText(row);
-    io.out(`\n  ${ui.white(t.What)}  ${ui.grey(row.id.length > 20 ? row.id.slice(0, 12) : row.id)}${row.state === 'pending' ? `  ${ui.amber('waiting for approval')}` : ''}\n`);
+    io.out(`\n  ${ui.white(t.What)}  ${ui.grey(row.id.length > 20 ? row.id.slice(0, 12) : row.id)}${row.state === 'pending' ? `  ${ui.amber(t['When and how'])}` : ''}\n`);
     for (const k of INSTALLED_COLUMNS.slice(1)) {
       const v = t[k];
-      const paint = k === 'Checks' && row.advisories.length ? ui.red(v) : k === 'Verified' && v.startsWith('no') ? ui.amber(v) : v;
+      const paint = k === 'Checks' && (row.advisories.length || row.held) ? ui.red(v) : k === 'Verified' && v.startsWith('no') ? ui.amber(v) : v;
       io.out(`    ${ui.grey(k.padEnd(13))} ${paint}\n`);
     }
+    // a held set's advisories, as the console's row lists them
+    for (const a of row.refused ?? []) { const h = heldRowText(a); io.out(`    ${ui.grey(''.padEnd(13))} ${h.Package} ${h.Version}  ${h.Advisory}  ${ui.red(h.Severity)}  ${h.Summary}\n`); }
   }
   const actions = [
-    r.rows.some((x) => x.state === 'pending') ? 'aka gateway packages approve <id>' : '',
+    // a set waiting for approval is decided in the Inbox (the run that asked for it goes on after Approve)
+    r.rows.some((x) => x.state === 'pending') ? 'aka inbox' : '',
     r.rows.some((x) => x.removable && x.kind !== 'image') ? 'aka gateway packages remove <id>' : '',
     'aka gateway packages --sbom', `aka gateway packages dependencies auto|approve|off`,
   ].filter(Boolean);

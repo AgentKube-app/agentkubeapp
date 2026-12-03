@@ -42,6 +42,8 @@ export interface ToolFile {
   adjustable?: string[];
   /** Item 6 F2: arg → regex source an adjusted value must match (whole value). */
   limits?: Record<string, string>;
+  /** One call per model reply: the engine asks the model not to batch calls when an offered tool sets this. */
+  sequential?: boolean;
 }
 
 export interface ToolPackages { npm: string[]; pip: string[] }
@@ -122,6 +124,10 @@ export function parseToolFile(src: string, dirName: string): { tool: ToolFile | 
     }
   } else if (kind === 'command') diagnostics.push({ level: 'warning', message: OPEN_NETWORK_WARNING });
   parsePresetFields(data, args, tool, diagnostics);
+  if (data.sequential !== undefined) {
+    if (typeof data.sequential !== 'boolean') diagnostics.push({ level: 'error', message: 'sequential must be true or false' });
+    else if (data.sequential) tool.sequential = true;
+  }
   // Body: the first fenced block is the implementation for sql and command; http is a yaml mapping in the frontmatter or a fenced yaml block.
   const fence = /```([a-z]*)\n([\s\S]*?)```/.exec(body);
   const rest = body.replace(/```[a-z]*\n[\s\S]*?```/, '').trim();
@@ -202,6 +208,7 @@ export function serializeToolFile(t: ToolFile): string {
   if (t.presets && Object.keys(t.presets).length) fm.presets = t.presets;
   if (t.adjustable?.length) fm.adjustable = t.adjustable;
   if (t.limits && Object.keys(t.limits).length) fm.limits = t.limits;
+  if (t.sequential) fm.sequential = true;
   if (t.kind === 'sql' && t.connection && t.connection !== 'DATA_DATABASE_URL') fm.connection = t.connection;
   if (t.kind === 'http' && t.http) fm.http = { method: t.http.method, url: t.http.url, ...(t.http.headers ? { headers: t.http.headers } : {}), ...(t.http.body ? { body: t.http.body } : {}), ...(t.http.pick ? { pick: t.http.pick } : {}), ...(t.http.format ? { format: t.http.format } : {}) };
   const parts = [`---\n${YAML.stringify(fm).trimEnd()}\n---`, ''];

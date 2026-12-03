@@ -189,13 +189,79 @@ export function depsInstalledLine(n: number, unlisted: string[] = [], cached = f
 }
 export const depsRefusedLine = (pkg: string, why: string) => `Refused ${pkg}: ${why}`;
 export const DEPS_OFF_LINE = 'Project dependencies were not installed: your organization turned the automatic installer off.';
-export const depsApprovalLine = (n: number) => `Project dependencies need approval (${n} package${n === 1 ? '' : 's'}): approve them in Settings › Engine and gateway › Installed, or with aka gateway packages approve.`;
+/** The run's line when the organization's setting asks for approval: the run waits; the approver decides in the Inbox, and the
+ *  same call runs again by itself after the approval. */
+export const depsApprovalLine = (n: number) => `Project dependencies need approval (${n} package${n === 1 ? '' : 's'}): waiting for approval in the Inbox. The tool runs again by itself after the approval; do not install them another way.`;
+/** The Installed list's When and how for a set waiting for approval (held for an advisory, or the setting asks). */
+export const INSTALLED_WAITING_HOW = 'waiting for approval in the Inbox';
+/** The approval the gateway asks for (the Inbox item's title after "Approval needed: "). */
+export const depsApprovalTitle = (n: number) => `install ${n} project dependenc${n === 1 ? 'y' : 'ies'}`;
 
-/** The Checks column: clean at install, and what the daily re-check found since. */
-export function checksText(r: { checkedAt?: string | null; advisories?: Array<{ id: string; severity: string }> }): string {
+/** The Checks column: clean at install (or the advisories below HIGH it installed with, named), and what the daily
+ *  re-check found since. */
+export function checksText(r: { checkedAt?: string | null; advisories?: Array<{ id: string; severity: string }>; atInstall?: Array<{ id: string; severity: string }> }): string {
   const adv = r.advisories ?? [];
   if (adv.length) return `${adv.length} new advisor${adv.length === 1 ? 'y' : 'ies'}: ${adv.slice(0, 3).map((a) => `${a.id} (${a.severity})`).join(', ')}${adv.length > 3 ? ' …' : ''}`;
+  const at = r.atInstall ?? [];
+  if (at.length) {
+    const ids = [...new Map(at.map((a) => [a.id, a])).values()];
+    return `${ids.length} advisor${ids.length === 1 ? 'y' : 'ies'} at install: ${ids.slice(0, 3).map((a) => `${a.id} (${a.severity})`).join(', ')}${ids.length > 3 ? ' …' : ''}${r.checkedAt ? ` · re-checked ${r.checkedAt.slice(0, 10)}` : ''}`;
+  }
   return r.checkedAt ? `OSV clean · re-checked ${r.checkedAt.slice(0, 10)}` : 'OSV clean at install';
+}
+
+// ---- packages refused for a security advisory, held for the organization's Owner ------------------------------
+// The run asks for an approval like any other (the engine parks the call, the Inbox item "Approval needed: …" goes to the
+// approver, the same call runs again after Approve): one set of words for the item's title and facts, the Installed list,
+// and the run's line the agent reads.
+
+/** One advisory that refused a package (CRITICAL or HIGH; malware is never held). */
+export interface HeldAdvisory { ecosystem: Ecosystem; name: string; version: string; id: string; severity: string; summary: string; /** the version that fixes it, when OSV says */ fixed?: string }
+/** One advisory of a held set as the Installed row lists it (the console and `aka gateway packages`). */
+export function heldRowText(a: HeldAdvisory): { Package: string; Version: string; Advisory: string; Severity: string; Summary: string } {
+  return { Package: a.name, Version: a.version, Advisory: a.id, Severity: a.severity, Summary: a.summary || '—' };
+}
+const heldPackages = (refused: readonly HeldAdvisory[]) => [...new Map(refused.map((a) => [`${a.name}@${a.version}`, `${a.name} ${a.version}`])).values()];
+const advisoryCount = (refused: readonly HeldAdvisory[]) => new Set(refused.map((a) => a.id)).size;
+/** "vite 6.3.5, tinypool 1.1.1 +2 more". */
+export function heldWhat(refused: readonly HeldAdvisory[]): string {
+  const p = heldPackages(refused);
+  return `${p.slice(0, 2).join(', ')}${p.length > 2 ? ` +${p.length - 2} more` : ''}`;
+}
+/** The approval's title (the Inbox shows "Approval needed: <title>"): "install vite 5.4.10, react-router 6.28.0 +1 more despite
+ *  3 security advisories". */
+export function heldApprovalTitle(refused: readonly HeldAdvisory[]): string {
+  const n = advisoryCount(refused);
+  return `install ${heldWhat(refused)} despite ${n} security advisor${n === 1 ? 'y' : 'ies'}`;
+}
+/** The approval's facts, one per package: "vite 5.4.10" → "GHSA-… (high): <summary>; GHSA-… (moderate): …". */
+export function heldApprovalFacts(refused: readonly HeldAdvisory[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const a of refused) {
+    const k = `${a.name} ${a.version}`;
+    const line = `${a.id} (${a.severity})${a.summary ? `: ${a.summary}` : ''}${a.fixed ? ` (fixed in ${a.fixed})` : ''}`;
+    out[k] = out[k] ? `${out[k]}; ${line}` : line;
+  }
+  return out;
+}
+/** Said with the facts: what Approve does and what it never does. */
+export const HELD_APPROVAL_NOTE = 'Approve installs these exact versions despite the advisories, then the tool runs again. Malware is never installed.';
+/** The Installed list's How for a held set: "approved by <who> (advisories GHSA-…, GHSA-…)". */
+export function heldHowText(by: string, refused: readonly Pick<HeldAdvisory, 'id'>[]): string {
+  const ids = [...new Set(refused.map((a) => a.id))];
+  return `approved by ${by} (advisories ${ids.slice(0, 4).join(', ')}${ids.length > 4 ? ` +${ids.length - 4} more` : ''})`;
+}
+/** The Checks column of a held row. */
+export function heldChecksText(refused: readonly HeldAdvisory[]): string {
+  const n = advisoryCount(refused);
+  return `refused: ${n} security advisor${n === 1 ? 'y' : 'ies'} (${[...new Set(refused.map((a) => a.severity))].join(', ')})`;
+}
+/** The run's line (the agent reads it and the chat shows it): what was held, who decides, what not to do. */
+export function depsHeldLine(refused: readonly HeldAdvisory[]): string {
+  const first = refused[0];
+  const more = heldPackages(refused).length - 1;
+  const head = first ? `${first.name}@${first.version} (${first.id}, ${first.severity})` : 'packages';
+  return `Held ${head}${more > 0 ? ` and ${more} more` : ''} for security advisories: waiting for your organization's Owner to approve installing these exact versions in the Inbox. The tool runs again by itself after the approval; do not install them another way or change their versions.`;
 }
 /** The When and how column. */
 export function whenHowText(r: { installedAt?: string | null; how?: string | null }): string {
@@ -213,6 +279,9 @@ export interface InstalledRowLike {
   kind: string; state: string; total: number; packages: Array<{ ecosystem: string; name: string; version: string; direct?: boolean; verified?: string }>;
   why: Array<{ tool?: string; agent?: string; project?: string; file?: string }>; installedAt: string | null; how: string; checkedAt: string | null;
   advisories: Array<{ id: string; severity: string; package?: string }>; size: number | null; lastUsed: string | null;
+  /** held for the Owner (refused for a security advisory), with what refused it; and the advisories below HIGH the
+   *  set was installed with. */
+  held?: 'advisory'; refused?: HeldAdvisory[]; atInstall?: Array<{ id: string; severity: string; package?: string }>;
 }
 export function installedRowText(r: InstalledRowLike): Record<(typeof INSTALLED_COLUMNS)[number], string> {
   const shown = r.packages.slice(0, 3).map((p) => `${p.name} ${p.version}`);
@@ -227,9 +296,9 @@ export function installedRowText(r: InstalledRowLike): Record<(typeof INSTALLED_
     What: what || '—',
     Kind: INSTALLED_KIND_LABEL[r.kind as InstalledKind] ?? r.kind,
     Why: why,
-    'When and how': r.state === 'pending' ? 'waiting for approval' : r.kind === 'image' ? 'in the image' : whenHowText(r),
+    'When and how': r.state === 'pending' ? INSTALLED_WAITING_HOW : r.kind === 'image' ? 'in the image' : whenHowText(r),
     // the image's own libraries were never checked at an install: only the daily re-check speaks for them
-    Checks: r.state === 'pending' ? 'checked when approved' : r.kind === 'image' && !r.checkedAt && !r.advisories.length ? 'checked daily · not checked yet' : checksText(r),
+    Checks: r.state === 'pending' ? (r.held ? heldChecksText(r.refused ?? []) : 'checked when approved') : r.kind === 'image' && !r.checkedAt && !r.advisories.length ? 'checked daily · not checked yet' : checksText(r),
     Verified: verified,
     Size: sizeText(r.size),
     'Last used': r.lastUsed ? r.lastUsed.replace('T', ' ').slice(0, 16) : '—',

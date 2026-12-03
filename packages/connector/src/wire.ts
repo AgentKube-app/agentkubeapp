@@ -176,7 +176,16 @@ export interface DepsArgs {
   mode?: 'auto' | 'approve' | 'off' | 'cached';
   verified?: Array<{ ecosystem: string; name: string }>;
   blocked?: Array<{ ecosystem: string; name: string }>;
+  /** (added) The run again after an approval decided in AgentKubeApp's Inbox: the set the approval named (its `token`, a
+   *  set waiting for approval) and who approved. The set is installed first (checked again: only what was held passes),
+   *  then the tool runs. A token naming no waiting set is ignored. */
+  approved?: { token: string; by: string };
 }
+/** (added) tools.run's answer when the run waits for an approval instead (a project's dependencies held for a security
+ *  advisory, or the organization's setting asks for approval): what the Inbox item shows and who may decide. The tool did
+ *  not run (or, for a project the run itself wrote, ran and failed without it); the same call runs again with
+ *  `deps.approved` after Approve. `gate`: the organization's action that may decide (AgentKubeApp checks it). */
+export interface NeedsApproval { title: string; facts: Record<string, string>; gate: 'gateway.packageApproveRefused' | 'gateway.packageApprove'; token: string; note?: string }
 /** Why a set is on the gateway: the tool, agent and project that asked (and, for a project, its manifest file). */
 export interface InstalledWhy { tool?: string; agent?: string; project?: string; file?: string }
 export interface InstalledPackage { ecosystem: 'npm' | 'pypi' | 'nuget'; name: string; version: string; direct: boolean; verified?: 'verified' | 'unlisted' | 'blocked' }
@@ -200,7 +209,19 @@ export interface InstalledRow {
   size: number | null;
   lastUsed: string | null;
   removable: boolean;
+  /** (added; older gateways send none): a pending set the installer refused for a CRITICAL / HIGH advisory, held for
+   *  the organization's Owner (decided in the Inbox; the run again installs it); what refused it; the conversations whose
+   *  runs hit it (never shown). */
+  held?: 'advisory';
+  refused?: HeldAdvisory[];
+  sessions?: string[];
+  /** advisories below HIGH the set was installed with (installed, and named in Checks). */
+  atInstall?: Array<{ id: string; severity: string; package: string }>;
 }
+/** packages.approve's request: the set, who approves, the organization's lists; `acceptAdvisories` only from the
+ *  Owner's Approve install route, and only for a held set. */
+export interface PackagesApproveArgs { id: string; by?: string; deps?: DepsArgs; acceptAdvisories?: boolean }
+export interface PackagesApproveResult { approved: true; id: string; installed: number; /** it was already approved and installed (a second Approve). */ already?: boolean }
 export interface InstalledAudit { at: string; action: 'install' | 'remove' | 'refuse' | 'approve' | 'pending' | 'sweep' | 'advisory'; id?: string; what: string; by?: string }
 export interface PackagesListResult { rows: InstalledRow[]; audit: InstalledAudit[]; /** Every installed package, for the SBOM: ecosystem, name, version, and the row it belongs to. */ all: Array<{ ecosystem: string; name: string; version: string; row: string }> }
 
@@ -245,6 +266,8 @@ export interface SecretKeyStatus { name: string; usedBy: SecretUse[]; status: 's
 export interface InventoryResult { keys: SecretKeyStatus[]; scanned: number; sources: string[] }
 /** A secret name: the one rule, shared with Gallery templates (@agentkubeapp/spec catalog.ts). */
 export { SECRET_NAME } from '@agentkubeapp/spec';
+import type { HeldAdvisory } from '@agentkubeapp/spec';
+export type { HeldAdvisory };
 
 // ---- keys and signatures (Ed25519) ---------------------------------------------------------------------------------
 

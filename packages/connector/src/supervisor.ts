@@ -6,7 +6,7 @@
 // multi-threaded encoders and browsers reserve far beyond what they use (x264 at 1080x1920 failed under a 1 GB data size, FX-RT). Started as `node connector.mjs
 // --akc-supervisor <socket>`; it uses Node's own modules only.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { readdirSync, readFileSync, readlinkSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync } from 'node:fs';
 import net from 'node:net';
 
 export interface RunRequest {
@@ -24,8 +24,14 @@ export interface RunRequest {
   /** Sealed: bridge 127.0.0.1:<port> inside to the connector's proxy socket with socat. */
   bridge?: { sock: string; port: number };
 }
-export type SupervisorRequest = RunRequest | { op: 'extras' } | { op: 'stopExtras'; ids: string[] } | { op: 'ping' } | { op: 'shutdown' };
-export interface RunReply { done: true; code: number | null; signal: string | null; stdout: string; stderr: string; reason?: 'memory' | 'timeout' | 'output' }
+/** App preview: keep what a call left running (`id`, the run's `extra`) for `ms` under its own memory limit, reached through
+ *  a unix socket (`sock`, in the supervisor's folder) forwarded by socat to 127.0.0.1:`port` inside the sandbox. */
+export interface KeepRequest { op: 'keep'; id: string; port: number; sock: string; memMb: number; ms: number }
+export type SupervisorRequest = RunRequest | KeepRequest | { op: 'unkeep'; id: string } | { op: 'extras' } | { op: 'stopExtras'; ids: string[] } | { op: 'ping' } | { op: 'shutdown' };
+/** `extra`: the id of what the call left running (a server it started), kept warm until the sandbox closes or `keep` times it. */
+export interface RunReply { done: true; code: number | null; signal: string | null; stdout: string; stderr: string; reason?: 'memory' | 'timeout' | 'output'; extra?: string }
+/** How often a kept app's memory is looked at. */
+const KEEP_WATCH_MS = 2_000;
 
 /** Most a call may print, standard output and error together. */
 export const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
@@ -82,8 +88,20 @@ export async function runSupervisor(sock: string): Promise<void> {
   const extras = new Map<string, { pgid: number; leader: number | null; ended: number }>();
   /** Calls running now: their process groups. */
   const running = new Set<number>();
+  /** App preview: kept extras, each with its socat forwarder, its timer and its memory watch. */
+  const kept = new Map<string, { socat: ChildProcess; timer: ReturnType<typeof setTimeout>; watch: ReturnType<typeof setInterval> }>();
+  /** Stops a kept extra's forwarder, timer and watch (never the app). */
+  const dropForwarder = (id: string) => {
+    const k = kept.get(id); if (k) { clearTimeout(k.timer); clearInterval(k.watch); if (k.socat.pid) kill(k.socat.pid); kept.delete(id); }
+  };
+  /** Ends a kept extra: its forwarder and the app's whole process group. */
+  const unkeep = (id: string) => {
+    dropForwarder(id);
+    const e = extras.get(id); if (e) { kill(e.pgid); extras.delete(id); }
+  };
   /** Ends every call and everything they left, then the supervisor (the sandbox closes with it). */
   const shutdown = () => {
+    for (const id of [...kept.keys()]) unkeep(id);
     for (const g of running) kill(g);
     for (const e of extras.values()) kill(e.pgid);
     // A conversation's own user (weak mode, F5 D): nothing else runs as it, so everything it can signal is this
@@ -151,13 +169,33 @@ export async function runSupervisor(sock: string): Promise<void> {
     clearTimeout(timer); clearInterval(watch);
     if (bridge?.pid) kill(bridge.pid);
     // What the call left running stays warm (a server it started), unless the sandbox is cold or the call was stopped.
+    let extra: string | undefined;
     if (child.pid) {
       let left = false;
       try { left = leader !== null && treeOf(procTable(), leader).some((p) => p.pid !== leader); } catch { /* none */ }
-      if (left && !req.cold && !reason) extras.set(String(child.pid), { pgid: child.pid, leader, ended: Date.now() });
+      if (left && !req.cold && !reason) { extra = String(child.pid); extras.set(extra, { pgid: child.pid, leader, ended: Date.now() }); }
       else kill(child.pid);
     }
-    reply({ done: true, code, signal, stdout: Buffer.concat(out).toString('base64'), stderr: Buffer.concat(err).toString('base64'), ...(reason ? { reason } : {}) });
+    reply({ done: true, code, signal, stdout: Buffer.concat(out).toString('base64'), stderr: Buffer.concat(err).toString('base64'), ...(reason ? { reason } : {}), ...(extra ? { extra } : {}) });
+  }
+
+  /** App preview: the extra stays until its timer or its memory limit ends it, reached through its socket. */
+  async function keep(req: KeepRequest): Promise<{ ok: true }> {
+    const e = extras.get(req.id);
+    if (!e || !Number.isInteger(req.port) || req.port < 1 || req.port > 65535) throw new Error('nothing the tool started is still running');
+    dropForwarder(req.id);
+    try { rmSync(req.sock, { force: true }); } catch { /* none */ }
+    const socat = spawn('socat', [`UNIX-LISTEN:${req.sock},fork,mode=660`, `TCP:127.0.0.1:${req.port}`], { stdio: 'ignore', detached: true });
+    const end = () => unkeep(req.id);
+    const timer = setTimeout(end, Math.max(1_000, req.ms));
+    const watch = setInterval(() => {
+      if (e.leader === null) return;
+      try { const procs = treeOf(procTable(), e.leader); if (!procs.length || procs.reduce((n, p) => n + p.rssKb, 0) > req.memMb * 1024) end(); } catch { /* /proc unreadable */ }
+    }, KEEP_WATCH_MS);
+    kept.set(req.id, { socat, timer, watch });
+    for (let i = 0; i < 50 && !existsSync(req.sock); i++) await new Promise((r) => setTimeout(r, 40));
+    if (!existsSync(req.sock)) { end(); throw new Error('the preview forwarder did not start'); }
+    return { ok: true };
   }
 
   const server = net.createServer((c) => {
@@ -189,7 +227,9 @@ export async function runSupervisor(sock: string): Promise<void> {
       } else if (req.op === 'stopExtras') {
         for (const id of req.ids) { const e = extras.get(id); if (e) { kill(e.pgid); extras.delete(id); } }
         reply({ ok: true });
-      } else if (req.op === 'run') void run(req, reply, closed).catch((e) => reply({ error: (e as Error).message }));
+      } else if (req.op === 'keep') void keep(req).then(reply, (e) => reply({ error: (e as Error).message }));
+      else if (req.op === 'unkeep') { unkeep(req.id); reply({ ok: true }); }
+      else if (req.op === 'run') void run(req, reply, closed).catch((e) => reply({ error: (e as Error).message }));
       else reply({ error: 'unknown op' });
     });
   });

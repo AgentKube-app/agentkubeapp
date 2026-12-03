@@ -153,20 +153,57 @@ describe('the installer before a run', () => {
     const ci = exec.find((a) => a[1] === 'ci')!;
     expect(ci).toEqual(expect.arrayContaining(['--ignore-scripts', '--include=dev', '--registry', REG]));
     expect(calls[0]).toEqual(['npm:esbuild@0.21.5', 'npm:loose-envify@1.4.0', 'npm:react@18.3.1', 'npm:typescript@5.5.4', 'npm:vite@5.4.10']);
-    // node_modules/ is a real folder of links into the read-only set (/pkgs/<hash> when sealed)
+    // node_modules/ is a writable copy of the read-only set, as npm ci leaves it: no links into the set
     const nm = path.join(work, 'app', 'node_modules');
     expect((await fs.lstat(nm)).isDirectory()).toBe(true);
-    expect(await fs.readlink(path.join(nm, 'vite'))).toBe(`/pkgs/${r.pkgs[0].hash}/npm/node_modules/vite`);
-    expect(await fs.readlink(path.join(nm, '.bin'))).toBe(`/pkgs/${r.pkgs[0].hash}/npm/node_modules/.bin`);
+    for (const e of ['vite', '.bin']) expect((await fs.lstat(path.join(nm, e))).isDirectory()).toBe(true);
+    expect(JSON.parse(await fs.readFile(path.join(nm, 'vite', 'package.json'), 'utf8'))).toMatchObject({ version: '5.4.10' });
+    expect(await fs.readlink(path.join(nm, '.bin', 'vite'))).toBe('../vite/bin/vite.js');
+    expect((await fs.stat(path.join(nm, 'vite', 'package.json'))).mode & 0o200).toBe(0o200);
     expect((await fs.stat(path.join(store.dir(r.pkgs[0].hash), 'npm'))).mode & 0o222).toBe(0);
+    expect((await fs.stat(path.join(store.dir(r.pkgs[0].hash), 'npm', 'node_modules', 'vite', 'package.json'))).mode & 0o222).toBe(0);
+    // the tool's own npm install may change it (the set is not touched); the next run leaves its changes
+    await fs.rename(path.join(nm, '.bin', 'vite'), path.join(nm, '.bin', '.vite-old'));
+    await fs.writeFile(path.join(nm, 'vite', 'package.json'), JSON.stringify({ name: 'vite', version: '5.4.10', changed: true }));
+    expect(JSON.parse(await fs.readFile(path.join(store.dir(r.pkgs[0].hash), 'npm', 'node_modules', 'vite', 'package.json'), 'utf8')).changed).toBeUndefined();
     // the next run: from the cache, nothing installed again
     exec.length = 0;
     const again = await deps.prepareRun(work, { mode: 'auto' }, { tool: 'build-app', agent: 'react-lc' });
     expect(again.lines).toEqual(['Project dependencies ready (5 packages, checked, from the cache)']);
     expect(exec).toEqual([]);
+    expect(JSON.parse(await fs.readFile(path.join(nm, 'vite', 'package.json'), 'utf8')).changed).toBe(true);
     const list = await ledger.list();
     expect(list.rows[0]).toMatchObject({ kind: 'project', state: 'installed', how: 'automatically', total: 5, why: [{ tool: 'build-app', agent: 'react-lc', project: 'cli-b', file: 'app/package.json' }, { tool: 'build-app', agent: 'react-lc', file: 'app/package.json' }] });
     expect(list.audit.map((a) => a.action)).toEqual(['install']);
+  });
+  it('replaces an older folder of links into the set, and another set\'s copy, with this set\'s copy; never the project\'s own', async () => {
+    const { deps } = setup();
+    const work = await project({ 'app/package.json': viteApp(), 'app/package-lock.json': viteLock });
+    const r = await deps.prepareRun(work, { mode: 'auto' }, {});
+    const hash = r.pkgs[0].hash;
+    const nm = path.join(work, 'app', 'node_modules');
+    // as an older gateway left it: links into /pkgs/<hash>, marked with the hash alone
+    await fs.rm(nm, { recursive: true });
+    await fs.mkdir(nm);
+    await fs.symlink(`/pkgs/${hash}/npm/node_modules/.bin`, path.join(nm, '.bin'));
+    await fs.symlink(`/pkgs/${hash}/npm/node_modules/vite`, path.join(nm, 'vite'));
+    await fs.writeFile(path.join(nm, DEPS.marker), `${hash}\n`);
+    await deps.prepareRun(work, { mode: 'auto' }, {});
+    for (const e of ['vite', '.bin']) expect((await fs.lstat(path.join(nm, e))).isSymbolicLink()).toBe(false);
+    expect((await fs.readFile(path.join(nm, DEPS.marker), 'utf8')).trim()).toBe(`${hash} copy`);
+    expect((await fs.readdir(path.join(work, 'app'))).filter((e) => e.startsWith('.node_modules'))).toEqual([]);
+    // a changed project (another set): its copy replaces the old one, the tool's changes included
+    await fs.writeFile(path.join(nm, 'vite', 'extra.txt'), 'the tool wrote this');
+    await fs.writeFile(path.join(work, 'app', 'package-lock.json'), viteLock.replace('"18.3.1"', '"18.3.0"'));
+    const r2 = await deps.prepareRun(work, { mode: 'auto' }, {});
+    expect(r2.pkgs[0].hash).not.toBe(hash);
+    expect((await fs.readFile(path.join(nm, DEPS.marker), 'utf8')).trim()).toBe(`${r2.pkgs[0].hash} copy`);
+    await expect(fs.access(path.join(nm, 'vite', 'extra.txt'))).rejects.toThrow();
+    // a node_modules/ without the marker is the project's own: left alone
+    await fs.rm(path.join(nm, DEPS.marker));
+    await fs.writeFile(path.join(work, 'app', 'package-lock.json'), viteLock);
+    await deps.prepareRun(work, { mode: 'auto' }, {});
+    await expect(fs.access(path.join(nm, DEPS.marker))).rejects.toThrow();
   });
   it('without a lockfile makes one first, then checks it before installing', async () => {
     const exec: string[][] = [];
@@ -186,9 +223,10 @@ describe('the installer before a run', () => {
     expect(r.pkgs).toEqual([]);
     expect(exec.filter((a) => a[1] === 'ci')).toEqual([]);
     expect((await bad.ledger.auditTail()).map((a) => a.action)).toEqual(['refuse']);
-    // a HIGH advisory is named as such (never called malware)
+    // a HIGH advisory is named as such (never called malware); it is held for the Owner's approval
     const high = setup({ fetchImpl: osv({ 'vite@5.4.10': ['GHSA-vg6x-rcgg-rjx6'] }, { 'GHSA-vg6x-rcgg-rjx6': { id: 'GHSA-vg6x-rcgg-rjx6', database_specific: { severity: 'HIGH' } } }) });
-    expect((await high.deps.prepareRun(work, { mode: 'auto' }, {})).lines).toEqual(['Refused vite@5.4.10: a critical or high security advisory (GHSA-vg6x-rcgg-rjx6)']);
+    expect((await high.deps.prepareRun(work, { mode: 'auto' }, {})).lines[0]).toMatch(/^Held vite@5\.4\.10 \(GHSA-vg6x-rcgg-rjx6, high\) for security advisories: waiting for your organization's Owner to approve/);
+    expect((await high.ledger.auditTail()).slice(-2).map((a) => a.what)).toEqual([expect.stringContaining('vite@5.4.10: a critical or high security advisory (GHSA-vg6x-rcgg-rjx6)'), expect.stringContaining('held for the Owner\'s approval')]);
     const blocked = setup();
     const r2 = await blocked.deps.prepareRun(work, { mode: 'auto', blocked: [{ ecosystem: 'npm', name: 'react' }] }, {});
     expect(r2.lines[0]).toMatch(/^Refused react@18\.3\.1: react@18\.3\.1 is blocked by your organization/);
@@ -248,10 +286,13 @@ describe('the installer before a run', () => {
     const exec: string[][] = [];
     const ap = setup({ exec: fakeTools(exec) });
     const r = await ap.deps.prepareRun(work, { mode: 'approve' }, { tool: 'build-app' });
-    expect(r.lines[0]).toMatch(/^Project dependencies need approval \(5 packages\)/);
+    expect(r.lines[0]).toMatch(/^Project dependencies need approval \(5 packages\): waiting for approval in the Inbox/);
     expect(exec).toEqual([]);
     const l = await ap.ledger.list();
-    expect(l.rows).toMatchObject([{ state: 'pending', kind: 'project', how: 'waiting for approval', total: 5 }]);
+    expect(l.rows).toMatchObject([{ state: 'pending', kind: 'project', how: 'waiting for approval in the Inbox', total: 5 }]);
+    // the run asks for the approval: the setting's gate, the set as the token, the packages as the facts
+    expect(r.needsApproval).toMatchObject({ title: 'install 5 project dependencies', gate: 'gateway.packageApprove', token: l.rows[0].id });
+    expect(Object.keys(r.needsApproval!.facts)).toContain('vite 5.4.10');
     const id = l.rows[0].id;
     await ap.deps.approve(id, 'e2e-owner@example.test');
     const after = await ap.ledger.list();
@@ -317,5 +358,176 @@ describe('Installed on this gateway (packages.list, remove, approve, the daily r
     expect(withDepsLine({ ok: true }, ['Installed 2 packages (checked)'])).toEqual({ ok: true, dependencies: 'Installed 2 packages (checked)' });
     expect(withDepsLine('built', ['Installed 2 packages (checked)'])).toBe('Installed 2 packages (checked)\nbuilt');
     expect(withDepsLine(null, ['x'])).toEqual({ dependencies: 'x', output: null });
+  });
+});
+
+describe('packages refused for a security advisory, held for the Owner', () => {
+  const HIGH = { id: 'GHSA-vite-high', summary: 'Vite dev server can serve files outside the root', database_specific: { severity: 'HIGH' } };
+  const MOD = { id: 'GHSA-react-mod', summary: 'A moderate one', database_specific: { severity: 'MODERATE' } };
+  const SESSION_A = 'sess_a1'; const SESSION_B = 'sess_b2';
+  it('a HIGH advisory holds the set (exact versions, the made lockfile kept); two runs share one entry with both conversations; nothing installs', async () => {
+    const exec: string[][] = [];
+    const { deps, ledger } = setup({ fetchImpl: osv({ 'vite@5.4.10': [HIGH.id] }, { [HIGH.id]: HIGH }), exec: fakeTools(exec) });
+    // no lockfile: the installer makes one, then holds it with the set
+    const work = await project({ 'app/package.json': viteApp() });
+    const [a, b] = await Promise.all([
+      deps.prepareRun(work, { mode: 'auto' }, { tool: 'build-app', agent: 'react-lc' }, new Set(), SESSION_A),
+      deps.prepareRun(work, { mode: 'auto' }, { tool: 'build-app', agent: 'react-lc' }, new Set(), SESSION_B),
+    ]);
+    expect(a.lines[0]).toMatch(/^Held vite@5\.4\.10 \(GHSA-vite-high, high\) for security advisories: waiting for your organization's Owner to approve installing these exact versions in the Inbox\. The tool runs again by itself after the approval; do not install them another way/);
+    expect(b.lines[0]).toBe(a.lines[0]);
+    expect(exec.filter((x) => x[1] === 'ci')).toEqual([]);
+    const l = await ledger.list();
+    expect(l.rows).toHaveLength(1);
+    expect(l.rows[0]).toMatchObject({ state: 'pending', held: 'advisory', how: 'waiting for approval in the Inbox', refused: [{ ecosystem: 'npm', name: 'vite', version: '5.4.10', id: HIGH.id, severity: 'high', summary: HIGH.summary }] });
+    // the run asks for the Owner's approval: the one gate, the set as the token, one fact per package
+    expect(a.needsApproval).toEqual({ title: 'install vite 5.4.10 despite 1 security advisory', facts: { 'vite 5.4.10': `${HIGH.id} (high): ${HIGH.summary}` }, gate: 'gateway.packageApproveRefused', token: l.rows[0].id, note: expect.stringMatching(/^Approve installs these exact versions/) });
+    expect([...l.rows[0].sessions!].sort()).toEqual([SESSION_A, SESSION_B]);
+    // the run after that checks again (still held: the same line), installs nothing, and adds its conversation once
+    exec.length = 0;
+    const c = await deps.prepareRun(work, { mode: 'auto' }, { tool: 'build-app' }, new Set(), SESSION_A);
+    expect(c.lines[0]).toBe(a.lines[0]);
+    expect(exec.filter((x) => x[1] === 'ci')).toEqual([]);
+    expect((await ledger.list()).rows).toHaveLength(1);
+    expect((await ledger.list()).rows[0].sessions).toHaveLength(2);
+    // the lockfile the installer made is kept with the set
+    const pend = path.join(ledger.pendingDir, l.rows[0].id);
+    expect(JSON.parse(await fs.readFile(path.join(pend, 'lock', 'package-lock.json'), 'utf8')).packages['node_modules/vite'].version).toBe('5.4.10');
+  });
+  it('only the Owner\'s approval installs it: exactly the held pairs, at the held versions; "approved by" in the list and the audit; a second Approve is "already"', async () => {
+    const exec: string[][] = []; const calls: string[][] = [];
+    const { deps, ledger } = setup({ fetchImpl: osv({ 'vite@5.4.10': [HIGH.id], 'react@18.3.1': [MOD.id] }, { [HIGH.id]: HIGH, [MOD.id]: MOD }, calls), exec: fakeTools(exec) });
+    const work = await project({ 'app/package.json': viteApp() });
+    await deps.prepareRun(work, { mode: 'auto' }, { tool: 'build-app' }, new Set(), SESSION_A);
+    const id = (await ledger.list()).rows[0].id;
+    // the plain Approve (Settings' approve-mode button) cannot approve it
+    await expect(deps.approve(id, 'dev@example.test')).rejects.toThrow(/only your organization's Owner can approve/);
+    exec.length = 0;
+    const [one, two] = await Promise.all([deps.approve(id, 'owner@example.test', { mode: 'auto' }, true), deps.approve(id, 'owner@example.test', { mode: 'auto' }, true)]);
+    expect([one.already, two.already].sort()).toEqual([false, true]);
+    // installed from the kept lockfile: no new lockfile made
+    expect(exec.map((x) => x[1])).toEqual(['ci']);
+    const l = await ledger.list();
+    expect(l.rows[0]).toMatchObject({ state: 'installed', how: `approved by owner@example.test (advisories ${HIGH.id})` });
+    // the moderate one installed with it and is named in Checks (atInstall), with the approved HIGH one
+    expect(l.rows[0].atInstall).toEqual(expect.arrayContaining([{ id: MOD.id, severity: 'moderate', package: 'react@18.3.1' }, { id: HIGH.id, severity: 'high', package: 'vite@5.4.10' }]));
+    const acts = l.audit.map((x) => [x.action, x.by ?? '']);
+    expect(acts).toEqual([['refuse', ''], ['pending', ''], ['approve', 'owner@example.test'], ['install', 'owner@example.test']]);
+    expect(l.audit[2].what).toContain(`despite vite@5.4.10 ${HIGH.id} (high)`);
+    // later: already approved
+    expect((await deps.approve(id, 'owner@example.test', undefined, true)).already).toBe(true);
+    // and the next run uses it
+    expect((await deps.prepareRun(work, { mode: 'auto' }, {}, new Set(), SESSION_A)).lines[0]).toMatch(/from the cache/);
+  });
+  it('the run again after the Inbox\'s Approve (deps.approved): installs the held set, read from disk by a new installer (a gateway restart), then the run goes on', async () => {
+    const exec: string[][] = [];
+    const f = osv({ 'vite@5.4.10': [HIGH.id] }, { [HIGH.id]: HIGH });
+    const first = setup({ fetchImpl: f, exec: fakeTools(exec) });
+    const work = await project({ 'app/package.json': viteApp() });
+    const held = await first.deps.prepareRun(work, { mode: 'auto' }, { tool: 'build-app' }, new Set(), SESSION_A);
+    const token = held.needsApproval!.token;
+    // a token naming another set is ignored: still held, nothing installed
+    const other = await first.deps.prepareRun(work, { mode: 'auto', approved: { token: 'f'.repeat(64), by: 'owner@example.test' } }, {}, new Set(), SESSION_A);
+    expect(other.needsApproval?.token).toBe(token);
+    expect(exec.filter((x) => x[1] === 'ci')).toEqual([]);
+    // a day later, after a gateway restart: a new installer on the same data folder (nothing in memory)
+    const later = setup({ fetchImpl: f, exec: fakeTools(exec) });
+    const r = await later.deps.prepareRun(work, { mode: 'auto', approved: { token, by: 'owner@example.test' } }, { tool: 'build-app' }, new Set(), SESSION_A);
+    expect(r.needsApproval).toBeUndefined();
+    expect(r.lines[0]).toMatch(/^Installed \d+ packages \(checked\)/);
+    expect(r.pkgs.map((p) => p.hash)).toEqual([token]);
+    expect(exec.filter((x) => x[1] === 'ci')).toHaveLength(1);
+    const l = await later.ledger.list();
+    expect(l.rows[0]).toMatchObject({ id: token, state: 'installed', how: `approved by owner@example.test (advisories ${HIGH.id})` });
+    // a second run again with the same approval (another conversation's) just uses it
+    expect((await later.deps.prepareRun(work, { mode: 'auto', approved: { token, by: 'owner@example.test' } }, {}, new Set(), SESSION_B)).lines[0]).toMatch(/from the cache/);
+  });
+  it('tools.run: a held set asks for the approval and the tool does not run; the same call with deps.approved installs it and runs the tool', async () => {
+    const exec: string[][] = [];
+    const r = new Runner({ dataDir: dir, env: { PATH: process.env.PATH }, fetchImpl: osv({ 'vite@5.4.10': [HIGH.id] }, { [HIGH.id]: HIGH }), timeoutMs: 20_000 });
+    (r.deps as unknown as { o: { exec: InstallExec } }).o.exec = fakeTools(exec);
+    const tool = '---\nname: build-app\ndescription: build-app\nkind: command\n---\n\n```sh\nnode -e "require(\'fs\').writeFileSync(require(\'path\').join(process.env.AGENTKUBEAPP_WORK_DIR, \'ran.txt\'), \'ran\'); console.log(\'built\')"\n```\n';
+    await r.install({ version: 'v1', files: [{ path: 'tools/build-app/TOOL.md', content: tool }] });
+    const work = path.join(dir, 'sessions', SESSION_A, 'files');
+    await project({ 'app/package.json': viteApp() }, work);
+    const first = await r.handle('tools.run', { name: 'build-app', args: {}, session: SESSION_A, deps: { mode: 'auto' } }) as { result: unknown; files: unknown[]; needsApproval?: { token: string; gate: string; title: string } };
+    expect(first.needsApproval).toMatchObject({ gate: 'gateway.packageApproveRefused', title: 'install vite 5.4.10 despite 1 security advisory' });
+    expect(String(first.result)).toMatch(/^Held vite@5\.4\.10/);
+    expect(first.files).toEqual([]);
+    await expect(fs.access(path.join(work, 'ran.txt'))).rejects.toThrow();
+    const again = await r.handle('tools.run', { name: 'build-app', args: {}, session: SESSION_A, deps: { mode: 'auto', approved: { token: first.needsApproval!.token, by: 'owner@example.test' } } }) as { result: unknown; needsApproval?: unknown; dependencies?: string[] };
+    expect(again.needsApproval).toBeUndefined();
+    expect(again.dependencies?.[0]).toMatch(/^Installed \d+ packages \(checked\)/);
+    expect(String(again.result)).toMatch(/built/);
+    expect(await fs.readFile(path.join(work, 'ran.txt'), 'utf8')).toBe('ran');
+  }, 30_000);
+  it('the run again after Approve with a new advisory found meanwhile refuses (nothing installed, still held)', async () => {
+    let found: Record<string, string[]> = { 'vite@5.4.10': [HIGH.id] };
+    const NEW = { id: 'GHSA-new-high', summary: 'new', database_specific: { severity: 'CRITICAL' } };
+    const f = ((u: string, i?: RequestInit) => osv(found, { [HIGH.id]: HIGH, [NEW.id]: NEW })(u, i)) as typeof fetch;
+    const { deps, ledger, store } = setup({ fetchImpl: f });
+    const work = await project({ 'package.json': viteApp(), 'package-lock.json': viteLock });
+    const token = (await deps.prepareRun(work, { mode: 'auto' }, {}, new Set(), SESSION_A)).needsApproval!.token;
+    found = { 'vite@5.4.10': [HIGH.id, NEW.id] };
+    const r = await deps.prepareRun(work, { mode: 'auto', approved: { token, by: 'owner@example.test' } }, {}, new Set(), SESSION_A);
+    expect(r.lines[0]).toMatch(/GHSA-new-high/);
+    expect(r.pkgs).toEqual([]);
+    expect(await store.metas()).toEqual([]);
+    expect((await ledger.list()).rows[0]).toMatchObject({ state: 'pending', held: 'advisory' });
+  });
+  it('a new advisory at approve time or the organization\'s block refuses (the held entry stays); malware refuses and drops it; malware is never held', async () => {
+    let found: Record<string, string[]> = { 'vite@5.4.10': [HIGH.id] };
+    const NEW = { id: 'GHSA-new-high', summary: 'new', database_specific: { severity: 'CRITICAL' } };
+    const f = ((u: string, i?: RequestInit) => osv(found, { [HIGH.id]: HIGH, [NEW.id]: NEW })(u, i)) as typeof fetch;
+    const { deps, ledger, store } = setup({ fetchImpl: f });
+    const work = await project({ 'package.json': viteApp(), 'package-lock.json': viteLock });
+    await deps.prepareRun(work, { mode: 'auto' }, {}, new Set(), SESSION_A);
+    const id = (await ledger.list()).rows[0].id;
+    // OSV now also names a new advisory for vite: not what the Owner saw, so refused
+    found = { 'vite@5.4.10': [HIGH.id, NEW.id] };
+    await expect(deps.approve(id, 'owner@example.test', undefined, true)).rejects.toThrow(/GHSA-new-high/);
+    expect(await store.metas()).toEqual([]);
+    expect((await ledger.list()).rows[0]).toMatchObject({ state: 'pending', held: 'advisory' });
+    // an advisory on another package
+    found = { 'vite@5.4.10': [HIGH.id], 'esbuild@0.21.5': [NEW.id] };
+    await expect(deps.approve(id, 'owner@example.test', undefined, true)).rejects.toThrow(/esbuild@0\.21\.5/);
+    // the organization blocks it meanwhile
+    found = { 'vite@5.4.10': [HIGH.id] };
+    await expect(deps.approve(id, 'owner@example.test', { blocked: [{ ecosystem: 'npm', name: 'vite' }] }, true)).rejects.toThrow(/blocked by your organization/);
+    expect((await ledger.list()).rows[0].state).toBe('pending');
+    // malware with a HIGH advisory in one set: a hard refuse, nothing held
+    const mal = setup({ fetchImpl: osv({ 'vite@5.4.10': [HIGH.id], 'loose-envify@1.4.0': ['MAL-2025-1'] }, { [HIGH.id]: HIGH }) });
+    // (another project: the one above stays held in this data folder)
+    const w2 = await project({ 'package.json': viteApp({ description: 'another' }), 'package-lock.json': viteLock }, path.join(dir, 'w2'));
+    expect((await mal.deps.prepareRun(w2, { mode: 'auto' }, {})).lines[0]).toMatch(/^Refused .*known malware/);
+    expect((await mal.ledger.list()).rows.map((x) => x.id)).toEqual([id]);
+    // acceptAdvisories never approves a set that is not held
+    const ap = setup();
+    await ap.deps.prepareRun(w2, { mode: 'approve' }, {});
+    const waiting = (await ap.ledger.list()).rows.find((x) => x.state === 'pending' && !x.held)!;
+    await expect(ap.deps.approve(waiting.id, 'owner@example.test', undefined, true)).rejects.toThrow(/nothing refused for a security advisory/);
+    // malware appears at approve time: refused, never let through, and the held entry goes (never approvable now)
+    found = { 'vite@5.4.10': [HIGH.id, 'MAL-2026-9'] };
+    await expect(deps.approve(id, 'owner@example.test', undefined, true)).rejects.toThrow(/known malware/);
+    expect((await ledger.list()).rows.find((x) => x.id === id)).toBeUndefined();
+    expect(await store.has(id)).toBe(false);
+    // held again by a run; then a later run's re-check finds malware: refused, and the held entry goes
+    found = { 'vite@5.4.10': [HIGH.id] };
+    await deps.prepareRun(work, { mode: 'auto' }, {}, new Set(), SESSION_A);
+    expect((await ledger.list()).rows.find((x) => x.id === id)).toMatchObject({ held: 'advisory' });
+    found = { 'vite@5.4.10': [HIGH.id, 'MAL-2026-9'] };
+    expect((await deps.prepareRun(work, { mode: 'auto' }, {}, new Set(), SESSION_A)).lines[0]).toMatch(/^Refused vite@5\.4\.10: known malware/);
+    expect((await ledger.list()).rows.find((x) => x.id === id)).toBeUndefined();
+    expect((await ledger.auditTail()).at(-1)?.what).toMatch(/dropped \(known malware\)/);
+  });
+  it('the wire: packages.approve passes acceptAdvisories only when true; the answer says already', async () => {
+    const r = new Runner({ dataDir: dir, env: { PATH: process.env.PATH, AGENTKUBEAPP_IMAGE_VENV: path.join(dir, 'none'), AGENTKUBEAPP_IMAGE_NODE_LIBS: path.join(dir, 'none') }, fetchImpl: osv({ 'vite@5.4.10': [HIGH.id] }, { [HIGH.id]: HIGH }) });
+    (r.deps as unknown as { o: { exec: InstallExec } }).o.exec = fakeTools();
+    const work = await project({ 'package.json': viteApp(), 'package-lock.json': viteLock });
+    await r.deps.prepareRun(work, {}, {}, new Set(), SESSION_A);
+    const id = ((await r.handle('packages.list', {})) as Awaited<ReturnType<InstalledLedger['list']>>).rows[0].id;
+    await expect(r.handle('packages.approve', { id, by: 'x', acceptAdvisories: 'yes' })).rejects.toThrow(/only your organization's Owner/);
+    expect(await r.handle('packages.approve', { id, by: 'owner@example.test', acceptAdvisories: true })).toMatchObject({ approved: true, id, installed: 5 });
+    expect(await r.handle('packages.approve', { id, by: 'owner@example.test', acceptAdvisories: true })).toMatchObject({ approved: true, already: true });
   });
 });

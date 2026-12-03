@@ -4,15 +4,21 @@
 //   aka files history <path> [--json]                what the console's History shows for it
 //   aka files save <path> --file <local> [--yes]     the editor's Save: the change, the fixed message, then asks
 //   aka files delete <path> [--yes]                  only where the console offers Delete (the Repository offers none)
+//   aka files view <path> [--path <file in a zip>] [--open] [--json]
+//                                                    the Repository's Viewer (files with no text view): the server's
+//                                                    answer, shown as `aka conversation <id> files view` shows one
 // The groups, each file's view, who may save, the commit message and every refusal are the server's
-// (GET /api/folder?view=org, GET /api/files/<path>?view=1, PUT /api/files/<path>); nothing is worked out here.
+// (GET /api/folder?view=org, GET /api/files/<path>?view=1, GET /api/files/<path>?preview=1, PUT /api/files/<path>); nothing
+// is worked out here.
 import { readFileSync } from 'node:fs';
-import { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, type RepoFile, type RepoFolder } from '@agentkubeapp/core';
+import { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, type RepoFile, type RepoFolder } from '@agentkubeapp/core';
 import { client, json, type Ctx } from './context.js';
+import { showView } from './conversation-files.js';
 
-const USAGE = 'Usage: aka files [path] [--json] | aka files show|history <path> [--json] | aka files save <path> --file <local> [--yes] | aka files delete <path> [--yes]';
+const USAGE = 'Usage: aka files [path] [--json] | aka files show|history <path> [--json] | aka files view <path> [--path <file in a zip>] [--open] [--json] | aka files save <path> --file <local> [--yes] | aka files delete <path> [--yes]';
 const SAVE_USAGE = 'Usage: aka files save <path> --file <local> [--yes]';
-const SUBS = new Set(['show', 'history', 'save', 'delete']);
+const VIEW_USAGE = 'Usage: aka files view <path> [--path <file in a zip>] [--open] [--json]';
+const SUBS = new Set(['show', 'history', 'save', 'delete', 'view']);
 /** The console's version chip for a file without a host's history: its date, "Nov 30". */
 const chip = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
 const under = (p: string, dir: string) => p === dir || p.startsWith(`${dir.replace(/\/+$/, '')}/`);
@@ -21,8 +27,9 @@ export async function files(ctx: Ctx): Promise<number> {
   const [, sub, ...rest] = ctx.words;
   if (sub !== undefined && SUBS.has(sub)) {
     const [path, ...more] = rest;
-    if (!path || more.length) throw ctx.usage(sub === 'save' ? SAVE_USAGE : `Usage: aka files ${sub} <path>${sub === 'delete' ? ' [--yes]' : ' [--json]'}`);
+    if (!path || more.length) throw ctx.usage(sub === 'save' ? SAVE_USAGE : sub === 'view' ? VIEW_USAGE : `Usage: aka files ${sub} <path>${sub === 'delete' ? ' [--yes]' : ' [--json]'}`);
     if (sub === 'show') return await show(ctx, path);
+    if (sub === 'view') return await showView(ctx, await viewRepositoryFile(client(ctx), path, ctx.flags.path), { entry: `aka files view ${path} --path <file>`, more: `aka files show ${path}` });
     if (sub === 'history') return await history(ctx, path);
     if (sub === 'save') return await save(ctx, path);
     return await remove(ctx, path);
@@ -65,6 +72,8 @@ async function show(ctx: Ctx, path: string): Promise<number> {
   if (v?.binary || typeof f.content !== 'string') out += `  ${v?.noTextView ?? ''}\n`;
   else for (const l of f.content.replace(/\n$/, '').split('\n')) out += `  ${/^#/.test(l) ? ui.white(l) : l}\n`;
   const hints: string[] = [];
+  // the console shows a file with no text view in its Viewer: here, the command that does the same
+  if (v?.binary || typeof f.content !== 'string') hints.push(`  ${ui.grey('View it:')} ${ui.blue(`aka files view ${f.path}`)}`);
   // S2-93: Edit in chat changes the agent file (the same write as Save), so it is offered only to who may save it, as the
   // console fades it for the others
   if (v?.editInChat && v.save.allowed) hints.push(`  ${ui.grey('Edit in chat:')} ${ui.blue(`aka build agent ${v.editInChat.agent}`)}`);

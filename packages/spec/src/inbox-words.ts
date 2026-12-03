@@ -29,3 +29,14 @@ export const inboxPickedUpText = (name: string): string => `Picked up by ${name}
 /** A refused action's message as the Conversation panel shows it: "Picked up by <Name>" for the "picked by" refusal, else
  *  the message as it is. */
 export const inboxRefusalText = (message: string): string => { const who = inboxPickerOf(message); return who ? inboxPickedUpText(who) : message; };
+
+/** a conversation whose tool run asked for an approval (packages held for a security advisory, project dependencies the
+ *  setting holds, …) waits for it in the Inbox: the open chat's line, the console's and `aka <agent> chat`'s alike. The
+ *  approval is decided in the Inbox (`aka inbox`, `aka approve`, `aka changes`), never in the chat; the run goes on by itself. */
+export const INBOX_APPROVAL_WAIT = 'Waiting for approval in the Inbox…';
+export function inboxApprovalWaitText(title?: string): string {
+  return `${INBOX_APPROVAL_WAIT}${title ? ` Approval needed: ${title}.` : ''} The run goes on by itself after the decision; messages you send now wait with it.`;
+}
+/** a message sent while the conversation waits for such an approval (the server's `queued` line, which the console and
+ *  `aka <agent> chat` both show): it waits with the run, not for a team's reply. */
+export const INBOX_APPROVAL_QUEUED = 'Your message was added; it goes on after the decision in the Inbox.';

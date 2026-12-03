@@ -9,8 +9,8 @@
 //   - installed INCLUDING build-only packages (devDependencies: vite, typescript), with no install scripts (npm
 //     --ignore-scripts; pip wheels only; dotnet restore runs none), in a one-off sandbox like tools.prepare's;
 //   - kept by the manifests' hash in <data>/tools/<hash>/ (read-only), so the next run is instant; the run sees it
-//     read-only (/pkgs/<hash> when sealed): node_modules/ in the project is a folder of links into it, PYTHONPATH and
-//     NUGET_PACKAGES point at it;
+//     read-only (/pkgs/<hash> when sealed): node_modules/ in the project is a writable copy of it (the tool's own npm
+//     install may change it), PYTHONPATH and NUGET_PACKAGES point at it;
 //   - size and time capped; one line for the run's answer ("Installed 212 packages (checked)" / "Refused x@y: …").
 // The organization's packages.yaml (tools.run `deps`) can turn it off, make it wait for approval (the Installed list's
 // Approve), or ('cached', an end customer's run) use only what is installed.
@@ -18,12 +18,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
-  DEPS_OFF_LINE, depsApprovalLine, depsInstalledLine, depsRefusedLine, packageKey, shippedVerified, verifiedLookup, ECOSYSTEMS, type Ecosystem,
+  DEPS_OFF_LINE, HELD_APPROVAL_NOTE, depsApprovalLine, depsApprovalTitle, depsHeldLine, depsInstalledLine, depsRefusedLine, heldApprovalFacts, heldApprovalTitle, heldHowText, heldWhat, packageKey, shippedVerified, verifiedLookup, ECOSYSTEMS, type Ecosystem, type HeldAdvisory,
 } from '@agentkubeapp/spec';
-import { osvCheckAllowed as osvCheck, plainExec, readOnly, registryHosts, resolvedOf, sizeOf, writable, PACKAGES, type Advisory, type InstallExec, type PackageMeta, type PackageStore } from './packages.js';
-import type { InstalledLedger, PendingMeta } from './installed.js';
+import { AdvisoryRefusal, installSources, osvCheckAllowed as osvCheck, plainExec, readOnly, registryHosts, resolvedOf, sizeOf, writable, PACKAGES, type Advisory, type InstallExec, type PackageMeta, type PackageStore, type RefusedAdvisory } from './packages.js';
+import { specParts, type InstalledLedger, type PendingMeta } from './installed.js';
 import type { Allow } from './proxy.js';
-import type { DepsArgs, InstalledWhy } from './wire.js';
+import { newFrontRun, type RegistryGate } from './registry-gate.js';
+import type { DepsArgs, InstalledWhy, NeedsApproval } from './wire.js';
 
 export const DEPS = {
   /** Projects looked at per run, and how deep under the work folder. */
@@ -37,8 +38,9 @@ export const DEPS = {
   maxFileBytes: 4 * 1024 * 1024,
   /** Folders never looked into. */
   skip: new Set(['node_modules', 'bin', 'obj', 'dist', 'build', '.tmp', '__pycache__', 'packages']),
-  /** The file that marks a node_modules/ as this installer's (a folder of links into the read-only set). */
+  /** The file that marks a node_modules/ as this installer's: "<hash> copy" (a writable copy of the set). */
   marker: '.agentkube-deps',
+  markerCopy: 'copy',
   dotnet: 'dotnet',
 } as const;
 
@@ -195,7 +197,9 @@ export function restoreProject(direct: Array<{ name: string; spec: string }>, tf
 }
 
 /** What one run gets: the sets to mount, the environment, and the lines for its answer. */
-export interface DepsReady { pkgs: Array<{ hash: string; dir: string }>; env: Record<string, string>; lines: string[]; installed: string[]; /** Every project's set hash this look found. */ seen: string[] }
+export interface DepsReady { pkgs: Array<{ hash: string; dir: string }>; env: Record<string, string>; lines: string[]; installed: string[]; /** Every project's set hash this look found. */ seen: string[];
+  /** A set waiting for approval (held for an advisory, or the setting asks): the run waits for it (the first one found). */
+  needsApproval?: NeedsApproval }
 
 export interface DepsOptions {
   store: PackageStore;
@@ -206,20 +210,46 @@ export interface DepsOptions {
   log?: (m: string) => void;
   /** Where a run sees a set: /pkgs/<hash> in a sealed sandbox, else its own folder. */
   mountOf: (hash: string) => string;
+  /** The package checkpoint: the Owner's approved pairs are recorded there (the run again after the Inbox's approval). */
+  gate?: RegistryGate;
+  /** The installs fetch through the checkpoint's front (with a sandbox, whose proxy serves it). */
+  front?: boolean;
 }
 
 class Refused extends Error { constructor(readonly line: string) { super(line); } }
+/** refused for a CRITICAL / HIGH advisory and held for the organization's Owner (pending/<hash>/ with `held`). */
+class Held extends Refused { constructor(line: string, readonly refused: HeldAdvisory[]) { super(line); } }
+/** how one install runs: the exact "<spec>|<advisory id>" pairs the Owner approved, the lockfile kept with a held set,
+ *  and whether it is that approval's install (a refusal then never holds again: it refuses). */
+interface InstallOpts { accept?: ReadonlySet<string>; lock?: string; approving?: boolean }
+/** packages.approve's answer from the installer: the set, and whether it was already approved and installed. */
+export interface Approved { meta: PackageMeta; already: boolean }
+
+/** OSV's refusal as the card shows it: name, version, advisory, severity, summary. */
+const heldOf = (r: RefusedAdvisory): HeldAdvisory & { spec: string } => { const p = specParts(r.spec); return { spec: r.spec, ecosystem: p.ecosystem, name: p.name, version: p.version, id: r.id, severity: r.severity, summary: r.summary, ...(r.fixed ? { fixed: r.fixed } : {}) }; };
+const SESSION_RE = /^[A-Za-z0-9_-]{1,100}$/;
+const ECOSYSTEM_WORD: Record<string, string> = { npm: 'npm', pypi: 'PyPI', nuget: 'NuGet' };
 
 export class DepsInstaller {
   private busy = new Map<string, Promise<PackageMeta>>();
+  /** one approval at a time per set (a second Approve while one runs is "already approved"). */
+  private approving = new Map<string, Promise<Approved>>();
+  /** pending.json changes one at a time per set (two conversations hitting one held set). */
+  private pendingWrites = new Map<string, Promise<unknown>>();
   constructor(private o: DepsOptions) {}
   private log(m: string) { this.o.log?.(m); }
 
   /** Before a run: the work folder's projects, made ready as the organization's setting says. Never throws: a refusal or a
    *  failure is a line, and the run goes on (it then fails on its own, saying what is missing). */
-  async prepareRun(work: string, args: DepsArgs | undefined, why: InstalledWhy, skip: Set<string> = new Set()): Promise<DepsReady> {
+  async prepareRun(work: string, args: DepsArgs | undefined, why: InstalledWhy, skip: Set<string> = new Set(), session?: string): Promise<DepsReady> {
     const ready: DepsReady = { pkgs: [], env: {}, lines: [], installed: [], seen: [] };
     const mode = args?.mode ?? 'auto';
+    // the run again after the Owner approved packages the checkpoint held during a run (no project manifest): the pairs pass
+    // from now on (written only here, for the run that carries the Inbox's approval)
+    if (!skip.size && args?.approved && typeof args.approved.token === 'string' && typeof args.approved.by === 'string' && args.approved.by) {
+      const line = await this.approvePairs(args.approved.token, args.approved.by.slice(0, 200)).catch(() => null);
+      if (line) ready.lines.push(line);
+    }
     let found: Manifest[] = [];
     try { found = await detectManifests(work); } catch { return ready; }
     const todo = found.map((m) => ({ m, hash: manifestHash(m) })).filter((x) => { ready.seen.push(x.hash); return !skip.has(x.hash); });
@@ -231,9 +261,28 @@ export class DepsInstaller {
       try {
         let meta = await this.o.store.meta(hash);
         let fresh = false;
-        if (!meta) {
+        const approved = args?.approved && args.approved.token === hash && typeof args.approved.by === 'string' && args.approved.by ? args.approved : null;
+        if (!meta && approved && await this.pending(hash)) {
+          // the run again after the Inbox's Approve: the waiting set is installed now (a held one at its held versions,
+          // checked again: only the exact held package@version + advisory pairs pass), recorded as approved by the approver
+          const pm = await this.pending(hash);
+          const r = await this.approve(hash, approved.by.slice(0, 200), args, !!pm?.held);
+          meta = r.meta;
+          fresh = !r.already;
+          // the held pairs pass the package checkpoint from now on (the run's own npm install fetches them too); written
+          // only here, for the run again that carries the Inbox's approval
+          if (pm?.held && pm.refused?.length) await this.o.gate?.approve(pm.refused, approved.by.slice(0, 200), hash);
+        } else if (!meta) {
           if (mode === 'cached') { ready.lines.push(`Project dependencies for ${file} are not installed yet; an organization member runs it once.`); continue; }
-          if (mode === 'approve') { const n = await this.request(m, hash, w); ready.lines.push(depsApprovalLine(n)); continue; }
+          // a set held for the Owner is checked again on every run (the organization's blocks, a withdrawn or a new
+          // advisory), as any refused set is; still held, its entry keeps every conversation that hit it
+          if (mode === 'approve' && !await this.heldPending(hash)) {
+            const n = await this.request(m, hash, w);
+            ready.lines.push(depsApprovalLine(n));
+            const pm = await this.pending(hash);
+            ready.needsApproval ??= { title: depsApprovalTitle(n), facts: Object.fromEntries((pm?.direct ?? []).slice(0, 20).map((s) => { const p = specParts(s); return [`${p.name} ${p.version}`, ECOSYSTEM_WORD[p.ecosystem] ?? p.ecosystem]; })), gate: 'gateway.packageApprove', token: hash };
+            continue;
+          }
           meta = await this.install(m, hash, args, w, 'automatically');
           fresh = true;
         } else {
@@ -247,7 +296,16 @@ export class DepsInstaller {
         const unlisted = this.unlisted(meta, args);
         ready.lines.push(depsInstalledLine(meta.resolved.length || meta.installed.length, unlisted, !fresh));
       } catch (e) {
-        ready.lines.push(e instanceof Refused ? e.line : `Project dependencies for ${file} were not installed: ${(e as Error).message.split('\n')[0].slice(0, 300)}`);
+        // a held set records this conversation too (two runs at once share one install, so one pending entry), and the run
+        // waits for the Owner's approval in the Inbox
+        if (e instanceof Held) {
+          await this.addToHeld(hash, w, session).catch(() => undefined);
+          ready.needsApproval ??= { title: heldApprovalTitle(e.refused), facts: heldApprovalFacts(e.refused), gate: 'gateway.packageApproveRefused', token: hash, note: HELD_APPROVAL_NOTE };
+        }
+        // the installer's own words: its first line, and the line that names the error when there is one (dotnet, pip)
+        const msg = (e as Error).message.split('\n');
+        const errLine = msg.slice(1).find((l) => /\berror\b|ERROR|E\d{3}|NU\d{4}/.test(l))?.trim();
+        ready.lines.push(e instanceof Refused ? e.line : `Project dependencies for ${file} were not installed: ${msg[0].slice(0, 300)}${errLine ? ` ${errLine.slice(0, 300)}` : ''}`);
       }
     }
     return ready;
@@ -268,8 +326,11 @@ export class DepsInstaller {
     return {};
   }
 
-  /** npm: node_modules/ in the project becomes a folder of links into the set (a real folder, so build tools can write their
-   *  caches there, e.g. Vite's node_modules/.vite-temp). A node_modules/ the project made itself is left alone. */
+  /** npm: node_modules/ in the project becomes a writable copy of the set's, as `npm ci` would leave it. The tool may run
+   *  its own npm install there, as a developer does: npm renames and replaces entries (node_modules/.bin first), which
+   *  links into the read-only set refuse (EROFS). The set itself is never written. Copied once per set: a copy this set
+   *  made is left as the tool's install changed it; another set's (or the older folder of links) is replaced. A
+   *  node_modules/ the project made itself is left alone. */
   private async link(m: Manifest, hash: string, meta: PackageMeta): Promise<void> {
     if (m.ecosystem !== 'npm' || !meta.npm.length && !meta.resolved.length) return;
     const nm = path.join(m.dir, 'node_modules');
@@ -278,17 +339,25 @@ export class DepsInstaller {
     else if (st?.isDirectory()) {
       const mark = await fs.readFile(path.join(nm, DEPS.marker), 'utf8').catch(() => null);
       if (mark === null) return; // the project's own
-      if (mark.trim() === hash) return; // already this set
-      for (const e of await fs.readdir(nm)) { const p = path.join(nm, e); const s = await fs.lstat(p).catch(() => null); if (s?.isSymbolicLink() || e === DEPS.marker) await fs.rm(p, { force: true }); else if (e.startsWith('.vite')) await fs.rm(p, { recursive: true, force: true }); }
+      if (mark.trim() === `${hash} ${DEPS.markerCopy}`) return; // already this set's copy
+      // another set's, or a folder of links: moved aside in one step, then removed
+      const old = path.join(m.dir, `.node_modules-old-${randomBytes(4).toString('hex')}`);
+      await fs.rename(nm, old);
+      await fs.rm(old, { recursive: true, force: true }).catch((e) => this.log(`project dependencies: the old node_modules/ was not fully removed: ${(e as Error).message}`));
     } else if (st) return;
-    await fs.mkdir(nm, { recursive: true });
     const src = path.join(this.o.store.dir(hash), 'npm', 'node_modules');
-    const at = path.join(this.o.mountOf(hash), 'npm', 'node_modules');
-    for (const e of await fs.readdir(src).catch(() => [] as string[])) {
-      if (e === '.package-lock.json') continue;
-      await fs.symlink(path.join(at, e), path.join(nm, e)).catch(() => undefined);
+    const tmp = path.join(m.dir, `.node_modules-${randomBytes(4).toString('hex')}`);
+    try {
+      await copyTree(src, tmp, HIDDEN_LOCK);
+      await fs.writeFile(path.join(tmp, DEPS.marker), `${hash} ${DEPS.markerCopy}\n`);
+      // npm's own record of the tree last: npm trusts it only when it is newer than every folder, and then the tool's npm
+      // install keeps each package's resolved and integrity in the lockfile it writes (the installer checks that lockfile)
+      if (await isFile(path.join(src, HIDDEN_LOCK))) await copyFile(path.join(src, HIDDEN_LOCK), path.join(tmp, HIDDEN_LOCK));
+      await fs.rename(tmp, nm);
+    } catch (e) {
+      await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+      throw e;
     }
-    await fs.writeFile(path.join(nm, DEPS.marker), `${hash}\n`);
   }
 
   /** 'approve': keeps a copy of the manifest files for the Installed list's Approve; answers how many packages it names. */
@@ -306,20 +375,122 @@ export class DepsInstaller {
     return pm.total;
   }
 
-  /** The Installed list's Approve: installs a waiting set now, recorded as approved by `by`. */
-  async approve(hash: string, by: string, args?: DepsArgs): Promise<PackageMeta> {
+  /** The Installed list's Approve: installs a waiting set now, recorded as approved by `by`. A set held for a security
+   *  advisory is installed only with `acceptAdvisories` (the Owner's Approve install), at the held versions (its kept
+   *  lockfile), letting through exactly the held (package@version, advisory) pairs; anything else OSV says refuses, malware
+   *  and the organization's blocks always. A second Approve (at once or later) answers `already`. */
+  async approve(hash: string, by: string, args?: DepsArgs, acceptAdvisories = false): Promise<Approved> {
+    const running = this.approving.get(hash);
+    if (running) return { meta: (await running).meta, already: true };
+    const p = this.doApprove(hash, by, args, acceptAdvisories);
+    this.approving.set(hash, p);
+    try { return await p; } finally { if (this.approving.get(hash) === p) this.approving.delete(hash); }
+  }
+  private async doApprove(hash: string, by: string, args: DepsArgs | undefined, acceptAdvisories: boolean): Promise<Approved> {
     const dir = path.join(this.o.ledger.pendingDir, hash);
     const pm = await fs.readFile(path.join(dir, 'pending.json'), 'utf8').then((t) => JSON.parse(t) as PendingMeta, () => null);
-    if (!pm) throw new Error('nothing waits for approval with that id');
+    if (!pm) {
+      const done = await this.o.store.meta(hash);
+      if (done) return { meta: done, already: true };
+      throw new Error('nothing waits for approval with that id');
+    }
+    if (pm.held && !acceptAdvisories) throw new Error('these packages were refused for a security advisory; only your organization\'s Owner can approve installing them (Approve install)');
+    if (!pm.held && acceptAdvisories) throw new Error('nothing refused for a security advisory waits with that id');
     const files: Manifest['files'] = [];
     for (const rel of pm.files) files.push({ rel, text: await fs.readFile(path.join(dir, 'files', rel), 'utf8') });
     const m: Manifest = { ecosystem: pm.ecosystem, dir: path.join(dir, 'files'), rel: pm.rel, files };
     if (manifestHash(m) !== hash) throw new Error('the waiting files changed; run the tool again');
-    await this.o.ledger.audit({ action: 'approve', id: hash, what: `${pm.rel}: ${pm.total} packages`, by });
-    const meta = await this.install(m, hash, args, pm.why[0] ?? {}, `approved by ${by}`);
+    const refused = pm.refused ?? [];
+    const lock = pm.held && pm.lock ? await fs.readFile(path.join(dir, 'lock', pm.lock), 'utf8').catch(() => null) : null;
+    await this.o.ledger.audit({ action: 'approve', id: hash, what: `${pm.rel}: ${pm.total} packages${pm.held ? `, despite ${refused.map((a) => `${a.name}@${a.version} ${a.id} (${a.severity})`).join(', ')}` : ''}`, by });
+    const opts: InstallOpts = pm.held ? { accept: new Set(refused.map((a) => `${a.spec}|${a.id}`)), ...(lock !== null && pm.lock ? { lock } : {}) } : {};
+    const meta = await this.install(m, hash, args, pm.why[0] ?? {}, pm.held ? heldHowText(by, refused) : `approved by ${by}`, opts, by);
     for (const w of pm.why.slice(1)) await this.o.ledger.used(hash, w);
     await fs.rm(dir, { recursive: true, force: true });
-    return meta;
+    return { meta, already: false };
+  }
+
+  /** a run's re-check found malware or the organization's block in a set held for the Owner: it is never approvable
+   *  now, so the held entry goes (audited). */
+  private async dropHeld(hash: string, why: 'malware' | 'blocked'): Promise<void> {
+    if (!await this.heldPending(hash)) return;
+    await fs.rm(path.join(this.o.ledger.pendingDir, hash), { recursive: true, force: true });
+    await this.o.ledger.audit({ action: 'remove', id: hash, what: `held for the Owner's approval: dropped (${why === 'malware' ? 'known malware' : 'blocked by your organization'})` });
+  }
+  /** the set waiting for approval (held for an advisory, or the setting's), read from disk, or null. */
+  private async pending(hash: string): Promise<PendingMeta | null> {
+    return fs.readFile(path.join(this.o.ledger.pendingDir, hash, 'pending.json'), 'utf8').then((t) => JSON.parse(t) as PendingMeta, () => null);
+  }
+  /** the pending set held for the Owner, or null. */
+  private async heldPending(hash: string): Promise<PendingMeta | null> {
+    const pm = await this.pending(hash);
+    return pm?.held ? pm : null;
+  }
+  /** pending.json changed one at a time per set. */
+  private changePending(hash: string, fn: (pm: PendingMeta | null) => PendingMeta | null): Promise<void> {
+    const file = path.join(this.o.ledger.pendingDir, hash, 'pending.json');
+    const run = (this.pendingWrites.get(hash) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      const cur = await fs.readFile(file, 'utf8').then((t) => JSON.parse(t) as PendingMeta, () => null);
+      const next = fn(cur);
+      if (next) { await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 }); await fs.writeFile(file, JSON.stringify(next, null, 2)); }
+    });
+    this.pendingWrites.set(hash, run);
+    return run.finally(() => { if (this.pendingWrites.get(hash) === run) this.pendingWrites.delete(hash); });
+  }
+  /** a run hit a held set: its conversation and why are recorded on it (once each). */
+  private addToHeld(hash: string, why: InstalledWhy, session?: string): Promise<void> {
+    return this.changePending(hash, (pm) => {
+      if (!pm?.held) return null;
+      const sessions = new Set(pm.sessions ?? []);
+      if (session && SESSION_RE.test(session)) sessions.add(session);
+      const whys = pm.why.some((x) => x.file === why.file && x.tool === why.tool && x.agent === why.agent) ? pm.why : [...pm.why, why];
+      return { ...pm, why: whys, sessions: [...sessions] };
+    });
+  }
+  /** keeps a set refused for a CRITICAL / HIGH advisory (no malware, nothing blocked) for the Owner's approval: the
+   *  manifest files (as `approve` mode does), the lockfile the installer made or read (the exact versions), what refused it. */
+  private async hold(m: Manifest, hash: string, why: InstalledWhy, refused: RefusedAdvisory[], lock: { rel: string; text: string } | null): Promise<Held> {
+    const env = this.o.env ?? process.env;
+    const plan = this.plan(m, registryHosts(env).npm);
+    const dir = path.join(this.o.ledger.pendingDir, hash);
+    const held = refused.map(heldOf);
+    await fs.mkdir(path.join(dir, 'files'), { recursive: true, mode: 0o700 });
+    for (const f of m.files) { const to = path.join(dir, 'files', f.rel); if (!to.startsWith(path.join(dir, 'files') + path.sep)) continue; await fs.mkdir(path.dirname(to), { recursive: true }); await fs.writeFile(to, f.text); }
+    if (lock && /^(package-lock|npm-shrinkwrap)\.json$/.test(lock.rel)) { await fs.mkdir(path.join(dir, 'lock'), { recursive: true }); await fs.writeFile(path.join(dir, 'lock', lock.rel), lock.text); }
+    await this.changePending(hash, (cur) => ({
+      hash, ecosystem: m.ecosystem, rel: m.rel, files: m.files.map((f) => f.rel), direct: plan.direct.map((d) => specOf(m.ecosystem, d.name, d.spec)),
+      // with the lockfile the installer made, every package it names (not only the direct ones)
+      total: Math.max(plan.locked.length, plan.direct.length, lock ? lockEntries(lock.text, registryHosts(env).npm, []).length : 0), why: cur?.why.length ? cur.why : [why], at: cur?.at ?? new Date().toISOString(),
+      held: 'advisory', refused: held, ...(lock ? { lock: lock.rel } : {}), sessions: cur?.sessions ?? [],
+    }));
+    await this.o.ledger.audit({ action: 'pending', id: hash, what: `${m.rel}: held for the Owner's approval: ${held.map((a) => `${a.name}@${a.version} (${a.id}, ${a.severity})`).join(', ')}` });
+    return new Held(depsHeldLine(held), held);
+  }
+  /** The package checkpoint held packages during a run (a tool's own install, npx, pip install…), with no project the look
+   *  before or after the run holds: one pending entry for exactly those pairs (keyed by them, so the same pairs from
+   *  another run share it), and the run asks for the Owner's approval with them. */
+  async holdPairs(refused: RefusedAdvisory[], why: InstalledWhy, session?: string): Promise<NeedsApproval | null> {
+    if (!refused.length) return null;
+    const pairs = [...new Map(refused.map((r) => [`${r.spec}|${r.id}`, r])).values()].sort((a, b) => a.spec.localeCompare(b.spec) || a.id.localeCompare(b.id));
+    const token = createHash('sha256').update(`akc-held-pairs-1\n${pairs.map((p) => `${p.spec}|${p.id}`).join('\n')}`).digest('hex');
+    const held = pairs.map(heldOf);
+    const specs = [...new Set(pairs.map((p) => p.spec))];
+    const isNew = !await this.pending(token);
+    await this.changePending(token, (cur) => ({
+      hash: token, ecosystem: held[0].ecosystem, rel: '.', files: [], direct: specs, total: specs.length, why: cur?.why.length ? cur.why : [why], at: cur?.at ?? new Date().toISOString(),
+      held: 'advisory', refused: held, pairsOnly: true, sessions: [...new Set([...(cur?.sessions ?? []), ...(session && SESSION_RE.test(session) ? [session] : [])])],
+    }));
+    if (isNew) await this.o.ledger.audit({ action: 'pending', id: token, what: `downloads held for the Owner's approval: ${held.map((a) => `${a.name}@${a.version} (${a.id}, ${a.severity})`).join(', ')}` });
+    return { title: heldApprovalTitle(held), facts: heldApprovalFacts(held), gate: 'gateway.packageApproveRefused', token, note: HELD_APPROVAL_NOTE };
+  }
+  /** The run again after the Owner approved held pairs (a pairsOnly entry): the pairs pass the checkpoint from now on. */
+  async approvePairs(token: string, by: string): Promise<string | null> {
+    const pm = await this.pending(token);
+    if (!pm?.pairsOnly || !pm.refused?.length) return null;
+    await this.o.gate?.approve(pm.refused, by, token);
+    await this.o.ledger.audit({ action: 'approve', id: token, what: `downloads despite ${pm.refused.map((a) => `${a.name}@${a.version} ${a.id} (${a.severity})`).join(', ')}`, by });
+    await fs.rm(path.join(this.o.ledger.pendingDir, token), { recursive: true, force: true });
+    return `Approved ${heldWhat(pm.refused)} for download (checked)`;
   }
   async dropPending(hash: string): Promise<boolean> {
     const dir = path.join(this.o.ledger.pendingDir, hash);
@@ -333,21 +504,33 @@ export class DepsInstaller {
   }
 
   /** One set, once at a time per hash. */
-  install(m: Manifest, hash: string, args: DepsArgs | undefined, why: InstalledWhy, how: string): Promise<PackageMeta> {
+  install(m: Manifest, hash: string, args: DepsArgs | undefined, why: InstalledWhy, how: string, opts: InstallOpts = {}, by?: string): Promise<PackageMeta> {
     const running = this.busy.get(hash);
     if (running) return running;
-    const p = this.doInstall(m, hash, args, why, how).finally(() => this.busy.delete(hash));
+    const p = this.doInstall(m, hash, args, why, how, opts, by).finally(() => this.busy.delete(hash));
     this.busy.set(hash, p);
     return p;
   }
 
-  private async doInstall(m: Manifest, hash: string, args: DepsArgs | undefined, why: InstalledWhy, how: string): Promise<PackageMeta> {
+  private async doInstall(mIn: Manifest, hash: string, args: DepsArgs | undefined, why: InstalledWhy, how: string, opts: InstallOpts = {}, by?: string): Promise<PackageMeta> {
     const env = this.o.env ?? process.env;
     const reg = registryHosts(env);
     const fetchImpl = this.o.fetchImpl ?? fetch;
     const exec = this.o.exec ?? plainExec;
     const started = Date.now();
+    // a held set installs at the versions it was held at (the lockfile kept with it), never re-resolved
+    const m: Manifest = opts.lock && mIn.ecosystem === 'npm' && !mIn.files.some((f) => /^(package-lock|npm-shrinkwrap)\.json$/.test(f.rel))
+      ? { ...mIn, files: [...mIn.files, { rel: 'package-lock.json', text: opts.lock }] } : mIn;
     const plan = this.plan(m, reg.npm);
+    // the lockfile in force (made here, or the project's), kept with a set held for the Owner
+    let lockNow: { rel: string; text: string } | null = m.files.find((f) => f.rel === 'npm-shrinkwrap.json') ?? m.files.find((f) => f.rel === 'package-lock.json') ?? null;
+    const osvRefusal = async (e: unknown): Promise<Refused> => {
+      // a CRITICAL / HIGH advisory (no malware) is held for the Owner, unless this is the Owner's approval itself
+      const refused = await this.refuse(hash, m.rel, (e as Error).message, why, firstRefused((e as Error).message));
+      if (e instanceof AdvisoryRefusal && !e.malware && e.refused.length && !opts.accept) return this.hold(mIn, hash, why, e.refused, lockNow);
+      if (e instanceof AdvisoryRefusal && e.malware) await this.dropHeld(hash, 'malware');
+      return refused;
+    };
     const lockProblems = plan.problems.filter((p) => /lockfileVersion 1/.test(p));
     const hard = plan.problems.filter((p) => !lockProblems.includes(p));
     if (hard.length) throw await this.refuse(hash, m.rel, hard[0], why);
@@ -357,9 +540,13 @@ export class DepsInstaller {
     const stage = path.join(root, `.stage-${hash.slice(0, 16)}-${randomBytes(4).toString('hex')}`);
     await fs.mkdir(stage, { mode: 0o700 });
     const base = { HOME: path.join(stage, '.home'), PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' };
+    const src = installSources(reg, !!this.o.front);
+    const sources = src;
+    // the downloads pass the package checkpoint with the same rules (the organization's blocks; an approval's exact pairs)
+    const front = newFrontRun({ blocked: blockedTest(args), ...(opts.accept ? { accept: opts.accept } : {}) });
     const run = async (argv: string[], cwd: string, allow: Allow, extra: Record<string, string>, what: string, sharePid = false) => {
-      const r = await exec(argv, { cwd, rw: stage, allow, timeoutMs: DEPS.installMs, env: { ...base, ...extra }, ...(sharePid ? { sharePid } : {}) });
-      if (r.code !== 0) throw new Error(`${what} failed: ${(r.stderr || r.stdout).trim().split('\n').slice(-6).join('\n').slice(-1200)}`);
+      const r = await exec(argv, { cwd, rw: stage, allow, timeoutMs: DEPS.installMs, env: { ...base, ...extra }, front, ...(sharePid ? { sharePid } : {}) });
+      if (r.code !== 0) throw new Error(`${what} failed: ${[r.stderr, r.stdout].filter((x) => x && x.trim()).join('\n').trim().split('\n').slice(-8).join('\n').slice(-1600)}`);
     };
     try {
       const block = (specs: string[]) => { for (const s of specs) { const p = specOfParts(s); if (blocked(p.ecosystem, p.name) === 'blocked') return s; } return null; };
@@ -373,9 +560,11 @@ export class DepsInstaller {
         if (!locked.length) {
           // no lockfile (or an npm 6 one): make one from the registry, then check every package it names before installing
           await fs.rm(path.join(npmDir, 'package-lock.json'), { force: true }); await fs.rm(path.join(npmDir, 'npm-shrinkwrap.json'), { force: true });
-          await run([npm, 'install', '--package-lock-only', '--ignore-scripts', '--include=dev', '--no-audit', '--no-fund', '--no-update-notifier', '--registry', reg.npm], npmDir, reg.npmAllow, npmEnv, 'npm (making the lockfile)');
+          await run([npm, 'install', '--package-lock-only', '--ignore-scripts', '--include=dev', '--no-audit', '--no-fund', '--no-update-notifier', '--registry', src.npm], npmDir, reg.npmAllow, npmEnv, 'npm (making the lockfile)');
           const problems: string[] = [];
-          locked = lockEntries(await fs.readFile(path.join(npmDir, 'package-lock.json'), 'utf8'), reg.npm, problems);
+          const made = await fs.readFile(path.join(npmDir, 'package-lock.json'), 'utf8');
+          lockNow = { rel: 'package-lock.json', text: made };
+          locked = lockEntries(made, reg.npm, problems);
           if (problems.length) throw await this.refuse(hash, m.rel, problems[0], why);
           // the direct packages at the versions the lockfile chose
           for (const d of plan.direct) { const v = locked.find((s) => s.slice(0, s.lastIndexOf('@')) === d.name); if (v) d.spec = v.slice(v.lastIndexOf('@') + 1); }
@@ -383,14 +572,16 @@ export class DepsInstaller {
       }
       if (locked.length > DEPS.maxPackages) throw await this.refuse(hash, m.rel, `${locked.length} packages is more than the ${DEPS.maxPackages} the installer takes at once`, why);
       const b = block(locked);
-      if (b) throw await this.refuse(hash, m.rel, `${b} is blocked by your organization (packages.yaml)`, why, b);
+      if (b) { if (!opts.accept) await this.dropHeld(hash, 'blocked'); throw await this.refuse(hash, m.rel, `${b} is blocked by your organization (packages.yaml)`, why, b); }
       let allowed: Advisory[];
-      try { allowed = await osvCheck(locked, fetchImpl); } catch (e) { throw await this.refuse(hash, m.rel, (e as Error).message, why, firstRefused((e as Error).message)); }
+      // the pairs the Owner approved before (the checkpoint's record) pass here too: a project that names them installs
+      const accept = new Set([...(opts.accept ?? []), ...(await this.o.gate?.approvedPairs().catch(() => new Set<string>()) ?? [])]);
+      try { allowed = await osvCheck(locked, fetchImpl, accept); } catch (e) { throw await osvRefusal(e); }
       if (m.ecosystem === 'npm') {
-        await run([npm, 'ci', '--ignore-scripts', '--include=dev', '--include=optional', '--no-audit', '--no-fund', '--no-update-notifier', '--registry', reg.npm], npmDir, reg.npmAllow, npmEnv, 'npm ci');
+        await run([npm, 'ci', '--ignore-scripts', '--include=dev', '--include=optional', '--no-audit', '--no-fund', '--no-update-notifier', '--registry', src.npm], npmDir, reg.npmAllow, npmEnv, 'npm ci');
       } else if (m.ecosystem === 'pypi') {
         const py = (env.AGENTKUBEAPP_INSTALLER_PYTHON ?? '').trim() || PACKAGES.pip;
-        await run([py, '-m', 'pip', 'install', '--only-binary=:all:', '--no-cache-dir', '--disable-pip-version-check', '--no-input', '--no-compile', '--index-url', reg.pip, '--target', path.join(stage, 'pip'), ...plan.locked],
+        await run([py, '-m', 'pip', 'install', '--only-binary=:all:', '--no-cache-dir', '--disable-pip-version-check', '--no-input', '--no-compile', ...src.pip, '--target', path.join(stage, 'pip'), ...plan.locked],
           stage, reg.pipAllow, { PYTHONDONTWRITEBYTECODE: '1' }, 'pip install');
       } else {
         // The agent's own project files are never restored here: MSBuild would evaluate them (property functions can read
@@ -402,13 +593,20 @@ export class DepsInstaller {
         // stop MSBuild's search for Directory.* files above the stage
         for (const f of ['Directory.Build.props', 'Directory.Build.targets']) await fs.writeFile(path.join(src, f), '<Project />\n');
         const config = path.join(stage, 'nuget.config');
-        await fs.writeFile(config, `<?xml version="1.0" encoding="utf-8"?>\n<configuration>\n  <packageSources>\n    <clear />\n    <add key="nuget.org" value="${reg.nuget.replace(/[<>&"]/g, '')}" protocolVersion="3" />\n  </packageSources>\n</configuration>\n`);
+        const nugetConfig = `<?xml version="1.0" encoding="utf-8"?>\n<configuration>\n  <packageSources>\n    <clear />\n    <add key="nuget.org" value="${sources.nuget.replace(/[<>&"]/g, '')}" protocolVersion="3"${sources.nugetInsecure ? ' allowInsecureConnections="true"' : ''} />\n  </packageSources>\n</configuration>\n`;
+        await fs.writeFile(config, nugetConfig);
+        // the .NET CLI's own lookups (its workload check) read the user's NuGet.Config, not --configfile: the same one source
+        await fs.mkdir(path.join(stage, '.home', '.nuget', 'NuGet'), { recursive: true });
+        await fs.writeFile(path.join(stage, '.home', '.nuget', 'NuGet', 'NuGet.Config'), nugetConfig);
         const dotnet = (env.AGENTKUBEAPP_INSTALLER_DOTNET ?? '').trim() || DEPS.dotnet;
         // NuGet's one-time migration takes a named mutex bubblewrap cannot give; it is skipped when its marker exists
         const xdg = path.join(stage, '.home', '.local', 'share');
         await fs.mkdir(path.join(xdg, 'NuGet', 'Migrations'), { recursive: true });
         await fs.writeFile(path.join(xdg, 'NuGet', 'Migrations', '1'), '');
-        const dn = { XDG_DATA_HOME: xdg, DOTNET_CLI_HOME: path.join(stage, '.home'), DOTNET_NOLOGO: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1', DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_EnableWriteXorExecute: '0', NUGET_CERT_REVOCATION_MODE: 'offline', DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: '1' };
+        const dn = { XDG_DATA_HOME: xdg, DOTNET_CLI_HOME: path.join(stage, '.home'), DOTNET_NOLOGO: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1', DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_EnableWriteXorExecute: '0', NUGET_CERT_REVOCATION_MODE: 'offline', DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: '1',
+          // the installer's own project needs no workloads; resolving them would go to nuget.org directly (refused: every
+          // download goes through the package checkpoint)
+          MSBuildEnableWorkloadResolver: 'false', DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK: 'true' };
         await run([dotnet, 'restore', path.join(src, 'restore.csproj'), '--configfile', config, '--packages', path.join(stage, 'nuget', 'packages'), '-nologo'], stage, reg.nugetAllow, dn, 'dotnet restore', true);
         await writable(src); await fs.rm(src, { recursive: true, force: true });
       }
@@ -416,9 +614,9 @@ export class DepsInstaller {
       const resolved = await resolvedOf(stage);
       if (resolved.length > DEPS.maxPackages) throw await this.refuse(hash, m.rel, `${resolved.length} packages is more than the ${DEPS.maxPackages} the installer takes at once`, why);
       const b2 = block(resolved);
-      if (b2) throw await this.refuse(hash, m.rel, `${b2} is blocked by your organization (packages.yaml)`, why, b2);
+      if (b2) { if (!opts.accept) await this.dropHeld(hash, 'blocked'); throw await this.refuse(hash, m.rel, `${b2} is blocked by your organization (packages.yaml)`, why, b2); }
       const pre = new Set(locked);
-      try { allowed.push(...await osvCheck(resolved.filter((x) => !pre.has(x)), fetchImpl)); } catch (e) { throw await this.refuse(hash, m.rel, (e as Error).message, why, firstRefused((e as Error).message)); }
+      try { allowed.push(...await osvCheck(resolved.filter((x) => !pre.has(x)), fetchImpl, accept)); } catch (e) { throw await osvRefusal(e); }
       for (const junk of ['.home', '.npm-cache']) { await writable(path.join(stage, junk)); await fs.rm(path.join(stage, junk), { recursive: true, force: true }); }
       const size = await sizeOf(stage);
       if (size > DEPS.maxMb * 1048576) throw await this.refuse(hash, m.rel, `${Math.round(size / 1048576)} MB is more than the ${DEPS.maxMb} MB the installer keeps for one project`, why);
@@ -432,7 +630,7 @@ export class DepsInstaller {
       await fs.rename(stage, final).catch(async (e) => { if (await this.o.store.has(hash)) return; throw e; });
       await readOnly(final);
       await this.o.ledger.installed(hash, why, how);
-      await this.o.ledger.audit({ action: 'install', id: hash, what: `${m.rel === '.' ? 'NuGet' : m.rel}: ${resolved.length} ${m.ecosystem} packages (${direct.slice(0, 3).join(', ')}${direct.length > 3 ? ' …' : ''})`, ...(how.startsWith('approved by ') ? { by: how.slice('approved by '.length) } : {}) });
+      await this.o.ledger.audit({ action: 'install', id: hash, what: `${m.rel === '.' ? 'NuGet' : m.rel}: ${resolved.length} ${m.ecosystem} packages (${direct.slice(0, 3).join(', ')}${direct.length > 3 ? ' …' : ''})`, ...(by ? { by } : how.startsWith('approved by ') ? { by: how.slice('approved by '.length) } : {}) });
       this.log(`project dependencies ${hash.slice(0, 12)} installed: ${resolved.length} ${m.ecosystem} packages, ${Math.round(size / 1048576)} MB, ${Date.now() - started} ms`);
       return (await this.o.store.meta(hash)) ?? meta;
     } finally {
@@ -450,6 +648,22 @@ export class DepsInstaller {
   }
 }
 
+/** A copy of a read-only tree the run may change: folders made as any new folder (writable, the work folder's group),
+ *  files writable by their owner and group (execute bits kept), links as they are (relative, e.g. .bin/vite). */
+async function copyTree(src: string, dst: string, skip?: string): Promise<void> {
+  await fs.mkdir(dst);
+  for (const e of await fs.readdir(src, { withFileTypes: true })) {
+    if (e.name === skip) continue;
+    const s = path.join(src, e.name); const d = path.join(dst, e.name);
+    if (e.isSymbolicLink()) await fs.symlink(await fs.readlink(s), d);
+    else if (e.isDirectory()) await copyTree(s, d);
+    else if (e.isFile()) await copyFile(s, d);
+  }
+}
+async function copyFile(s: string, d: string): Promise<void> { await fs.copyFile(s, d); await fs.chmod(d, ((await fs.stat(s)).mode & 0o555) | 0o220); }
+/** npm's record of an installed node_modules/ (what npm ci leaves). */
+const HIDDEN_LOCK = '.package-lock.json';
+
 /** "refused: x@1.0.0 (MAL-1); …" → "x@1.0.0". */
 function firstRefused(msg: string): string | null { return /^refused: ([^\s(;]+)/.exec(msg)?.[1] ?? null; }
 const specOf = (eco: Ecosystem, name: string, v: string) => (eco === 'npm' ? `${name}@${v}` : eco === 'pypi' ? `${name}==${v}` : `nuget:${name}@${v}`);
@@ -457,6 +671,11 @@ function specOfParts(spec: string): { ecosystem: Ecosystem; name: string } {
   if (spec.startsWith('nuget:')) return { ecosystem: 'nuget', name: spec.slice(6, spec.lastIndexOf('@')) };
   const pip = /^(.+)==/.exec(spec);
   return pip ? { ecosystem: 'pypi', name: pip[1] } : { ecosystem: 'npm', name: spec.slice(0, spec.lastIndexOf('@')) };
+}
+/** The organization's blocks (tools.run's deps.blocked) as the package checkpoint asks them. */
+export function blockedTest(args?: DepsArgs): (ecosystem: Ecosystem, name: string) => boolean {
+  const at = verifiedLookup([], cleanList(args?.blocked));
+  return (e, n) => at(e, n) === 'blocked';
 }
 /** The organization's lists as tools.run sends them, checked. */
 export function cleanList(v: unknown): Array<{ ecosystem: Ecosystem; name: string }> {

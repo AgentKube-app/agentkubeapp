@@ -1,6 +1,6 @@
 // The AgentKubeApp connector's entry point (agentkubeapp/connector). It pairs once with the code from the console, then
 // long-polls AgentKubeApp for work forever, backing off while AgentKubeApp cannot be reached. It never runs as root, listens on
-// no port, and writes only to its data folder. AgentKubeApp's internal notes, section A.
+// no port (except the app preview router on 8800, only when AGENTKUBEAPP_PREVIEW_LOCAL is set), and writes only to its data folder. AgentKubeApp's internal notes, section A.
 import { existsSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -16,7 +16,8 @@ import { SandboxManager } from './sandbox.js';
 import { runSupervisor } from './supervisor.js';
 import { PACKAGES } from './packages.js';
 import { ScheduleClock } from './schedules.js';
-import { adoptOldSettingNames } from '@agentkubeapp/spec';
+import { adoptOldSettingNames, APP_PREVIEW_ENV } from '@agentkubeapp/spec';
+import { AppPreviews } from './app-preview.js';
 
 export const DEFAULT_URL = 'https://agentkube.app';
 export const DEFAULT_DATA = '/data';
@@ -130,7 +131,18 @@ export async function main(o: MainOptions = {}): Promise<number> {
   // Scheduled runs: the clock fires over this connector's own signed connection (POST PATHS.events).
   let clientRef: AgentKubeClient | null = null;
   const schedules = new ScheduleClock({ dataDir, log, send: async (f) => { if (!clientRef) throw new Error('not connected yet'); await clientRef.events({ events: [{ type: 'schedule.fire', ...f }] }, signal); } });
-  const runner = new Runner({ dataDir, env, fetchImpl: o.toolFetch, log, render: chromiumRenderer(findChromium()), capabilities, sandbox, schedules });
+  // App preview: the one local router on port 8800, only when AGENTKUBEAPP_PREVIEW_LOCAL says where a browser reaches it.
+  const previewUrl = (env[APP_PREVIEW_ENV] ?? '').trim();
+  let appPreviews: AppPreviews | null = null;
+  if (previewUrl && sandbox) {
+    try {
+      const router = new AppPreviews({ org: me.org, url: previewUrl, log });
+      await router.listen();
+      appPreviews = router;
+      log(`app previews: ${previewUrl}/${me.org}/<agent>/<id>/`);
+    } catch (e) { log(`app previews: off (${(e as Error).message})`); }
+  } else if (previewUrl) log('app previews: off (they need the conversation sandbox)');
+  const runner = new Runner({ dataDir, env, fetchImpl: o.toolFetch, log, render: chromiumRenderer(findChromium()), capabilities, sandbox, schedules, appPreviews });
   runnerRef = runner;
   if (!sandbox) log('sandbox: off (command tools run as the connector\'s own user)');
   log(`image: ${capabilities.flavour}; can run: ${capabilities.commands.join(', ') || 'node'}`);
@@ -211,6 +223,7 @@ export async function main(o: MainOptions = {}): Promise<number> {
   schedules.stop();
   // SIGTERM: let answers already running finish, briefly.
   await Promise.race([Promise.allSettled([...inFlight]), new Promise((r) => setTimeout(r, 5_000).unref())]);
+  await appPreviews?.stop().catch(() => undefined);
   await sandbox?.closeAll().catch(() => undefined);
   log('stopped');
   return 0;

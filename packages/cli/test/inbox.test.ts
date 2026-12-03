@@ -212,6 +212,38 @@ describe('aka inbox (capability 14)', () => {
     expect(await main(['status'], t)).toBe(0);
     expect(t.stdout).toMatch(/Waiting on you 1 · aka inbox/);
   });
+  it('a tool run\'s approval (packages held for an advisory) in the Inbox: the title and facts as the console; Approve / Request changes with a note; a non-Owner gets the console\'s refusal words', async () => {
+    const pkg = { ...ITEM, id: 'h9', team: 'unassigned', teamName: 'unassigned', type: 'approval', decisions: true, read: true,
+      title: 'Approval needed: install vite 5.4.10 despite 1 security advisory',
+      facts: [{ name: 'vite 5.4.10', value: 'GHSA-x (high): a bug' }, { name: 'what Approve does', value: 'Approve installs these exact versions despite the advisories, then the tool runs again. Malware is never installed.' }] };
+    routes['GET /api/inbox'] = () => ({ json: { as: 'a@acme.test', name: 'A', teams: [], unassigned: true, items: [pkg], counts: COUNTS } });
+    let t = io();
+    expect(await main(['inbox'], t)).toBe(0);
+    expect(t.stdout).toContain('h9  todo  faq  unassigned  Approval needed: install vite 5.4.10 despite 1 security advisory');
+    routes['GET /api/inbox/h9'] = () => ({ json: { item: pkg, session: { id: 's1', status: 'waiting_human', step: 1 }, thread: [], files: [] } });
+    t = io();
+    expect(await main(['inbox', 'h9'], t)).toBe(0);
+    expect(t.stdout).toContain('Approval needed: install vite 5.4.10 despite 1 security advisory');
+    expect(t.stdout).toContain('vite 5.4.10: GHSA-x (high): a bug');
+    expect(t.stdout).toContain('what Approve does: Approve installs these exact versions');
+    // the Owner approves; Request changes carries the note (the agent reads it)
+    routes['POST /api/inbox/h9/decision'] = () => ({ json: { item: { ...pkg, status: 'returned' }, decision: 'approved', by: 'A' } });
+    seen = [];
+    t = io();
+    expect(await main(['approve', 'h9'], t)).toBe(0);
+    expect(seen[0].body).toEqual({ as: 'a@acme.test', decision: 'approved' });
+    expect(t.stdout).toContain('Approved h9.');
+    seen = [];
+    t = io();
+    expect(await main(['changes', 'h9', 'use', 'vite', '5.4.12'], t)).toBe(0);
+    expect(seen[0].body).toEqual({ as: 'a@acme.test', decision: 'changes', note: 'use vite 5.4.12' });
+    // a non-Owner: the gate's refusal, the server's words (the console shows the same message after its click)
+    routes['POST /api/inbox/h9/decision'] = () => ({ status: 403, json: { error: 'forbidden', message: 'Approve install · needs Owner (you are Developer)' } });
+    t = io();
+    expect(await main(['approve', 'h9'], t)).not.toBe(0);
+    expect(t.stderr).toContain('Approve install · needs Owner (you are Developer)');
+    expect(t.stderr).not.toMatch(/Error 403/);
+  });
   it('help lists the Inbox commands', async () => {
     const t = io();
     expect(await main(['help', 'inbox'], t)).toBe(0);

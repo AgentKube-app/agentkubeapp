@@ -21,7 +21,7 @@ export {
 } from './projects.js';
 export { DEFAULT_WAIT, MIN_WAIT_SECONDS, MAX_WAIT_SECONDS, MAX_WAIT_MESSAGE, waitSeconds, parseWait, waitToString, type WaitSetting } from './wait.js';
 export { lineDiff, type DiffLine } from './line-diff.js';
-export { INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, inboxPickedUpText, inboxRefusalText, type InboxFilter } from './inbox-words.js';
+export { INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, inboxPickedUpText, inboxRefusalText, INBOX_APPROVAL_WAIT, inboxApprovalWaitText, INBOX_APPROVAL_QUEUED, type InboxFilter } from './inbox-words.js';
 export {
   MODEL_ROLES, MODEL_ROLE_LABELS, PROVIDERS_YAML_UNPARSED, BEDROCK_NOTICE, CARD_STATE_WORDS, KEY_NEEDED, KEY_HAS_SPACES, VENDOR_NAMES,
   setModelRef, removeProviderBlock, providerAssignments, providerRemovalRefusal, removeProviderQuestion, providerNotListedText, removedProviderText,
@@ -72,11 +72,19 @@ export {
 export {
   ECOSYSTEMS, OSV_ECOSYSTEM, ECOSYSTEM_LABEL, DEPS_MODES, DEPS_MODE_LABEL, isDepsMode, packageKey, parseVerifiedFile, PACKAGES_YAML, withDepsMode, VERIFIED_PACKAGES_YAML,
   shippedVerified, verifiedLookup, INSTALLED_KINDS, INSTALLED_KIND_LABEL, INSTALLED_COLUMNS, INSTALLED_TITLE, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_NEEDS_UPDATE,
-  INSTALLED_REMOVE_NOTE, DEPS_SETTING_LABEL, depsInstalledLine, depsRefusedLine, DEPS_OFF_LINE, depsApprovalLine, checksText, whenHowText, sizeText, installedAlertText, installedRowText,
+  INSTALLED_REMOVE_NOTE, DEPS_SETTING_LABEL, depsInstalledLine, depsRefusedLine, DEPS_OFF_LINE, depsApprovalLine, depsApprovalTitle, checksText, whenHowText, sizeText, installedAlertText, installedRowText,
+  INSTALLED_WAITING_HOW,
   type InstalledRowLike, type Ecosystem, type VerifiedSource, type VerifiedEntry, type DepsMode, type VerifiedFile, type InstalledKind,
+  // packages refused for a security advisory, held for the organization's Owner (approved in the Inbox)
+  heldRowText, heldWhat, heldApprovalTitle, heldApprovalFacts, HELD_APPROVAL_NOTE, heldHowText, heldChecksText, depsHeldLine, type HeldAdvisory,
 } from './verified-packages.js';
 export {
   VIEW_KINDS, RENDER_MODES, CONVERTERS, CONVERTER_OUTPUT, RENDERERS_YAML, FILE_RENDERERS_YAML, parseRenderers, shippedRenderers, mergeRenderers, rendererTakes, renderersFor,
   zipNames, unsafeZipPath, siteRoot, CODE_LANGUAGES, languageLabel, textEncoding, detectFile, splitFrontMatter, viewNote, humanBytes,
   type ViewKind, type RenderMode, type Converter, type RendererNeeds, type RendererEntry, type RendererFile, type ZipName, type Detected, type ViewAnswer,
 } from './file-renderers.js';
+export {
+  APP_PREVIEW_PORT, APP_PREVIEW_ENV, APP_PREVIEW_LOCAL_URL, APP_PREVIEW_BASE_ENV, APP_PREVIEW_MINUTES, APP_PREVIEW_WORDS, appPreviewRunArgs, isAppPreviewUrl, latestAppPreview,
+  conversationAppPreview, safeLinkHref, appPreviewForLink, type AppPreview,
+} from './app-preview.js';
+export { DOWNLOAD_ALL_ZIP, DOWNLOAD_ALL_ZIP_TITLE, conversationZipName, storedZip } from './files-zip.js';

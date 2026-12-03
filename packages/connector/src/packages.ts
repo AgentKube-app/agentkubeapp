@@ -8,6 +8,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { NPM_EXACT, PACKAGE_HASH, PIP_EXACT, packageSetHash, type PrepareArgs, type PrepareResult } from './wire.js';
 import { allowList, type Allow } from './proxy.js';
+import { FRONT, FRONT_HOST } from './registry-gate.js';
 
 export const PACKAGES = {
   maxPerKind: 50,
@@ -58,9 +59,11 @@ export function osvQuery(spec: string): { package: { name: string; ecosystem: 'n
 
 interface OsvVuln {
   id: string;
+  summary?: string;
+  details?: string;
   severity?: Array<{ type: string; score: string }>;
   database_specific?: { severity?: string };
-  affected?: Array<{ ecosystem_specific?: { severity?: string }; database_specific?: { severity?: string } }>;
+  affected?: Array<{ ecosystem_specific?: { severity?: string }; database_specific?: { severity?: string }; package?: { name?: string; ecosystem?: string }; ranges?: Array<{ events?: Array<{ fixed?: string }> }> }>;
 }
 
 /** CVSS v3.x base score from its vector, or null. */
@@ -132,14 +135,47 @@ export async function osvAdvisories(specs: string[], fetchImpl: typeof fetch = f
   return out.sort((a, b) => a.package.localeCompare(b.package) || a.id.localeCompare(b.id));
 }
 
+/** one CRITICAL / HIGH advisory that refused a package (what the conversation's card and the CLI show): the spec as
+ *  the installer names it, the advisory id, its severity and OSV's one-line summary. */
+export interface RefusedAdvisory { spec: string; id: string; severity: string; summary: string; /** the first version OSV says fixes it, when it says so */ fixed?: string }
+/** The version that fixes an advisory for this package (OSV's affected ranges: the first `fixed` event above the version). */
+export function fixedVersion(v: { affected?: Array<{ package?: { name?: string; ecosystem?: string }; ranges?: Array<{ events?: Array<{ fixed?: string }> }> }> }, spec: string): string | null {
+  const q = osvQuery(spec);
+  const norm = (n: string) => (q.package.ecosystem === 'PyPI' ? n.toLowerCase().replace(/[-_.]+/g, '-') : q.package.ecosystem === 'NuGet' ? n.toLowerCase() : n);
+  for (const a of v.affected ?? []) {
+    if (a.package?.name && norm(a.package.name) !== norm(q.package.name)) continue;
+    const fixed = (a.ranges ?? []).flatMap((r) => (r.events ?? []).map((e) => e.fixed)).filter((f): f is string => typeof f === 'string' && !!f);
+    if (fixed.length) return fixed.find((f) => cmpVersion(f, q.version) > 0) ?? null;
+  }
+  return null;
+}
+/** Dotted numeric versions compared part by part (enough to pick the fix above a version). */
+function cmpVersion(a: string, b: string): number {
+  const pa = a.split(/[.+-]/).map((x) => Number.parseInt(x, 10)); const pb = b.split(/[.+-]/).map((x) => Number.parseInt(x, 10));
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const x = pa[i] ?? 0; const y = pb[i] ?? 0; if (Number.isNaN(x) || Number.isNaN(y)) continue; if (x !== y) return x - y; }
+  return 0;
+}
+/** the refusal osvCheckAllowed throws, with what refused: `malware` (never approvable) or the advisories. The message
+ *  is the one it always had ("refused: x@1 (GHSA-…): malware or a critical or high advisory"). */
+export class AdvisoryRefusal extends Error {
+  constructor(message: string, readonly refused: RefusedAdvisory[], readonly malware: boolean) { super(message); }
+}
+/** OSV's one-line summary of an advisory (its summary, else the first line of its details), at most 200 characters. */
+export function summaryOf(v: { summary?: string; details?: string }): string {
+  const s = (typeof v.summary === 'string' && v.summary.trim() ? v.summary : typeof v.details === 'string' ? v.details : '').trim().split('\n')[0].replace(/\s+/g, ' ');
+  return s.length > 200 ? `${s.slice(0, 199)}…` : s;
+}
+
 /** Checks packages against OSV; throws "refused: …" naming the packages and advisory ids when any is malware or CRITICAL /
  *  HIGH. OSV out of reach also refuses (nothing unchecked is installed). 2-3a: answers the advisories it allowed (below
  *  HIGH), so the Installed list knows which were there at install. */
 export async function osvCheck(specs: string[], fetchImpl: typeof fetch = fetch): Promise<void> {
   await osvCheckAllowed(specs, fetchImpl);
 }
-/** osvCheck, answering the advisories it allowed (below HIGH) with their severity. */
-export async function osvCheckAllowed(specs: string[], fetchImpl: typeof fetch = fetch): Promise<Advisory[]> {
+/** osvCheck, answering the advisories it allowed (below HIGH) with their severity. `accept` holds the exact
+ *  "<spec>|<advisory id>" pairs the organization's Owner approved: those pass (and are answered with the allowed ones);
+ *  malware never does. A refusal throws an AdvisoryRefusal. */
+export async function osvCheckAllowed(specs: string[], fetchImpl: typeof fetch = fetch, accept: ReadonlySet<string> = new Set()): Promise<Advisory[]> {
   if (!specs.length) return [];
   const post = async (queries: unknown[]) => {
     const r = await fetchImpl(PACKAGES.osvBatch, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ queries }), signal: AbortSignal.timeout(30_000) });
@@ -156,21 +192,31 @@ export async function osvCheckAllowed(specs: string[], fetchImpl: typeof fetch =
   } catch (e) { throw new Error(`could not check the packages for known advisories (${(e as Error).message}); nothing was installed, try again`); }
   const bad = new Map<string, string[]>();
   const allowed: Advisory[] = [];
+  const refused: RefusedAdvisory[] = [];
+  let malware = false;
   for (const [id, pkgs] of found) {
     let why: ReturnType<typeof refusal> = /^MAL-/.test(id) ? 'malware' : null;
     let severity = why ?? 'unknown';
+    let summary = '';
+    let vuln: OsvVuln | null = null;
     if (!why) {
       try {
         const r = await fetchImpl(PACKAGES.osvVuln + encodeURIComponent(id), { signal: AbortSignal.timeout(30_000) });
         if (!r.ok) throw new Error(`OSV answered ${r.status}`);
         const v = (await r.json()) as OsvVuln;
-        why = refusal(v); severity = severityOf(v);
+        vuln = v;
+        why = refusal(v); severity = severityOf(v); summary = summaryOf(v);
       } catch (e) { throw new Error(`could not read advisory ${id} (${(e as Error).message}); nothing was installed, try again`); }
     }
-    if (why) for (const p of pkgs) (bad.get(p) ?? bad.set(p, []).get(p)!).push(id);
-    else for (const p of pkgs) allowed.push({ id, severity, package: p });
+    if (why === 'malware') malware = true;
+    for (const p of pkgs) {
+      // an advisory the Owner approved for exactly this package and version passes; malware never does
+      if (!why || (why !== 'malware' && accept.has(`${p}|${id}`))) { allowed.push({ id, severity, package: p }); continue; }
+      (bad.get(p) ?? bad.set(p, []).get(p)!).push(id);
+      if (why !== 'malware') { const fixed = vuln ? fixedVersion(vuln, p) : null; refused.push({ spec: p, id, severity, summary, ...(fixed ? { fixed } : {}) }); }
+    }
   }
-  if (bad.size) throw new Error(`refused: ${[...bad].map(([p, ids]) => `${p} (${ids.join(', ')})`).join('; ')}: malware or a critical or high advisory`);
+  if (bad.size) throw new AdvisoryRefusal(`refused: ${[...bad].map(([p, ids]) => `${p} (${ids.join(', ')})`).join('; ')}: malware or a critical or high advisory`, refused.sort((a, b) => a.spec.localeCompare(b.spec) || a.id.localeCompare(b.id)), malware);
   return allowed;
 }
 
@@ -178,7 +224,9 @@ export async function osvCheckAllowed(specs: string[], fetchImpl: typeof fetch =
 
 /** One installer command: argv, its working folder, environment and the hosts it may reach. */
 export interface InstallExec {
-  (argv: string[], o: { cwd: string; env: Record<string, string>; allow: Allow; rw: string; timeoutMs: number; /** 2-3a: keep the container's PID namespace (the .NET CLI reads /proc/<its pid>; only for the installer's own trusted restore). */ sharePid?: boolean }): Promise<{ code: number | null; stdout: string; stderr: string }>;
+  (argv: string[], o: { cwd: string; env: Record<string, string>; allow: Allow; rw: string; timeoutMs: number; /** 2-3a: keep the container's PID namespace (the .NET CLI reads /proc/<its pid>; only for the installer's own trusted restore). */ sharePid?: boolean;
+    /** The package checkpoint's view of this install (the pairs it may accept; what it held and refused). */
+    front?: import('./registry-gate.js').FrontRun }): Promise<{ code: number | null; stdout: string; stderr: string }>;
 }
 
 /** Without a sandbox: the command with its proxy variables only (tests, and hosts without bubblewrap). */
@@ -201,6 +249,14 @@ export interface PackageStoreOptions {
   log?: (m: string) => void;
   /** 2-3a: told about each set the 30-day sweep removed (the Installed list's audit). */
   onSweep?: (hash: string) => void;
+  /** The installs fetch through the package checkpoint (the registry front; only with a sandbox, whose proxy serves it). */
+  front?: boolean;
+}
+
+/** Where an installer fetches from: the package checkpoint's front (with a sandbox), else the registries themselves. */
+export function installSources(reg: { npm: string; pip: string; nuget: string }, front: boolean): { npm: string; pip: string[]; nuget: string; nugetInsecure: boolean } {
+  if (!front) return { npm: reg.npm, pip: ['--index-url', reg.pip], nuget: reg.nuget, nugetInsecure: false };
+  return { npm: `${FRONT}/npm/`, pip: ['--index-url', `${FRONT}/pypi/simple/`, '--trusted-host', FRONT_HOST], nuget: `${FRONT}/nuget/v3/index.json`, nugetInsecure: true };
 }
 
 export interface PackageMeta {
@@ -305,6 +361,7 @@ export class PackageStore {
     const allowedAdv = await osvCheckAllowed(requested, fetchImpl);
     const env = this.o.env ?? process.env;
     const reg = registryHosts(env);
+    const src = installSources(reg, !!this.o.front);
     const exec = this.o.exec ?? plainExec;
     await fs.mkdir(this.o.root, { recursive: true, mode: 0o700 });
     const stage = path.join(this.o.root, `.stage-${a.hash.slice(0, 16)}-${randomBytes(4).toString('hex')}`);
@@ -317,14 +374,14 @@ export class PackageStore {
         await fs.mkdir(dir);
         await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ name: 'agentkube-tool-packages', private: true }) + '\n');
         const npm = (env.AGENTKUBEAPP_INSTALLER_NPM ?? '').trim() || PACKAGES.installerNpm;
-        const r = await exec([npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--save-exact', '--package-lock=true', '--no-update-notifier', '--registry', reg.npm, '--prefix', dir, ...a.npm],
+        const r = await exec([npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--save-exact', '--package-lock=true', '--no-update-notifier', '--registry', src.npm, '--prefix', dir, ...a.npm],
           { cwd: dir, rw: stage, allow: reg.allow, timeoutMs: PACKAGES.installMs, env: { ...base, npm_config_cache: path.join(stage, '.npm-cache') } });
         if (r.code !== 0) throw new Error(`npm install failed: ${(r.stderr || r.stdout).trim().split('\n').slice(-6).join('\n').slice(-1200)}`);
       }
       if (a.pip.length) {
         const dir = path.join(stage, 'pip');
         const py = (env.AGENTKUBEAPP_INSTALLER_PYTHON ?? '').trim() || PACKAGES.pip;
-        const r = await exec([py, '-m', 'pip', 'install', '--only-binary=:all:', '--no-cache-dir', '--disable-pip-version-check', '--no-input', '--no-compile', '--index-url', reg.pip, '--target', dir, ...a.pip],
+        const r = await exec([py, '-m', 'pip', 'install', '--only-binary=:all:', '--no-cache-dir', '--disable-pip-version-check', '--no-input', '--no-compile', ...src.pip, '--target', dir, ...a.pip],
           { cwd: stage, rw: stage, allow: reg.allow, timeoutMs: PACKAGES.installMs, env: { ...base, PYTHONDONTWRITEBYTECODE: '1' } });
         if (r.code !== 0) throw new Error(`pip install failed: ${(r.stderr || r.stdout).trim().split('\n').slice(-6).join('\n').slice(-1200)}`);
       }

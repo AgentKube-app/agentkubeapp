@@ -12,8 +12,9 @@ import { MemoryDemo } from '@agentkubeapp/tools/demo/data';
 import { isConnectorOperation, isShippableToolPath, LIMITS, projectToolPath, WIRE_VERSION, type ConnectorOperation, type HelloResult, type PollRequest, type SandboxConfig, type ToolsResponse } from './wire.js';
 import { isPackageHash, libraryEnv, PackageStore, writable } from './packages.js';
 import { InstalledLedger, whatOf } from './installed.js';
-import { DepsInstaller, type DepsReady } from './deps.js';
-import type { DepsArgs, InstalledWhy } from './wire.js';
+import { DepsInstaller, blockedTest, type DepsReady } from './deps.js';
+import type { DepsArgs, InstalledWhy, NeedsApproval } from './wire.js';
+import { RegistryGate, newFrontRun, type FrontRun } from './registry-gate.js';
 import { allowList, type Allow } from './proxy.js';
 import type { SandboxManager } from './sandbox.js';
 import { checkSandboxConfig, loadSandboxConfig, saveSandboxConfig } from './sandbox-config.js';
@@ -26,6 +27,8 @@ import { Previews, sitesInOut } from './previews.js';
 import { packageSetHash } from './wire.js';
 import { VERSION } from './version.js';
 import { envSources, inventory, type SecretSource } from './inventory.js';
+import type { AppPreviews } from './app-preview.js';
+import { APP_PREVIEW_BASE_ENV, APP_PREVIEW_ENV, APP_PREVIEW_MINUTES } from '@agentkubeapp/spec';
 
 /** The Northwind demo tools, put in by the bundle (scripts/bundle.mjs); from the tools package's folder when run from source. */
 declare const __AKC_DEMO_TOOLS__: Record<string, string> | undefined;
@@ -58,6 +61,8 @@ export interface RunnerOptions {
   schedules?: ScheduleClock | null;
   /** Keys and secrets: where secrets.inventory looks for values. Default: the environment, then /data/.env. */
   secretSources?: SecretSource[];
+  /** App preview: the local router (AGENTKUBEAPP_PREVIEW_LOCAL); none: no previews. */
+  appPreviews?: AppPreviews | null;
 }
 
 /** The runtime's answer for a run whose package set this gateway has not installed (packages/gateway/src/tools/packages.ts). */
@@ -140,16 +145,21 @@ export class Runner {
   /** 2-3b: Previews (previews.convert / previews.get / previews.site). */
   readonly previews: Previews;
 
+  /** The package checkpoint (registry-gate.ts): with a sandbox, every package download of a run or an install goes through it. */
+  readonly gate: RegistryGate;
+
   constructor(private o: RunnerOptions) {
     this.sessions = new SessionStore(o.dataDir, (m) => this.log(m));
     this.sandboxConfig = loadSandboxConfig(o.dataDir);
+    this.gate = new RegistryGate({ dataDir: o.dataDir, env: o.env, fetchImpl: o.fetchImpl, log: (m) => this.log(m) });
+    o.sandbox?.useGate(this.gate);
     this.packages = new PackageStore({
-      root: path.join(o.dataDir, 'tools'), env: o.env, fetchImpl: o.fetchImpl, log: (m) => this.log(m), ...(o.sandbox ? { exec: o.sandbox.installExec() } : {}),
+      root: path.join(o.dataDir, 'tools'), env: o.env, fetchImpl: o.fetchImpl, log: (m) => this.log(m), ...(o.sandbox ? { exec: o.sandbox.installExec(), front: true } : {}),
       onSweep: (hash) => { void this.installed.forget(hash).then(() => this.installed.audit({ action: 'sweep', id: hash, what: 'unused for 30 days' })).catch(() => undefined); },
     });
     this.installed = new InstalledLedger({ dataDir: o.dataDir, store: this.packages, log: (m) => this.log(m), env: o.env, fetchImpl: o.fetchImpl });
     this.deps = new DepsInstaller({
-      store: this.packages, ledger: this.installed, env: o.env, fetchImpl: o.fetchImpl, log: (m) => this.log(m), ...(o.sandbox ? { exec: o.sandbox.installExec() } : {}),
+      store: this.packages, ledger: this.installed, env: o.env, fetchImpl: o.fetchImpl, log: (m) => this.log(m), gate: this.gate, ...(o.sandbox ? { exec: o.sandbox.installExec(), front: true } : {}),
       // a sealed sandbox sees a set at /pkgs/<hash>; otherwise the run reads its folder
       mountOf: (hash) => (o.sandbox?.isolation === 'sealed' ? path.posix.join('/pkgs', hash) : this.packages.dir(hash)),
     });
@@ -296,6 +306,8 @@ export class Runner {
     const started = Date.now();
     let ok = false; let made = 0; let exitCode: number | undefined;
     let work: string | undefined;
+    /** The run waits for an approval (a project's dependencies): it says so in its answer. */
+    let approval: NeedsApproval | undefined;
     // N3: an answer that says it failed (ok:false, a non-zero exit code) is logged as failed, as the console shows it.
     const answered = (r: unknown) => { const f = resultFailure(r); ok = !f; if (f && f.exitCode !== null) exitCode = f.exitCode; };
     try {
@@ -326,6 +338,8 @@ export class Runner {
       set.add(ac);
       let result: unknown;
       let deps: DepsReady | null = null;
+      // the package checkpoint's view of this run (the organization's blocks; what it held and refused)
+      const front: FrontRun = newFrontRun({ blocked: blockedTest(net.deps) });
       try {
         // FX-RT (problem 15): the agent's state folder, kept across its conversations (counters, ledgers).
         const state = await this.stateDir(agent, project);
@@ -335,19 +349,45 @@ export class Runner {
         // 2-3a: who asked, for the Installed list; the tool's own package set is used again; then the work folder's projects
         const why = whyOf(name, agent, project);
         if (n.pkg) void this.installed.used(n.pkg, why).catch(() => undefined);
-        deps = await this.depsFor(name, n.copyOf, work, net.deps, why);
-        result = await this.runTool(name, args, { signal: ac.signal, extraEnv: withOldSettingNames({ AGENTKUBEAPP_SESSION_DIR: dir, AGENTKUBEAPP_WORK_DIR: work, AGENTKUBEAPP_OUT_DIR: out, ...(state ? { AGENTKUBEAPP_STATE_DIR: state } : {}), ...(toolDir ? { AGENTKUBEAPP_TOOL_DIR: toolDir } : {}) }) }, path.join(work, '.tmp'), { ...n, session: s, sessionDir: dir, cwd: work, ...(state ? { stateDir: state } : {}), ...(deps?.pkgs.length ? { deps } : {}) });
+        deps = await this.depsFor(name, n.copyOf, work, net.deps, why, undefined, s);
+        // a set waiting for approval (held for an advisory, or the setting asks): the tool does not run; the run asks for the
+        // approval (AgentKubeApp parks the call and the Inbox asks the approver), and the same call runs again after Approve
+        if (deps?.needsApproval) {
+          approval = deps.needsApproval;
+          await fs.rm(out, { recursive: true, force: true });
+          ok = true;
+          return { result: deps.lines.join('\n'), files: [], dependencies: deps.lines, needsApproval: deps.needsApproval };
+        }
+        // App preview: the path an app this run starts must serve under, reserved before it starts
+        const pv = this.o.sandbox ? this.o.appPreviews?.reserve(agent) ?? null : null;
+        let extra: string | undefined;
+        result = await this.runTool(name, args, { signal: ac.signal, extraEnv: { ...withOldSettingNames({ AGENTKUBEAPP_SESSION_DIR: dir, AGENTKUBEAPP_WORK_DIR: work, AGENTKUBEAPP_OUT_DIR: out, ...(state ? { AGENTKUBEAPP_STATE_DIR: state } : {}), ...(toolDir ? { AGENTKUBEAPP_TOOL_DIR: toolDir } : {}) }), ...(pv ? { [APP_PREVIEW_BASE_ENV]: pv.path } : {}) } }, path.join(work, '.tmp'), { ...n, session: s, sessionDir: dir, cwd: work, front, ...(state ? { stateDir: state } : {}), ...(deps?.pkgs.length ? { deps } : {}), onExtra: (x) => { extra = x; } });
+        result = await this.publishPreview(result, { pv, session: s, agent, extra });
         // a project the run itself wrote (its first run): its dependencies are made ready now, for the next run
         if (deps && net.deps?.mode !== 'off') {
-          const after = await this.depsFor(name, n.copyOf, work, net.deps, why, deps);
+          const after = await this.depsFor(name, n.copyOf, work, net.deps, why, deps, s);
           if (after) deps.lines.push(...after.lines.map((l) => `${l} (for the next run)`));
+          if (after?.needsApproval) approval = after.needsApproval;
+        }
+        // the run's own downloads that the package checkpoint held (no project held them): the run asks for those pairs
+        if (!approval && front.held.length) {
+          const asked = await this.deps.holdPairs(front.held, why, s);
+          if (asked) { approval = asked; (deps ??= emptyDeps()).lines.push(...front.refused); }
         }
       } catch (e) {
         // A stopped or failed run leaves no drafts.
         await fs.rm(out, { recursive: true, force: true });
         // 2-3a: the installer's line goes with the error, and a project the failed run wrote is made ready for the next run
         if (deps && e instanceof Error && net.deps?.mode !== 'off') {
-          const after = await this.depsFor(name, n.copyOf, work, net.deps, whyOf(name, agent, project), deps).catch(() => null);
+          const after = await this.depsFor(name, n.copyOf, work, net.deps, whyOf(name, agent, project), deps, s).catch(() => null);
+          // the project the failed run wrote waits for approval (or the checkpoint held the run's own downloads): the run asks
+          // for it (its error goes with the lines), and the same call runs again after Approve
+          const asked = after?.needsApproval ?? (front.held.length ? await this.deps.holdPairs(front.held, whyOf(name, agent, project), s).catch(() => null) : null);
+          if (asked) {
+            approval = asked;
+            const lines = [...deps.lines, ...(after?.lines ?? []), ...(after?.needsApproval ? [] : front.refused)];
+            return { result: `${lines.join('\n')}\n${e.message}`, files: [], dependencies: lines, needsApproval: asked };
+          }
           const lines = [...deps.lines, ...(after?.lines ?? []).map((l) => `${l}; run the tool again`)];
           if (lines.length) e.message = `${lines.join('\n')}\n${e.message}`;
         }
@@ -360,12 +400,20 @@ export class Runner {
       await sitesInOut(out).catch((e: Error) => this.log(`site folder not packed: ${e.message}`));
       const renamed: Array<{ from: string; to: string }> = [];
       const files: FileRef[] = await this.sessions.adopt(s, out, renamed);
+      // App preview: sources the tool saved into the conversation's own folder (`sources: "<folder>"`) become its files in
+      // place, folder by folder (never packed into a zip); the work folder's own name is never such a folder
+      const srcFolder = result && typeof result === 'object' && !Array.isArray(result) ? (result as { sources?: unknown }).sources : undefined;
+      if (srcFolder !== undefined) {
+        try { files.push(...await this.sessions.adoptFolder(s, srcFolder, [path.relative(dir, work).split(path.sep)[0]], files[0]?.draft)); }
+        catch (e) { result = { ...(result as Record<string, unknown>), sources_error: (e as Error).message }; }
+      }
       await this.sessions.link(s, work);
       answered(result); made = files.length;
       // C21: the agent hears the names its files really got, so what it writes (a CSV naming an image) matches
       if (renamed.length) result = withRenamed(result, renamed);
-      // 2-3a: the installer's one line goes into the run's result, so the agent (and the chat) says it
-      if (deps?.lines.length) return { result: withDepsLine(result, deps.lines), files, dependencies: deps.lines };
+      // 2-3a: the installer's one line goes into the run's result, so the agent (and the chat) says it; a project the run
+      // wrote that waits for approval asks for it with the answer
+      if (deps?.lines.length) return { result: withDepsLine(result, deps.lines), files, dependencies: deps.lines, ...(approval ? { needsApproval: approval } : {}) };
       return { result, files };
     } catch (e) {
       if (e instanceof ToolError) exitCode = e.exitCode;
@@ -373,18 +421,19 @@ export class Runner {
     } finally {
       // Temporary files under the work folder's .tmp/ (blocks and tools may use it) never outlive the run (r5a F-D 3).
       if (work) await fs.rm(path.join(work, '.tmp'), { recursive: true, force: true }).catch(() => undefined);
-      this.log(`tool ${typeof name === 'string' ? name.slice(0, 80) : '?'}: ${Date.now() - started} ms, ${ok ? 'ok' : `failed${exitCode === undefined ? '' : ` (exit ${exitCode})`}`}, ${made} file${made === 1 ? '' : 's'}`);
+      this.log(`tool ${typeof name === 'string' ? name.slice(0, 80) : '?'}: ${Date.now() - started} ms, ${approval ? 'waiting for approval' : ok ? 'ok' : `failed${exitCode === undefined ? '' : ` (exit ${exitCode})`}`}, ${made} file${made === 1 ? '' : 's'}`);
     }
   }
 
   /** 2-3a: a command tool's work folder: its projects' dependencies made ready (deps.ts). Null for other tools.
    *  `prior`: the look before the run (only projects it did not see are handled). */
-  private async depsFor(name: unknown, copyOf: string | undefined, work: string, args: DepsArgs | undefined, why: InstalledWhy, prior?: DepsReady): Promise<DepsReady | null> {
+  private async depsFor(name: unknown, copyOf: string | undefined, work: string, args: DepsArgs | undefined, why: InstalledWhy, prior?: DepsReady, session?: string): Promise<DepsReady | null> {
     if (typeof name !== 'string') return null;
     const t = copyOf ? this.copies.get(copyOf)?.get(name) : this.list().find((x) => x.name === name);
     if (!t || t.kind !== 'command' || this.isDemo(t)) return null;
     await this.o.sandbox?.ready.catch(() => undefined);
-    return this.deps.prepareRun(work, args, why, new Set(prior?.seen ?? []));
+    // the conversation goes with it, so a set held for the Owner knows which conversations to show it in
+    return this.deps.prepareRun(work, args, why, new Set(prior?.seen ?? []), session);
   }
 
   /** packages.remove: a set (or one waiting for approval) leaves this gateway; the next run that needs it installs it again. */
@@ -422,6 +471,32 @@ export class Runner {
     } catch (e) {
       if (/^refused:/.test((e as Error).message)) await this.installed.audit({ action: 'refuse', id: hash || undefined, what: `tool ${why.tool ?? '?'}: ${(e as Error).message.slice(0, 400)}` });
       throw e;
+    }
+  }
+
+  /** App preview: a tool answer that asks for a preview (`appPreview: { port, minutes }`, the App preview skill's script,
+   *  which started the app under AGENTKUBEAPP_PREVIEW_BASE) gets the app kept running and published by the local router;
+   *  the answer then carries `localUrl` and `expires` instead. Any other answer is unchanged. */
+  private async publishPreview(result: unknown, o: { pv: { id: string; path: string } | null; session: string; agent: unknown; extra?: string }): Promise<unknown> {
+    if (!result || typeof result !== 'object' || Array.isArray(result) || !('appPreview' in result)) return result;
+    const { appPreview, ...rest } = result as Record<string, unknown>;
+    const req = (appPreview && typeof appPreview === 'object' ? appPreview : {}) as { port?: unknown; minutes?: unknown };
+    const failed = (error: string) => ({ ...rest, ok: false, error });
+    const sandbox = this.o.sandbox; const router = this.o.appPreviews;
+    if (!o.pv || !sandbox || !router || typeof o.agent !== 'string') return failed(`App previews are off on this gateway: start it with ${APP_PREVIEW_ENV} set and port 8800 published (the pairing command has both).`);
+    const port = Number(req.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return failed('The preview needs the port the app listens on.');
+    if (!o.extra) return failed('The app stopped when the tool ended, so there is nothing to preview. Check the app starts on its own.');
+    const m = Number(req.minutes);
+    const minutes = Number.isFinite(m) && m >= 1 ? Math.min(Math.round(m), APP_PREVIEW_MINUTES.max) : APP_PREVIEW_MINUTES.default;
+    try {
+      const sock = await sandbox.keep(o.session, o.extra, port, minutes * 60_000);
+      const extra = o.extra;
+      const r = router.publish({ id: o.pv.id, agent: o.agent, session: o.session, sock, minutes, end: () => { void sandbox.unkeep(o.session, extra); } });
+      return { ...rest, ok: true, localUrl: r.localUrl, expires: r.expires, minutes };
+    } catch (e) {
+      await sandbox.unkeep(o.session, o.extra);
+      return failed((e as Error).message);
     }
   }
 
@@ -574,7 +649,9 @@ export class Runner {
       ...(net.deps?.pkgs.length ? { extraPkgs: net.deps.pkgs } : {}),
       // 2-3a (P2): a dotnet tool's sandbox (no PID namespace of its own, a pool user; sandbox.ts)
       ...(t.needs?.includes('dotnet') ? { dotnet: true } : {}),
+      ...(net.front ? { front: net.front } : {}),
     }).catch((e: Error) => { if (extra.signal?.aborted) throw new Error(STOPPED); throw e; });
+    if (r.extra) net.onExtra?.(r.extra);
     if (r.reason === 'memory') throw new ToolError(`the tool used more than ${this.sandboxConfig.callMemoryMb} MB of memory and was stopped`, r.code ?? undefined);
     if (r.reason === 'timeout') throw new ToolError('command timed out', r.code ?? undefined);
     if (r.reason === 'output') throw new ToolError('the tool printed more than 64 MB and was stopped', r.code ?? undefined);
@@ -611,8 +688,9 @@ export class Runner {
         const id = typeof args.id === 'string' ? args.id : '';
         if (!isPackageHash(id)) throw new Error('id must be a waiting set\'s id (from packages.list)');
         const by = typeof args.by === 'string' && args.by ? args.by.slice(0, 200) : 'an organization member';
-        const meta = await this.deps.approve(id, by, args.deps as DepsArgs | undefined);
-        return { approved: true, id, installed: meta.resolved.length };
+        // acceptAdvisories only from AgentKubeApp's Owner route (Approve install), for a set held for an advisory
+        const r = await this.deps.approve(id, by, args.deps as DepsArgs | undefined, args.acceptAdvisories === true);
+        return { approved: true, id, installed: r.meta.resolved.length, ...(r.already ? { already: true } : {}) };
       },
       'previews.convert': async () => { await this.o.sandbox?.ready.catch(() => undefined); return this.previews.convert(args); },
       'previews.get': () => this.previews.get(args),
@@ -657,7 +735,9 @@ export function stateKey(agent: unknown, project?: unknown): { project: string; 
   if (typeof p !== 'string' || !PROJECT_SLUG.test(p)) return null;
   return { project: p, agent };
 }
-interface RunNet { pkg?: string; allow: Allow; /** 2-3a: the work folder's project dependencies (mounted, with their environment). */ deps?: DepsReady; /** The project whose copy of the tool runs. */ copyOf?: string; session?: string; sessionDir?: string; cwd?: string; stateDir?: string }
+interface RunNet { /** App preview: told what a sandboxed call left running. */ onExtra?: (id: string) => void; pkg?: string; allow: Allow; /** 2-3a: the work folder's project dependencies (mounted, with their environment). */ deps?: DepsReady; /** The project whose copy of the tool runs. */ copyOf?: string; session?: string; sessionDir?: string; cwd?: string; stateDir?: string; /** The package checkpoint's view of this run. */ front?: FrontRun }
+/** No project in the run's work folder, but lines to say (the checkpoint's refusals). */
+const emptyDeps = (): DepsReady => ({ pkgs: [], env: {}, lines: [], installed: [], seen: [] });
 
 /** A command tool's arguments as the runtime's runner reads them: required ones present, numbers and booleans typed. */
 export function commandArgs(t: ToolFile, raw: Record<string, unknown>): Record<string, unknown> {

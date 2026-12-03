@@ -61,10 +61,37 @@ export async function getBytes(api: AgentKubeApp | Client, path: string): Promis
   return new Uint8Array(await res.arrayBuffer());
 }
 
-/** The conversation's events while a person has it (GET /api/sessions/:id/events): `human` replies and `handback`. Runs
- *  until the server ends the stream or `signal` aborts. */
-export function conversationEvents(api: AgentKubeApp | Client, id: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) {
-  return clientOf(api).stream('GET', `/api/sessions/${enc(id)}/events`, undefined, onEvent, signal);
+/** The waits before subscribing again after the conversation's event stream ended or broke (the last one repeats). */
+export const EVENTS_RETRY_MS = [1000, 2000, 5000, 10_000, 15_000];
+
+/** The conversation's live events (GET /api/sessions/:id/events): a person's replies, the hand back, an Inbox decision and
+ *  the turn it resumes. Runs until `signal` aborts. The server never ends this stream by itself, so an end or a break means
+ *  the connection was lost (the server restarted, the network): it subscribes again after a short wait, and once the new
+ *  stream is open `onReconnect` runs, so the caller reads the conversation again for what happened in between. A refusal
+ *  (401, 403, 404) ends it with that error. */
+export async function conversationEvents(api: AgentKubeApp | Client, id: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, o: { onReconnect?: () => void; retryMs?: number[] } = {}): Promise<void> {
+  const waits = o.retryMs?.length ? o.retryMs : EVENTS_RETRY_MS;
+  let tries = 0;
+  let lost = false;
+  while (!signal?.aborted) {
+    const opened = Date.now();
+    try {
+      await clientOf(api).stream('GET', `/api/sessions/${enc(id)}/events`, undefined, onEvent, signal, () => { if (lost) o.onReconnect?.(); });
+    } catch (e) {
+      if (signal?.aborted) return;
+      if (e instanceof ApiError && [401, 403, 404].includes(e.status)) throw e;
+    }
+    if (signal?.aborted) return;
+    lost = true;
+    // a stream that stayed open a while was a working one: start the waits again
+    if (Date.now() - opened > 30_000) tries = 0;
+    const ms = waits[Math.min(tries++, waits.length - 1)];
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(done, ms);
+      function done() { clearTimeout(t); signal?.removeEventListener('abort', done); resolve(); }
+      signal?.addEventListener('abort', done);
+    });
+  }
 }
 
 /** One message with files attached: the same turn collection as `chat(id).send` (capability 12: one path; the duplicate

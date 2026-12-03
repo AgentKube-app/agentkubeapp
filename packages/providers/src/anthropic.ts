@@ -88,6 +88,7 @@ function dropSetting(body: Record<string, unknown>, p: string): void {
   if (p === 'tool_choice') {
     const choice = body.tool_choice as { type?: string; name?: string } | undefined;
     delete body.tool_choice;
+    if (!choice || choice.type === 'auto') return;
     const ask = choice?.type === 'tool' && choice.name ? `Answer by calling the \`${choice.name}\` tool, never in plain text.` : 'Answer by calling one of the tools, never in plain text.';
     // A cached system prompt is a list of blocks; the instruction goes at the very end (it differs between "call a tool" and
     // "now reply"), so neither the system prompt nor the conversation before it changes.
@@ -291,6 +292,7 @@ export class AnthropicAdapter implements ProviderAdapter {
       if (this.config.capabilities?.tools === false) throw new ProviderError('invalid_request', `${this.id}: provider does not support tools`);
       body.tools = req.tools.map(toWireTool);
       if (req.toolChoice && req.toolChoice !== 'auto') body.tool_choice = typeof req.toolChoice === 'object' ? { type: 'tool', name: req.toolChoice.name } : { type: 'any' };
+      if (req.parallelToolCalls === false) body.tool_choice = { ...((body.tool_choice as Record<string, unknown>) ?? { type: 'auto' }), disable_parallel_tool_use: true };
     }
     // A structured reply without other tools travels as a forced tool call (R5: asked for JSON text, the model wrote prose plus
     // JSON, or a pretend tool call, and the builder's answer was lost). complete() turns the tool's input back into JSON text.
@@ -389,7 +391,12 @@ export function applyEffort(body: Record<string, unknown>, effort: CompletionReq
   if (effort === 'low') return;
   body.thinking = { type: 'adaptive' };
   for (const p of SAMPLING_PARAMS) delete body[p];
-  if (body.tool_choice && (body.tool_choice as { type?: string }).type !== 'auto') dropSetting(body, 'tool_choice');
+  const choice = body.tool_choice as { type?: string; disable_parallel_tool_use?: boolean } | undefined;
+  if (choice && choice.type !== 'auto') {
+    dropSetting(body, 'tool_choice');
+    // Thinking refuses a forced tool, not the one-call-per-reply setting: keep that under an auto choice.
+    if (choice.disable_parallel_tool_use) body.tool_choice = { type: 'auto', disable_parallel_tool_use: true };
+  }
   const max = typeof body.max_tokens === 'number' ? body.max_tokens : DEFAULT_MAX_TOKENS;
   body.max_tokens = Math.max(max, effort === 'high' ? 32_000 : 16_000);
 }

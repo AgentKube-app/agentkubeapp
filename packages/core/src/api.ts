@@ -6,7 +6,9 @@ const enc = encodeURIComponent;
 const encPath = (p: string) => p.split('/').map(enc).join('/');
 
 export interface FileRef { name: string; [k: string]: unknown }
-export interface PendingApproval { id: string; kind: string; step: number; items: Array<{ skill: string; args: Record<string, string>; packages?: string[] }>; text?: string }
+export interface PendingApproval { id: string; kind: string; step: number; items: Array<{ skill: string; args: Record<string, string>; packages?: string[] }>; text?: string;
+  /** a tool run's own approval request: decided in the Inbox (`aka approve`), never answered in the chat. */
+  request?: { title: string; facts?: Record<string, string>; gate?: string; note?: string; inbox?: string } }
 /** What one turn streamed, collected. */
 export interface TurnResult {
   session: string;
@@ -137,7 +139,8 @@ export class AgentKubeApp {
         });
         next = null;
         if (approval) {
-          if (!opts.onApproval) { r.approval = approval; break; }
+          // a run's own approval request waits in the Inbox (the conversation waits for it): nothing to answer here
+          if (!opts.onApproval || approval.request) { r.approval = approval; break; }
           const a = approval; const yes = await opts.onApproval(a);
           next = (onEvent) => this.answerApproval(session, a.id, yes, onEvent, undefined, opts.signal);
         }

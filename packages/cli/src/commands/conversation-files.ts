@@ -6,12 +6,12 @@
 // conversation's files, later too, saved to ./out/ or --out <folder>).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { conversationFileList, deleteUnsavedFiles, getBytes, getFile, saveConversationFile, viewConversationFile, type ConversationFileEntry, type ViewAnswer } from '@agentkubeapp/core';
+import { DOWNLOAD_ALL_ZIP, conversationFileList, conversationZipName, deleteUnsavedFiles, getBytes, getFile, saveConversationFile, viewConversationFile, type ConversationFileEntry, type ViewAnswer } from '@agentkubeapp/core';
 import { padEnd } from '../ui/index.js';
 import { outName, size } from '../chat/files.js';
 import { client, json, type Ctx } from './context.js';
 
-const USAGE = 'Usage: aka conversation <id> files [--json] · files save <name> [--path <repository path>] · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] [--json] · files download [<name> | --all] [--out <folder>]';
+const USAGE = 'Usage: aka conversation <id> files [--json] · files save <name> [--path <repository path>] · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] [--json] · files download [<name> | --all [--zip]] [--out <folder>]';
 /** The kinds the CLI prints in the terminal (the rest are saved to a file, or a link). */
 const PRINTED = new Set(['text', 'markdown', 'table']);
 const KIND_WORD: Record<string, string> = { text: 'code', markdown: 'page', table: 'table', image: 'image', pdf: 'PDF', video: 'video', audio: 'sound', html: 'page', tree: 'archive', site: 'site', download: 'file' };
@@ -21,9 +21,19 @@ const outDir = (ctx: Ctx) => path.resolve(ctx.io.cwd ?? process.cwd(), ctx.flags
 
 /** `files view <name>`: the same answer the console's Viewer draws. */
 async function view(ctx: Ctx, id: string, name: string): Promise<number> {
+  const a: ViewAnswer = await viewConversationFile(client(ctx), id, name, ctx.flags.path);
+  return showView(ctx, a, { entry: `aka conversation ${id} files view ${name} --path <file>`, more: `aka conversation ${id} files download ${name}` });
+}
+
+/**
+ * A Viewer answer in the terminal, as the console's Viewer draws it: kind · type · size, the note, the skipped renderers;
+ * text, markdown and tables printed; a site's preview link (`--open` opens it); an archive's files; anything else saved to
+ * ./out/ (or --out) and opened with --open. One function for every Viewer (a conversation's files, the Repository's), so the
+ * terminal and the console never differ. `hints`: how to view a file inside an archive, and where the rest of a long text is.
+ */
+export async function showView(ctx: Ctx, a: ViewAnswer, hints: { entry: string; more?: string }): Promise<number> {
   const { ui, io } = ctx;
   const c = client(ctx);
-  const a: ViewAnswer = await viewConversationFile(c, id, name, ctx.flags.path);
   if (json(ctx, a)) return 0;
   io.out(`  ${ui.white(a.name)}  ${ui.grey(`${KIND_WORD[a.kind] ?? a.kind} · ${a.type} · ${size(a.size)}`)}\n`);
   if (a.note) io.out(`  ${ui.grey(a.note)}\n`);
@@ -36,7 +46,7 @@ async function view(ctx: Ctx, id: string, name: string): Promise<number> {
   if (a.kind === 'tree') {
     io.out('\n');
     for (const e of a.entries ?? []) io.out(`  ${padEnd(e.dir ? ui.grey(e.name) : ui.white(e.name), 48)}${e.dir ? '' : ui.grey(size(e.size))}\n`);
-    io.out(`\n  ${ui.grey(`View one: aka conversation ${id} files view ${name} --path <file>`)}\n`);
+    io.out(`\n  ${ui.grey(`View one: ${hints.entry}`)}\n`);
     return 0;
   }
   if (PRINTED.has(a.kind)) {
@@ -46,7 +56,7 @@ async function view(ctx: Ctx, id: string, name: string): Promise<number> {
     io.out('\n');
     if (a.kind === 'text') { const w = String(Math.min(lines.length, max)).length; lines.slice(0, max).forEach((l, i) => io.out(`  ${ui.grey(String(i + 1).padStart(w))}  ${l}\n`)); }
     else for (const l of lines.slice(0, max)) io.out(`  ${l}\n`);
-    if (lines.length > max) io.out(`  ${ui.grey(`… ${lines.length - max} more lines: aka conversation ${id} files download ${name}`)}\n`);
+    if (lines.length > max) io.out(`  ${ui.grey(`… ${lines.length - max} more lines${hints.more ? `: ${hints.more}` : ''}`)}\n`);
     return 0;
   }
   // a picture, a PDF, a video or sound, a converted page or any other file: saved, then opened when asked
@@ -66,6 +76,17 @@ async function view(ctx: Ctx, id: string, name: string): Promise<number> {
 async function download(ctx: Ctx, id: string, name: string | undefined): Promise<number> {
   const { ui, io } = ctx;
   const c = client(ctx);
+  // Download all (.zip): one zip made on the spot by the server, folders kept; saved here only
+  if (ctx.flags.zip) {
+    if (name || !ctx.flags.all) throw ctx.usage('--zip goes with --all: aka conversation <id> files download --all --zip [--out <folder>]');
+    const bytes = await getBytes(c, `/api/sessions/${encodeURIComponent(id)}/files.zip`);
+    const dir = outDir(ctx);
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, conversationZipName(id));
+    writeFileSync(file, bytes);
+    io.out(`  ${ui.ok(DOWNLOAD_ALL_ZIP)} ${ui.grey(`→ ${path.relative(ctx.io.cwd ?? process.cwd(), file) || file} (${size(bytes.length)})`)}\n`);
+    return 0;
+  }
   const names = name ? [name] : ctx.flags.all ? (await conversationFileList(c, id)).files.map((f) => f.name) : null;
   if (!names) throw ctx.usage('Name a file, or --all for every file of the conversation.');
   if (!names.length) { io.out('  No files in this conversation.\n'); return 0; }

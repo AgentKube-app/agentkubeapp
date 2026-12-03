@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { copyOf, SessionStore } from '../src/files.js';
-import { CONVERT_PY, NeedsError, Previews, sitePath, sitesInOut, storedZip, unsafeEntry } from '../src/previews.js';
+import { CONVERT_PY, NeedsError, Previews, sha256Hex, sitePath, sitesInOut, storedZip, unsafeEntry } from '../src/previews.js';
 import { CONNECTOR_OPERATIONS } from '../src/wire.js';
 import { withRenamed } from '../src/runner.js';
 
@@ -75,7 +75,7 @@ describe('previews.convert', () => {
     let runs = 0; let envSeen: Record<string, string> = {};
     const p = previews(d, store, { exec: async (cmd, o) => { runs++; envSeen = o.env; expect(cmd).toBe('python3 -s -c "$AKC_PREVIEW_PY" docx-html in.docx out.html'); await fs.writeFile(path.join(o.cwd, 'out.html'), '<p>hello</p>'); return { code: 0, stderr: '' }; } });
     await withFile(store, 's1', 'report.docx', Buffer.from('PK fake'));
-    const a = await p.convert({ session: 's1', name: 'report.docx', converter: 'docx-html' });
+    const a = await p.convert({ session: 's1', name: 'report.docx', converter: 'docx-html' }) as { key: string };
     expect(a).toMatchObject({ type: 'text/html', size: 12, cached: false });
     expect(envSeen.AKC_PREVIEW_PY).toBe(CONVERT_PY);
     expect(Object.keys(envSeen).sort()).toEqual(['AKC_PREVIEW_PY', 'LANG', 'PATH']);
@@ -94,6 +94,44 @@ describe('previews.convert', () => {
     await expect(previews(d, store, { exec: async () => ({ code: 1, stderr: 'Traceback\nKeyError: word/document.xml' }) }).convert({ session: 's1', name: 'deck.pptx', converter: 'pptx-html' })).rejects.toThrow(/did not work: KeyError/);
     await expect(previews(d, store).convert({ session: 's1', name: 'deck.pptx', converter: 'rm -rf' })).rejects.toThrow(/converter must be/);
     await expect(previews(d, store).get({ key: '../../etc/passwd' })).rejects.toThrow(/key must be/);
+  });
+  it('bytes that are not a conversation\'s file: checked by sha256 first, asked without bytes from the cache, converted once under previews/.repo (cleaned), the cache shared by content', async () => {
+    const d = tmp(); const store = new SessionStore(d);
+    let runs = 0; let cwdSeen = '';
+    const p = previews(d, store, { exec: async (cmd, o) => { runs++; cwdSeen = o.cwd; expect(cmd).toBe('python3 -s -c "$AKC_PREVIEW_PY" docx-html in.docx out.html'); await fs.writeFile(path.join(o.cwd, 'out.html'), '<p>repo</p>'); return { code: 0, stderr: '' }; } });
+    const bytes = Buffer.from('PK repo doc');
+    const sha256 = sha256Hex(bytes);
+    // a mismatch is refused before anything else: nothing runs, nothing is kept
+    await expect(p.convert({ source: { sha256: sha256Hex(Buffer.from('other')), ext: 'docx', data: bytes.toString('base64') }, converter: 'docx-html' })).rejects.toThrow(/do not match their sha256/);
+    await expect(p.convert({ source: { sha256: 'abc', ext: 'docx' }, converter: 'docx-html' })).rejects.toThrow(/sha256/);
+    // over 6 MB is refused (the engine never sends it)
+    const big = Buffer.alloc(6 * 1024 * 1024 + 1);
+    await expect(p.convert({ source: { sha256: sha256Hex(big), ext: 'docx', data: big.toString('base64') }, converter: 'docx-html' })).rejects.toThrow(/larger than 6 MB/);
+    expect(runs).toBe(0);
+    // not cached yet: the caller is asked for the bytes
+    expect(await p.convert({ source: { sha256, ext: 'docx' }, converter: 'docx-html' })).toEqual({ needsData: true });
+    const a = await p.convert({ source: { sha256, ext: 'docx', data: bytes.toString('base64') }, converter: 'docx-html' }) as { key: string; cached: boolean };
+    expect(a).toMatchObject({ key: `${sha256}-docx-html`, type: 'text/html', cached: false });
+    expect(path.dirname(cwdSeen)).toBe(path.join(d, 'previews', '.repo'));
+    // the work folder in previews/.repo is gone after the conversion
+    expect(await fs.readdir(path.join(d, 'previews', '.repo'))).toEqual([]);
+    // asked again without bytes: from the cache
+    expect(await p.convert({ source: { sha256, ext: 'docx' }, converter: 'docx-html' })).toMatchObject({ key: a.key, cached: true });
+    expect(runs).toBe(1);
+    expect(Buffer.from((await p.get({ key: a.key })).data, 'base64').toString()).toBe('<p>repo</p>');
+    // the same bytes as a conversation's file use the same copy
+    await withFile(store, 's1', 'same.docx', bytes);
+    expect(await p.convert({ session: 's1', name: 'same.docx', converter: 'docx-html' })).toMatchObject({ key: a.key, cached: true });
+    expect(runs).toBe(1);
+    // the sweep removes old copies only, never the .repo folder
+    const old = new Date(Date.now() - 40 * 86_400_000);
+    await fs.utimes(path.join(d, 'previews', `${a.key}.html`), old, old);
+    expect(await p.sweep(30)).toBe(1);
+    expect((await fs.stat(path.join(d, 'previews', '.repo'))).isDirectory()).toBe(true);
+    await expect(p.convert({ source: { sha256, ext: '../x' }, converter: 'docx-html' })).rejects.toThrow(/extension/);
+    await expect(p.convert({ source: { sha256, ext: 'docx' }, converter: 'rm -rf' })).rejects.toThrow(/converter must be/);
+    // a converter this gateway cannot run says so before asking for the bytes
+    await expect(p.convert({ source: { sha256, ext: 'docx' }, converter: 'office-pdf' })).rejects.toBeInstanceOf(NeedsError);
   });
   it('the operations are on the wire', () => {
     expect(CONNECTOR_OPERATIONS).toEqual(expect.arrayContaining(['previews.convert', 'previews.get', 'previews.site']));

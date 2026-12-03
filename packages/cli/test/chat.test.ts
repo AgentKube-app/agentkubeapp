@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkCliRequest, loadOrCreateKey, updateConfig } from '@agentkubeapp/core';
+import { checkCliRequest, INBOX_APPROVAL_QUEUED, inboxApprovalWaitText, loadOrCreateKey, updateConfig } from '@agentkubeapp/core';
 import { appStatus, main, type Io } from '../src/cli.js';
 import { settingsBar } from '../src/chat/bar.js';
 import { contextLines } from '../src/chat/context.js';
@@ -390,6 +390,87 @@ describe('handed to a person (§9.7)', () => {
     expect(t.stdout).toContain('The agent finished. Ask about what happened here, or /new to start a new conversation for new work.');
     expect(t.stderr).toContain('This conversation is finished — start a new one');
     expect(calls().filter((c) => c === 'POST /api/sessions/s1/messages')).toHaveLength(3);
+  });
+});
+
+describe('a tool run waits for an approval in the Inbox', () => {
+  const REQ = { title: 'install vite 5.4.10 despite 1 security advisory', gate: 'gateway.packageApproveRefused', inbox: 'h9' };
+  const parked = () => ({ sse: [
+    { type: 'action', skill: 'build-app', args: {}, result: 'Held vite@5.4.10 (GHSA-x, high): waiting for approval in the Inbox.' },
+    { type: 'approval_needed', approval: { id: 'apr_1', kind: 'tool', step: 1, items: [{ skill: 'build-app', args: {} }], text: `Approval needed: ${REQ.title}`, request: REQ } },
+    { type: 'handoff', packet: { reason: `Approval needed: ${REQ.title}`, approval: { id: 'apr_1', title: REQ.title, gate: REQ.gate } } },
+    { type: 'inbox_item', id: 'h9', team: 'unassigned' }, { type: 'state', status: 'waiting_human' }, { type: 'done' },
+  ] });
+  it('says "Waiting for approval in the Inbox…" with the title (the console\'s words), asks nothing, never answers it in the chat; a message sent meanwhile is queued', async () => {
+    session();
+    let n = 0;
+    routes['POST /api/sessions/s1/messages'] = () => (n++ === 0 ? parked() : { sse: [{ type: 'queued', team: 'unassigned', text: INBOX_APPROVAL_QUEUED }, { type: 'state', status: 'waiting_human' }, { type: 'done' }] });
+    routes['GET /api/sessions/s1/events'] = () => ({ sse: [] });
+    const t = io(['build my events page', 'any news?', null], { delayMs: 60 });
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(t.stdout).toContain(inboxApprovalWaitText(REQ.title));
+    expect(t.stdout).toContain('Waiting for approval in the Inbox… Approval needed: install vite 5.4.10 despite 1 security advisory.');
+    expect(t.stdout).not.toContain('Approve? (y/n)');
+    expect(t.stdout).not.toContain('Waiting for a person');
+    expect(calls()).not.toContain('POST /api/sessions/s1/approval');
+    expect(t.stdout).toContain('Your message was added; it goes on after the decision in the Inbox.');
+    expect(calls().filter((c) => c === 'POST /api/sessions/s1/messages')).toHaveLength(2);
+  });
+  it('N1: after the Owner approves in the Inbox, the open chat shows the resumed turn live (the same call ran again)', async () => {
+    session();
+    routes['POST /api/sessions/s1/messages'] = () => parked();
+    routes['GET /api/sessions/s1/events'] = () => ({ sse: [
+      { type: 'action_start', skill: 'build-app', args: {} }, { type: 'action', skill: 'build-app', args: {}, result: 'vite build passed' },
+      { type: 'message_start', id: 'm2', role: 'assistant' }, { type: 'text', delta: 'The packages were approved; your app is built.' },
+      { type: 'turn_summary', calls: 1 }, { type: 'state', step: 1, status: 'active' }, { type: 'done' },
+    ] });
+    const t = io(['build it', null], { delayMs: 120 });
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(t.stdout).toContain('faq › The packages were approved; your app is built.');
+    expect(t.stdout).toMatch(/build-app/);
+  });
+  it('a lost stream while it waits (the server restarted) is opened again: the decision\'s resumed turn on the new stream shows live', async () => {
+    session();
+    routes['POST /api/sessions/s1/messages'] = () => parked();
+    let streams = 0;
+    routes['GET /api/sessions/s1/events'] = () => (++streams === 1 ? { sse: [] } : { sse: [
+      { type: 'handback', step: 1 }, { type: 'action', skill: 'build-app', args: {}, result: 'vite build passed' },
+      { type: 'message_start', id: 'm2', role: 'assistant' }, { type: 'text', delta: 'The packages were approved; your app is built.' },
+      { type: 'state', step: 1, status: 'active' }, { type: 'done' },
+    ] });
+    const t = io(['build it', null], { delayMs: 1500 });
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(streams).toBeGreaterThanOrEqual(2);
+    expect(t.stdout).toContain('faq › The packages were approved; your app is built.');
+  });
+  it('what was decided while the stream was lost is read from the conversation when it is open again, and shown once', async () => {
+    session();
+    routes['POST /api/sessions/s1/messages'] = () => parked();
+    let decided = false; let streams = 0;
+    const said = [{ role: 'user', text: 'build it', ts: 'x' }, { role: 'assistant', text: 'Building.', ts: 'x' }];
+    routes['GET /api/sessions/s1'] = () => ({ json: { id: 's1', agent: 'faq', ...(decided
+      ? { status: 'active', transcript: [...said, { role: 'user', text: '[approver approved]', ts: 'x' }, { role: 'assistant', text: 'The build passed; your app is ready.', ts: 'x' }] }
+      : { status: 'waiting_human', transcript: said }) } });
+    // the first stream is lost; the Owner approves and the turn finishes before the chat subscribes again
+    routes['GET /api/sessions/s1/events'] = () => { if (++streams === 2) decided = true; return { sse: [] }; };
+    const t = io(['build it', null], { delayMs: 1500 });
+    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(t.stdout).toContain('faq › The build passed; your app is ready.');
+    expect(t.stdout.split('The build passed; your app is ready.')).toHaveLength(2);
+    expect(t.stdout).not.toContain('faq › Building.');
+    expect(t.stdout).not.toContain('[approver approved]');
+  });
+  it('run: the waiting line and where to decide; --yes never answers it; --json says it on stderr', async () => {
+    session();
+    routes['POST /api/sessions/s1/messages'] = () => parked();
+    let t = io([]);
+    await main(['faq', 'run', 'build it', '--yes'], t);
+    expect(t.stdout).toContain(`${inboxApprovalWaitText(REQ.title)} (aka inbox · aka conversation s1)`);
+    expect(calls()).not.toContain('POST /api/sessions/s1/approval');
+    t = io([]);
+    expect(await main(['faq', 'run', 'build it', '--json'], t)).toBe(1);
+    expect(t.stderr).toContain(`${inboxApprovalWaitText(REQ.title)} (aka inbox · aka conversation s1)`);
+    expect(t.stderr).not.toContain('add --yes');
   });
 });
 
