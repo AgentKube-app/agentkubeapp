@@ -95,6 +95,7 @@ export class PostgresDemo implements DemoData {
     if (!this.pool) {
       const pg = await import('pg');
       this.pool = new pg.default.Pool({ connectionString: this.connectionString });
+      this.pool.on('error', () => undefined); // a dropped idle connection is replaced on the next query instead of ending the process
     }
     return this.pool;
   }

@@ -605,6 +605,35 @@ describe('CLI E2E rough edges', () => {
     expect(seen).toHaveLength(0);
   });
 
+  it('status lists the services that need attention, with what to do: the same report and words as the console Services panel', async () => {
+    signIn();
+    routes['GET /api/health'] = () => ({ json: { ...HEALTH_VIEW, connection: { ok: false, label: 'Hosted · 2 services unavailable' } } });
+    routes['GET /api/services'] = () => ({ json: { place: 'Hosted', services: [
+      { id: 'agents', name: 'Agents', state: 'unavailable', place: 'Hosted', action: 'Your data is safe. This usually clears within a minute; refresh to check.' },
+      { id: 'memory', name: 'Memory', state: 'active', place: 'Hosted' },
+      { id: 'models', name: 'Model providers', state: 'setup', place: 'Hosted', action: 'Add a model key under Settings, Models and Providers.' },
+      { id: 'accounts', name: 'Sign-in and teams', state: 'unavailable', place: 'Hosted', action: "Sign-in and team details can't be checked right now. Refresh in a minute." },
+    ] } });
+    routes['GET /api/projects'] = () => ({ json: { projects: [] } });
+    routes['GET /api/agents'] = () => ({ json: [] });
+    routes['GET /api/environments'] = () => ({ json: ENV_VIEW });
+    routes['GET /api/inbox'] = () => ({ json: { items: [] } });
+    const t = io();
+    expect(await main(['status'], t)).toBe(0);
+    expect(calls().slice(0, 2)).toEqual(['GET /api/health', 'GET /api/services']);
+    expect(t.stdout).toContain('Hosted · 2 services unavailable');
+    expect(t.stdout).toContain('✗ Agents · Unavailable · Hosted');
+    expect(t.stdout).toContain('Your data is safe. This usually clears within a minute; refresh to check.');
+    expect(t.stdout).toContain('! Model providers · Not set up · Hosted');
+    expect(t.stdout).toContain('✗ Sign-in and teams · Unavailable · Hosted');
+    expect(t.stdout).not.toContain('Memory');
+    // --json: the health view with the services report
+    seen.length = 0;
+    const j = io();
+    expect(await main(['status', '--json'], j)).toBe(0);
+    expect((JSON.parse(j.stdout) as { services: unknown[] }).services).toHaveLength(4);
+  });
+
   it('item 10: status says Environments: not available yet, no variable names', async () => {
     signIn();
     routes['GET /api/projects'] = () => ({ json: { projects: [] } });

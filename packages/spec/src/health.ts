@@ -4,6 +4,12 @@
 // Update row).
 
 export interface Connection { ok: boolean; label: string }
+/** what each service state is called, in the console's Services panel and in `aka status`. */
+export const SERVICE_STATE_LABEL: Readonly<Record<'active' | 'unavailable' | 'setup', string>> = { active: 'Active', unavailable: 'Unavailable', setup: 'Not set up' };
+/** the services that need attention (not active), in the report's order: what `aka status` lists under Connection. */
+export function servicesNeedingAttention<T extends { state: string }>(report: { services: ReadonlyArray<T> } | null | undefined): T[] {
+  return (report?.services ?? []).filter((x) => x.state !== 'active');
+}
 /** Hosted: what GET /api/services reports (each service's state). */
 export interface ServicesFacts { place: string; services: ReadonlyArray<{ state: string }> }
 /** Self-hosted: what GET /api/health reports about the runtime. */
@@ -63,3 +69,27 @@ export function updateText(version: string | null | undefined, latest: string | 
 
 /** Where the console runs, as `aka status` names it. */
 export const modeLabel = (hosted: boolean) => (hosted ? 'hosted' : 'self-hosted');
+
+// what a person is told when a service behind the console is down for a moment (a restart, crash recovery, a
+// network blip). One wording for the console and the CLI; nothing internal (no host names, no driver errors).
+
+/** A database call failed because the database can't be reached right now. */
+export const STORE_UNAVAILABLE = "Your data can't be reached right now. Nothing is lost; refresh in a minute.";
+/** A signed-in call whose sign-in (a CLI token, a session) can't be checked because accounts is down: not signed out. */
+export const SIGNIN_UNAVAILABLE = "Your sign-in can't be checked right now. You're still signed in; try again in a minute.";
+/** The services report's action line while the data can't be reached. */
+export const DATA_UNAVAILABLE_ACTION = 'Your data is safe. This usually clears within a minute; refresh to check.';
+/** The services report's action line while accounts (sign-in, teams, roles) can't be reached. */
+export const ACCOUNTS_UNAVAILABLE_ACTION = "Sign-in and team details can't be checked right now. Refresh in a minute.";
+
+const STORE_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNRESET', 'EHOSTUNREACH', '57P01', '57P02', '57P03', '08000', '08001', '08003', '08006']);
+const STORE_TEXT = /connection terminated|the database system is (starting up|in recovery mode|shutting down|not yet accepting connections)|connect ECONNREFUSED|getaddrinfo (ENOTFOUND|EAI_AGAIN)|Connection terminated unexpectedly/i;
+
+/** The error is the database being unreachable (not a bug in the request): answer 503 with STORE_UNAVAILABLE. */
+export function isStoreUnavailable(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: unknown }).code;
+  if (typeof code === 'string' && STORE_CODES.has(code)) return true;
+  const message = (err as { message?: unknown }).message;
+  return typeof message === 'string' && STORE_TEXT.test(message);
+}

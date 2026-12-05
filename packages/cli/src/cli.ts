@@ -4,7 +4,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import nodePath from 'node:path';
 import {
-  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, builderSessionKey, channelVendor, clearToken, configDir, healthView, inboxApprovalWaitText, loadKey, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig,
+  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, builderSessionKey, channelVendor, clearToken, configDir, configSessionStore, healthView, servicesReport, SERVICE_STATE_LABEL, servicesNeedingAttention, inboxApprovalWaitText, loadKey, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig,
   type BuilderBlock, type BuilderSessionInfo, type PendingApproval, type StreamEvent,
 } from '@agentkubeapp/core';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command } from './commands.js';
@@ -163,7 +163,7 @@ export async function main(argv: string[], io0: Io): Promise<number> {
   const { words, flags } = parsed;
   const ui = ui0;
   const base = resolveBase({ flag: flags.base, env: io.env, config: cfg });
-  const sdk = () => new AgentKubeApp({ base, token: cfg.token, privateKey: loadKey(dir), project: flags.project ?? cfg.project, fetch: io.fetch });
+  const sdk = () => new AgentKubeApp({ base, token: cfg.token, privateKey: loadKey(dir), project: flags.project ?? cfg.project, fetch: io.fetch, session: configSessionStore(dir) });
   const needSignIn = () => { if (!cfg.token) throw new UsageError(signedOut(ui)); };
   const notYet = (name: string) => { io.err(`${ui.grey(`aka ${name}: ${NOT_AVAILABLE}`)}\n`); return EXIT_NOT_AVAILABLE; };
   const [w0, w1, ...rest] = words;
@@ -351,7 +351,12 @@ function agentRows(ui: Ui, list: Array<Record<string, unknown>>): string[] {
 async function status(api: AgentKubeApp, cfg: ReturnType<typeof readConfig>, ui: Ui, io: Io, needSignIn: () => void, asJson = false): Promise<number> {
   needSignIn();
   // --json: the server's health view as it answers it (GET /api/health?view=1), as the other commands' --json
-  if (asJson) { io.out(`${JSON.stringify(await healthView(api.client))}\n`); return 0; }
+  if (asJson) {
+    const h = await healthView(api.client);
+    // hosted, the services report rides along (what the console's Services panel shows)
+    const services = h.mode === 'hosted' ? await servicesReport(api.client).then((r) => r.services).catch(() => undefined) : undefined;
+    io.out(`${JSON.stringify(services ? { ...h, services } : h)}\n`); return 0;
+  }
   // capability 29: the fixed "Cloud mode" goes; the console's connection line (sidebar), Update and Licence rows (Settings ›
   // Engine and gateway) come from the server's one rule (GET /api/health?view=1)
   io.out(`${ui.white(cfg.email ?? '?')} ${ui.grey(`· ${cfg.org ?? '?'}`)}\n\n`);
@@ -360,6 +365,14 @@ async function status(api: AgentKubeApp, cfg: ReturnType<typeof readConfig>, ui:
   try {
     const h = await healthView(api.client);
     row('Connection', h.connection.ok ? ui.green(`● ${h.connection.label}`) : ui.amber(`● ${h.connection.label}`));
+    // hosted, each service that isn't active, with what to do (the console's Services panel, from the same report)
+    if (h.mode === 'hosted' && !h.connection.ok) {
+      const need = servicesNeedingAttention(await servicesReport(api.client).catch(() => null));
+      for (const x of need) {
+        row('', `${x.state === 'unavailable' ? ui.red('✗') : ui.amber('!')} ${x.name} ${ui.grey(`· ${SERVICE_STATE_LABEL[x.state]} · ${x.place}`)}`);
+        if (x.action) row('', `  ${ui.grey(x.action)}`);
+      }
+    }
     row('Version', h.update);
     row('Licence', h.licence);
   } catch (e) { row('Connection', ui.red(`● ${(e as Error).message}`)); }
@@ -812,7 +825,7 @@ export async function appHeaderInfo(io: Pick<Io, 'env' | 'fetch'>): Promise<Head
   const dir = configDir(io.env);
   const cfg = readConfig(dir);
   if (!cfg.token) return { kind: 'signed-out', version };
-  const api = new AgentKubeApp({ base: resolveBase({ env: io.env, config: cfg }), token: cfg.token, privateKey: loadKey(dir), fetch: io.fetch });
+  const api = new AgentKubeApp({ base: resolveBase({ env: io.env, config: cfg }), token: cfg.token, privateKey: loadKey(dir), fetch: io.fetch, session: configSessionStore(dir) });
   const info: HeaderInfo = { kind: 'welcome', version, name: (cfg.email ?? '').split('@')[0] || 'you', workspace: cfg.org ?? '?' };
   const [projects, agents, inbox] = await Promise.allSettled([api.projects(), api.agents(), api.inbox(cfg.email ?? '')]);
   if (projects.status === 'fulfilled') info.project = projects.value.default ?? String(projects.value.projects[0]?.slug ?? '–');
