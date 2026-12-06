@@ -476,7 +476,7 @@ describe('§7.2–7.3 show and delete', () => {
     seen = [];
     route({ 'GET /api/agents/hours-bot/packages': { agent: 'hours-bot', packages: [] } });
     t = await run(['hours-bot', 'packages'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages']);
-    expect(t.stdout).toContain('No packages. Libraries this agent’s tools bring show here once installed on your MCP server.');
+    expect(t.stdout).toContain('No packages. Libraries this agent’s tools bring show here once installed on your gateway.');
     for (const argv of [['hours-bot', 'packages', 'remove'], ['hours-bot', 'packages', 'remove', 'a', 'b'], ['hours-bot', 'packages', 'extra']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
   });
   it('a command word is never taken for an agent name', async () => {
@@ -1147,7 +1147,7 @@ describe('§15 tools, skills, mcp', () => {
     const bad = io(); expect(await main(['tools', 'test', 'make-invoice', '--args', 'nope'], bad)).toBe(2);
   });
   it('tools test: an offline gateway gets the §22 message', async () => {
-    route({ 'GET /api/tools': { tools: [] }, 'POST /api/tools/make-invoice/test': { ok: false, error: 'Your MCP server is offline. Start the AgentKubeApp connector again.', ms: 3 } });
+    route({ 'GET /api/tools': { tools: [] }, 'POST /api/tools/make-invoice/test': { ok: false, error: 'Your gateway is offline. Start the AgentKubeApp gateway again.', ms: 3 } });
     const t = await run(['tools', 'test', 'make-invoice'], ['GET /api/tools', 'POST /api/tools/make-invoice/test'], { code: 1 });
     expect(t.stderr).toBe("✗ Your gateway is offline, so make-invoice can't run.\n  Start it: aka gateway start · or check: aka gateway status\n");
   });
@@ -1174,13 +1174,13 @@ describe('§15 tools, skills, mcp', () => {
     expect(seen.map((s) => s.project)).toEqual([undefined, 'alpha']);
   });
   it('mcp: each server in the MCP screen\'s words (the server\'s state and "N tools"); an offline gateway says how to start it', async () => {
-    const A = { servers: [{ name: 'crm', target: 'https://crm.acme.example/mcp', status: 'ok', tools: [{ name: 'a' }, { name: 'b' }], state: 'connected', count: '2 tools' }, { name: 'My MCP server', target: 'connector', status: 'error', error: 'Your MCP server is offline. Start it again.', tools: [], state: 'needs attention', count: '0 tools' }] };
+    const A = { servers: [{ name: 'crm', target: 'https://crm.acme.example/mcp', status: 'ok', tools: [{ name: 'a' }, { name: 'b' }], state: 'connected', count: '2 tools' }, { name: 'Gateway', target: 'connector', status: 'error', error: 'Your gateway is offline. Start it again.', tools: [], state: 'needs attention', count: '0 tools' }] };
     route({ 'GET /api/actions': A });
     const t = await run(['mcp'], ['GET /api/actions']);
     expect(seen[0].query).toBe('?view=1');
     expect(t.stdout).toMatch(/crm +https:\/\/crm\.acme\.example\/mcp · ● connected · 2 tools\n/);
-    expect(t.stdout).toMatch(/My MCP server +connector · ● needs attention · 0 tools · Your MCP server is offline/);
-    expect(t.stdout).toContain("✗ Your gateway is offline, so My MCP server's tools can't run.");
+    expect(t.stdout).toMatch(/Gateway +connector · ● needs attention · 0 tools · Your gateway is offline/);
+    expect(t.stdout).toContain("✗ Your gateway is offline, so Gateway's tools can't run.");
     expect(await runJson(['mcp'])).toEqual(A);
   });
   it('mcp reconnect: the console\'s note from the server, the rows in its words', async () => {
@@ -2407,10 +2407,10 @@ describe('step 2-10: CLI polish and parity', () => {
     route({ 'GET /api/connector': CONNECTOR, 'PUT /api/connector/placement': { ok: true, placement: { default: 'hosted', tools: { 'send-sms': 'connector', lookup: 'connector' } } } });
     const t = await run(['tools', 'runs-on', 'lookup', 'my-server'], ['GET /api/connector', 'PUT /api/connector/placement']);
     expect(seen[1].body).toEqual({ default: 'hosted', tools: { 'send-sms': 'connector', lookup: 'connector' } });
-    expect(t.stdout).toContain('✓ lookup runs on your MCP server');
+    expect(t.stdout).toContain('✓ lookup runs on your gateway');
     seen = [];
     const same = await run(['tools', 'runs-on', 'send-sms', 'my-server'], ['GET /api/connector']);
-    expect(same.stdout).toContain('send-sms already runs on your MCP server.');
+    expect(same.stdout).toContain('send-sms already runs on your gateway.');
     // who may not: the server's refusal, the console's faded title, alone
     seen = [];
     routes['PUT /api/connector/placement'] = () => ({ status: 403, json: { error: 'Runs on · needs write on Deploy (you are Viewer)' } });

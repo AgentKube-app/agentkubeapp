@@ -88,7 +88,7 @@ export async function readPage(args: { url?: unknown; allow?: unknown }, deps: W
     let res: Response; let hops = 0;
     for (;;) {
       await checkTarget(target, allow, resolve);
-      res = await f(target.toString(), { method: 'GET', redirect: 'manual', signal: ac.signal, headers: { accept: 'text/html,text/plain;q=0.9,*/*;q=0.5', 'user-agent': 'agentkubeapp-connector' } });
+      res = await f(target.toString(), { method: 'GET', redirect: 'manual', signal: ac.signal, headers: { accept: 'text/html,text/plain;q=0.9,*/*;q=0.5', 'user-agent': 'agentkubeapp-gateway' } });
       const loc = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
       if (!loc) break;
       if (++hops > WEB_LIMITS.maxRedirects) throw new Error('too many redirects');

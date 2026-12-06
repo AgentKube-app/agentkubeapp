@@ -1,6 +1,6 @@
-# Third-party software in agentkubeapp/connector
+# Third-party software in agentkubeapp/gateway
 
-The connector image runs one file of ours: `/app/connector.mjs`, the minified AgentKubeApp connector. Everything else in the image
+The gateway image runs one file of ours: `/app/connector.mjs`, the minified AgentKubeApp gateway. Everything else in the image
 is third-party open source, installed unchanged from its publisher. Each is under its own licence, listed below. The full
 licence texts are in the image: Debian packages under `/usr/share/doc/<package>/copyright`, and Python and Node packages in
 their package folders under `/opt/venv` and `/opt/node-libs`.

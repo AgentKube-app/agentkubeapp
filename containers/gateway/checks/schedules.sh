@@ -1,7 +1,7 @@
 #!/bin/sh
 # The gateway clock's Docker check (scheduled runs, ; AgentKubeApp's internal notes section 3). Run from the
 # repository root; everything runs in throwaway containers, nothing on the host but the esbuild bundling of the fake engine:
-#   sh containers/gateway/checks/schedules.sh [image]        (default agentkubeapp/connector:sched-test)
+#   sh containers/gateway/checks/schedules.sh [image]        (default agentkubeapp/gateway:sched-test)
 # 1. A fake engine (schedules-engine.ts, from wire.ts only) runs in a throwaway container of the image; the real connector
 #    (the image's own bundle, as user 1001) runs in a second one sharing its network, pairs, gets one schedules.sync (every
 #    30 s) and fires over its signed PATHS.events call.
@@ -9,7 +9,7 @@
 #    The schedule is not synced again: the second connector must read it from /data/config/schedules.json.
 # PASS when: at least 3 fires, no slot twice, consecutive slots 30 s apart, meta.hello reports the schedule.
 set -eu
-IMAGE="${1:-agentkubeapp/connector:sched-test}"
+IMAGE="${1:-agentkubeapp/gateway:sched-test}"
 FIRST="${FIRST_SECONDS:-70}"
 SECOND="${SECOND_SECONDS:-45}"
 OUT="$(mktemp -d)"

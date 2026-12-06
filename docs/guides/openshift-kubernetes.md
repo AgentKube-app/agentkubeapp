@@ -1,6 +1,6 @@
 # OpenShift and Kubernetes
 
-About 5 minutes to run the connector in a cluster. The same rules apply to the enterprise runtime image.
+About 5 minutes to run the gateway in a cluster. The same rules apply to the enterprise runtime image.
 
 **On this page**
 
@@ -25,25 +25,25 @@ Podman works the same way.
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: agentkubeapp-connector }
+metadata: { name: agentkubeapp-gateway }
 spec:
   replicas: 1
-  selector: { matchLabels: { app: agentkubeapp-connector } }
+  selector: { matchLabels: { app: agentkubeapp-gateway } }
   template:
-    metadata: { labels: { app: agentkubeapp-connector } }
+    metadata: { labels: { app: agentkubeapp-gateway } }
     spec:
       securityContext:
         runAsNonRoot: true
       containers:
         - name: connector
-          image: agentkubeapp/connector
+          image: agentkubeapp/gateway
           env:
             - name: AGENTKUBEAPP_PAIR
               valueFrom: { secretKeyRef: { name: agentkubeapp-pairing, key: code, optional: true } }
           volumeMounts: [{ name: data, mountPath: /data }]
       volumes:
         - name: data
-          persistentVolumeClaim: { claimName: agentkubeapp-connector }
+          persistentVolumeClaim: { claimName: agentkubeapp-gateway }
 ```
 
 Run **one** replica per pairing: the identity lives in the `/data` volume. No Service or Ingress is needed; the

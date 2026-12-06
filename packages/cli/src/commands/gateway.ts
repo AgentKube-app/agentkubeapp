@@ -18,6 +18,7 @@ import {
 import { COMMANDS } from '../commands.js';
 import { SYM, cliVersion, headerLine, makeUi, type Ui } from '../ui/index.js';
 import type { Io } from '../cli.js';
+import { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME } from '@agentkubeapp/core'; // one source for the gateway's names
 
 // ---- Docker -----------------------------------------------------------------------------------------------------------
 
@@ -49,9 +50,9 @@ export interface GatewayIo extends Io {
 /** The images when the server sends none (an older server): the server's own list otherwise (capability 20: the console
  *  and the CLI offer the same three, dev preselected). */
 export const GATEWAY_IMAGES = {
-  standard: { n: '1', label: 'Standard', note: 'Node, Python, Chromium, document tools', ref: 'agentkubeapp/connector:latest', sandbox: 'always' },
-  dev: { n: '2', label: 'Standard + app development', note: 'adds npm, dotnet, cloud CLIs', ref: 'agentkubeapp/connector:dev', sandbox: 'choice' },
-  slim: { n: '3', label: 'Slim', note: 'Node only', ref: 'agentkubeapp/connector:slim', sandbox: 'none' },
+  standard: { n: '1', label: 'Standard', note: 'Node, Python, Chromium, document tools', ref: `${GATEWAY_IMAGE}:latest`, sandbox: 'always' },
+  dev: { n: '2', label: 'Standard + app development', note: 'adds npm, dotnet, cloud CLIs', ref: `${GATEWAY_IMAGE}:dev`, sandbox: 'choice' },
+  slim: { n: '3', label: 'Slim', note: 'Node only', ref: `${GATEWAY_IMAGE}:slim`, sandbox: 'none' },
 } as const satisfies Record<GatewayPairImage, { n: string; label: string; note: string; ref: string; sandbox: GatewayInstallOption['sandbox'] }>;
 export type GatewayImage = keyof typeof GATEWAY_IMAGES;
 export const DEFAULT_IMAGE: GatewayImage = 'dev';
@@ -68,8 +69,8 @@ const imageOf = (images: Offer[], s: string | null | undefined): Offer | undefin
 };
 
 /** The console's own names (its Docker commands and Switch image use them), so both manage the same gateway. */
-export const DEFAULT_NAME = 'agentkubeapp-connector';
-export const DEFAULT_VOLUME = 'agentkubeapp-connector';
+export const DEFAULT_NAME = GATEWAY_CONTAINER;
+export const DEFAULT_VOLUME = GATEWAY_VOLUME;
 /** Where the image keeps the seccomp profile (connect-gateway.md, Run it sealed). */
 export const SECCOMP_IN_IMAGE = '/usr/share/agentkubeapp/seccomp.json';
 
@@ -452,7 +453,7 @@ async function status(c: Ctx): Promise<number> {
     // R9: the server now says each gateway's isolation (the console's "Sealed" on its row); the local log and the sandbox
     // route first, as before
     const iso = (isThis ? sealed ?? apiIsolation : mine.length === 1 ? apiIsolation : null) ?? g.isolation ?? null;
-    const meta = [`connector ${g.version.replace(/^v/, '')}`, ...(g.wire ? [`wire ${g.wire}`] : []), ...(flavour ? [`${flavour} image`] : []), ...(iso ? [iso] : [])];
+    const meta = [`gateway ${g.version.replace(/^v/, '')}`, ...(g.wire ? [`wire ${g.wire}`] : []), ...(flavour ? [`${flavour} image`] : []), ...(iso ? [iso] : [])];
     io.out(`  ${dot}  ${ui.white(g.label)}  ${ui.grey(meta.join(' · '))}\n`);
     const facts = [`${ui.grey('Tools')}     ${g.tools.length}`, ...(g.state !== 'online' ? [`${ui.grey('Last seen')} ${ago(g.lastSeen)}`] : []), ...(isThis ? [`${ui.grey('Folder')} ${tilde(c.gdir)}`] : [])];
     io.out(`  ${facts.join('  ·  ')}\n`);
@@ -529,7 +530,7 @@ async function update(c: Ctx): Promise<number> {
   await dockerOk(c, r, 'Could not start the gateway again');
   const on = await waitOnline(c, s.name, (st) => st.connectors.find((x) => (s.connectorId ? x.id === s.connectorId : true) && seenSince(x, startedAt)));
   if (!on) { io.out(` ${ui.amber('started, not online yet')}\n  ${ui.grey('Check: aka gateway logs')}\n`); return 1; }
-  io.out(` ${ui.green(`${SYM.ok} online`)} ${ui.grey(`· connector ${on.version.replace(/^v/, '')}`)}\n`);
+  io.out(` ${ui.green(`${SYM.ok} online`)} ${ui.grey(`· gateway ${on.version.replace(/^v/, '')}`)}\n`);
   return 0;
 }
 
@@ -722,6 +723,6 @@ async function disconnect(c: Ctx, rest: string[]): Promise<number> {
     if (!/^y/i.test((a ?? '').trim())) { io.out(`  ${ui.grey('Nothing changed.')}\n`); return 0; }
   }
   const r = await gatewayDisconnect(api, g.id);
-  io.out(`  ${ui.ok(r.message ?? `Disconnected ${g.label || 'your MCP server'}`)} ${ui.grey(`· ${g.id.slice(0, 12)} · its container keeps running until you stop it (aka gateway stop)`)}\n`);
+  io.out(`  ${ui.ok(r.message ?? `Disconnected ${g.label || 'your gateway'}`)} ${ui.grey(`· ${g.id.slice(0, 12)} · its container keeps running until you stop it (aka gateway stop)`)}\n`);
   return 0;
 }

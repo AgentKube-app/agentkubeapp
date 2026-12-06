@@ -7,12 +7,13 @@
 //   - the rows of Deploy › 4 · Environments: where each runs, the version its runtime reports, its connection (one rule:
 //     a runtime seen within 25 minutes is connected), and the runtimes that check in without a definition;
 //   - the Env choices of a target (a local target runs as `local`; a cloud target gets the names plus dev and prod);
-//   - the deploy image (`agentkubeapp/connector:<latest>`, the one the console shows), the target cards' words and the
+//   - the deploy image (`agentkubeapp/gateway:<latest>`, the one the console shows), the target cards' words and the
 //     action button's label.
 // Nothing here deploys: the deploy files are rendered, saved and run by the person.
 
+import { GATEWAY_IMAGE } from './gateway-names.js';
 /** The connector image every command and rendered file names. Never agentkubeapp/runtime. */
-export const DEPLOY_IMAGE = 'agentkubeapp/connector';
+export const DEPLOY_IMAGE = GATEWAY_IMAGE; // one name, from gateway-names.ts
 export const DEFAULT_DEPLOY_PORT = 4000;
 /** The image of a deploy: the connector at the newest published version (`latest` when none is published). */
 export function imageFor(latest: string | null | undefined): string {

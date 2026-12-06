@@ -1,6 +1,6 @@
 # Configuration
 
-Settings files in the agent folder, and environment variables for the runtime and the connector.
+Settings files in the agent folder, and environment variables for the runtime and the gateway.
 
 **On this page**
 
@@ -50,7 +50,7 @@ The values shown for `orchestration`, `telemetry`, `files` and `memory.keep_dail
 
 ## Runtime environment
 
-For the self-hosted runtime image. The connector ignores these.
+For the self-hosted runtime image. The gateway ignores these.
 
 | Variable | Meaning |
 |---|---|

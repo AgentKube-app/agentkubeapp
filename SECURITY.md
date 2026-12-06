@@ -13,7 +13,7 @@ reasonable time to release a fix before you disclose the issue.
 
 ## Supported versions
 
-Security fixes go into the latest release of each package and the latest tags of the `agentkubeapp/connector` image.
+Security fixes go into the latest release of each package and the latest tags of the `agentkubeapp/gateway` image.
 
 ## Scope
 

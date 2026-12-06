@@ -17,7 +17,7 @@ export const AREA_COMMANDS: CommandInfo[] = [
   { name: 'projects', usage: 'aka projects [--json]', does: 'list projects', operation: 'GET /api/projects' },
   { name: 'show', usage: 'aka <agent> show [--json]', does: 'an agent\'s steps, guardrails, tools, knowledge, memory and last change', operation: 'GET /api/agents, /api/agents/:name' },
   { name: 'delete', usage: 'aka <agent> delete [--yes] [--keep-memory | --remove-memory]', does: 'delete an agent and its files; keeps its memory unless --remove-memory (asks, default keep), then the name to confirm', operation: 'GET /api/agents/:name; DELETE /api/agents/:name[?keepMemory=1]' },
-  { name: 'packages', usage: 'aka <agent> packages [--json]', does: 'the packages an agent\'s tools installed on your MCP server', operation: 'GET /api/agents/:name/packages' },
+  { name: 'packages', usage: 'aka <agent> packages [--json]', does: 'the packages an agent\'s tools installed on your gateway', operation: 'GET /api/agents/:name/packages' },
   { name: 'packages remove', usage: 'aka <agent> packages remove <tool>', does: 'remove a tool\'s installed packages for an agent; the next run installs them again', operation: 'GET /api/agents/:name/packages; DELETE /api/agents/:name/packages/:tool' },
   { name: 'steps', usage: 'aka <agent> steps [--json]', does: 'an agent\'s steps as the console\'s Steps page shows them: each card, its hand-off and routing lines, Guardrails', operation: 'GET /api/agents/:name/steps' },
   { name: 'steps set', usage: 'aka <agent> steps set --file <agent.md|steps.json> [--yes]', does: 'Steps › Save with a whole edited file (an agent file, or the file of `steps --json`); asks first', operation: 'GET, PUT /api/agents/:name/steps' },

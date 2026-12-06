@@ -1,7 +1,7 @@
 // The messages for things that aren't right (cli-look-and-feel.md §22), from what the API answers.
 import type { Ui } from '../ui/index.js';
 
-/** The API says the person's gateway (their connector, "My MCP server") isn't reachable. */
+/** The API says the person's gateway (their connector, "Gateway") isn't reachable. */
 export const isGatewayOffline = (message: string) => /\b(MCP server|gateway|connector) is offline\b/i.test(message);
 
 /** The API refused because of the plan: a `limit` in the answer, or the plan's limit or allowance in the message. */

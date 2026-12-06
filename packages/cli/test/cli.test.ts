@@ -244,7 +244,7 @@ describe('command → operation', () => {
     routes['GET /api/deploy/latest'] = () => ({ json: { version: '1.4' } });
     routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
     let query = '';
-    routes['GET /api/deploy/cloudrun'] = (_b, url) => { query = url.search; return { json: { target: { id: 'cloudrun' }, components: ['runtime', 'memory'], files: [{ name: 'service.yaml', content: 'image: agentkubeapp/connector:1.4\n' }, { name: 'memory-init.sh', content: '#!/bin/sh\n' }], commands: ['gcloud run services replace service.yaml'], steps: ['Run it.'], envKeys: [] } }; };
+    routes['GET /api/deploy/cloudrun'] = (_b, url) => { query = url.search; return { json: { target: { id: 'cloudrun' }, components: ['runtime', 'memory'], files: [{ name: 'service.yaml', content: 'image: agentkubeapp/gateway:1.4\n' }, { name: 'memory-init.sh', content: '#!/bin/sh\n' }], commands: ['gcloud run services replace service.yaml'], steps: ['Run it.'], envKeys: [] } }; };
     const t = io(); t.cwd = cwd;
     expect(await main(['deploy', 'faq', 'prod'], t), t.stderr).toBe(0);
     expect(new URLSearchParams(query).toString()).toBe('port=4000&components=runtime%2Cmemory&environment=prod');
@@ -252,7 +252,7 @@ describe('command → operation', () => {
     expect(t.stdout).toContain('gcloud run services replace service.yaml');
     expect(t.stdout).toContain('Deploy to Google · prod · files saved');
     const { readFileSync } = await import('node:fs');
-    expect(readFileSync(path.join(cwd, 'out', 'deploy-cloudrun-prod', 'service.yaml'), 'utf8')).toBe('image: agentkubeapp/connector:1.4\n');
+    expect(readFileSync(path.join(cwd, 'out', 'deploy-cloudrun-prod', 'service.yaml'), 'utf8')).toBe('image: agentkubeapp/gateway:1.4\n');
     // a production cloud deploy needs the production role: refused first, with the button's label, nothing rendered
     routes['GET /api/environments'] = () => ({ json: { ...ENV_VIEW, can: { ...ENV_VIEW.can, deployProd: { allowed: false, reason: 'needs write on Deploy in production (you are Developer)' } } } });
     seen = [];

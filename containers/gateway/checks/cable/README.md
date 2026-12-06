@@ -6,10 +6,10 @@ with a known design, document, script or app, and records what the request carri
 - `image_shown=yes`: a shared image;
 - `revision=yes`: the previous version.
 
-Run it as a container beside the test stack. It runs with the connector image's Python:
+Run it as a container beside the test stack. It runs with the gateway image's Python:
 
     docker run --rm --name fake-ai --network <stack network> -v "$PWD/containers/gateway/checks/cable/fake-ai.py:/f.py:ro" \
-      --entrypoint python3 agentkubeapp/connector:latest /f.py
+      --entrypoint python3 agentkubeapp/gateway:latest /f.py
 
 Point the test workspace's `providers.yaml` at it (`protocol: openai-chat`, `base_url: http://fake-ai:8080/v1`). Save it
 through Settings (`PUT /api/providers`), which reloads the providers.

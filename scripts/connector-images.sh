@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION="${1:-dev-$(date +%Y%m%d)}"
 ENGINE="${CONTAINER:-docker}"
-REPO="agentkubeapp/connector"
+REPO="agentkubeapp/gateway"
 OUT="build/connector-images/${VERSION}"
 mkdir -p "$OUT"
 

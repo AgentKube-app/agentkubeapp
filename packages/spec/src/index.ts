@@ -88,3 +88,4 @@ export {
   conversationAppPreview, safeLinkHref, appPreviewForLink, type AppPreview,
 } from './app-preview.js';
 export { DOWNLOAD_ALL_ZIP, DOWNLOAD_ALL_ZIP_TITLE, conversationZipName, storedZip } from './files-zip.js';
+export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE } from './gateway-names.js';

@@ -1,4 +1,5 @@
-// The AgentKubeApp connector's entry point (agentkubeapp/connector). It pairs once with the code from the console, then
+// The AgentKubeApp gateway's entry point (agentkubeapp/gateway). It pairs once with the code from the console, then
+// customers call this the gateway (image agentkubeapp/gateway, container agentkubeapp-gateway); "connector" is its internal name only.
 // long-polls AgentKubeApp for work forever, backing off while AgentKubeApp cannot be reached. It never runs as root, listens on
 // no port (except the app preview router on 8800, only when AGENTKUBEAPP_PREVIEW_LOCAL is set), and writes only to its data folder. AgentKubeApp's internal notes, section A.
 import { existsSync, realpathSync } from 'node:fs';
@@ -78,7 +79,7 @@ export async function main(o: MainOptions = {}): Promise<number> {
   const signal = o.signal;
 
   if ((o.getuid ? o.getuid() : process.getuid?.()) === 0) {
-    log('refusing to run as root: run the connector as an unprivileged user (the image runs as user 1001)');
+    log('refusing to run as root: run the gateway as an unprivileged user (the image runs as user 1001)');
     return 1;
   }
   let url: string;
@@ -90,7 +91,7 @@ export async function main(o: MainOptions = {}): Promise<number> {
   const code = (env.AGENTKUBEAPP_PAIR ?? '').trim();
   let identity = await loadIdentity(dataDir);
   if (!isPaired(identity) || (code && identity.codeHash !== sha256(code))) {
-    if (!code) { log('not paired yet: start the connector with AGENTKUBEAPP_PAIR set to the code shown in AgentKubeApp (Actions, Run your own MCP server)'); return 1; }
+    if (!code) { log('not paired yet: start the gateway with AGENTKUBEAPP_PAIR set to the code shown in AgentKubeApp (Settings, Engine and gateway, Pair a gateway)'); return 1; }
     // A fresh key for each new pairing, kept on disk (pending) first, so a crash mid-pairing never loses it.
     const pending = await loadIdentity(dataDir, true);
     const keys = pending && pending.codeHash === sha256(code) ? pending : { ...newKeyPair(), codeHash: sha256(code) };
@@ -103,14 +104,14 @@ export async function main(o: MainOptions = {}): Promise<number> {
         identity = { publicKey: keys.publicKey, privateKey: keys.privateKey, codeHash: keys.codeHash, connectorId: r.connectorId, org: r.org, serverKey: r.serverKey };
         await saveIdentity(dataDir, identity);
         await dropPending(dataDir);
-        log(`paired: connector ${r.connectorId}`);
+        log(`paired: gateway ${r.connectorId}`);
         break;
       } catch (e) {
         if (signal?.aborted) return 0;
         if (e instanceof HttpError && e.status >= 400 && e.status < 500 && e.status !== 429) {
           await dropPending(dataDir);
-          if (isPaired(identity)) { log(`the new pairing code was refused (${e.message}); keeping this connector's existing pairing`); break; }
-          log(`pairing refused (${e.message}): the code may be used or expired; make a new one in AgentKubeApp and start the connector with it`);
+          if (isPaired(identity)) { log(`the new pairing code was refused (${e.message}); keeping this gateway's existing pairing`); break; }
+          log(`pairing refused (${e.message}): the code may be used or expired; make a new one in AgentKubeApp and start the gateway with it`);
           return 1;
         }
         const wait = backoffMs(++failures);
@@ -144,7 +145,7 @@ export async function main(o: MainOptions = {}): Promise<number> {
   } else if (previewUrl) log('app previews: off (they need the conversation sandbox)');
   const runner = new Runner({ dataDir, env, fetchImpl: o.toolFetch, log, render: chromiumRenderer(findChromium()), capabilities, sandbox, schedules, appPreviews });
   runnerRef = runner;
-  if (!sandbox) log('sandbox: off (command tools run as the connector\'s own user)');
+  if (!sandbox) log('sandbox: off (command tools run as the gateway\'s own user)');
   log(`image: ${capabilities.flavour}; can run: ${capabilities.commands.join(', ') || 'node'}`);
   await runner.load();
   // Retention (item 5): files are kept until the conversation is deleted, unless AGENTKUBEAPP_FILES_KEEP_DAYS is above 0 (the
@@ -211,7 +212,7 @@ export async function main(o: MainOptions = {}): Promise<number> {
       if (signal?.aborted) break;
       const wait = backoffMs(++failures);
       const why = e instanceof HttpError && (e.status === 401 || e.status === 403)
-        ? `AgentKubeApp refused this connector (${e.message}); if it was disconnected in the console, make a new code and start the connector with it`
+        ? `AgentKubeApp refused this gateway (${e.message}); if it was disconnected in the console, make a new code and start the connector with it`
         : `cannot reach AgentKubeApp (${(e as Error).message})`;
       log(`${why}; trying again in ${Math.round(wait / 1000)} s`);
       await sleep(wait, signal);

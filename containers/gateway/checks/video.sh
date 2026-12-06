@@ -2,12 +2,12 @@
 # FX-RT (problem 8): the live encode check in the gateway image, as an arbitrary user (--user 12345:0, as rootless Podman
 # and OpenShift run it; AGENTKUBEAPP_SANDBOX_SAME_UID=1 lets such a user run tools as itself). Run from the agentkubeapp repository root, with the connector bundle built from this checkout
 # (npm run bundle -w @agentkubeapp/connector):
-#   sh containers/gateway/checks/video.sh [image]          (default agentkubeapp/connector:v3)
+#   sh containers/gateway/checks/video.sh [image]          (default agentkubeapp/gateway:v3)
 # It runs video-harness.ts twice in throwaway containers: with the image's own supervisor (before the fix: the default
 # x264 encode at 1080x1920 runs out of its data-size limit, sv-21) and with this checkout's (after: both encodes work).
 # Needs network (PyPI for imageio-ffmpeg 0.5.1).
 set -eu
-IMAGE="${1:-agentkubeapp/connector:v3}"
+IMAGE="${1:-agentkubeapp/gateway:v3}"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 node containers/gateway/checks/sandbox-bundle.mjs "$OUT/check.mjs" video-harness.ts

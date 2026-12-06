@@ -36,7 +36,7 @@ See [`public/reference/providers.md`](../public/reference/providers.md) for ever
 ## Tool secrets
 
 Tool files name the secrets they need as `${VAR}`. Put the values in `.env` (never committed) or in your key vault.
-The gateway reads them at run time. Tool code runs as a separate user and cannot read the connector's own keys or
+The gateway reads them at run time. Tool code runs as a separate user and cannot read the gateway's own keys or
 `/data/.env`.
 
 ## Runtime secrets (self-hosted)

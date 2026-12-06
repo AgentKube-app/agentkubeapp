@@ -121,7 +121,7 @@ See [Go live](../guides/go-live.md) for every widget option.
 
 ### 7. Optional: connect your gateway
 
-The gateway (the connector container) runs your tools on your own machine, next to your data. It connects out to
+The gateway (the gateway container) runs your tools on your own machine, next to your data. It connects out to
 AgentKube.app over HTTPS and listens on no port.
 
 1. Open **Settings** › **Engine and gateway** and select **Pair a gateway**. You get a one-time pairing code and a
@@ -129,15 +129,15 @@ AgentKube.app over HTTPS and listens on no port.
 2. Run the command on your machine:
 
    ```bash
-   docker run -d --name agentkubeapp-connector --restart unless-stopped \
+   docker run -d --name agentkubeapp-gateway --restart unless-stopped \
      -e AGENTKUBEAPP_PAIR=<code> \
-     -v agentkubeapp-connector:/data agentkubeapp/connector
+     -v agentkubeapp-gateway:/data agentkubeapp/gateway
    ```
 
 3. Check that it is running:
 
    ```bash
-   docker logs agentkubeapp-connector
+   docker logs agentkubeapp-gateway
    ```
 
 4. Back in **Settings** › **Engine and gateway**, **Connection** shows the gateway as connected.

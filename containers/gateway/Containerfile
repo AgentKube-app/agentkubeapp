@@ -1,4 +1,4 @@
-# agentkubeapp/connector (the standard tag, the default; ): the customer's MCP server, ready to run the tools
+# agentkubeapp/gateway (the standard tag, the default; ): the customer's gateway (tools, MCP servers, sandbox), ready to run the tools
 # from the examples with nothing installed later. It runs on the customer's machine, calls out to AgentKubeApp over HTTPS and
 # listens on no port.
 #   APIs (Twilio, Gmail, any REST): Node 24, Python 3 with requests, curl, jq
@@ -13,8 +13,8 @@
 #   The conversation sandbox (item 6a): bubblewrap, socat, the tools user (1002) and akc-drop; the installer's npm in
 #   /opt/installer (not on PATH) for tools.prepare
 # App development and the cloud CLIs are the dev tag (Containerfile.dev). Today's Node-only image is the slim tag.
-# Build from the repository root:  docker build -f containers/gateway/Containerfile -t agentkubeapp/connector .
-#                                  podman build -f containers/gateway/Containerfile --ignorefile containers/gateway/Containerfile.dockerignore -t agentkubeapp/connector .
+# Build from the repository root:  docker build -f containers/gateway/Containerfile -t agentkubeapp/gateway .
+#                                  podman build -f containers/gateway/Containerfile --ignorefile containers/gateway/Containerfile.dockerignore -t agentkubeapp/gateway .
 # Never root: user 1001, writable only /data. Still no IP: our part is the one minified bundle, checked below;
 # everything else is third-party open source, listed in THIRD-PARTY-NOTICES.md inside the image.
 
@@ -99,7 +99,7 @@ COPY --from=build /out/connector.mjs /app/connector.mjs
 COPY --chmod=755 packages/connector/blocks/agentkube-block /usr/local/bin/agentkube-block
 COPY containers/gateway/THIRD-PARTY-NOTICES.md /usr/share/doc/agentkubeapp/THIRD-PARTY-NOTICES.md
 # The gateway's seccomp profile (F5 C), inside the image so owners can save it next to their run command:
-#   docker run --rm --entrypoint cat agentkubeapp/connector /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json
+#   docker run --rm --entrypoint cat agentkubeapp/gateway /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json
 COPY containers/gateway/seccomp.json /usr/share/agentkubeapp/seccomp.json
 # Libraries belong to root and are read-only for the connector's user. /data (group 0, group write) is the only writable
 # place, so rootless Podman and OpenShift's arbitrary user ids work; tools work in /data/work and /data/sessions.

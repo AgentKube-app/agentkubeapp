@@ -16,8 +16,8 @@ About 3 minutes to choose how you run AgentKubeApp. Every option runs the same a
 | Option | You run | Data and tool runs | Start here |
 |---|---|---|---|
 | **Hosted** (Free, Developer) | nothing | AgentKube.app, encrypted per organization | [Getting started](getting-started.md) |
-| **Hosted with your gateway** (Business) | the connector container | your machine or cloud | [Connect your gateway](../guides/connect-gateway.md) |
-| **Self-hosted** (Enterprise) | the runtime image and the connector | your infrastructure, including isolated networks | [Self-hosted and air-gapped](../guides/self-hosted.md) |
+| **Hosted with your gateway** (Business) | the gateway container | your machine or cloud | [Connect your gateway](../guides/connect-gateway.md) |
+| **Self-hosted** (Enterprise) | the runtime image and the gateway | your infrastructure, including isolated networks | [Self-hosted and air-gapped](../guides/self-hosted.md) |
 | **From source** | this repository | your machine | [CLI](../reference/cli.md) |
 
 ## Hosted
@@ -26,7 +26,7 @@ Sign up and build. Nothing to install. See [Accounts](accounts.md).
 
 ## Hosted with your gateway
 
-The console and the engine stay hosted. Your tools run in the connector container on your side, which dials out to
+The console and the engine stay hosted. Your tools run in the gateway container on your side, which dials out to
 AgentKube.app and listens on no port. See [Architecture](../concepts/architecture.md).
 
 ## Self-hosted (Enterprise)
@@ -37,11 +37,11 @@ once. See [Self-hosted and air-gapped](../guides/self-hosted.md) and [Deploy](..
 
 ## From source
 
-The open packages and the connector image build locally:
+The open packages and the gateway image build locally:
 
 ```bash
 npm ci && npm run build
-docker build -f containers/gateway/Containerfile -t agentkubeapp/connector .
+docker build -f containers/gateway/Containerfile -t agentkubeapp/gateway .
 ```
 
 ## Related
