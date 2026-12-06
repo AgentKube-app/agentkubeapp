@@ -45,9 +45,9 @@ The full table of contents is in **[docs/README.md](docs/README.md)**:
 | `packages/api` | The Platform API contract (`openapi.yaml`) |
 | `packages/providers` | Model adapters: Anthropic, OpenAI-compatible, Gemini, Bedrock, and the provider registry |
 | `packages/tools` | Tool files (`@agentkubeapp/tools`): the `TOOL.md` parser, the tool runner (sql, http, command), HTML to text, the Northwind demo tools and data |
-| `packages/connector` | The connector: runs your tools on your machine and connects out (image `agentkubeapp/connector`) |
+| `packages/connector` | The gateway: runs your tools on your machine and connects out (image `agentkubeapp/gateway`) |
 | `packages/licence-check` | Verifies AgentKubeApp licence tokens with the public key |
-| `containers/gateway` | The `agentkubeapp/connector` image: standard, dev and slim tags |
+| `containers/gateway` | The `agentkubeapp/gateway` image: standard, dev and slim tags |
 | `examples/northwind` | A synthetic example workspace |
 | `docs/` | The documentation |
 
@@ -57,7 +57,7 @@ The full table of contents is in **[docs/README.md](docs/README.md)**:
 npm ci
 npm run build          # also runs the boundary check
 npm test
-docker build -f containers/gateway/Containerfile -t agentkubeapp/connector .
+docker build -f containers/gateway/Containerfile -t agentkubeapp/gateway .
 ```
 
 ## Contributing

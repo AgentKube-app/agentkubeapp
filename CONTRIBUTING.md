@@ -16,8 +16,8 @@ npm run build      # runs the boundary check first
 npm test           # every package's tests
 ```
 
-Node 24 is the supported version. The connector image builds with Docker or Podman:
-`docker build -f containers/gateway/Containerfile -t agentkubeapp/connector:dev .`. Images never run as root.
+Node 24 is the supported version. The gateway image builds with Docker or Podman:
+`docker build -f containers/gateway/Containerfile -t agentkubeapp/gateway:dev .`. Images never run as root.
 
 ## Rules the build enforces
 

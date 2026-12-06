@@ -44,15 +44,15 @@ const gw = (o: Partial<{ id: string; state: string; tools: number; lastSeen: str
 /** Capability 20: the server's install command as the API sends it (saas gateways.ts installSpec, the same order and
  *  rules), so the tests check that the CLI runs exactly the server's argv. */
 type PairBody = { image?: string; sandbox?: boolean; url?: string; hostname?: string; name?: string; volume?: string; network?: string; ref?: string; seccompFile?: string };
-const REFS: Record<string, string> = { standard: 'agentkubeapp/connector:latest', dev: 'agentkubeapp/connector:dev', slim: 'agentkubeapp/connector:slim' };
+const REFS: Record<string, string> = { standard: 'agentkubeapp/gateway:latest', dev: 'agentkubeapp/gateway:dev', slim: 'agentkubeapp/gateway:slim' };
 /** The gateway start command's app preview port and variable (the CLI's own docker run). */
 const PREVIEW = ['-p', '127.0.0.1:8800:8800', '-e', 'AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:8800'];
 function serverRun(b: PairBody, code?: string): string[] {
   const sealed = b.image === 'slim' ? false : b.image === 'dev' ? b.sandbox !== false : true;
   const file = sealed ? b.seccompFile ?? 'agentkube-seccomp.json' : null;
   const shared = !!b.network && b.network.startsWith('container:');
-  return ['run', '-d', '--name', b.name ?? 'agentkubeapp-connector', '--restart', 'unless-stopped', ...(b.network ? ['--network', b.network] : []), ...(b.hostname && !shared ? ['--hostname', b.hostname] : []),
-    ...(file ? ['--security-opt', `seccomp=${file}`] : []), '-e', `AGENTKUBEAPP_URL=${b.url ?? 'https://agentkube.app'}`, ...(code ? ['-e', `AGENTKUBEAPP_PAIR=${code}`] : []), '-v', `${b.volume ?? 'agentkubeapp-connector'}:/data`, b.ref ?? REFS[b.image ?? 'standard']];
+  return ['run', '-d', '--name', b.name ?? 'agentkubeapp-gateway', '--restart', 'unless-stopped', ...(b.network ? ['--network', b.network] : []), ...(b.hostname && !shared ? ['--hostname', b.hostname] : []),
+    ...(file ? ['--security-opt', `seccomp=${file}`] : []), '-e', `AGENTKUBEAPP_URL=${b.url ?? 'https://agentkube.app'}`, ...(code ? ['-e', `AGENTKUBEAPP_PAIR=${code}`] : []), '-v', `${b.volume ?? 'agentkubeapp-gateway'}:/data`, b.ref ?? REFS[b.image ?? 'standard']];
 }
 const pairRoute = (code: string) => (body: unknown) => { const b = body as PairBody; return { json: { code, expiresAt: now(), image: b.image, install: { image: b.image, args: serverRun(b, code), again: serverRun(b) } } }; };
 const OFFER = { default: 'dev', profile: '/usr/share/agentkubeapp/seccomp.json', images: [
@@ -114,7 +114,7 @@ describe('aka gateway install', () => {
     expect(t.stdout).toContain('Docker 27.3 found');
     expect(t.stdout).toContain('Which image? (Enter: 2)');
     expect(t.stdout).toContain('2 Standard + app development (adds npm, dotnet, cloud CLIs)');
-    expect(t.stdout).toContain('Pulled agentkubeapp/connector:latest');
+    expect(t.stdout).toContain('Pulled agentkubeapp/gateway:latest');
     expect(t.stdout).toContain('Standard · seccomp sandbox');
     expect(t.stdout).toContain('Paired as mac-studio');
     expect(t.stdout).toContain('Running, sealed sandbox');
@@ -122,15 +122,15 @@ describe('aka gateway install', () => {
     // The console's own pairing route, signed with the CLI's token: what the CLI knows about this machine, for the server.
     const seccomp = path.join(home, 'gateway', 'seccomp.json');
     const pair = seen.find((s) => s.key === 'POST /api/connector/pairing')!;
-    expect(pair).toMatchObject({ signed: true, body: { image: 'standard', url: new URL(base).origin, hostname: 'mac-studio', name: 'agentkubeapp-connector', volume: 'agentkubeapp-connector', seccompFile: seccomp } });
+    expect(pair).toMatchObject({ signed: true, body: { image: 'standard', url: new URL(base).origin, hostname: 'mac-studio', name: 'agentkubeapp-gateway', volume: 'agentkubeapp-gateway', seccompFile: seccomp } });
     // The server's command, run as it came: the image's seccomp profile saved in the gateway folder, the named volume, no
     // --user, the code once (the same argv the CLI built before).
     const run = d.calls.find((a) => a[0] === 'run' && a[1] === '-d')!;
-    expect(run).toEqual(['run', '-d', '--name', 'agentkubeapp-connector', '--restart', 'unless-stopped', '--hostname', 'mac-studio', '--security-opt', `seccomp=${seccomp}`, '-e', `AGENTKUBEAPP_URL=${new URL(base).origin}`, '-e', 'AGENTKUBEAPP_PAIR=acme.CODE123', '-v', 'agentkubeapp-connector:/data', 'agentkubeapp/connector:latest']);
+    expect(run).toEqual(['run', '-d', '--name', 'agentkubeapp-gateway', '--restart', 'unless-stopped', '--hostname', 'mac-studio', '--security-opt', `seccomp=${seccomp}`, '-e', `AGENTKUBEAPP_URL=${new URL(base).origin}`, '-e', 'AGENTKUBEAPP_PAIR=acme.CODE123', '-v', 'agentkubeapp-gateway:/data', 'agentkubeapp/gateway:latest']);
     expect(readFileSync(seccomp, 'utf8')).toContain('SCMP_ACT_ERRNO');
-    expect(d.calls).toContainEqual(['run', '--rm', '--entrypoint', 'cat', 'agentkubeapp/connector:latest', '/usr/share/agentkubeapp/seccomp.json']);
+    expect(d.calls).toContainEqual(['run', '--rm', '--entrypoint', 'cat', 'agentkubeapp/gateway:latest', '/usr/share/agentkubeapp/seccomp.json']);
     const saved = JSON.parse(readFileSync(path.join(home, 'gateway', 'gateway.json'), 'utf8'));
-    expect(saved).toMatchObject({ name: 'agentkubeapp-connector', volume: 'agentkubeapp-connector', image: 'standard', connectorId: 'acme.c1', sandbox: true });
+    expect(saved).toMatchObject({ name: 'agentkubeapp-gateway', volume: 'agentkubeapp-gateway', image: 'standard', connectorId: 'acme.c1', sandbox: true });
     const again = [...run]; again.splice(again.indexOf('AGENTKUBEAPP_PAIR=acme.CODE123') - 1, 2);
     expect(saved.again).toEqual(again); // what update starts again: the server's command without the code
     expect(JSON.stringify(saved)).not.toContain('CODE123');
@@ -187,16 +187,16 @@ describe('aka gateway install', () => {
     routes['POST /api/connector/pairing'] = pairRoute('acme.C2');
     const d = fakeDocker({ 'run -d': () => { paired = true; return { code: 0, out: 'cid', err: '' }; } });
     const t = io(d.docker);
-    expect(await main(['gateway', 'install', '--image', 'dev', '--sandbox', '--image-tag', 'agentkubeapp/connector:v3', '--name', 'gw2', '--volume', 'gw2-data', '--network', 'container:fe'], t)).toBe(0);
+    expect(await main(['gateway', 'install', '--image', 'dev', '--sandbox', '--image-tag', 'agentkubeapp/gateway:v3', '--name', 'gw2', '--volume', 'gw2-data', '--network', 'container:fe'], t)).toBe(0);
     expect(t.stdout).not.toContain('Which image?');
     expect(t.stdout).not.toContain('Seccomp sandbox?');
-    expect(t.stdout).toContain('Using the local image agentkubeapp/connector:v3');
+    expect(t.stdout).toContain('Using the local image agentkubeapp/gateway:v3');
     expect(d.calls.some((a) => a[0] === 'pull')).toBe(false);
-    expect(seen.find((s) => s.key === 'POST /api/connector/pairing')!.body).toEqual({ image: 'dev', sandbox: true, url: new URL(base).origin, hostname: 'mac-studio', name: 'gw2', volume: 'gw2-data', network: 'container:fe', ref: 'agentkubeapp/connector:v3', seccompFile: path.join(home, 'gateway', 'seccomp.json') });
+    expect(seen.find((s) => s.key === 'POST /api/connector/pairing')!.body).toEqual({ image: 'dev', sandbox: true, url: new URL(base).origin, hostname: 'mac-studio', name: 'gw2', volume: 'gw2-data', network: 'container:fe', ref: 'agentkubeapp/gateway:v3', seccompFile: path.join(home, 'gateway', 'seccomp.json') });
     const run = d.calls.find((a) => a[0] === 'run' && a[1] === '-d')!;
     expect(run).toContain('gw2'); expect(run).toContain('gw2-data:/data'); expect(run.join(' ')).toContain('--network container:fe');
     expect(run).not.toContain('--hostname'); // a shared network namespace has the other container's name
-    expect(run[run.length - 1]).toBe('agentkubeapp/connector:v3');
+    expect(run[run.length - 1]).toBe('agentkubeapp/gateway:v3');
   });
 
   it('without Docker it stops at step 1: only the status read (for the rule and the images), no code', async () => {
@@ -218,7 +218,7 @@ describe('aka gateway install', () => {
     const t = io(d.docker);
     expect(await main(['gateway', 'install', '--image', 'standard'], t)).toBe(0);
     const run = d.calls.find((a) => a[0] === 'run' && a[1] === '-d')!;
-    expect(run).toEqual(['run', '-d', '--name', 'agentkubeapp-connector', '--restart', 'unless-stopped', '--hostname', 'mac-studio', '--security-opt', `seccomp=${path.join(home, 'gateway', 'seccomp.json')}`, '-e', `AGENTKUBEAPP_URL=${new URL(base).origin}`, '-e', 'AGENTKUBEAPP_PAIR=acme.OLD', ...PREVIEW, '-v', 'agentkubeapp-connector:/data', 'agentkubeapp/connector:latest']);
+    expect(run).toEqual(['run', '-d', '--name', 'agentkubeapp-gateway', '--restart', 'unless-stopped', '--hostname', 'mac-studio', '--security-opt', `seccomp=${path.join(home, 'gateway', 'seccomp.json')}`, '-e', `AGENTKUBEAPP_URL=${new URL(base).origin}`, '-e', 'AGENTKUBEAPP_PAIR=acme.OLD', ...PREVIEW, '-v', 'agentkubeapp-gateway:/data', 'agentkubeapp/gateway:latest']);
   });
 
   it('when the pairing route is refused it says what is missing and points to Settings › Engine and gateway', async () => {
@@ -243,10 +243,10 @@ describe('aka gateway install', () => {
 
   it('an existing container of that name is left alone', async () => {
     signIn();
-    const d = fakeDocker({ 'container inspect': { code: 0, out: 'running|agentkubeapp/connector:latest\n', err: '' } });
+    const d = fakeDocker({ 'container inspect': { code: 0, out: 'running|agentkubeapp/gateway:latest\n', err: '' } });
     const t = io(d.docker);
     expect(await main(['gateway', 'install', '--image', 'standard'], t)).toBe(1);
-    expect(t.stderr).toContain('A container called agentkubeapp-connector already exists');
+    expect(t.stderr).toContain('A container called agentkubeapp-gateway already exists');
     expect(d.calls.some((a) => a[0] === 'rm' || (a[0] === 'run' && a[1] === '-d'))).toBe(false);
   });
 
@@ -279,13 +279,13 @@ describe('aka gateway status, start, stop, logs, update', () => {
 
   it('status: online, name, version, image, sealed, tools, folder, from the API, and the local container', async () => {
     await saved();
-    const d = fakeDocker({ 'container inspect': { code: 0, out: 'running|agentkubeapp/connector:latest\n', err: '' } });
+    const d = fakeDocker({ 'container inspect': { code: 0, out: 'running|agentkubeapp/gateway:latest\n', err: '' } });
     const t = io(d.docker);
     expect(await main(['gateway', 'status'], t)).toBe(0);
-    expect(t.stdout).toContain('● online  mac-studio  connector 2026.11 · standard image · sealed');
+    expect(t.stdout).toContain('● online  mac-studio  gateway 2026.11 · standard image · sealed');
     expect(t.stdout).toContain('Tools     23');
     expect(t.stdout).toContain(`Folder ${path.join(home, 'gateway')}`);
-    expect(t.stdout).toContain('Container akv3-gw  · running  · agentkubeapp/connector:latest');
+    expect(t.stdout).toContain('Container akv3-gw  · running  · agentkubeapp/gateway:latest');
   });
 
   it('status shows wire when the API sends it (capability 20: the API sends wire; it has no "last work"), and offline with last seen; --json is the API\'s answer', async () => {
@@ -294,7 +294,7 @@ describe('aka gateway status, start, stop, logs, update', () => {
     routes['GET /api/connector'] = () => ({ json: api });
     const t = io(fakeDocker().docker);
     expect(await main(['gateway', 'status'], t)).toBe(0);
-    expect(t.stdout).toContain('● offline  mac-studio  connector 2026.11 · wire 2 · standard image');
+    expect(t.stdout).toContain('● offline  mac-studio  gateway 2026.11 · wire 2 · standard image');
     expect(t.stdout).not.toContain('Last work');
     expect(t.stdout).toContain('Last seen 5 min ago');
     expect(t.stdout).toContain('not on this machine');
@@ -313,8 +313,8 @@ describe('aka gateway status, start, stop, logs, update', () => {
     const u = fakeDocker();
     expect(await main(['gateway', 'update'], io(u.docker))).toBe(0);
     const run = u.calls.find((a) => a[0] === 'run' && a[1] === '-d')!;
-    expect(run).toEqual(serverRun({ image: 'dev', sandbox: false, url: new URL(base).origin, hostname: 'mac-studio', name: 'gwu', volume: 'agentkubeapp-connector' }));
-    expect(u.calls).toContainEqual(['pull', 'agentkubeapp/connector:dev']);
+    expect(run).toEqual(serverRun({ image: 'dev', sandbox: false, url: new URL(base).origin, hostname: 'mac-studio', name: 'gwu', volume: 'agentkubeapp-gateway' }));
+    expect(u.calls).toContainEqual(['pull', 'agentkubeapp/gateway:dev']);
   });
 
   it('status with nothing paired says how to install', async () => {
@@ -346,12 +346,12 @@ describe('aka gateway status, start, stop, logs, update', () => {
     const d = fakeDocker({ pull: () => { id = 'sha256:new'; return { code: 0, out: '', err: '' }; }, 'image inspect': () => ({ code: 0, out: `${id}\n`, err: '' }) });
     const t = io(d.docker);
     expect(await main(['gateway', 'update'], t)).toBe(0);
-    expect(t.stdout).toContain('Pulling agentkubeapp/connector:latest … ✓ new image');
-    expect(t.stdout).toContain('Restarting … ✓ online · connector 2026.11');
+    expect(t.stdout).toContain('Pulling agentkubeapp/gateway:latest … ✓ new image');
+    expect(t.stdout).toContain('Restarting … ✓ online · gateway 2026.11');
     expect(d.calls).toContainEqual(['rm', '-f', 'akv3-gw']);
     const run = d.calls.find((a) => a[0] === 'run' && a[1] === '-d')!;
     expect(run.join(' ')).not.toContain('AGENTKUBEAPP_PAIR');
-    expect(run).toContain('agentkubeapp-connector:/data');
+    expect(run).toContain('agentkubeapp-gateway:/data');
   });
 
   it('update without an installed gateway says so', async () => {
@@ -485,7 +485,7 @@ describe('aka gateway, the rest', () => {
   });
 
   it('runArgs without seccomp (an image without the profile) and without a code', () => {
-    expect(runArgs({ name: 'n', volume: 'v', image: 'slim', ref: 'agentkubeapp/connector:slim', url: 'https://agentkube.app' })).toEqual(['run', '-d', '--name', 'n', '--restart', 'unless-stopped', '-e', 'AGENTKUBEAPP_URL=https://agentkube.app', ...PREVIEW, '-v', 'v:/data', 'agentkubeapp/connector:slim']);
+    expect(runArgs({ name: 'n', volume: 'v', image: 'slim', ref: 'agentkubeapp/gateway:slim', url: 'https://agentkube.app' })).toEqual(['run', '-d', '--name', 'n', '--restart', 'unless-stopped', '-e', 'AGENTKUBEAPP_URL=https://agentkube.app', ...PREVIEW, '-v', 'v:/data', 'agentkubeapp/gateway:slim']);
     expect(existsSync(path.join(home, 'gateway'))).toBe(false);
   });
 });
@@ -493,7 +493,7 @@ describe('aka gateway, the rest', () => {
 describe('2-5 part 2: install order, Re-pair, status, secrets and switch', () => {
   const save = (s: Record<string, unknown>) => { mkdirSync(path.join(home, 'gateway'), { recursive: true }); writeFileSync(path.join(home, 'gateway', 'gateway.json'), JSON.stringify(s)); };
   const SWITCH = { standard: { allowed: true, title: 'Switch to standard' }, dev: { allowed: true, title: 'Switch to standard + app development' } };
-  const IMAGES = { standard: { docker: 'docker run --rm … latest > agentkube-seccomp.json\ndocker rm -f agentkubeapp-connector && docker run … agentkubeapp/connector:latest', podman: 'podman … latest' }, dev: { docker: 'docker run --rm … dev > agentkube-seccomp.json\ndocker rm -f agentkubeapp-connector && docker run … agentkubeapp/connector:dev', podman: 'podman … dev' } };
+  const IMAGES = { standard: { docker: 'docker run --rm … latest > agentkube-seccomp.json\ndocker rm -f agentkubeapp-gateway && docker run … agentkubeapp/gateway:latest', podman: 'podman … latest' }, dev: { docker: 'docker run --rm … dev > agentkube-seccomp.json\ndocker rm -f agentkubeapp-gateway && docker run … agentkubeapp/gateway:dev', podman: 'podman … dev' } };
   const LINE = { standard: 'Switches the running gateway to Standard, keeping its data (no new pairing):', dev: 'Switches the running gateway to Standard + app development, keeping its data (no new pairing):' };
 
   it('S2-50: the image is asked before Docker is checked; without Docker it stops after the choice', async () => {
@@ -508,7 +508,7 @@ describe('2-5 part 2: install order, Re-pair, status, secrets and switch', () =>
 
   it('S2-46: installing again on this machine replaces the gateway aka paired here (a Re-pair), so the plan allows it', async () => {
     signIn();
-    save({ name: 'agentkubeapp-connector', volume: 'agentkubeapp-connector', image: 'standard', ref: REFS.standard, url: 'https://agentkube.app', connectorId: 'acme.c1' });
+    save({ name: 'agentkubeapp-gateway', volume: 'agentkubeapp-gateway', image: 'standard', ref: REFS.standard, url: 'https://agentkube.app', connectorId: 'acme.c1' });
     let paired = false;
     routes['GET /api/connector'] = () => ({ json: { available: true, max: 1, install: OFFER, can: ALLOWED, connectors: paired ? [gw({ id: 'acme.new' })] : [gw({ id: 'acme.c1' })] } });
     routes['POST /api/connector/pairing'] = pairRoute('acme.CODE9');
@@ -563,9 +563,9 @@ describe('2-5 part 2: install order, Re-pair, status, secrets and switch', () =>
     const elsewhere = io(fakeDocker().docker);
     expect(await main(['gateway', 'switch', 'dev'], elsewhere)).toBe(0);
     expect(elsewhere.stdout).toContain(LINE.dev);
-    expect(elsewhere.stdout).toContain('docker rm -f agentkubeapp-connector && docker run … agentkubeapp/connector:dev');
+    expect(elsewhere.stdout).toContain('docker rm -f agentkubeapp-gateway && docker run … agentkubeapp/gateway:dev');
 
-    save({ name: 'agentkubeapp-connector', volume: 'agentkubeapp-connector', image: 'standard', ref: REFS.standard, url: 'https://agentkube.app', hostname: 'mac-studio', sandbox: true, connectorId: 'acme.c1', again: ['old'] });
+    save({ name: 'agentkubeapp-gateway', volume: 'agentkubeapp-gateway', image: 'standard', ref: REFS.standard, url: 'https://agentkube.app', hostname: 'mac-studio', sandbox: true, connectorId: 'acme.c1', again: ['old'] });
     const d = fakeDocker();
     const t = io(d.docker, ['n']);
     expect(await main(['gateway', 'switch', 'dev'], t)).toBe(0);
@@ -576,8 +576,8 @@ describe('2-5 part 2: install order, Re-pair, status, secrets and switch', () =>
     expect(await main(['gateway', 'switch', 'dev', '--yes'], y)).toBe(0);
     const seccomp = path.join(home, 'gateway', 'seccomp.json');
     expect(yes.calls.map((c) => c.join(' '))).toEqual(expect.arrayContaining([
-      `pull ${REFS.dev}`, `run --rm --entrypoint cat ${REFS.dev} /usr/share/agentkubeapp/seccomp.json`, 'rm -f agentkubeapp-connector',
-      `run -d --name agentkubeapp-connector --restart unless-stopped --hostname mac-studio --security-opt seccomp=${seccomp} -e AGENTKUBEAPP_URL=https://agentkube.app ${PREVIEW.join(' ')} -v agentkubeapp-connector:/data ${REFS.dev}`,
+      `pull ${REFS.dev}`, `run --rm --entrypoint cat ${REFS.dev} /usr/share/agentkubeapp/seccomp.json`, 'rm -f agentkubeapp-gateway',
+      `run -d --name agentkubeapp-gateway --restart unless-stopped --hostname mac-studio --security-opt seccomp=${seccomp} -e AGENTKUBEAPP_URL=https://agentkube.app ${PREVIEW.join(' ')} -v agentkubeapp-gateway:/data ${REFS.dev}`,
     ]));
     const saved = JSON.parse(readFileSync(path.join(home, 'gateway', 'gateway.json'), 'utf8'));
     expect(saved).toMatchObject({ image: 'dev', ref: REFS.dev, sandbox: true, seccomp, connectorId: 'acme.c1' });

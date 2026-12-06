@@ -114,7 +114,7 @@ describe('main', () => {
     const fourth = start({ env: { ...env, AGENTKUBEAPP_PAIR: 'PAIR-SPENT' } });
     const before = ak.polls.length;
     await until(() => ak!.polls.length > before);
-    expect(fourth.logs.join()).toMatch(/keeping this connector's existing pairing/);
+    expect(fourth.logs.join()).toMatch(/keeping this gateway's existing pairing/);
     expect(JSON.parse(readFileSync(file, 'utf8')).publicKey).toBe(ak.pairs[1].publicKey);
     fourth.ac.abort();
     expect(await fourth.done).toBe(0);

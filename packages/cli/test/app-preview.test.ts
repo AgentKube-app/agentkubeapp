@@ -93,7 +93,7 @@ describe('aka conversation <id> files download --all --zip', () => {
 });
 
 describe('the gateway start command', () => {
-  const s = { name: 'agentkubeapp-connector', volume: 'agentkubeapp-connector', url: 'https://agentkube.app', ref: 'agentkubeapp/connector:dev', seccomp: null } as never;
+  const s = { name: 'agentkubeapp-gateway', volume: 'agentkubeapp-gateway', url: 'https://agentkube.app', ref: 'agentkubeapp/gateway:dev', seccomp: null } as never;
   it('publishes 127.0.0.1:8800 and sets AGENTKUBEAPP_PREVIEW_LOCAL', () => {
     const a = runArgs(s);
     const i = a.indexOf('-p');

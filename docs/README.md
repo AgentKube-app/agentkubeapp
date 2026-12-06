@@ -28,7 +28,7 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 
 ### Guides
 
-- [Connect your gateway](guides/connect-gateway.md): pair the connector and run your tools on your machine
+- [Connect your gateway](guides/connect-gateway.md): pair the gateway and run your tools on your machine
 - [Go live](guides/go-live.md): the site widget and the hosted chat page
 - [Deploy](guides/deploy.md): Docker, Podman, Cloud Run, App Service
 - [Keys and secrets](guides/keys-and-secrets.md): model keys, tool secrets, runtime secrets
@@ -60,7 +60,7 @@ The pages above link to these when you need every field:
 - [`public/reference/runtime-api.md`](public/reference/runtime-api.md): the gateway's HTTP API
 - [`public/reference/deploy.md`](public/reference/deploy.md): deploy targets and their settings
 - [`public/reference/providers.md`](public/reference/providers.md): model providers and `providers.yaml`
-- [`connector/images.md`](connector/images.md) and [`connector/sandbox.md`](connector/sandbox.md): the connector image
+- [`connector/images.md`](connector/images.md) and [`connector/sandbox.md`](connector/sandbox.md): the gateway image
   and its sandbox
 
 </details>

@@ -18,7 +18,7 @@ Include what you found, how to reproduce it, and the version or commit. Reports 
 ## How AgentKubeApp is built to be safe
 
 - **Never root.** Every image runs as an unprivileged user and works with arbitrary user ids in group 0.
-- **No inbound ports on the gateway.** The connector only dials out over HTTPS.
+- **No inbound ports on the gateway.** The gateway only dials out over HTTPS.
 - **A sandbox per conversation.** Tool code runs as a separate user, with network only through the gateway's proxy. See
   [`connector/sandbox.md`](../connector/sandbox.md).
 - **Signed policy and licences.** The roles policy and licences are signed by AgentKube.app (Ed25519) and verified on

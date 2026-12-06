@@ -11,7 +11,7 @@ const list = (v: unknown) => (Array.isArray(v) && v.length ? v.map(String).join(
 const DELETE_USAGE = 'Usage: aka <agent> delete [--yes] [--keep-memory | --remove-memory]';
 const PACKAGES_USAGE = 'Usage: aka <agent> packages [--json] | aka <agent> packages remove <tool>';
 /** The console's empty Tool packages card. */
-const NO_PACKAGES = 'No packages. Libraries this agent’s tools bring show here once installed on your MCP server.';
+const NO_PACKAGES = 'No packages. Libraries this agent’s tools bring show here once installed on your gateway.';
 
 /** The agent's row in GET /api/agents (project and file), or the not-found message. */
 export async function listed(ctx: Ctx, name: string): Promise<Record<string, unknown>> {

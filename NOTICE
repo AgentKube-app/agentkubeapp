@@ -4,5 +4,5 @@ Copyright 2026 AgentKube.app Inc
 This product includes software developed by AgentKube.app Inc and its contributors (https://github.com/AgentKube-app/agentkubeapp),
 licensed under the Apache License, Version 2.0.
 
-The connector image (agentkubeapp/connector) also contains third-party open-source software, listed with its licences in
+The gateway image (agentkubeapp/gateway) also contains third-party open-source software, listed with its licences in
 containers/gateway/THIRD-PARTY-NOTICES.md and inside the image at /usr/share/doc/agentkubeapp/THIRD-PARTY-NOTICES.md.

@@ -22,6 +22,8 @@ export { APP_PREVIEW_WORDS, appPreviewRunArgs, conversationAppPreview, latestApp
 export { DOWNLOAD_ALL_ZIP, conversationZipName } from '@agentkubeapp/spec';
 // the service state words and the needs-attention rule, the same the console's Services panel uses
 export { SERVICE_STATE_LABEL, servicesNeedingAttention } from '@agentkubeapp/spec';
+// the gateway's names (image, container, volume, words), one source for the CLI and the console
+export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE } from '@agentkubeapp/spec';
 export {
   accessKeysView, createAccessKey, revokeAccessKey, addAccessOrigin, removeAccessOrigin, setEnforceOrigins,
   KEY_SCOPES, KEY_SCOPE_LABELS, isKeyScope, DEFAULT_KEY_LABEL, keyAgents, NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText,

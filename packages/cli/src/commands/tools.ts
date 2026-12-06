@@ -36,7 +36,7 @@ function refused(ctx: Ctx, may: ToolsAllowed | undefined): boolean {
 
 /** The console's two choices on a gateway tool's Runs on, and its toast's words. */
 const PLACE_LABEL: Record<ToolPlace, string> = { hosted: 'AgentKubeApp', connector: 'My server' };
-const PLACE_DONE: Record<ToolPlace, string> = { hosted: 'AgentKubeApp', connector: 'your MCP server' };
+const PLACE_DONE: Record<ToolPlace, string> = { hosted: 'AgentKubeApp', connector: 'your gateway' };
 const RUNS_ON_USAGE = 'Usage: aka tools runs-on [<tool> agentkubeapp|my-server] [--json]';
 const placeWord = (w: string): ToolPlace | null => (/^(agentkubeapp|hosted)$/i.test(w) ? 'hosted' : /^(my-?server|gateway|connector)$/i.test(w) ? 'connector' : null);
 

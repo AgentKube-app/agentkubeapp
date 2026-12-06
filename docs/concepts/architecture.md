@@ -31,7 +31,7 @@ flowchart LR
   end
 
   subgraph Yours["Your side: the hands and your data"]
-    subgraph GW["Gateway: agentkubeapp/connector"]
+    subgraph GW["Gateway: agentkubeapp/gateway"]
       Link["Connector link<br/>(dials out, HTTPS)"]
       Sandbox["Sandbox per conversation<br/>(tools user, proxy)"]
       Tools["Your tools<br/>(TOOL.md, MCP)"]
@@ -70,7 +70,7 @@ contract. Closed: the console, the widget, the hosted turn engine and AgentKube.
 
 ## Your gateway: the hands
 
-The gateway is the `agentkubeapp/connector` container. It runs on your machine, in your cloud or in your cluster.
+The gateway is the `agentkubeapp/gateway` container. It runs on your machine, in your cloud or in your cluster.
 
 - **Dials out, listens on nothing.** It opens an HTTPS link to AgentKube.app. No inbound port, no VPN.
 - **Pairs once.** A one-time code from the console. Its identity stays in its `/data` volume.

@@ -1,6 +1,6 @@
 # The gateway's seccomp profile (F5, option C)
 
-`../seccomp.json` is the profile the gateway (`agentkubeapp/connector`) runs with so that each conversation's sandbox is
+`../seccomp.json` is the profile the gateway (`agentkubeapp/gateway`) runs with so that each conversation's sandbox is
 **sealed** in bubblewrap. How to use it: `docs/connector/sandbox.md`.
 
 ## Source

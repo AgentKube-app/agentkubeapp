@@ -85,7 +85,7 @@ describe('bundle', () => {
     const exited = new Promise<number | null>((r) => child.on('exit', (code) => r(code)));
     child.kill('SIGTERM');
     expect(await exited).toBe(0);
-    expect(out).toMatch(/paired: connector c-1/);
+    expect(out).toMatch(/paired: gateway c-1/);
     expect(out).toMatch(/stopped/);
   }, 30_000);
 });

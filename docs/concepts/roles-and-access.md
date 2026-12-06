@@ -47,7 +47,7 @@ Delete always asks to confirm and commits a change you can revert.
 - **Developer**: build agents, write tool files and MCP servers, run tests, deploy to dev.
 - **QA**: run tests, mark results, open fixes.
 - **Release manager**: deploy and promote per environment; approve production with a second person.
-- **Infrastructure**: environments, gateways, deploy targets, the connector.
+- **Infrastructure**: environments, gateways, deploy targets, the gateway.
 - **Security**: security review, holds, secrets status, audit log.
 - **Billing**: plan, invoices, usage.
 - **Viewer**: read only.

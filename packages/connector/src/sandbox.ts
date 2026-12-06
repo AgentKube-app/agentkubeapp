@@ -233,7 +233,7 @@ export class SandboxManager {
     if (existsSync(SANDBOX.drop)) {
       const r = await run([SANDBOX.drop, '/usr/bin/id', '-u']);
       this.separateUser = r.code === 0 && r.out.trim() === String(SANDBOX.toolsUid);
-      if (!this.separateUser) this.log(`sandbox: cannot run tools as the tools user (${(r.err || r.out).trim().slice(0, 200)}); runs go as the connector's own user`);
+      if (!this.separateUser) this.log(`sandbox: cannot run tools as the tools user (${(r.err || r.out).trim().slice(0, 200)}); runs go as the gateway's own user`);
       // FX-RT: an arbitrary user id (docker --user 12345:0, OpenShift) is not in the group tools, so it cannot hand a
       // conversation's folder (or the sandbox's socket folder) to the tools user: every sandbox failed to start (EACCES).
       // such a gateway runs tools as its own user (which can read the connector's keys under /data) only when
@@ -241,7 +241,7 @@ export class SandboxManager {
       // is in the group: unchanged.
       else if (this.toolsGid !== null && !(process.getgroups?.() ?? []).includes(this.toolsGid) && process.getgid?.() !== this.toolsGid) {
         this.separateUser = false;
-        if (this.o.sameUid ?? process.env.AGENTKUBEAPP_SANDBOX_SAME_UID === '1') this.log('sandbox: this user is not in the group tools (an arbitrary user id); AGENTKUBEAPP_SANDBOX_SAME_UID=1: runs go as the connector\'s own user, which can read /data');
+        if (this.o.sameUid ?? process.env.AGENTKUBEAPP_SANDBOX_SAME_UID === '1') this.log('sandbox: this user is not in the group tools (an arbitrary user id); AGENTKUBEAPP_SANDBOX_SAME_UID=1: runs go as the gateway\'s own user, which can read /data');
         else {
           this.refusal = `tools cannot run: this gateway runs as user id ${process.getuid?.()}, which is not in the group tools, so it cannot run tools as a separate user. Run the image's own user, or set AGENTKUBEAPP_SANDBOX_SAME_UID=1 to run tools as the gateway's own user (they can then read the connector's keys under /data)`;
           this.log(`sandbox: ${this.refusal}`);

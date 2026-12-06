@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# agentkube-block: the gateway blocks of the AgentKubeApp connector image (harness v2, W4; docs/connector/images.md). One
+# agentkube-block: the gateway blocks of the AgentKubeApp gateway image (harness v2, W4; docs/connector/images.md). One
 # command, so a tool the builder writes stays a thin call instead of a long inline script:
 #
 #   agentkube-block html-to-image [IN.html | --html TEXT] --size WxH --out NAME [--format png,pdf]

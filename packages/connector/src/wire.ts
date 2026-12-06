@@ -1,5 +1,5 @@
 // The customer-run connector's wire contract.
-// Shared by the connector (this package, shipped in agentkubeapp/connector) and AgentKubeApp's hosted side (a private package, the
+// Shared by the connector (this package, shipped in agentkubeapp/gateway) and AgentKubeApp's hosted side (a private package, the
 // frontend). It holds only the shapes, limits and signing rules: nothing from the builder, engine, console or staff admin
 // (no IP in the connector, ). Transport A: the connector calls out over HTTPS and long-polls for work.
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from 'node:crypto';
@@ -36,7 +36,7 @@ export const LIMITS = {
   pairCodeTtlMs: 15 * 60_000,
   /** How long a poll waits for work before answering with none. */
   pollWaitMs: 25_000,
-  /** A work item not picked up by then expires; the agent gets "your MCP server is offline". */
+  /** A work item not picked up by then expires; the agent gets "your gateway is offline". */
   workTtlMs: 30_000,
   /** How long the engine waits for an answer to a picked-up item (a tool run). 3 minutes so an app build (npm install +
    *  build) fits until long jobs exist (E2E 2026-11-16: a React build was refused, then would have timed out at 60 s). */
@@ -57,7 +57,7 @@ export const LIMITS = {
 } as const;
 
 /** What an agent's tool call gets when the organization's connector is not online. */
-export const OFFLINE_MESSAGE = 'Your MCP server is offline. Start the AgentKubeApp connector again (docker start agentkubeapp-connector), or run this tool on AgentKubeApp.';
+export const OFFLINE_MESSAGE = GATEWAY_OFFLINE;
 
 /** Message-level encryption is not in wire version 1. Until it lands the
  *  feature stays behind SAAS_CONNECTOR (off) and must not be offered to customers; TLS 1.3 with X25519MLKEM768 protects the
@@ -267,6 +267,7 @@ export interface InventoryResult { keys: SecretKeyStatus[]; scanned: number; sou
 /** A secret name: the one rule, shared with Gallery templates (@agentkubeapp/spec catalog.ts). */
 export { SECRET_NAME } from '@agentkubeapp/spec';
 import type { HeldAdvisory } from '@agentkubeapp/spec';
+import { GATEWAY_OFFLINE } from '@agentkubeapp/spec'; // one source for the gateway's names
 export type { HeldAdvisory };
 
 // ---- keys and signatures (Ed25519) ---------------------------------------------------------------------------------

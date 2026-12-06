@@ -1,12 +1,12 @@
-# agentkubeapp/connector:dev: everything in the standard tag plus app development and the cloud CLIs, chosen
+# agentkubeapp/gateway:dev: everything in the standard tag plus app development and the cloud CLIs, chosen
 # as "Standard + app development" on the Connector page. One container either way: this is a bigger build of the same
 # image, not a second container. Switching tags keeps the /data volume, so the connector reconnects as itself.
 #   App development (React, Node, .NET): npm and pnpm (corepack), git, the .NET 8 SDK, Python, build tools
 #   Cloud CLIs: Google Cloud CLI, AWS CLI v2, Azure CLI
 # Build the standard tag first, then from the repository root:
-#   docker build -f containers/gateway/Containerfile.dev --build-arg BASE=agentkubeapp/connector -t agentkubeapp/connector:dev .
+#   docker build -f containers/gateway/Containerfile.dev --build-arg BASE=agentkubeapp/gateway -t agentkubeapp/gateway:dev .
 # Never root at run time; still no IP: nothing of ours is added here.
-ARG BASE=agentkubeapp/connector:latest
+ARG BASE=agentkubeapp/gateway:latest
 # .NET 8 SDK from Microsoft's own image: the same files on Intel (amd64) and ARM (arm64); Microsoft's Debian package
 # repository has no ARM build.
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS dotnet

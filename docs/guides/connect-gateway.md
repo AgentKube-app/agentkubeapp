@@ -1,6 +1,6 @@
 # Connect your gateway
 
-About 5 minutes to run the connector on your machine, so your tools run next to your data.
+About 5 minutes to run the gateway on your machine, so your tools run next to your data.
 
 **On this page**
 
@@ -24,21 +24,21 @@ About 5 minutes to run the connector on your machine, so your tools run next to 
 2. Copy the **Docker command** (or **Podman command**). It holds a one-time code:
 
    ```bash
-   docker run -d --name agentkubeapp-connector --restart unless-stopped \
+   docker run -d --name agentkubeapp-gateway --restart unless-stopped \
      -e AGENTKUBEAPP_PAIR=<code> \
-     -v agentkubeapp-connector:/data agentkubeapp/connector
+     -v agentkubeapp-gateway:/data agentkubeapp/gateway
    ```
 
 3. Run it, then check the log:
 
    ```bash
-   docker logs -f agentkubeapp-connector
+   docker logs -f agentkubeapp-gateway
    ```
 
-   You should see `paired: connector <id>`.
+   You should see `paired: gateway <id>`.
 4. **Settings** › **Engine and gateway** › **Connection** now shows the gateway.
 
-The pairing code is used once. The connector keeps its identity in the `/data` volume and reconnects as itself after a
+The pairing code is used once. The gateway keeps its identity in the `/data` volume and reconnects as itself after a
 restart. You can leave `AGENTKUBEAPP_PAIR` in the command; a code it already used is ignored.
 
 ## Run it sealed
@@ -46,11 +46,11 @@ restart. You can leave `AGENTKUBEAPP_PAIR` in the command; a code it already use
 For the strongest sandbox, start the container with AgentKubeApp's seccomp profile. It is inside the image:
 
 ```bash
-docker run --rm --entrypoint cat agentkubeapp/connector /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json
-docker rm -f agentkubeapp-connector
-docker run -d --name agentkubeapp-connector --restart unless-stopped \
+docker run --rm --entrypoint cat agentkubeapp/gateway /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json
+docker rm -f agentkubeapp-gateway
+docker run -d --name agentkubeapp-gateway --restart unless-stopped \
   --security-opt seccomp="$PWD/agentkube-seccomp.json" \
-  -v agentkubeapp-connector:/data agentkubeapp/connector
+  -v agentkubeapp-gateway:/data agentkubeapp/gateway
 ```
 
 The log then says `sandbox: sealed`. Without the profile the gateway runs in **weak** mode: each conversation still gets
@@ -63,17 +63,17 @@ a user of its own, but no network or file-system namespace. Details: [`connector
 
 ```yaml
 services:
-  connector:
-    image: agentkubeapp/connector
+  gateway:
+    image: agentkubeapp/gateway
     restart: unless-stopped
     environment:
       AGENTKUBEAPP_PAIR: ${AGENTKUBEAPP_PAIR:-}
     security_opt:
       - seccomp=./agentkube-seccomp.json
     volumes:
-      - agentkubeapp-connector:/data
+      - agentkubeapp-gateway:/data
 volumes:
-  agentkubeapp-connector:
+  agentkubeapp-gateway:
 ```
 
 </details>
@@ -82,11 +82,11 @@ volumes:
 <summary>Rootless Podman with automatic updates</summary>
 
 ```bash
-podman run -d --name agentkubeapp-connector --label io.containers.autoupdate=registry \
-  -e AGENTKUBEAPP_PAIR=<code> -v agentkubeapp-connector:/data docker.io/agentkubeapp/connector:latest
-podman generate systemd --new --name agentkubeapp-connector --files && mkdir -p ~/.config/systemd/user \
-  && mv container-agentkubeapp-connector.service ~/.config/systemd/user/
-systemctl --user enable --now container-agentkubeapp-connector.service podman-auto-update.timer
+podman run -d --name agentkubeapp-gateway --label io.containers.autoupdate=registry \
+  -e AGENTKUBEAPP_PAIR=<code> -v agentkubeapp-gateway:/data docker.io/agentkubeapp/gateway:latest
+podman generate systemd --new --name agentkubeapp-gateway --files && mkdir -p ~/.config/systemd/user \
+  && mv container-agentkubeapp-gateway.service ~/.config/systemd/user/
+systemctl --user enable --now container-agentkubeapp-gateway.service podman-auto-update.timer
 ```
 
 </details>

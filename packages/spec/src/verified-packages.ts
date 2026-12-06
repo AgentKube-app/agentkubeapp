@@ -178,7 +178,7 @@ export const INSTALLED_COLUMNS = ['What', 'Kind', 'Why', 'When and how', 'Checks
 export const INSTALLED_TITLE = 'Installed';
 export const INSTALLED_EMPTY = 'Nothing installed on this gateway yet. Tool packages and project dependencies show here once a run installs them.';
 export const INSTALLED_NEEDS_GATEWAY = 'The Installed list comes from your gateway, so it needs the gateway online.';
-export const INSTALLED_NEEDS_UPDATE = 'Your gateway needs an update to report what it installed. Update the AgentKubeApp connector and try again.';
+export const INSTALLED_NEEDS_UPDATE = 'Your gateway needs an update to report what it installed. Update the AgentKubeApp gateway and try again.';
 export const INSTALLED_REMOVE_NOTE = 'the next run that needs it installs it again';
 export const DEPS_SETTING_LABEL = 'Project dependencies';
 

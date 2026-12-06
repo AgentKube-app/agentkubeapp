@@ -1,15 +1,15 @@
 # The conversation sandbox: isolation modes and how to run the gateway sealed
 
-Every conversation's tool runs happen in a sandbox of their own inside the gateway container (`agentkubeapp/connector`).
+Every conversation's tool runs happen in a sandbox of their own inside the gateway container (`agentkubeapp/gateway`).
 The Connector page shows which mode the gateway is in (`meta.hello` reports `isolation: "sealed"` or `"weak"`).
 
 | Mode | When | What a tool run gets |
 |---|---|---|
-| **Sealed** | the container may create user namespaces: run it with AgentKubeApp's seccomp profile (below) | bubblewrap with every namespace of its own: only its own conversation's folder, its packages read-only and the system's read-only folders; no network except the gateway's proxy to the tool's listed hosts; runs as the `tools` user (1002), never as the connector |
+| **Sealed** | the container may create user namespaces: run it with AgentKubeApp's seccomp profile (below) | bubblewrap with every namespace of its own: only its own conversation's folder, its packages read-only and the system's read-only folders; no network except the gateway's proxy to the tool's listed hosts; runs as the `tools` user (1002), never as the gateway |
 | **Weak** | Docker's default seccomp profile, or a host that blocks user namespaces | no namespaces; each open sandbox runs as **a user of its own** (20000–20999), and its conversation's folder is open to that user alone; the same limits and the same proxy settings |
 
-What weak mode still protects: tool code never runs as the connector's user, so it cannot read the connector's keys,
-`/data/.env` or the connector's process; another conversation's folder is closed to it, whether or not that
+What weak mode still protects: tool code never runs as the gateway's user, so it cannot read the gateway's keys,
+`/data/.env` or the gateway's process; another conversation's folder is closed to it, whether or not that
 conversation's sandbox is open; files it leaves in `/tmp` are its own; package folders are read-only.
 What only sealed mode adds: a network of its own (in weak mode a tool can ignore the proxy settings and connect out
 directly), and a file system that shows nothing but its own folders.
@@ -25,15 +25,15 @@ which Docker version it follows: `containers/gateway/seccomp/README.md`.
 The profile is inside the image. Save it once next to your run command:
 
 ```bash
-docker run --rm --entrypoint cat agentkubeapp/connector /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json
+docker run --rm --entrypoint cat agentkubeapp/gateway /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json
 ```
 
 ### docker run
 
 ```bash
-docker run -d --name agentkubeapp-connector --restart unless-stopped \
+docker run -d --name agentkubeapp-gateway --restart unless-stopped \
   --security-opt seccomp="$PWD/agentkube-seccomp.json" \
-  -v agentkubeapp-connector:/data agentkubeapp/connector
+  -v agentkubeapp-gateway:/data agentkubeapp/gateway
 ```
 
 Docker reads the file when the container is created, so recreate the container (`docker rm -f`, then `docker run`) to
@@ -43,12 +43,12 @@ add or change it; a restart is not enough.
 
 ```yaml
 services:
-  connector:
-    image: agentkubeapp/connector
+  gateway:
+    image: agentkubeapp/gateway
     security_opt: [seccomp=./agentkube-seccomp.json]   # relative to this compose file
-    volumes: [agentkubeapp-connector:/data]
+    volumes: [agentkubeapp-gateway:/data]
 volumes:
-  agentkubeapp-connector:
+  agentkubeapp-gateway:
 ```
 
 Then `docker compose up -d --force-recreate connector`. Our own test stacks do the same.
@@ -56,9 +56,9 @@ Then `docker compose up -d --force-recreate connector`. Our own test stacks do t
 ### Podman (rootless or not)
 
 ```bash
-podman run -d --name agentkubeapp-connector \
+podman run -d --name agentkubeapp-gateway \
   --security-opt seccomp="$PWD/agentkube-seccomp.json" \
-  -v agentkubeapp-connector:/data docker.io/agentkubeapp/connector
+  -v agentkubeapp-gateway:/data docker.io/agentkubeapp/gateway
 ```
 
 The image never runs as root, so rootless Podman works; the host must allow unprivileged user namespaces (rootless
@@ -73,12 +73,12 @@ Profiles Operator), then:
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: agentkubeapp-connector }
+metadata: { name: agentkubeapp-gateway }
 spec:
   replicas: 1
-  selector: { matchLabels: { app: agentkubeapp-connector } }
+  selector: { matchLabels: { app: agentkubeapp-gateway } }
   template:
-    metadata: { labels: { app: agentkubeapp-connector } }
+    metadata: { labels: { app: agentkubeapp-gateway } }
     spec:
       securityContext:
         runAsNonRoot: true
@@ -87,12 +87,12 @@ spec:
           localhostProfile: agentkube-seccomp.json   # relative to the kubelet's seccomp folder
       containers:
         - name: connector
-          image: agentkubeapp/connector
+          image: agentkubeapp/gateway
           securityContext: { allowPrivilegeEscalation: true }   # akc-drop switches to the tools user (file capabilities)
           volumeMounts: [{ name: data, mountPath: /data }]
       volumes:
         - name: data
-          persistentVolumeClaim: { claimName: agentkubeapp-connector }
+          persistentVolumeClaim: { claimName: agentkubeapp-gateway }
 ```
 
 `allowPrivilegeEscalation` must stay true (the default): the helper that switches tool runs to the tools user holds
@@ -113,8 +113,8 @@ conversation.
   another open sandbox holds or any process still runs as) and starts the sandbox with `akc-drop --uid=<id>`. The helper
   takes only ids in that range (or the shared tools user), and drops every capability after switching.
 - The conversation's folder and the sandbox's own working folder are opened to that user alone with an ACL
-  (`u:<id>:rwx`, the shared group nothing); when the sandbox closes, the ACL goes and the folder is the connector's
-  alone again. Inside, files stay in the `tools` group so the connector can pick up what the tool made.
+  (`u:<id>:rwx`, the shared group nothing); when the sandbox closes, the ACL goes and the folder is the gateway's
+  alone again. Inside, files stay in the `tools` group so the gateway can pick up what the tool made.
 - When the sandbox closes, everything still running as its user is stopped, so nothing outlives it into the next
   conversation that gets the same id.
 - `/data` must accept POSIX ACLs (ext4, xfs and Docker volumes do). Where it does not, the gateway logs
@@ -163,7 +163,7 @@ cannot hand a conversation's folder to the tools user, so it cannot run tools as
 run is then refused with a message that says so (`tools cannot run: this gateway runs as user id …`). Run the image's own
 user (the default; the akv3 compose does), or opt in with **`AGENTKUBEAPP_SANDBOX_SAME_UID=1`**: tools then run as the
 gateway's own user (weak, logged as `this user is not in the group tools`), which means **a tool can read everything that
-user can, including the connector's keys and secrets under `/data`**. Use it only where every tool is trusted.
+user can, including the gateway's keys and secrets under `/data`**. Use it only where every tool is trusted.
 
 ## The strongest isolation: gVisor or sysbox
 
@@ -172,12 +172,12 @@ on the host. Both need the host's owner to install the runtime, and many managed
 
 - **gVisor (`runsc`)**: the gateway's system calls go to gVisor's own kernel in user space, not the host's, so a kernel
   bug reachable from a tool is far less likely to reach the host. Install `runsc`, register it with Docker, then
-  `docker run --runtime=runsc ... agentkubeapp/connector`. On Kubernetes, a `RuntimeClass` (GKE Sandbox:
+  `docker run --runtime=runsc ... agentkubeapp/gateway`. On Kubernetes, a `RuntimeClass` (GKE Sandbox:
   `runtimeClassName: gvisor`). gVisor applies its own system-call filtering, so the seccomp profile above is not needed;
   check which mode the Connector page shows, and expect some I/O-heavy tools (builds, Chromium) to be slower.
 - **sysbox (`sysbox-runc`)**: the container gets its own user namespace, its root mapped to an unprivileged host user,
   so even an escape from the container lands as nobody on the host. `docker run --runtime=sysbox-runc ...
-  agentkubeapp/connector`; on Kubernetes, sysbox's `RuntimeClass`. Check the Connector page shows Sealed.
+  agentkubeapp/gateway`; on Kubernetes, sysbox's `RuntimeClass`. Check the Connector page shows Sealed.
 
 Either way the gateway's own rules stay the same: it runs as user 1001, writes only `/data`, and each conversation still
 gets its sandbox inside.
