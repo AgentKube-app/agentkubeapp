@@ -4,6 +4,7 @@
 // the agent, every build check passed), as the Tests page counts it; the last run is the newest by start time, then run
 // number (spec `newestRun`). ➕ `aka tests <case>` (Tests › a case: its file, agents and history) and `aka tests <case>
 // <run>` (a run: its status line and checks), read-only.
+import { table } from '../ui/layout.js';
 import { TESTS_NOT_ON, failedChecks, newestRun, testCase, testCases, testPasses, testRun, type TestRunSummary } from '@agentkubeapp/core';
 import { SYM } from '../ui/index.js';
 import { client, fields, json, rows, str, when, type Ctx } from './context.js';
@@ -33,15 +34,14 @@ export async function tests(ctx: Ctx): Promise<number> {
   const cases = (r.cases ?? []).filter((x) => !agent || last.has(x.name));
   if (json(ctx, { enabled: true, cases: cases.map((x) => ({ ...x, lastRun: last.get(x.name) ?? null })) })) return 0;
   if (!cases.length) { io.out(`  No test cases${agent ? ` for ${agent}` : ''} yet.\n`); return 0; }
-  io.out(rows(ui, cases.map((x): [string, string] => {
+  io.out(`${table(ui, [{ head: 'CASE', style: ui.white }, { head: 'RESULT' }, { head: 'LAST RUN', style: ui.grey }, { head: 'KIND · SET · CHECKS', style: ui.grey }], cases.map((x) => {
     const run = last.get(x.name);
     const meta = [x.kind, x.set].filter(Boolean).map(String);
-    if (!run) return [x.name, ui.grey([...meta, 'never run'].join(' · '))];
+    if (!run) return [x.name, ui.grey('never run'), '', meta.join(' · ')];
     const checks = Number(run.useTotal ?? 0);
-    meta.push(`${checks} check${checks === 1 ? '' : 's'}`, `last run ${when(run.startedAt)}`);
     const verdict = passes(run) ? ui.green(`${SYM.ok} passed`) : ui.red(`${SYM.fail} ${failedChecks(run)} failed`);
-    return [x.name, `${ui.grey(`${meta.join(' · ')} ·`)} ${verdict}`];
-  })));
+    return [x.name, verdict, when(run.startedAt), [...meta, `${checks} check${checks === 1 ? '' : 's'}`].join(' · ')];
+  })).join('\n')}\n`);
   return 0;
 }
 

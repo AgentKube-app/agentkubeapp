@@ -1,7 +1,9 @@
 // What every command in this folder gets from main(), and the small drawing helpers they share (cli-look-and-feel.md §1).
+import { jsonText } from '../ui/json.js';
 import type { AgentKubeApp, CliConfig, Client } from '@agentkubeapp/core';
 import type { Flags, Io } from '../cli.js';
-import { padEnd, type Ui } from '../ui/index.js';
+import { padEnd, visibleWidth, type Ui } from '../ui/index.js';
+import { wrapWords } from '../ui/layout.js';
 
 export interface Ctx {
   /** The command words, e.g. ['models', 'test', 'anthropic']. */
@@ -24,10 +26,10 @@ export interface Ctx {
 /** The signed-in client, for the core's functions. */
 export const client = (ctx: Ctx): Client => { ctx.needSignIn(); return ctx.sdk().client; };
 
-/** `--json`: the data only, one line. Returns true when it printed. */
+/** `--json`: the data only (readable on a terminal, one compact line when piped; ui/json.ts). Returns true when it printed. */
 export function json(ctx: Ctx, data: unknown): boolean {
   if (!ctx.flags.json) return false;
-  ctx.io.out(`${JSON.stringify(data)}\n`);
+  ctx.io.out(jsonText(data, ctx.io));
   return true;
 }
 
@@ -37,8 +39,14 @@ export { plural };
 
 /** Rows of [name, rest]: the names white and padded to one column, the rest as given. */
 export function rows(ui: Ui, items: Array<[name: string, rest: string]>, indent = '  '): string {
-  const w = Math.max(0, ...items.map(([n]) => [...n].length)) + 3;
-  return items.map(([n, rest]) => `${indent}${padEnd(ui.white(n), w)}${rest}`.trimEnd() + '\n').join('');
+  const w = Math.max(0, ...items.map(([n]) => visibleWidth(n))) + 3;
+  const room = ui.columns - 1 - indent.length - w;
+  // never cut: the rest wraps under itself; on a narrow terminal it goes under the name, indented
+  return items.map(([n, rest]) => {
+    if (room < 24) return `${indent}${ui.white(n)}\n${wrapWords(rest, ui.columns - 1 - indent.length - 4).map((l) => `${indent}    ${l}\n`).join('')}`;
+    const [first, ...more] = wrapWords(rest, room);
+    return `${`${indent}${padEnd(ui.white(n), w)}${first}`.trimEnd()}\n${more.map((l) => `${indent}${' '.repeat(w)}${l}\n`).join('')}`;
+  }).join('');
 }
 
 /** Labels and values (`Default    anthropic/…`), labels grey. */
@@ -100,4 +108,6 @@ export function noAgent(ctx: Ctx, name: string, names: string[]): Error {
 }
 
 /** One line, cut to `width` with an ellipsis. */
-export const oneLine = (s: unknown, width: number) => { const t = str(s).replace(/\s+/g, ' ').trim(); return [...t].length <= width ? t : `${[...t].slice(0, Math.max(1, width - 1)).join('')}…`; };
+/** Text on one line (line breaks and runs of spaces become one space). Never cut: a long line wraps on the terminal, so a
+ *  person who only uses the CLI reads every word. `_width` is kept for the callers that still pass one. */
+export const oneLine = (s: unknown, _width?: number) => str(s).replace(/\s+/g, ' ').trim();

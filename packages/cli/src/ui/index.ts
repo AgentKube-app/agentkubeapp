@@ -7,3 +7,5 @@ export { cliVersion } from './version.js';
 export { lineWrapper, wordWrap, wrapLine, wrapPrinted, type WordWrap } from './wrap.js';
 export { markdownAfter, markdownStream, renderMarkdown, tableLines, type MarkdownStream } from './markdown.js';
 export { runApp, splitLine, type AppOptions, type AppTerminal } from './app.js';
+export { heading, nextLine, table, titleLine, wrapWords, type TableColumn } from './layout.js';
+export { jsonText } from './json.js';

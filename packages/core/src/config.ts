@@ -25,7 +25,7 @@ export interface CliConfig {
   /** off: no colour, as NO_COLOR (aka config colour off). */
   colour?: 'auto' | 'off';
   /** 2-1b (C10): the builder conversation last used per agent, keyed `<org>/<project>/<agent>`, as the console keeps it per
-   *  organization and agent in the browser: `aka build agent X` again continues it. */
+   *  organization and agent in the browser: `aka agent new X` again continues it. */
   builderSessions?: Record<string, string>;
 }
 

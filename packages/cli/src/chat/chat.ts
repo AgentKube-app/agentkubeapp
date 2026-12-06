@@ -1,4 +1,4 @@
-// `aka <agent> chat` (cli-look-and-feel.md §9): the conversation, the settings bar under the input (§9.1), the slash
+// `aka agent <name> chat` (cli-look-and-feel.md §9): the conversation, the settings bar under the input (§9.1), the slash
 // commands (§9.2), files saved to ./out/, and the hand-off to a person (§9.7). Every setting, file and report is the API's.
 import {
   ApiError, clearContext, conversationEvents, createConversation, getContext, getConversation, inboxApprovalWaitText, listModels, patchSettings, sendWithFiles,

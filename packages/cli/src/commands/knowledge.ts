@@ -1,6 +1,7 @@
 // `aka knowledge` (§16): the sources as Settings › Knowledge lists them, `add <file>…` (Upload documents), `add-source`
 // (Add source), `remove`, `refresh <source>` (a source's Refresh) and `refresh --all` (Index now), `refresh-schedule`
 // (a source's Refresh choice), `test "<question>"` and `check` (Check the setup). Every rule and word comes from the server.
+import { table } from '../ui/layout.js';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -35,15 +36,15 @@ export async function knowledge(ctx: Ctx): Promise<number> {
   if (r.embeddingChange?.message) io.out(`  ${ui.needs(r.embeddingChange.message)}\n\n`);
   const list = r.sources ?? [];
   if (!list.length) { io.out(`  No knowledge sources yet. ${ui.grey('aka knowledge add <file> · aka knowledge add-source <url|folder>')}\n`); return 0; }
-  io.out(rows(ui, list.map((s): [string, string] => {
+  io.out(`${table(ui, [{ head: 'SOURCE', style: ui.white }, { head: 'STATE' }, { head: 'WHAT AND WHERE' }], list.map((s) => {
     const where = s.kind === 'website' ? `${str(s.url).replace(/^https?:\/\//, '').replace(/\/$/, '')}${s.include && s.include !== '/' ? s.include : ''}` : str(s.path);
     const count = s.documents ? plural(Number(s.documents), s.kind === 'website' ? 'page' : 'file') : '';
     const indexed = s.lastIndexed ? `indexed ${ago(s.lastIndexed)}` : '';
     const project = s.inProject ? `project ${s.inProject}` : '';
     const meta = [s.kind, where, count, s.refresh, indexed, project].filter(Boolean).join(' · ');
     const state = s.status === 'indexed' ? ui.green(SYM.ok) : s.status === 'failed' ? ui.red(`${SYM.fail} failed`) : s.status === 'indexing' ? ui.grey(`indexing${SYM.working}`) : s.status === 'stale' ? ui.amber('needs re-index') : ui.grey(s.status === 'new' ? 'not indexed' : str(s.status));
-    return [str(s.name ?? s.id), `${ui.grey(meta)}   ${state}`];
-  })));
+    return [str(s.name ?? s.id), state, ui.grey(meta)];
+  })).join('\n')}\n`);
   return 0;
 }
 

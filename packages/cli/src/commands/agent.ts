@@ -1,15 +1,19 @@
-// `aka <agent> show` (§7.2), `aka <agent> delete` (§7.3) and `aka <agent> packages` (capability 8, Agents).
-//   aka <agent> show [--json]                                              the agent, with the console's Committed line
-//   aka <agent> delete [--yes] [--keep-memory | --remove-memory]           Agent actions › Delete agent (asks first; keeps memory by default)
-//   aka <agent> packages [--json]                                          Steps › Tool packages
-//   aka <agent> packages remove <tool>                                     Tool packages › Remove (asks nothing, as the console)
+// `aka agent <name> show` (§7.2), `aka agent <name> delete` (§7.3) and `aka agent <name> packages` (capability 8, Agents).
+//   aka agent <name> show [--json]                                              the agent, with the console's Committed line
+//   aka agent <name> delete [--yes] [--keep-memory | --remove-memory]           Agent actions › Delete agent (asks first; keeps memory by default)
+//   aka agent <name> packages [--json]                                          Steps › Tool packages
+//   aka agent <name> packages remove <tool>                                     Tool packages › Remove (asks nothing, as the console)
 // Who may delete or remove, the dialog's words and the Committed line are the server's (GET /api/agents/:name, …/packages).
+import { usageOf } from '../commands.js';
+import { form } from '../grammar.js';
 import { agentDetail, agentPackages, agentSteps, deleteAgent, removeAgentPackages } from '@agentkubeapp/core';
 import { client, fields, json, lastChangeText, noAgent, plural, str, type Ctx } from './context.js';
+import { card } from './agent-config.js';
+import { heading, nextLine } from '../ui/layout.js';
 
 const list = (v: unknown) => (Array.isArray(v) && v.length ? v.map(String).join(', ') : 'none');
-const DELETE_USAGE = 'Usage: aka <agent> delete [--yes] [--keep-memory | --remove-memory]';
-const PACKAGES_USAGE = 'Usage: aka <agent> packages [--json] | aka <agent> packages remove <tool>';
+const DELETE_USAGE = usageOf('delete');
+const PACKAGES_USAGE = usageOf('packages', 'packages remove');
 /** The console's empty Tool packages card. */
 const NO_PACKAGES = 'No packages. Libraries this agent’s tools bring show here once installed on your gateway.';
 
@@ -30,7 +34,7 @@ function committed(lc: { file?: string; by?: string; version?: string; at?: stri
 
 export async function show(ctx: Ctx): Promise<number> {
   const [name, , ...extra] = ctx.words;
-  if (extra.length) throw ctx.usage('Usage: aka <agent> show');
+  if (extra.length) throw ctx.usage(usageOf('show'));
   const c = client(ctx);
   const row = await listed(ctx, name);
   const d = await agentDetail(c, name);
@@ -39,19 +43,13 @@ export async function show(ctx: Ctx): Promise<number> {
   const fm = d.parsed?.frontmatter ?? {};
   const b = (fm.builder ?? {}) as Record<string, unknown>;
   const head = [str(b.type ?? row.type), str(row.project), `model ${str(fm.model) || 'default'}`].filter(Boolean);
-  io.out(`${ui.white(name)} ${ui.grey(`· ${head.join(' · ')}`)}\n`);
+  io.out(`  ${ui.white(name)}  ${ui.grey(head.join(' · '))}\n`);
   if (fm.description) io.out(`  ${fm.description}\n`);
-  // S2-19: the steps as the server's Steps view words them (the same cards as `aka <agent> steps` and the console), not a
-  // summary of its own: number, name, mode, the hand-off line, the `if` / `else` routing
-  const cards = d.parsed?.steps?.length ? (await agentSteps(c, name).catch(() => null))?.steps ?? [] : [];
-  if (cards.length) io.out('\n');
-  for (const s of cards) {
-    const file = d.parsed?.steps?.find((x) => x.n === s.n)?.instructionsFile;
-    io.out(`  ${ui.white(`Step ${s.n}`)} ${s.name} ${ui.grey(`· ${[s.mode, file ? `instructions ${file}` : ''].filter(Boolean).join(' · ')}`)}\n`);
-    for (const l of s.lines) io.out(`    ${ui.grey(`${l.k}: ${l.target}${l.branches.map((b) => ` · ${b.cond} → ${b.to}`).join('')}`)}\n`);
-    for (const t of s.teamHandoff) io.out(`    ${ui.grey(`${t} → handoff`)}\n`);
-    for (const b of s.branches) io.out(`    ${ui.grey(b.else ? `else → ${b.to}` : `if ${b.cond} → ${b.to}`)}\n`);
-  }
+  // every step in full (the same cards as `aka agent <name> steps` and the console's Steps page), so a person who only
+  // uses the terminal sees what each step says, captures, where it goes and who it hands off to
+  const v = d.parsed?.steps?.length ? await agentSteps(c, name).catch(() => null) : null;
+  if (v?.steps.length) io.out(`\n${heading(ui, 'Steps')}\n${v.steps.map((s) => card(ctx, s, v.handoff, d.parsed?.steps?.find((x) => x.n === s.n)?.instructionsFile)).join('\n')}`);
+  if (v?.guardrails.length) io.out(`\n${heading(ui, 'Guardrails')}\n${v.guardrails.map((g) => `  ${ui.blue('•')} ${g}\n`).join('')}`);
   io.out('\n');
   const parts = `${d.parsed?.guardrails?.length ?? 0} · ${ui.grey('Tools')} ${list(fm.tools)} · ${ui.grey('Knowledge')} ${list(fm.knowledge)} · ${ui.grey('Memory')} ${str(b.memory ?? fm.memory) || 'none'}`;
   const line = committed(d.lastChange);
@@ -60,6 +58,7 @@ export async function show(ctx: Ctx): Promise<number> {
   io.out(fields(ui, [['Guardrails', parts], ...(runtimeLine ? [['Runtime', runtimeLine] as [string, string]] : []), ['File', str(row.path) || `agents/${name}.md`], ...(line ? [['Committed', line] as [string, string]] : [])]));
   const errors = (d.diagnostics ?? []).filter((x) => x.level === 'error');
   if (errors.length) io.out(`  ${ui.fail(`${plural(errors.length, 'problem')}: ${errors.map((x) => x.message).join('; ')}`)}\n`);
+  io.out(`\n${nextLine(ui, ['Change it', form.editAgent(name)], ['Try it', form.agent(name, 'chat')])}\n`);
   return 0;
 }
 
@@ -126,14 +125,14 @@ export async function packages(ctx: Ctx): Promise<number> {
     const paint = status === 'ok' ? ui.green : ui.amber;
     io.out(`  ${ui.grey(k)}  ${ui.white(n.replace(/[@=<>~^].*$/, '').padEnd(wName))}  ${ui.grey(((n.match(/[@=<>~^]+(.*)$/) || [])[1] || p.tool).padEnd(12))}  ${paint(status)}  ${ui.grey(p.state ?? '')}\n`);
   }
-  if ((v.remove?.allowed ?? true) && v.packages.some((p) => p.removable ?? (p.installed || p.stale))) io.out(`\n  ${ui.grey('Remove:')} ${ui.blue(`aka ${name} packages remove <tool>`)}\n`);
+  if ((v.remove?.allowed ?? true) && v.packages.some((p) => p.removable ?? (p.installed || p.stale))) io.out(`\n  ${ui.grey('Remove:')} ${ui.blue(form.agent(name, 'packages', 'remove', '<tool>'))}\n`);
   return 0;
 }
 
 /** Tool packages › Remove: drops the record; the gateway removes the unused folder later and the next run installs again. */
 async function removePackages(ctx: Ctx, name: string, args: string[]): Promise<number> {
   const [tool, ...extra] = args;
-  if (!tool || extra.length) throw ctx.usage('Usage: aka <agent> packages remove <tool>');
+  if (!tool || extra.length) throw ctx.usage(usageOf('packages remove'));
   const c = client(ctx);
   await listed(ctx, name);
   const { ui, io } = ctx;
@@ -142,7 +141,7 @@ async function removePackages(ctx: Ctx, name: string, args: string[]): Promise<n
   if (v.remove && !v.remove.allowed) { io.err(`${ui.fail(v.remove.title)}\n`); return 1; }
   const p = v.packages.find((x) => x.tool === tool);
   // the console shows Remove only for installed (or changed) packages
-  if (!p || !(p.removable ?? (p.installed || p.stale))) { io.err(`${ui.fail(`No packages recorded for ${tool}.`)}  ${ui.grey(`(aka ${name} packages)`)}\n`); return 1; }
+  if (!p || !(p.removable ?? (p.installed || p.stale))) { io.err(`${ui.fail(`No packages recorded for ${tool}.`)}  ${ui.grey(`(${form.agent(name, 'packages')})`)}\n`); return 1; }
   // the console's Remove asks nothing, so neither does this (--yes is accepted and changes nothing)
   const r = await removeAgentPackages(c, name, tool);
   if (json(ctx, r)) return 0;

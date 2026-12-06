@@ -87,7 +87,7 @@ The key is stored for your workspace only. It is never shown again in full. See 
 
 ### 4. Build your first agent
 
-1. Open **Gallery** and describe the agent you want in a sentence, for example
+1. Open **New agent** and describe the agent you want in a sentence, for example
    "Answer billing questions and hand refunds over to the billing team".
 2. The **Build** chat asks a few questions, then writes the agent. You see the agent file on the right while it is
    written.
@@ -99,7 +99,7 @@ Every change is saved as a markdown file, `agents/<name>.md`. See [Projects and 
 
 ### 5. Try it
 
-1. Open the agent and select **Try**.
+1. Open the agent and select the **Use** tab.
 2. Send a message as a customer would.
 3. Open **Conversations** to see every conversation, with tool calls and hand-offs.
 
@@ -121,8 +121,8 @@ See [Go live](../guides/go-live.md) for every widget option.
 
 ### 7. Optional: connect your gateway
 
-The gateway (the gateway container) runs your tools on your own machine, next to your data. It connects out to
-AgentKube.app over HTTPS and listens on no port.
+The gateway (the `agentkubeapp/gateway` container) runs your tools on your own machine, next to your data. It connects out to
+AgentKube.app over HTTPS and listens on no port (unless you turn on local app previews).
 
 1. Open **Settings** › **Engine and gateway** and select **Pair a gateway**. You get a one-time pairing code and a
    Docker or Podman command.
@@ -141,6 +141,9 @@ AgentKube.app over HTTPS and listens on no port.
    ```
 
 4. Back in **Settings** › **Engine and gateway**, **Connection** shows the gateway as connected.
+
+From the terminal, `aka gateway install` does the same in one step (it pairs and starts the container), and
+`aka gateway status` shows whether it is online.
 
 The code is used once. After pairing, the gateway keeps its identity in the `/data` volume and reconnects as itself.
 See [Connect your gateway](../guides/connect-gateway.md) for the sealed sandbox and the image tags.

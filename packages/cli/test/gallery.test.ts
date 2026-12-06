@@ -2,7 +2,7 @@
 // the API: the calls, what is printed, the refusals before anything is asked, the y/N, and --json. Every request is checked
 // for the bearer token and a valid CLI signature.
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -77,8 +77,9 @@ describe('aka gallery: the templates with the server’s verdict, Preview', () =
   it('lists the cards (Verified, category, publisher, id; a failed check in the console’s words); filters; --json', async () => {
     route({ [ME]: OWNER, [TPL]: { templates: [T1, T2, T3] } });
     const t = await run(['gallery'], [ME, TPL]);
-    for (const s of ['Greeter', '✓ Verified', 'Support · AgentKubeApp · ct_test_00000001', 'Ours', 'HR · Acme · ct_test_00000002', 'tools: lookup-order, send_email', 'Signature check failed: the signature does not match']) expect(t.stdout).toContain(s);
-    expect(t.stdout.match(/Verified/g)).toHaveLength(1);
+    for (const s of ['Greeter', '✓ Verified by AgentKubeApp', 'Support · AgentKubeApp · ct_test_00000001', 'Ours', '✓ Verified by Acme', 'HR · Acme · ct_test_00000002', 'tools: lookup-order, send_email', 'Signature check failed: the signature does not match']) expect(t.stdout).toContain(s);
+    // console item #16: one badge per template that passed (none for the one that failed its check)
+    expect(t.stdout.match(/Verified by/g)).toHaveLength(2);
     let c = await run(['gallery', '--category', 'hr'], [ME, TPL]);
     expect(c.stdout).toContain('Ours'); expect(c.stdout).not.toContain('Greeter');
     c = await run(['gallery', '--kind', 'tools'], [ME, TPL]);
@@ -99,11 +100,13 @@ describe('aka gallery: the templates with the server’s verdict, Preview', () =
     t = await run(['gallery'], [ME, TPL]);
     expect(t.stdout).toContain('No templates here yet. Publish one of your agents from its ⋯ menu: Publish to Gallery.');
   });
-  it('Preview by id, agent or title: publisher, the signature line, sample, built-in tools, teams, secrets (set/missing), files', async () => {
+  it('Preview by id, agent or title: publisher, the signature line, sample, built-in tools, secrets (set/missing), files; a v1 template\'s team names are not shown', async () => {
     route({ [ME]: OWNER, [TPL]: { templates: [T1, T2, T3] }, 'GET /api/connector/secrets': { keys: [{ name: 'ORDERS_TOKEN', status: 'missing' }] } });
     const t = await run(['gallery', 'greeter'], [ME, TPL, 'GET /api/connector/secrets']);
-    for (const s of ['Verified by AgentKubeApp · Support · 2026-11-24', 'Signature checked: unchanged since it was approved', 'Hello!', 'Built-in tools', 'send_email', 'billing (add these teams in Inbox › Teams)', 'ORDERS_TOKEN  missing', 'agents/greeter.md', 'tools/lookup-order/TOOL.md', 'aka gallery create ct_test_00000001']) expect(t.stdout).toContain(s);
+    for (const s of ['Greeter  ✓ Verified by AgentKubeApp  ct_test_00000001', 'Published by AgentKubeApp · Support · 2026-11-24', 'Signature checked: unchanged since it was approved', 'Hello!', 'Built-in tools', 'send_email', 'ORDERS_TOKEN  missing', 'agents/greeter.md', 'tools/lookup-order/TOOL.md', 'aka gallery create ct_test_00000001']) expect(t.stdout).toContain(s);
+    expect(t.stdout).not.toContain('billing');
     const o = await run(['gallery', 'Ours'], [ME, TPL, 'GET /api/connector/secrets']);
+    expect(o.stdout).toContain('Ours  ✓ Verified by Acme  ct_test_00000002');
     expect(o.stdout).toContain('Published by Acme · HR');
     const x = await run(['gallery', 'ct_test_00000003'], [ME, TPL, 'GET /api/connector/secrets']);
     expect(x.stdout).toContain('Signature check failed');
@@ -156,18 +159,18 @@ describe('aka publish: what is sent, then a y/N naming who it reaches', () => {
     let sent: unknown;
     route({ [ME]: OWNER, 'POST /api/catalog/snapshot': SNAP });
     routes['POST /api/catalog/submissions'] = (b) => { sent = b; return { status: 201, json: { ok: true, autoApproved: true, submission: { id: 'ct_new_00000001', status: 'published', scope: 'org' } } }; };
-    const t = await run(['publish', 'greeter'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
+    const t = await run(['agent', 'greeter', 'publish'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
     for (const s of ['Publish greeter to Gallery', 'This organization', 'Published at once, as you are its Owner or Admin; only your organization sees it.', 'agents/greeter.md', 'Never sent: members, emails, conversations, memory or knowledge.', '✓ Published. Your organization sees it in Gallery › Templates.']) expect(t.stdout).toContain(s);
     expect(t.asked.join('')).toContain('Publish greeter to your organization now (everyone in it sees it at once)?');
     expect(sent).toEqual({ agent: 'greeter', scope: 'org', title: 'Greeter', description: 'Greets customers', category: 'support' });
   });
   it('a member’s submission waits; everyone’s says AgentKubeApp approves it; n sends nothing', async () => {
     route({ [ME]: DEV, 'POST /api/catalog/snapshot': SNAP, 'POST /api/catalog/submissions': { ok: true, submission: { id: 'ct_x', status: 'pending', scope: 'org' } } });
-    let t = await run(['publish', 'greeter', '--title', 'Hi', '--description', 'D', '--category', 'sales', '--sample', 'S'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
+    let t = await run(['agent', 'greeter', 'publish', '--title', 'Hi', '--description', 'D', '--category', 'sales', '--sample', 'S'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
     expect(t.asked.join('')).toContain('Submit greeter for your organization (its Owner or Admin approves it)?');
     expect(t.stdout).toContain('Sent. It waits for your organization’s Owner or Admin to approve it');
     expect(seen[3].body).toEqual({ agent: 'greeter', scope: 'org', title: 'Hi', description: 'D', category: 'sales', sample: 'S' });
-    t = await run(['publish', 'greeter', '--scope', 'global'], [ME, 'POST /api/catalog/snapshot', REPL], { code: 1, answers: ['n'] });
+    t = await run(['agent', 'greeter', 'publish', '--scope', 'global'], [ME, 'POST /api/catalog/snapshot', REPL], { code: 1, answers: ['n'] });
     expect(t.stdout).toContain('AgentKubeApp reviews it; every organization sees it, Verified.');
     expect(t.asked.join('')).toContain('Submit greeter for everyone (every organization, after AgentKubeApp approves it)?');
     expect(t.stdout).toContain('Not published.');
@@ -175,15 +178,15 @@ describe('aka publish: what is sent, then a y/N naming who it reaches', () => {
   it('refused before anything is asked: no Agents write (the server’s words), an unknown agent, self-hosted; usage', async () => {
     route({ [ME]: DEV });
     routes['POST /api/catalog/snapshot'] = () => ({ status: 403, json: { error: 'forbidden', need: 'agents.write', project: 'default', message: 'Publish to Gallery · needs write on Agents (you are Viewer) in project default' } });
-    let t = await run(['publish', 'greeter'], [ME, 'POST /api/catalog/snapshot'], { code: 1 });
+    let t = await run(['agent', 'greeter', 'publish'], [ME, 'POST /api/catalog/snapshot'], { code: 1 });
     // the server's words as they are: no full stop added
     expect(t.stderr).toContain('Publish to Gallery · needs write on Agents (you are Viewer) in project default\n');
     expect(t.asked).toHaveLength(0);
     routes['POST /api/catalog/snapshot'] = () => ({ status: 404, json: { error: 'no agent named nope' } });
-    t = await run(['publish', 'nope'], [ME, 'POST /api/catalog/snapshot'], { code: 1 });
+    t = await run(['agent', 'nope', 'publish'], [ME, 'POST /api/catalog/snapshot'], { code: 1 });
     expect(t.stderr).toContain('no agent named nope\n');
     route({ [ME]: SELF });
-    t = await run(['publish', 'greeter'], [ME], { code: 1 });
+    t = await run(['agent', 'greeter', 'publish'], [ME], { code: 1 });
     expect(t.stderr).toContain('Publishing to the Gallery needs the hosted console (your organization’s account).');
     seen = [];
     for (const argv of [['publish'], ['publish', 'a', 'b'], ['publish', 'a', '--scope', 'world'], ['publish', 'a', '--category', 'x']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
@@ -196,10 +199,10 @@ describe('step 2: the re-publish warning (S2-81) and aka gallery unpublish (S2-8
   it('publish names the published template it replaces before asking; --json carries it', async () => {
     route({ [ME]: OWNER, 'POST /api/catalog/snapshot': SNAP, [REPL]: { replaces: { id: 'ct_test_00000002', title: 'Ours', published: '2026-11-24T10:00:00.000Z' } } });
     routes['POST /api/catalog/submissions'] = () => ({ status: 201, json: { ok: true, autoApproved: true, submission: { id: 'ct_new', status: 'published', scope: 'org' } } });
-    const t = await run(['publish', 'ours'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
+    const t = await run(['agent', 'ours', 'publish'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
     expect(t.stdout).toContain('This replaces your published template "Ours" (published 2026-11-24).');
     expect(t.stdout.indexOf('This replaces')).toBeLessThan(t.stdout.indexOf('✓ Published'));
-    const j = await run(['publish', 'ours', '--yes', '--json'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions']);
+    const j = await run(['agent', 'ours', 'publish', '--yes', '--json'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions']);
     expect(JSON.parse(j.stdout.slice(j.stdout.indexOf('{"ok"'))).replaces).toEqual({ id: 'ct_test_00000002', title: 'Ours', published: '2026-11-24T10:00:00.000Z' });
   });
   it('unpublish: the Owner or Admin, after a y/N; n sends nothing; --yes', async () => {
@@ -228,12 +231,68 @@ describe('step 2: the re-publish warning (S2-81) and aka gallery unpublish (S2-8
   });
 });
 
+describe('unverified templates for everyone: the badge, the warning, the acceptance, publish --unverified', () => {
+  const UBODY = { ...BODY, id: 'ct_test_00000004', title: 'Community', agent: 'community', publisher: 'Acme', unverified: true };
+  const T4 = { id: 'ct_test_00000004', template: { body: UBODY, signature: 's', key: 'k' }, check: { ok: true }, verified: false, unverified: true };
+  const UVIEW = { ...VIEW, plan: { ...VIEW.plan, agent: 'community' }, unverified: true };
+  const SNAP = { project: 'default', snapshot: { agent: 'greeter', files: [{ path: 'agents/greeter.md', content: AGENT_FILE }, { path: 'tools/lookup-order/TOOL.md', content: 'x' }, { path: 'tools/lookup-order/run.js', content: 'x' }], tools: ['lookup-order', 'send_email'], builtinTools: ['send_email'], skills: [], teams: [], secrets: [] } };
+
+  it('aka gallery shows Verified and Unverified; Preview shows the warning', async () => {
+    route({ [ME]: OWNER, [TPL]: { templates: [T1, T4] }, 'GET /api/connector/secrets': { keys: [] } });
+    const t = await run(['gallery'], [ME, TPL]);
+    expect(t.stdout).toContain('✓ Verified by AgentKubeApp');
+    expect(t.stdout).toContain('! Unverified');
+    const p = await run(['gallery', 'community'], [ME, TPL, 'GET /api/connector/secrets']);
+    expect(p.stdout).toContain('Community  ! Unverified  ct_test_00000004');
+    expect(p.stdout).toContain('Unverified, use at your own risk');
+    expect(p.stdout).toContain('Published by Acme');
+  });
+
+  it('create asks for the acceptance first (n creates nothing); --yes alone refuses; --accept-unverified sends acceptUnverified', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    route({ [ME]: OWNER, [TPL]: { templates: [T4] }, 'GET /api/connector/secrets': { keys: [] } });
+    routes[CREATE] = (b) => { bodies.push(b as Record<string, unknown>); return (b as { dryRun?: boolean }).dryRun ? { json: { ok: true, ...UVIEW } } : { status: 201, json: { ok: true, agent: 'community', project: 'default', written: ['agents/community.md'] } }; };
+    const no = await run(['gallery', 'create', 'community'], [ME, TPL, CREATE, 'GET /api/connector/secrets'], { code: 1, answers: ['n'] });
+    expect(no.stdout).toContain('Unverified, use at your own risk');
+    expect(no.asked[0]).toContain('I accept the risk of creating this agent from an unverified template');
+    const y = await run(['gallery', 'create', 'community', '--yes'], [ME, TPL, CREATE, 'GET /api/connector/secrets'], { code: 1 });
+    expect(y.stderr).toContain('--accept-unverified');
+    bodies.length = 0;
+    const ok = await run(['gallery', 'create', 'community'], [ME, TPL, CREATE, 'GET /api/connector/secrets', CREATE], { answers: ['y', 'y'] });
+    expect(ok.asked).toHaveLength(2);
+    expect(bodies[1]).toMatchObject({ template: 'ct_test_00000004', acceptUnverified: true });
+    bodies.length = 0;
+    await run(['gallery', 'create', 'community', '--accept-unverified', '--yes'], [ME, TPL, CREATE, 'GET /api/connector/secrets', CREATE]);
+    expect(bodies[1]).toMatchObject({ acceptUnverified: true });
+    // a verified template never sends it
+    route({ [TPL]: { templates: [T1] } });
+    bodies.length = 0;
+    routes[CREATE] = (b) => { bodies.push(b as Record<string, unknown>); return (b as { dryRun?: boolean }).dryRun ? { json: { ok: true, ...VIEW } } : { status: 201, json: { ok: true, agent: 'greeter', project: 'default', written: [] } }; };
+    await run(['gallery', 'create', 'greeter', '--yes'], [ME, TPL, CREATE, 'GET /api/connector/secrets', CREATE]);
+    expect(bodies[1].acceptUnverified).toBeUndefined();
+  });
+
+  it('publish --unverified: for everyone, the Owner publishes at once, verification sent; with --scope org it is a usage mistake', async () => {
+    let sent: Record<string, unknown> = {};
+    route({ [ME]: OWNER, 'POST /api/catalog/snapshot': SNAP, [REPL]: { replaces: null } });
+    routes['POST /api/catalog/submissions'] = (b) => { sent = b as Record<string, unknown>; return { status: 201, json: { ok: true, autoApproved: true, submission: { id: 'ct_x', status: 'published', scope: 'global', verification: 'unverified' } } }; };
+    const t = await run(['agent', 'greeter', 'publish', '--unverified'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
+    expect(sent).toMatchObject({ agent: 'greeter', scope: 'global', verification: 'unverified' });
+    for (const s of ['Everyone, unverified', 'marked Unverified (not reviewed by AgentKubeApp)', 'tools/lookup-order/run.js', 'Published for everyone, marked Unverified.']) expect(t.stdout).toContain(s);
+    expect(t.asked[0]).toContain('for everyone now, unverified');
+    // without --unverified, everyone's is verified as before (no verification sent)
+    await run(['agent', 'greeter', 'publish', '--scope', 'global', '--yes'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions']);
+    expect(sent.verification).toBeUndefined();
+    expect(await main(['agent', 'greeter', 'publish', '--scope', 'org', '--unverified'], io())).toBe(2);
+  });
+});
+
 describe('aka cloud-accounts: the records Deploy reads (list only)', () => {
   const REC = { id: 'ca_0123456789ab', provider: 'azure', account: 'contoso-sub', region: 'westeurope', status: 'connected', connectedAt: '2026-11-01T10:00:00.000Z', connectedBy: 'a@acme.test', secretRef: '${AZURE_CLIENT_SECRET}' };
   it('the rows (Deploy’s "<account> · connected"), --json, none, and the server’s labelled read refusal', async () => {
     route({ 'GET /api/cloud-accounts': { accounts: [REC, { ...REC, id: 'ca_1', provider: 'aws', account: '1234', region: undefined, status: 'pending', secretRef: undefined }] } });
     let t = await run(['cloud-accounts'], ['GET /api/cloud-accounts']);
-    for (const s of ['azure', 'contoso-sub · connected · region westeurope · secret ${AZURE_CLIENT_SECRET} · by a@acme.test', 'aws', '1234 · pending', 'Records only: nothing here connects to a cloud.']) expect(t.stdout).toContain(s);
+    for (const s of ['CLOUD ACCOUNT STATUS DETAILS', 'azure contoso-sub connected region westeurope · secret ${AZURE_CLIENT_SECRET} · by a@acme.test', 'aws 1234 pending', 'Records only: nothing here connects to a cloud.']) expect(t.stdout.replace(/\s+/g, ' ')).toContain(s);
     seen = [];
     const j = io(); expect(await main(['cloud-accounts', '--json'], j)).toBe(0);
     expect(JSON.parse(j.stdout).accounts[0]).toEqual(REC);
@@ -253,11 +312,83 @@ describe('aka cloud-accounts: the records Deploy reads (list only)', () => {
 describe('help', () => {
   it('a Gallery group; cloud-accounts under Release; each command’s usage', async () => {
     const t = io(); expect(await main(['help'], t)).toBe(0);
-    expect(t.stdout).toMatch(/Gallery +gallery · gallery <template> · gallery create <template> · gallery unpublish <template> · publish <agent>/);
-    expect(t.stdout).toMatch(/Release +env · env define <name> · cloud-accounts · deploy · golive · promote · rollback/);
+    expect(t.stdout).toMatch(/Gallery +gallery · gallery <template> · gallery create <template> · gallery unpublish <template> · agent <name> publish/);
+    expect(t.stdout).toMatch(/Release +env · env define <name> · cloud-accounts · agent <name> deploy <env> · golive · agent <name> promote <env> · agent <name> rollback <env>/);
     const h = io(); expect(await main(['help', 'gallery'], h)).toBe(0);
     for (const u of ['aka gallery [--kind all|agents|tools]', 'aka gallery <template> [--json]', 'aka gallery create <template>']) expect(h.stdout).toContain(u);
     const p = io(); expect(await main(['help', 'publish'], p)).toBe(0);
-    expect(p.stdout).toContain('aka publish <agent> [--scope org|global]');
+    expect(p.stdout).toContain('aka agent <name> publish [--scope org|global]');
+  });
+});
+
+describe('template v2: no hand-off team is sent; the setup notes (README.md) travel and are shown', () => {
+  const HANDOFF_FILE = '---\nname: refunds\ndescription: Refunds\nbuilder:\n  handoff:\n    wait: 30s - 2m\n---\n\n# Step 1: Ask\nAsk.\n- if like "the amount is over $200" -> handoff\n- else -> step 2\n\n# Step 2: VIP\n- handoff: unassigned\n- else -> end\n';
+  const NOTES = 'Refunds over $200 go to a person: create a Finance team and set it as the hand-off.\nVIP customers in step 2 go to a person too.\n';
+  const V2 = { v: 2, id: 'ct_test_00000005', scope: 'org', org: 'acme', title: 'Refunds', description: 'Refunds', category: 'support', publisher: 'Acme', published: '2026-12-06T10:00:00.000Z', agent: 'refunds', files: [{ path: 'agents/refunds.md', content: HANDOFF_FILE }, { path: 'agents/refunds/README.md', content: NOTES }], tools: [], builtinTools: [], skills: [], handoffs: 2, secrets: [] };
+  const T5 = { id: 'ct_test_00000005', template: { body: V2, signature: 's', key: 'k' }, check: { ok: true }, verified: false };
+  const RVIEW = { project: 'default', plan: { agent: 'refunds', tools: {}, skills: {} }, state: { agent: 'free', tools: {}, skills: {}, ok: true }, builtinTools: [], secrets: [], teams: [], handoffs: 2, readme: NOTES };
+  const SNAP = { project: 'default', readmeFrom: 'publish', snapshot: { agent: 'refunds', files: [{ path: 'agents/refunds.md', content: HANDOFF_FILE }, { path: 'agents/refunds/README.md', content: NOTES }], tools: [], builtinTools: [], skills: [], teams: [], handoffs: 2, secrets: [] } };
+
+  it('Preview shows the hand-offs to set up and the setup notes', async () => {
+    route({ [ME]: OWNER, [TPL]: { templates: [T5] } });
+    const t = await run(['gallery', 'refunds'], [ME, TPL]);
+    for (const s of ['Hand-offs to set up: 2', 'unassigned queue until you set your own team', 'Setup notes (README.md)', '    Refunds over $200 go to a person: create a Finance team and set it as the hand-off.', '    VIP customers in step 2 go to a person too.', 'agents/refunds/README.md']) expect(t.stdout).toContain(s);
+  });
+
+  it('create prints the setup notes and the hand-offs to set up after creating', async () => {
+    route({ [ME]: OWNER, [TPL]: { templates: [T5] } });
+    routes[CREATE] = (b) => ((b as { dryRun?: boolean }).dryRun ? { json: { ok: true, ...RVIEW } } : { status: 201, json: { ok: true, agent: 'refunds', project: 'default', written: ['agents/refunds/README.md', 'agents/refunds.md'], handoffs: 2, readme: NOTES } });
+    const t = await run(['gallery', 'create', 'refunds', '--yes'], [ME, TPL, CREATE, CREATE]);
+    const after = t.stdout.slice(t.stdout.indexOf('✓ Created refunds'));
+    for (const s of ['agents/refunds/README.md', 'Before you use this agent:', '    Refunds over $200 go to a person', 'Hand-offs to set up: 2', 'They go to the Inbox\'s unassigned queue until you set your own team']) expect(after).toContain(s);
+    expect(after.indexOf('Before you use this agent:')).toBeLessThan(after.indexOf('Hand-offs to set up: 2'));
+  });
+
+  it('publish --readme sends the notes to the snapshot and the submission; the summary says where they come from and that teams are never sent', async () => {
+    route({ [ME]: OWNER, 'POST /api/catalog/snapshot': SNAP, 'POST /api/catalog/submissions': { ok: true, submission: { id: 'ct_n', status: 'published', scope: 'org' } } });
+    const t = await run(['agent', 'refunds', 'publish', '--readme', NOTES, '--yes'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions']);
+    for (const s of ['agents/refunds/README.md', 'Setup notes (README.md): given at publish', 'Hand-offs to set up: 2', 'Hand-off teams are never sent: customers set up their own.']) expect(t.stdout).toContain(s);
+    expect(t.stdout).not.toContain('Teams it hands off to');
+    expect(seen[1].body).toEqual({ agent: 'refunds', readme: NOTES });
+    expect(seen[3].body).toMatchObject({ agent: 'refunds', readme: NOTES });
+  });
+
+  it('publish --readme-file reads the file; the repository\'s README.md is named, and typed notes are then not sent', async () => {
+    const file = path.join(home, 'setup.md');
+    writeFileSync(file, NOTES);
+    route({ [ME]: OWNER, 'POST /api/catalog/snapshot': { ...SNAP, readmeFrom: 'repository' }, 'POST /api/catalog/submissions': { ok: true, submission: { id: 'ct_n', status: 'published', scope: 'org' } } });
+    const t = await run(['agent', 'refunds', 'publish', '--readme-file', file, '--yes'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions']);
+    expect(seen[1].body).toEqual({ agent: 'refunds', readme: NOTES });
+    expect(t.stdout).toContain('Setup notes (README.md): from agents/refunds/README.md');
+    expect((seen[3].body as Record<string, unknown>).readme).toBeUndefined();
+  });
+
+  it('refused: the server\'s words when an agent hands off without notes; both flags, or a file it cannot read, are usage mistakes', async () => {
+    route({ [ME]: OWNER });
+    routes['POST /api/catalog/snapshot'] = () => ({ status: 400, json: { error: 'This agent hands off to a team. Add a README (setup notes) that says what each hand-off is for and what the customer should set up; customers set up their own teams.' } });
+    const t = await run(['agent', 'refunds', 'publish'], [ME, 'POST /api/catalog/snapshot'], { code: 1 });
+    expect(t.stderr).toContain('This agent hands off to a team. Add a README (setup notes)');
+    expect(t.asked).toHaveLength(0);
+    seen = [];
+    for (const argv of [['agent', 'refunds', 'publish', '--readme', 'x', '--readme-file', 'y'], ['agent', 'refunds', 'publish', '--readme-file', path.join(home, 'missing.md')]]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
+    expect(seen).toHaveLength(0);
+  });
+});
+
+describe('console item #16: the three badge words, as the console\'s template page', () => {
+  it('the server\'s badge (or, from an older server, the signed body): Verified by AgentKubeApp, Verified by <org>, Unverified', async () => {
+    const ORG = { ...T2, template: { ...T2.template, body: { ...T2.template.body, verifiedBy: 'org' } }, badge: 'org' };
+    const UNV = { id: 'ct_test_00000004', template: { body: { ...BODY, id: 'ct_test_00000004', title: 'Community', agent: 'community', publisher: 'Acme', unverified: true }, signature: 's', key: 'k' }, check: { ok: true }, verified: false, unverified: true, badge: 'unverified' };
+    route({ [ME]: OWNER, [TPL]: { templates: [{ ...T1, badge: 'agentkubeapp' }, ORG, UNV, T3] }, 'GET /api/connector/secrets': { keys: [] } });
+    const t = await run(['gallery'], [ME, TPL]);
+    for (const s of ['Greeter  ✓ Verified by AgentKubeApp ·', 'Ours  ✓ Verified by Acme ·', 'Community  ! Unverified ·']) expect(t.stdout).toContain(s);
+    expect(t.stdout).toContain('Changed  Support');
+    for (const [name, line] of [['greeter', 'Greeter  ✓ Verified by AgentKubeApp  ct_test_00000001'], ['ours', 'Ours  ✓ Verified by Acme  ct_test_00000002'], ['community', 'Community  ! Unverified  ct_test_00000004']]) {
+      const p = await run(['gallery', name], [ME, TPL, 'GET /api/connector/secrets']);
+      expect(p.stdout).toContain(line);
+    }
+    // an organization template signed before verifiedBy, from a server that sends no badge: still Verified by <org>
+    route({ [ME]: OWNER, [TPL]: { templates: [T2] } });
+    expect((await run(['gallery'], [ME, TPL])).stdout).toContain('Ours  ✓ Verified by Acme ·');
   });
 });

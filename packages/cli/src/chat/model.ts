@@ -5,6 +5,6 @@ export async function defaultModel(io: { env: NodeJS.ProcessEnv; fetch?: typeof 
   const dir = configDir(io.env);
   const cfg = readConfig(dir);
   if (!cfg.token) return undefined;
-  const api = new AgentKubeApp({ base: resolveBase({ env: io.env, config: cfg }), token: cfg.token, privateKey: loadKey(dir), fetch: io.fetch, session: configSessionStore(dir) });
+  const api = new AgentKubeApp({ channel: 'cli', base: resolveBase({ env: io.env, config: cfg }), token: cfg.token, privateKey: loadKey(dir), fetch: io.fetch, session: configSessionStore(dir) });
   try { return (await listModels(api)).default ?? undefined; } catch { return undefined; }
 }

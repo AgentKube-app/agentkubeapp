@@ -1,12 +1,12 @@
 # AgentKubeApp documentation
 
 AgentKubeApp builds agents from a conversation and keeps them as markdown files in a repository you own. This is the
-documentation for the open-source part: the agent file format, the gateway that runs your tools next to your data, the
-console and the site widget.
+documentation for AgentKubeApp and its open-source parts: the agent file format, the `aka` command line, and the gateway
+that runs your tools next to your data. It also covers the hosted console and the site widget.
 
 New here? Start with **[Getting started](start/getting-started.md)**. It takes about 10 minutes.
 
-![The AgentKubeApp console: an agent's steps](assets/screenshots/steps.png)
+![The AgentKubeApp console: an agent's steps](assets/hosted/agent-steps.png)
 
 ## Contents
 
@@ -16,6 +16,7 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 - [Quick start from the terminal](start/cli-quickstart.md): install `aka`, sign up, build and run an agent
 - [Accounts: free and developer](start/accounts.md): which account to pick
 - [Install options](start/install-options.md): hosted, hosted with your gateway, self-hosted
+- [The hosted console](start/hosted-console.md): a project, an agent's steps, the project repository and the team
 
 ### Concepts
 
@@ -38,8 +39,10 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 ### Reference
 
 - [Configuration](reference/configuration.md): settings files and environment variables
-- [API overview](reference/api.md): the gateway API and the Platform API (`openapi.yaml`)
-- [CLI](reference/cli.md): `agentkubeapp-gateway`
+- [API overview](reference/api.md): AgentKubeApp's API and the Platform API (`openapi.yaml`)
+- [SDK](reference/sdk.md): `@agentkubeapp/core`, the TypeScript client: API keys, run, chat, approvals, the builder
+- [Platform API reference](reference/platform-api.md): every `/v1` operation, generated from `openapi.yaml`
+- [CLI](reference/cli.md): every `aka` command
 - [Agent file format](reference/agent-file-format.md): the spec
 - [Troubleshooting](reference/troubleshooting.md)
 
@@ -57,7 +60,7 @@ The pages above link to these when you need every field:
 - [`public/reference/agent-file.md`](public/reference/agent-file.md): the full agent file format
 - [`public/reference/tools.md`](public/reference/tools.md): tool files and the business MCP server
 - [`public/reference/widget.md`](public/reference/widget.md): the widget, the hosted chat page and the embed element
-- [`public/reference/runtime-api.md`](public/reference/runtime-api.md): the gateway's HTTP API
+- [`public/reference/runtime-api.md`](public/reference/runtime-api.md): AgentKubeApp's HTTP API (`/api/*`)
 - [`public/reference/deploy.md`](public/reference/deploy.md): deploy targets and their settings
 - [`public/reference/providers.md`](public/reference/providers.md): model providers and `providers.yaml`
 - [`connector/images.md`](connector/images.md) and [`connector/sandbox.md`](connector/sandbox.md): the gateway image

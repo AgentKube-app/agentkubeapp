@@ -105,8 +105,9 @@ export class AgentKubeApp {
   applyFile(body: { path: string; diff: string; message?: string; builderSession?: string }) { return this.c.request<{ diagnostics?: unknown[] }>('POST', '/api/files/apply', body); }
 
   // ---- runs and conversations (6) ----
-  /** A new conversation, marked as started from the CLI (`channel: 'cli'`), so the console shows "CLI" for it. */
-  createSession(agent: string) { return this.c.request<{ id: string }>('POST', '/api/sessions', { agent, source: 'use', channel: 'cli' }); }
+  /** A new conversation, marked with the client's channel (`api` for an app using the SDK, `cli` for the CLI), so the
+   *  console shows where it came from. */
+  createSession(agent: string) { return this.c.request<{ id: string }>('POST', '/api/sessions', { agent, source: 'use', channel: this.c.channel }); }
   /** `files`: attachments (name, type, base64 data) sent with the message; none sends `{ text }` alone, as before. */
   sendMessage(session: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, files?: Array<{ name: string; type: string; data: string }>) { return this.c.stream('POST', `/api/sessions/${enc(session)}/messages`, files ? { text, files } : { text }, onEvent, signal); }
   /** Answer the tool approval a turn waits for; the rest of the turn streams back. */

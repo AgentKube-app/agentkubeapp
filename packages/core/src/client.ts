@@ -18,6 +18,8 @@ export interface ClientOptions {
   fetch?: typeof fetch;
   /** keeps the web's session cookie the server sets and sends it back, as a browser does. */
   session?: SessionStore;
+  /** The channel new conversations are marked with: `api` (the default: an app or script using the SDK) or `cli`. */
+  channel?: string;
 }
 
 /** where a client keeps its session cookie's value between runs (the CLI: its config folder). */
@@ -33,6 +35,8 @@ export class Client {
   token?: string;
   privateKey?: KeyObject | null;
   project?: string;
+  /** The channel new conversations are marked with (`api` unless the caller says otherwise, e.g. the CLI's `cli`). */
+  readonly channel: string;
   private readonly fetchImpl: typeof fetch;
   private readonly session?: SessionStore;
 
@@ -41,6 +45,7 @@ export class Client {
     this.token = o.token;
     this.privateKey = o.privateKey;
     this.project = o.project;
+    this.channel = o.channel ?? 'api';
     this.fetchImpl = o.fetch ?? fetch;
     this.session = o.session;
   }

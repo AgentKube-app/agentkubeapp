@@ -1,28 +1,32 @@
 // An agent's configuration (capability 9, AgentConfig): the console's Agent › Steps and Agent › Knowledge.
-//   aka <agent> steps [--json]                                 the Steps page: every card, its routing lines, Guardrails
-//   aka <agent> steps set --file <agent.md|steps.json> [--yes] Steps › Save, with a whole edited file (asks first)
-//   aka <agent> knowledge [--json]                             the Knowledge page's sources card
-//   aka <agent> knowledge attach <source>                      Knowledge › Attach (asks nothing, as the console)
-//   aka <agent> knowledge detach <source>                      Knowledge › Detach (asks nothing, as the console)
+//   aka agent <name> steps [--json]                                 the Steps page: every card, its routing lines, Guardrails
+//   aka agent <name> steps set --file <agent.md|steps.json> [--yes] Steps › Save, with a whole edited file (asks first)
+//   aka agent <name> knowledge [--json]                             the Knowledge page's sources card
+//   aka agent <name> knowledge attach <source>                      Knowledge › Attach (asks nothing, as the console)
+//   aka agent <name> knowledge detach <source>                      Knowledge › Detach (asks nothing, as the console)
 // `steps set` rather than `steps edit`: the console edits steps in its own editor (cards, pickers, drag to reorder), which a
 // terminal command cannot copy without inventing a new editor; the console's Save is "write this edited file", which a file
-// does 1:1 (`aka <agent> steps --json` prints it to edit). The view, the serializing, "at least one step", who may, the
+// does 1:1 (`aka agent <name> steps --json` prints it to edit). The view, the serializing, "at least one step", who may, the
 // commit messages and every refusal are the server's (GET/PUT /api/agents/:name/steps, …/knowledge, …/attach|detach).
+import { heading } from '../ui/layout.js';
+import { usageOf } from '../commands.js';
+import { form } from '../grammar.js';
 import { readFileSync } from 'node:fs';
 import { agentKnowledge, agentSteps, attachAgentKnowledge, detachAgentKnowledge, saveAgentSteps, type AgentConfigWrite, type StepCard } from '@agentkubeapp/core';
 import { client, json, type Ctx } from './context.js';
 import { listed } from './agent.js';
 import { agentKnowledgeTest } from './knowledge.js';
 
-const STEPS_USAGE = 'Usage: aka <agent> steps [--json] | aka <agent> steps set --file <agent.md|steps.json> [--yes]';
-const SET_USAGE = 'Usage: aka <agent> steps set --file <agent.md|steps.json> [--yes]';
-const KNOWLEDGE_USAGE = 'Usage: aka <agent> knowledge [--json] | aka <agent> knowledge attach|detach <source> | aka <agent> knowledge test "<question>"';
+const STEPS_USAGE = usageOf('steps', 'steps set');
+const SET_USAGE = usageOf('steps set');
+const KNOWLEDGE_USAGE = usageOf('agent knowledge', 'agent knowledge attach', 'agent knowledge detach', 'agent knowledge test');
 const VIA: Record<string, string> = { chat: 'Chat', email: 'Email', sms: 'SMS', voice: 'Voice' };
 
 /** One card as the console draws it open: number, name, mode; its text; chips; the hand-off lines; if / else lines. */
-function card(ctx: Ctx, s: StepCard, team: { team: string | null; via: string[] } | undefined): string {
+/** One step in full, as the console's card: what it says, captures, routing, hand-off. Shared by `steps` and `show`. */
+export function card(ctx: Ctx, s: StepCard, team: { team: string | null; via: string[] } | undefined, instructions?: string): string {
   const { ui } = ctx;
-  let out = `  ${ui.white(`${s.n}  ${s.name}`)} ${ui.grey(`· ${s.mode}`)}\n`;
+  let out = `  ${ui.blue(String(s.n))}  ${ui.white(s.name)}  ${ui.grey([s.mode, instructions ? `instructions ${instructions}` : ''].filter(Boolean).join(' · '))}\n`;
   for (const l of s.text.split('\n')) if (l.trim()) out += `     ${l}\n`;
   if (s.meta.length) out += `     ${s.meta.map((m) => `${ui.grey(m.k)} ${m.v}`).join(ui.grey(' · '))}\n`;
   for (const l of s.lines) {
@@ -58,16 +62,17 @@ export async function steps(ctx: Ctx): Promise<number> {
     if (v.diagnostics.length) io.out(diagnostics(ctx, v));
     return 1;
   }
+  io.out(`${heading(ui, 'Steps')}\n`);
   io.out(v.steps.map((s) => card(ctx, s, v.handoff)).join('\n'));
-  io.out(`\n  ${ui.white('Guardrails')}\n`);
+  io.out(`\n${heading(ui, 'Guardrails')}\n`);
   if (!v.guardrails.length) io.out(`  ${ui.grey('No guardrails yet.')}\n`);
   for (const g of v.guardrails) io.out(`  ${ui.blue('•')} ${g}\n`);
   if (v.diagnostics.length) io.out(`\n${diagnostics(ctx, v)}`);
-  if (v.save.allowed) io.out(`\n  ${ui.grey('Change them:')} ${ui.blue(`aka ${v.agent} steps --json > steps.json`)}${ui.grey(', edit, then')} ${ui.blue(`aka ${v.agent} steps set --file steps.json`)}\n`);
+  if (v.save.allowed) io.out(`\n  ${ui.grey('Change them:')} ${ui.blue(`${form.agent(v.agent, 'steps', '--json')} > steps.json`)}${ui.grey(', edit, then')} ${ui.blue(form.agent(v.agent, 'steps', 'set', '--file', 'steps.json'))}\n`);
   return 0;
 }
 
-/** Steps › Save with a whole file: an agent file (`.md`, parsed by the server) or the `file` of `aka <agent> steps --json`
+/** Steps › Save with a whole file: an agent file (`.md`, parsed by the server) or the `file` of `aka agent <name> steps --json`
  *  (or that file alone). Asks first unless --yes. */
 async function setSteps(ctx: Ctx, name: string, args: string[]): Promise<number> {
   const file = ctx.flags.file;
@@ -103,7 +108,7 @@ export async function knowledge(ctx: Ctx): Promise<number> {
   if (sub === 'test') {
     // 2-10: Agent › Knowledge › Test a question, over this agent's sources (those that exist), as the console asks it
     const query = rest.join(' ').trim();
-    if (!query) throw ctx.usage('Usage: aka <agent> knowledge test "<question>"');
+    if (!query) throw ctx.usage(usageOf('agent knowledge test'));
     await listed(ctx, name);
     const v = await agentKnowledge(client(ctx), name);
     return await agentKnowledgeTest(ctx, query, v.sources.filter((r) => !r.missing).map((r) => r.id));
@@ -125,8 +130,8 @@ export async function knowledge(ctx: Ctx): Promise<number> {
     for (const r of v.available) io.out(`  ${ui.white(r.name.padEnd(wName))}  ${ui.grey(r.sub)}  ${ui.grey(r.chunks)}  ${ui.grey(`(${r.id})`)}\n`);
   }
   const hints = [
-    v.attach.allowed && v.available.length ? `${ui.grey('Attach:')} ${ui.blue(`aka ${v.agent} knowledge attach <source>`)}` : '',
-    v.detach.allowed && v.sources.some((r) => r.detachable) ? `${ui.grey('Detach:')} ${ui.blue(`aka ${v.agent} knowledge detach <source>`)}` : '',
+    v.attach.allowed && v.available.length ? `${ui.grey('Attach:')} ${ui.blue(form.agent(v.agent, 'knowledge', 'attach', '<source>'))}` : '',
+    v.detach.allowed && v.sources.some((r) => r.detachable) ? `${ui.grey('Detach:')} ${ui.blue(form.agent(v.agent, 'knowledge', 'detach', '<source>'))}` : '',
   ].filter(Boolean);
   if (hints.length) io.out(`\n  ${hints.join(ui.grey('  ·  '))}\n`);
   return 0;
@@ -135,7 +140,7 @@ export async function knowledge(ctx: Ctx): Promise<number> {
 /** Knowledge › Attach / Detach: asks nothing (the console's buttons ask nothing); who may not: the console's faded title. */
 async function attachDetach(ctx: Ctx, name: string, verb: 'attach' | 'detach', args: string[]): Promise<number> {
   const [source, ...extra] = args;
-  if (!source || extra.length) throw ctx.usage(`Usage: aka <agent> knowledge ${verb} <source>`);
+  if (!source || extra.length) throw ctx.usage(usageOf(`agent knowledge ${verb}`));
   const c = client(ctx);
   await listed(ctx, name);
   const { ui, io } = ctx;

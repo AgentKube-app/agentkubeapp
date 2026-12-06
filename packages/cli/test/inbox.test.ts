@@ -48,7 +48,7 @@ describe('aka inbox (capability 14)', () => {
     const t = io();
     expect(await main(['inbox'], t)).toBe(0);
     expect(t.stdout).toContain('All 3 · For me 1 · Team 1 · Done 1');
-    expect(t.stdout).toContain('i1  todo  faq  Support  Help · help');
+    expect(t.stdout).toMatch(/i1 +todo +faq +Support +Help · help/);
     for (const [f, q] of [['forme', '&state=todo,in_progress&tag=for_me'], ['team', '&state=todo,in_progress&tag=team'], ['done', '&state=done'], ['all', '']]) {
       seen = [];
       expect(await main(['inbox', '--filter', f], io())).toBe(0);
@@ -169,7 +169,7 @@ describe('aka inbox (capability 14)', () => {
     expect(await main(['inbox', 'close', 'i1'], t)).toBe(0);
     expect(t.stdout).toContain('Closed i1.');
     seen = [];
-    expect(await main(['changes', 'i1'], io())).toBe(0);
+    expect(await main(['inbox', 'changes', 'i1'], io())).toBe(0);
     expect(seen[0].body).toEqual({ as: 'a@acme.test', decision: 'changes' });
     routes['POST /api/inbox/i1/close'] = () => ({ status: 403, json: { error: 'picked by Jo' } });
     t = io();
@@ -193,7 +193,7 @@ describe('aka inbox (capability 14)', () => {
     routes['GET /api/inbox'] = () => ({ json: { as: 'a@acme.test', name: 'A', teams: ['support'], items: [it2], counts: COUNTS } });
     let t = io();
     expect(await main(['inbox'], t)).toBe(0);
-    expect(t.stdout).toContain('i1  todo  faq  Support  Approval needed: Manager review');
+    expect(t.stdout).toMatch(/i1 +todo +faq +Support +Approval needed: Manager review/);
     routes['GET /api/inbox/i1'] = () => ({ json: { item: it2, session: { id: 's1', status: 'active', step: 1 }, thread: [{ kind: 'customer', who: 'Schedule weekly', role: 'scheduled run', text: 'Run the weekly report', ts: '2026-11-30T10:00:00.000Z' }], files: [] } });
     t = io();
     expect(await main(['inbox', 'i1'], t)).toBe(0);
@@ -219,7 +219,7 @@ describe('aka inbox (capability 14)', () => {
     routes['GET /api/inbox'] = () => ({ json: { as: 'a@acme.test', name: 'A', teams: [], unassigned: true, items: [pkg], counts: COUNTS } });
     let t = io();
     expect(await main(['inbox'], t)).toBe(0);
-    expect(t.stdout).toContain('h9  todo  faq  unassigned  Approval needed: install vite 5.4.10 despite 1 security advisory');
+    expect(t.stdout.replace(/\s+/g, ' ')).toContain('h9 todo faq unassigned Approval needed: install vite 5.4.10 despite 1 security advisory'); // wrapped under its column, never cut
     routes['GET /api/inbox/h9'] = () => ({ json: { item: pkg, session: { id: 's1', status: 'waiting_human', step: 1 }, thread: [], files: [] } });
     t = io();
     expect(await main(['inbox', 'h9'], t)).toBe(0);
@@ -230,17 +230,17 @@ describe('aka inbox (capability 14)', () => {
     routes['POST /api/inbox/h9/decision'] = () => ({ json: { item: { ...pkg, status: 'returned' }, decision: 'approved', by: 'A' } });
     seen = [];
     t = io();
-    expect(await main(['approve', 'h9'], t)).toBe(0);
+    expect(await main(['inbox', 'approve', 'h9'], t)).toBe(0);
     expect(seen[0].body).toEqual({ as: 'a@acme.test', decision: 'approved' });
     expect(t.stdout).toContain('Approved h9.');
     seen = [];
     t = io();
-    expect(await main(['changes', 'h9', 'use', 'vite', '5.4.12'], t)).toBe(0);
+    expect(await main(['inbox', 'changes', 'h9', 'use', 'vite', '5.4.12'], t)).toBe(0);
     expect(seen[0].body).toEqual({ as: 'a@acme.test', decision: 'changes', note: 'use vite 5.4.12' });
     // a non-Owner: the gate's refusal, the server's words (the console shows the same message after its click)
     routes['POST /api/inbox/h9/decision'] = () => ({ status: 403, json: { error: 'forbidden', message: 'Approve install · needs Owner (you are Developer)' } });
     t = io();
-    expect(await main(['approve', 'h9'], t)).not.toBe(0);
+    expect(await main(['inbox', 'approve', 'h9'], t)).not.toBe(0);
     expect(t.stderr).toContain('Approve install · needs Owner (you are Developer)');
     expect(t.stderr).not.toMatch(/Error 403/);
   });

@@ -1,12 +1,14 @@
 // An agent's schedules (capability 19, Schedules): the console's Agent › Steps › Schedules card.
-//   aka <agent> schedules [--json]                      the card: each schedule's id, when it runs, the pill, what it says,
+//   aka agent <name> schedules [--json]                      the card: each schedule's id, when it runs, the pill, what it says,
 //                                                       next and last run (the server's words)
-//   aka schedule <agent> pause|resume [<id>] [--json]   a row's Pause or Resume: one schedule, as the console. Without an id,
+//   aka agent <name> schedules pause|resume [<id>] [--json]   a row's Pause or Resume: one schedule, as the console. Without an id,
 //                                                       the agent's only schedule; with none or several, the list and the
 //                                                       usage (exit 2): there is no "all", as the console has none
 // Who may Pause / Resume is the server's (`can`, the console's faded title): a person who may not is refused with it before
 // anything else is asked or sent. The times are drawn in this computer's time zone, as the console draws them in the
 // viewer's (its `runTime`).
+import { usageOf } from '../commands.js';
+import { form } from '../grammar.js';
 import { agentSchedules, pauseAgentSchedule, type ScheduleInfo, type SchedulesView } from '@agentkubeapp/core';
 import type { Ui } from '../ui/index.js';
 import { padEnd } from '../ui/index.js';
@@ -22,9 +24,9 @@ export async function listedAnyCase(ctx: Ctx, name: string): Promise<string> {
   throw noAgent(ctx, name, names);
 }
 
-const LIST_USAGE = 'Usage: aka <agent> schedules [--json]';
-const PAUSE_USAGE = 'Usage: aka schedule <agent> pause|resume [<id>] [--json]';
-const ID_USAGE = 'Usage: aka schedule <agent> pause|resume <id>';
+const LIST_USAGE = usageOf('schedules');
+const PAUSE_USAGE = usageOf('schedule');
+const ID_USAGE = `Usage: ${form.agent('<name>', 'schedules', 'pause|resume', '<id>')}`;
 
 /** "Nov 19, 7:00 AM" in this computer's time zone: the console's `runTime`. */
 export function runTime(iso: string | null | undefined): string {
@@ -51,7 +53,7 @@ export function scheduleRows(ui: Ui, v: SchedulesView): string {
   }).join('');
 }
 
-/** `aka <agent> schedules`. */
+/** `aka agent <name> schedules`. */
 export async function schedules(ctx: Ctx): Promise<number> {
   const [given, , ...extra] = ctx.words;
   if (extra.length) throw ctx.usage(LIST_USAGE);
@@ -61,11 +63,11 @@ export async function schedules(ctx: Ctx): Promise<number> {
   if (json(ctx, v)) return 0;
   const { ui, io } = ctx;
   io.out(`  ${ui.white(`Schedules for ${v.agent}`)}\n${scheduleRows(ui, v)}`);
-  if (v.schedules.length && v.can.pause.allowed) io.out(`\n  ${ui.grey('Pause or resume one:')} ${ui.blue(`aka schedule ${v.agent} pause|resume <id>`)}\n`);
+  if (v.schedules.length && v.can.pause.allowed) io.out(`\n  ${ui.grey('Pause or resume one:')} ${ui.blue(form.agent(v.agent, 'schedules', 'pause|resume', '<id>'))}\n`);
   return 0;
 }
 
-/** `aka schedule <agent> pause|resume [<id>]`. */
+/** `aka agent <name> schedules pause|resume [<id>]`. */
 export async function schedule(ctx: Ctx): Promise<number> {
   const [, given, action, id, ...extra] = ctx.words;
   // --all is a flag of other commands (memory, knowledge refresh); a schedule row has no "all", so it is a usage mistake here

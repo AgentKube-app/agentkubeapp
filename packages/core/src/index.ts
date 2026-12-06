@@ -2,7 +2,7 @@
 // (turns, steps, routing, the builder, prompts) runs on the API.
 export { ApiError, Client, parseFrame, SESSION_COOKIE, type ClientOptions, type StreamEvent, type SessionStore } from './client.js';
 export { AgentKubeApp, type AppliedProposals, type BuilderBlock, type BuilderSessionInfo, type FileRef, type PendingApproval, type RunOptions, type TurnResult } from './api.js';
-export { browserSignIn, listenForCallback, newState, sameState, signinUrl, deviceLabel, SIGNED_IN_PAGE, SIGNIN_TIMEOUT_MS, TIMEOUT_MESSAGE, type Callback, type TokenGrant } from './auth.js';
+export { browserSignIn, listenForCallback, newState, sameState, signinUrl, deviceLabel, callbackListenOf, callbackPortInUse, CALLBACK_PORT_ENV, CALLBACK_HOST_ENV, SIGNED_IN_PAGE, SIGNIN_TIMEOUT_MS, TIMEOUT_MESSAGE, type Callback, type CallbackListen, type TokenGrant } from './auth.js';
 export { DEFAULT_BASE, builderSessionKey, clearToken, configDir, configSessionStore, keyFile, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig, writeConfig, type CliConfig } from './config.js';
 export { CLI_HEADERS, MAX_CLOCK_SKEW_MS, checkCliRequest, newCliKey, privateKeyFromPem, publicKeyFromRaw, rawPublicKey, requestText, signCliRequest, signText, verifyText } from './sign.js';
 export { agentTypeOf, agentTypeOfFile } from './agent-type.js';
@@ -23,10 +23,12 @@ export { DOWNLOAD_ALL_ZIP, conversationZipName } from '@agentkubeapp/spec';
 // the service state words and the needs-attention rule, the same the console's Services panel uses
 export { SERVICE_STATE_LABEL, servicesNeedingAttention } from '@agentkubeapp/spec';
 // the gateway's names (image, container, volume, words), one source for the CLI and the console
+export { CLI_FORM, PRODUCT_TAGLINE } from '@agentkubeapp/spec'; // how an aka command is written, for every hint (one place)
 export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE } from '@agentkubeapp/spec';
 export {
   accessKeysView, createAccessKey, revokeAccessKey, addAccessOrigin, removeAccessOrigin, setEnforceOrigins,
-  KEY_SCOPES, KEY_SCOPE_LABELS, isKeyScope, DEFAULT_KEY_LABEL, keyAgents, NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText,
+  KEY_SCOPES, KEY_SCOPES_TEXT, KEY_SCOPE_LABELS, isKeyScope, ALL_SCOPES, ALL_SCOPES_WARNING, expandKeyScopes, FULL_KEY_DAYS_DEFAULT, FULL_KEY_DAYS_MAX,
+  fullKeyDays, FULL_KEY_WARNING, fullKeyWarning, fullKeyExpiry, DEFAULT_KEY_LABEL, keyAgents, NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText,
   normalizeOrigin, isEmptyOrigin, addedOriginText, removedOriginText, ORIGIN_USED_BY, NO_ORIGINS_YET, ENFORCE_OFF_WARNING, ENFORCE_OFF_EXPOSES, enforceStatusText,
   type AccessKeysView, type KeysAllowed,
 } from './api-account.js';
@@ -76,7 +78,9 @@ export {
 } from './api-deploy.js';
 export {
   galleryTemplates, gallerySnapshot, galleryCreate, gallerySubmit, galleryReplaces, galleryUnpublish,
-  galleryReplacesText, GALLERY_UNPUBLISH, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_REFUSED, GALLERY_UNPUBLISH_GLOBAL, type GalleryReplaces,
+  galleryReadmeOf, galleryHandoffsOf, galleryReadmePath, GALLERY_README_LABEL, GALLERY_README_MAX, GALLERY_README_REQUIRED, galleryReadmeTooLong, galleryReadmeSource, GALLERY_TEAMS_NEVER_SENT, galleryHandoffsText, GALLERY_HANDOFFS_STANDARD, GALLERY_BEFORE_USE, galleryHandoffCount,
+  galleryReplacesText, GALLERY_UNPUBLISH, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_REFUSED, GALLERY_UNPUBLISH_GLOBAL, galleryMayUnpublish, type GalleryReplaces,
+  isGalleryVerification, GALLERY_VERIFIED_BADGE, GALLERY_UNVERIFIED_BADGE, GALLERY_UNVERIFIED_WARNING, GALLERY_UNVERIFIED_ACCEPT, GALLERY_UNVERIFIED_NOT_ACCEPTED, type GalleryBadge, type GalleryVerifiedBy, GALLERY_BADGES, isGalleryBadge, GALLERY_BADGE_AGENTKUBEAPP, galleryOrgBadge, galleryBadgeText, galleryBadgeMark, galleryBadgeOf, GALLERY_PUBLISHED_BY, galleryBadgeOfTemplate, galleryIsUnverified, type GalleryVerification,
   GALLERY_SCOPE_LABELS, isGalleryScope, GALLERY_CATEGORIES, GALLERY_CATEGORY_LABELS, isGalleryCategory, type GalleryCategory, GALLERY_NO_CATALOG, GALLERY_NO_TEMPLATES, GALLERY_NO_TOOL_TEMPLATES, GALLERY_CHECK_OK, galleryCheckFailText, galleryCheckLine, galleryPublisherText,
   GALLERY_NAME_STATE_TEXT, GALLERY_CREATE_NOTE, galleryCreateTitle, galleryUseTitle, galleryBindsText, GALLERY_NOT_HERE, GALLERY_SECRET_NOT_CHECKED, GALLERY_TEAMS_NOTE,
   galleryScopeNote, galleryPublishButton, galleryPublishedText, galleryPublishQuestion, GALLERY_NEVER_SENT, GALLERY_NEEDS_HOSTED, galleryTitleOf, galleryScanMessage, galleryDescriptionOf, GALLERY_DESCRIPTION_MAX,

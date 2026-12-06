@@ -10,6 +10,8 @@
 //                                      Add the demo MCP (the server makes the .mcp.json entry and writes it), then reconnect
 // Who may write is the server's: the `?view=1` answers say it per control with the console's faded title, and a person who
 // may not is refused with it before anything is sent.
+import { table } from '../ui/layout.js';
+import { form } from '../grammar.js';
 import { ApiError, addMcpServer, gatewayPlacement, gatewayStatus, mcpView, placeOf, reconnectMcp, saveTool, skillsView, testTool, toolsView, type GatewayPlacement, type McpServer, type ToolForm, type ToolPlace, type ToolsAllowed } from '@agentkubeapp/core';
 import { SYM, type Ui } from '../ui/index.js';
 import { client, json, oneLine, plural, rows, seconds, str, when, type Ctx } from './context.js';
@@ -86,10 +88,10 @@ export async function tools(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
   const list = r.tools ?? [];
   if (!list.length) { io.out('  No tools yet.\n'); return 0; }
-  io.out(rows(ui, list.map((t): [string, string] => {
+  io.out(`${table(ui, [{ head: 'TOOL', style: ui.white }, { head: 'KIND', style: ui.grey }, { head: 'WHAT IT DOES · USED BY' }], list.map((t) => {
     const needs = t.tool?.needs?.length ? `needs ${t.tool.needs.join(', ')}` : '';
-    return [t.name, ui.grey([str(t.tool?.kind) || 'unknown', needs, usedBy(t.usedBy), inProject(t.inProject), oneLine(t.tool?.description, 80)].filter(Boolean).join(' · '))];
-  })));
+    return [t.name, str(t.tool?.kind) || 'unknown', [oneLine(t.tool?.description), ui.grey([needs, usedBy(t.usedBy), inProject(t.inProject)].filter(Boolean).join(' · '))].filter((x) => x).join(' · ')];
+  })).join('\n')}\n`);
   return 0;
 }
 
@@ -160,14 +162,13 @@ export async function skills(ctx: Ctx): Promise<number> {
   if (json(ctx, { skills: list.map(({ body: _body, ...s }) => s) })) return 0;
   const { ui, io } = ctx;
   // S2-14 (2-10): the CLI's words for the console's "+ New skill opens the Build chat"
-  if (!list.length) { io.out(`  No skills yet. ${ui.grey('Ask the builder for one: aka build <agent> "add a skill that …"; it writes the SKILL.md.')}\n`); return 0; }
+  if (!list.length) { io.out(`  No skills yet. ${ui.grey(`Ask the builder for one: ${form.editAgent('<name>', '"add a skill that …"')}; it writes the SKILL.md.`)}\n`); return 0; }
   // the console's columns: Skill (and its project), What it is for (or the file's error), Used by, Changed
-  io.out(rows(ui, list.map((s): [string, string] => {
+  io.out(`${table(ui, [{ head: 'SKILL', style: ui.white }, { head: 'USED BY', style: ui.grey }, { head: 'CHANGED', style: ui.grey }, { head: 'WHAT IT IS FOR' }], list.map((s) => {
     const bad = (s.diagnostics ?? []).find((d) => d.level === 'error');
-    const what = bad ? ui.amber(str(bad.message)) : ui.grey(s.description || 'No description in SKILL.md');
-    const tail = [s.usedBy?.length ? `used by ${s.usedBy.join(', ')}` : 'unused', s.changed ? `changed ${when(s.changed)}` : '', inProject(s.inProject)].filter(Boolean).join(' · ');
-    return [s.name, `${what} ${ui.grey(`· ${tail}`)}`];
-  })));
+    const what = bad ? ui.amber(str(bad.message)) : s.description || ui.grey('No description in SKILL.md');
+    return [s.name, s.usedBy?.length ? s.usedBy.join(', ') : 'unused', s.changed ? when(s.changed) : '', [what, inProject(s.inProject)].filter(Boolean).join(' · ')];
+  })).join('\n')}\n`);
   return 0;
 }
 

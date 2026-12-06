@@ -92,7 +92,7 @@ export async function teams(ctx: Ctx): Promise<number> {
     out += `    ${ui.grey('Team')} ${t.id} ${ui.grey('· in teams.yaml')}\n`;
     out += `    ${plural(t.members.length, 'member')}${t.members.length ? ` ${ui.grey(`· ${t.members.join(', ')}`)}` : ''}\n`;
     out += `    ${ui.grey('Receives hand-offs on')} ${channelLabels(t).join(', ')}\n`;
-    out += `    ${ui.grey('Agents handing off here ·')} ${agents.length ? agents.join(', ') : 'none yet'}\n`;
+    out += `    ${ui.grey('Agents handing off here ·')} ${agents.length ? agents.join(', ') : 'none yet'}\n\n`;
   }
   out += `  ${ui.grey('Stored in teams.yaml. A person only sees the queues of the teams they belong to; members are their sign-in emails.')}\n`;
   io.out(out);

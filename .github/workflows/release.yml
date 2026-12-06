@@ -1,0 +1,282 @@
+# The release: one version for the four npm packages and the Docker Hub images, started by hand from the Actions tab.
+#   gate     the commit is on main, CI passed on it, and every package says the version asked for
+#   npm      @agentkubeapp/spec, @agentkubeapp/api, @agentkubeapp/core, then agentkubeapp (the CLI), with provenance,
+#            through npm trusted publishing (no npm token); a version already on npm is skipped, so a re-run is safe
+#   gateway  agentkubeapp/gateway: <v> and latest (standard), <v>-dev and dev, <v>-slim and slim; amd64 and arm64
+#   cli      agentkubeapp/cli: <v> and latest; amd64 and arm64 (after npm, in case the image installs the CLI from npm)
+#   verify   the registries answer with <v>, a clean global install runs, and every image starts
+# The publishing jobs run in the `release` environment, whose required reviewer is set in the repository's settings.
+# Third-party actions are pinned to full commit SHAs; the comment beside each is the release it points at.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, x.y.z (no leading v); every package.json must already say it'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      floating: ${{ steps.version.outputs.floating }}
+      npm-tag: ${{ steps.version.outputs.npm-tag }}
+    steps:
+      - id: version
+        name: The version is x.y.z and the run is on main
+        env:
+          VERSION: ${{ inputs.version }}
+          REF: ${{ github.ref }}
+        run: |
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$VERSION' is not x.y.z or x.y.z-pre"; exit 1
+          fi
+          if [ "$REF" != "refs/heads/main" ]; then echo "::error::releases run from main, not $REF"; exit 1; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # A pre-release (x.y.z-rc.1) moves no floating tag: not latest/dev/slim on Docker Hub, `next` on npm.
+          case "$VERSION" in
+            *-*) echo "floating=false" >> "$GITHUB_OUTPUT"; echo "npm-tag=next" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "floating=true" >> "$GITHUB_OUTPUT"; echo "npm-tag=latest" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&status=success&per_page=1" --jq '.total_count')
+          if [ "${ok:-0}" -lt 1 ]; then
+            echo "::error::no successful ci run on $SHA; wait for CI to pass on main, then run the release again"; exit 1
+          fi
+          echo "ci passed on $SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Every package says the version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/version.mjs --check "$VERSION"
+      - name: Every package ships the repository's LICENSE and NOTICE
+        run: |
+          fail=0
+          for p in spec api core cli; do
+            for f in LICENSE NOTICE; do
+              cmp -s "$f" "packages/$p/$f" || { echo "packages/$p/$f differs from $f (copy it again)"; fail=1; }
+            done
+          done
+          exit $fail
+
+  npm:
+    needs: gate
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g --ignore-scripts npm@11.6.2 && npm --version
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Publish in order, skipping a version already on npm
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+          NPM_TAG: ${{ needs.gate.outputs.npm-tag }}
+          NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+        run: |
+          for name in @agentkubeapp/spec @agentkubeapp/api @agentkubeapp/core agentkubeapp; do
+            have=$(npm view "$name@$VERSION" version 2>/dev/null || true)
+            if [ "$have" = "$VERSION" ]; then echo "$name@$VERSION is already on npm: skipped"; continue; fi
+            npm publish -w "$name" --provenance --access public --tag "$NPM_TAG" --ignore-scripts
+            echo "$name@$VERSION published"
+          done
+
+  gateway:
+    needs: gate
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      REPO: agentkubeapp/gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # The standard image first: the dev image is built on top of it (BASE).
+      - name: Standard (latest)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: containers/gateway/Containerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          pull: true
+          no-cache: true
+          sbom: true
+          provenance: mode=max
+          tags: |
+            ${{ env.REPO }}:${{ env.VERSION }}
+            ${{ needs.gate.outputs.floating == 'true' && format('{0}:latest', env.REPO) || '' }}
+          labels: |
+            org.opencontainers.image.title=agentkubeapp/gateway
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
+      - name: Dev
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: containers/gateway/Containerfile.dev
+          build-args: BASE=${{ env.REPO }}:${{ env.VERSION }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          pull: true
+          no-cache: true
+          sbom: true
+          provenance: mode=max
+          tags: |
+            ${{ env.REPO }}:${{ env.VERSION }}-dev
+            ${{ needs.gate.outputs.floating == 'true' && format('{0}:dev', env.REPO) || '' }}
+          labels: |
+            org.opencontainers.image.title=agentkubeapp/gateway (dev)
+            org.opencontainers.image.version=${{ env.VERSION }}-dev
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
+      - name: Slim
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: containers/gateway/Containerfile.slim
+          platforms: linux/amd64,linux/arm64
+          push: true
+          pull: true
+          no-cache: true
+          sbom: true
+          provenance: mode=max
+          tags: |
+            ${{ env.REPO }}:${{ env.VERSION }}-slim
+            ${{ needs.gate.outputs.floating == 'true' && format('{0}:slim', env.REPO) || '' }}
+          labels: |
+            org.opencontainers.image.title=agentkubeapp/gateway (slim)
+            org.opencontainers.image.version=${{ env.VERSION }}-slim
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+  cli:
+    needs: [gate, npm]
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      REPO: agentkubeapp/cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: CLI (latest)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: containers/cli/Containerfile
+          build-args: VERSION=${{ env.VERSION }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          pull: true
+          no-cache: true
+          sbom: true
+          provenance: mode=max
+          tags: |
+            ${{ env.REPO }}:${{ env.VERSION }}
+            ${{ needs.gate.outputs.floating == 'true' && format('{0}:latest', env.REPO) || '' }}
+          labels: |
+            org.opencontainers.image.title=agentkubeapp/cli
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+  verify:
+    needs: [gate, npm, gateway, cli]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - name: npm answers with the version, with provenance
+        run: |
+          for name in @agentkubeapp/spec @agentkubeapp/api @agentkubeapp/core agentkubeapp; do
+            have=''
+            for _ in 1 2 3 4 5 6; do
+              have=$(npm view "$name@$VERSION" version 2>/dev/null || true)
+              [ "$have" = "$VERSION" ] && break
+              sleep 20
+            done
+            [ "$have" = "$VERSION" ] || { echo "::error::$name@$VERSION is not on npm"; exit 1; }
+            att=$(npm view "$name@$VERSION" dist.attestations.provenance.predicateType 2>/dev/null || true)
+            [ -n "$att" ] || { echo "::error::$name@$VERSION has no provenance attestation"; exit 1; }
+            echo "$name@$VERSION ok ($att)"
+          done
+      - name: A clean global install runs
+        run: |
+          docker run --rm -e VERSION node:24 sh -c '
+            npm i -g --no-audit --no-fund "agentkubeapp@$VERSION" >/dev/null &&
+            out=$(aka --version) && echo "aka --version: $out" &&
+            case "$out" in *"$VERSION"*) ;; *) echo "expected $VERSION" >&2; exit 1 ;; esac'
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Every image starts, on both platforms, as its version and not as root
+        run: |
+          fail=0
+          for platform in linux/amd64 linux/arm64; do
+            for pair in "$VERSION:standard" "$VERSION-dev:dev" "$VERSION-slim:slim"; do
+              tag=${pair%%:*}; flavour=${pair##*:}; img="agentkubeapp/gateway:$tag"
+              docker pull -q --platform "$platform" "$img" >/dev/null
+              label=$(docker image inspect "$img" --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')
+              got=$(docker run --rm --platform "$platform" "$img" sh -c 'node --check /app/connector.mjs && echo "$AGENTKUBEAPP_FLAVOUR $(id -u)"') || got='failed'
+              if [ "$label" = "$tag" ] && [ "$got" = "$flavour 1001" ]; then echo "ok   $img $platform"; else echo "FAIL $img $platform: label=$label run=$got"; fail=1; fi
+            done
+            img="agentkubeapp/cli:$VERSION"
+            docker pull -q --platform "$platform" "$img" >/dev/null
+            out=$(docker run --rm --platform "$platform" "$img" --version) || out='failed'
+            case "$out" in *"$VERSION"*) echo "ok   $img $platform: $out" ;; *) echo "FAIL $img $platform: $out"; fail=1 ;; esac
+          done
+          exit $fail

@@ -57,7 +57,8 @@ Ask for their email, then book the first free slot.
 | `tools` | | MCP tool names |
 | `skills` | | Folders under `skills/` |
 | `knowledge` | | Source ids from `knowledge.yaml` |
-| `builder.type` | | `intake`, `support`, `scheduler`, `sales` or `custom` |
+| `runtime` | | `agentkubeapp` or `claude`: what runs the agent's steps (absent: the organization's default) |
+| `builder.type` | | The agent type: `intake`, `support`, `scheduler`, `sales`, `custom` or `workflow` ship; an organization may add its own (`aka agent-types`) |
 | `builder.handoff.team` | | A team in `teams.yaml` |
 | `builder.memory` | | `local` or `cloud`: the agent remembers accepted facts (absent: no memory) |
 | `builder.memoryProject` | | `true`: also read its own project's shared memory, `projects/<slug>/memory/` (default `false`) |

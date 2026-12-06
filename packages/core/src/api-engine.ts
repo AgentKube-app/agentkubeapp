@@ -30,14 +30,14 @@ export const engineSettingsView = (c: Client) => c.request<EngineSettingsInfo>('
 export interface EngineRuntimeInfo {
   available: boolean;
   message?: string;
-  setting: 'ours' | 'claude';
+  setting: 'agentkubeapp' | 'claude';
   label: string;
   source: 'runtime.yaml' | 'default';
-  runtimes: Array<{ kind: 'ours' | 'claude'; label: string; installed: boolean; offered: boolean; reason?: string }>;
+  runtimes: Array<{ kind: 'agentkubeapp' | 'claude'; label: string; installed: boolean; offered: boolean; reason?: string }>;
   claude: { offered: boolean; reason?: string };
   rows: Array<{ k: string; v: string; d: string }>;
   can: { set: { allowed: boolean; title: string } };
-  agent?: { name: string; runtime: 'ours' | 'claude'; requested: 'ours' | 'claude'; source: string; label: string; line: string; warning?: string };
+  agent?: { name: string; runtime: 'agentkubeapp' | 'claude'; requested: 'agentkubeapp' | 'claude'; source: string; label: string; line: string; warning?: string };
 }
 /** GET /api/engine/runtime[?agent=]. */
 export const engineRuntimeView = (c: Client, agent?: string) => c.request<EngineRuntimeInfo>('GET', `/api/engine/runtime${agent ? `?agent=${enc(agent)}` : ''}`);

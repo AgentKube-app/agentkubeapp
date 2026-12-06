@@ -60,7 +60,7 @@ aka_install() {
     "$v" "$L1" "$L2" "$L3" "$L4" "$L5" "$L6" "$L7" "$L8" "$L9" "$L10" "$L11" "$L12" "$L13" "$R" "$G" "$R" "$v"
   printf '%s   %s█▀█ %s█▄█ %s██▄ %s█ ▀█ %s █  %s█ █ %s█▄█ %s█▄█ %s██▄ %s▄ %s█▀█ %s█▀▀ %s█▀▀%s                 %s\n' \
     "$v" "$L1" "$L2" "$L3" "$L4" "$L5" "$L6" "$L7" "$L8" "$L9" "$L10" "$L11" "$L12" "$L13" "$R" "$v"
-  printf '%s   %sbuild agents from a conversation · run them anywhere%s               %s\n' "$v" "$G" "$R" "$v"
+  printf '%s   %sMake any application agentic%s                                       %s\n' "$v" "$G" "$R" "$v"
   printf '%s                                                                      %s\n' "$v" "$v"
   printf '%s   %sInstall the CLI%s %s· 3 steps%s                                          %s\n' "$v" "$W" "$R" "$G" "$R" "$v"
   printf '%s                                                                      %s\n' "$v" "$v"

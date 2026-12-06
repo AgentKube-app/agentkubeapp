@@ -80,7 +80,7 @@ describe('the settings bar (§9.1)', () => {
   it('inside the app it is under the input, read from the conversation and its context, and redrawn after each turn', async () => {
     session({ test: true, settings: { model: 'anthropic/claude-opus-5-5', mode: 'manual' } });
     const t = io(['hello', null], { tty: true, app: true });
-    expect(await main(['faq', 'chat'], t), t.stderr).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t), t.stderr).toBe(0);
     // S2-05: before the first message there is no conversation yet: the bar shows the defaults, nothing is read
     expect(t.status[0]).toEqual(['model default · complexity standard · mode auto · test off · files ask · $0.000', '/ for commands · Ctrl-C stops a turn']);
     expect(t.status[1]).toEqual(['model anthropic/claude-opus-5-5 · complexity standard · mode manual · test on · files ask · $0.031', '/ for commands · Ctrl-C stops a turn']);
@@ -96,7 +96,7 @@ describe('the settings bar (§9.1)', () => {
     routes['GET /api/sessions/s1/context'] = () => { reads++; const calls = reads > 1 ? 1 : 0; return { json: { agent: 'faq', sections: [], totalChars: 0, approxTokens: 0, usage: { totals: { calls, input: 10, cacheRead: 0, cacheWrite: 0, output: 2, cost: calls ? 0.003 : 0 }, cacheHitRate: 0, turns: [], pricesAsOf: 'x' } } }; };
     routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Hi' }, { type: 'turn_summary', calls: 1, ms: 5, outcome: 'completed' }, { type: 'done' }] });
     const t = io(['hello', null], { tty: true, app: true });
-    expect(await main(['faq', 'chat'], t), t.stderr).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t), t.stderr).toBe(0);
     expect(reads).toBe(2);
     expect(t.status.at(-1)?.[0]).toContain('· $0.003');
   });
@@ -113,7 +113,7 @@ describe('the settings bar (§9.1)', () => {
     routes['GET /api/sessions/s1/context'] = () => ({ json: { agent: 'faq', sections: [], totalChars: 0, approxTokens: 0, usage: { totals: { calls: 2, input: 40, cacheRead: 0, cacheWrite: 0, output: 4, cost: 0, unpriced: 2 }, cacheHitRate: 0, turns: [], pricesAsOf: 'x' } } });
     routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Hi' }, { type: 'done' }] });
     const t = io(['hello', null], { tty: true, app: true });
-    expect(await main(['faq', 'chat'], t), t.stderr).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t), t.stderr).toBe(0);
     expect(t.status.at(-1)?.[0]).toBe('model default · complexity standard · mode auto · test off · files ask · no price');
   });
 
@@ -121,25 +121,25 @@ describe('the settings bar (§9.1)', () => {
     session();
     routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Noted.' }, { type: 'block', block: { type: 'memory', text: 'Closes at 5', proposed: true, id: 'm_7' } }, { type: 'memory_proposed', id: 'm_7', text: 'Closes at 5' }, { type: 'done' }] });
     const t = io(['hello', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     const out = stripAnsi(t.stdout);
-    expect(out).toContain('Noted.\n  ↳ Wants to remember: Closes at 5\n    aka faq memory accept m_7 · aka faq memory dismiss m_7\n');
+    expect(out).toContain('Noted.\n  ↳ Wants to remember: Closes at 5\n    aka agent faq memory accept m_7 · aka agent faq memory dismiss m_7\n');
     expect(calls()).toEqual(['POST /api/sessions', 'POST /api/sessions/s1/messages']);
   });
 
-  it('capability 17 (tester\'s item 8): `aka <agent> run` prints the proposal line like chat', async () => {
+  it('capability 17 (tester\'s item 8): `aka agent <name> run` prints the proposal line like chat', async () => {
     session();
     routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'ok' }, { type: 'memory_proposed', id: 'm_8', text: 'Visitors sign in' }, { type: 'done' }] });
     const t = io([]);
-    expect(await main(['faq', 'run', 'remember: Visitors sign in'], t), t.stderr).toBe(0);
-    expect(stripAnsi(t.stdout)).toContain('↳ Wants to remember: Visitors sign in\n    aka faq memory accept m_8 · aka faq memory dismiss m_8\n');
+    expect(await main(['agent', 'faq', 'run', 'remember: Visitors sign in'], t), t.stderr).toBe(0);
+    expect(stripAnsi(t.stdout)).toContain('↳ Wants to remember: Visitors sign in\n    aka agent faq memory accept m_8 · aka agent faq memory dismiss m_8\n');
   });
 
   it('piped (plain), there is no bar and no extra call', async () => {
     session();
     routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: 'Hi' }, { type: 'done' }] });
     const t = io(['hello', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(calls()).toEqual(['POST /api/sessions', 'POST /api/sessions/s1/messages']);
   });
 
@@ -149,8 +149,8 @@ describe('the settings bar (§9.1)', () => {
     const model = await defaultModel({ env });
     expect(model).toBe('anthropic/claude-sonnet-5-5');
     // S2-111 (2-10): no fixed "Cloud mode"
-    expect(appStatus({ env }, model)).toBe('acme · anthropic/claude-sonnet-5-5 · /help');
-    expect(appStatus({ env })).toBe('acme · /help');
+    expect(appStatus({ env }, model)).toBe('acme · anthropic/claude-sonnet-5-5 · / for commands');
+    expect(appStatus({ env })).toBe('acme · / for commands');
   });
 });
 
@@ -158,7 +158,7 @@ describe('slash commands (§9.2)', () => {
   it('/ lists them; /exit leaves', async () => {
     session();
     const t = io(['/', '/exit', 'never sent']);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     for (const c of ['/model', '/complexity', '/mode', '/test', '/files', '/attach', '/context', '/clear', '/stop', '/new', '/exit']) expect(t.stdout).toContain(c);
     expect(t.stdout).toContain("test mode on or off (test conversations aren't counted)");
     // S2-05: no message, no conversation left behind
@@ -169,14 +169,14 @@ describe('slash commands (§9.2)', () => {
     session();
     routes['GET /api/models'] = () => ({ json: { default: 'a/b', models: [{ id: 'a/b' }, { id: 'c/d' }] } });
     const quiet = io(['/model c/d', '/complexity high', '/context', '/clear results', '/stop', null]);
-    expect(await main(['faq', 'chat'], quiet)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], quiet)).toBe(0);
     expect(calls()).toEqual(['GET /api/models']);
     expect(quiet.stdout).toContain('✓ Model: c/d for this conversation');
     expect(quiet.stdout).toContain('No messages yet: the conversation starts with your first message.');
     expect(quiet.stdout).toContain('Nothing is running.');
     seen = [];
     const t = io(['/mode plan', 'hello', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(seen.filter((s) => s.method === 'POST' && s.path === '/api/sessions').map((s) => s.body)).toEqual([{ agent: 'faq', source: 'use', channel: 'cli', settings: { mode: 'plan' } }]);
     expect(seen.some((s) => s.method === 'PATCH')).toBe(false);
   });
@@ -186,7 +186,7 @@ describe('slash commands (§9.2)', () => {
     routes['GET /api/models'] = () => ({ json: { default: 'anthropic/claude-sonnet-5-5', models: [{ id: 'anthropic/claude-sonnet-5-5' }, { id: 'anthropic/claude-opus-5-5' }, { id: 'openai/gpt-5' }] } });
     routes['PATCH /api/sessions/s1/settings'] = (b) => ({ json: { settings: b } });
     const t = io(['hello', '/model', '/model default', null], { tty: true, app: true, picks: [1] });
-    expect(await main(['faq', 'chat'], t), t.stderr).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t), t.stderr).toBe(0);
     const out = stripAnsi(t.stdout);
     expect(out).toContain('Choose a model for this conversation (↑ ↓, Enter)');
     expect(out).toContain('  ❯ default (anthropic/claude-sonnet-5-5)\n    anthropic/claude-opus-5-5\n    openai/gpt-5\n');
@@ -202,7 +202,7 @@ describe('slash commands (§9.2)', () => {
     routes['GET /api/models'] = () => ({ json: { default: 'a/b', models: [{ id: 'a/b' }, { id: 'c/d' }] } });
     routes['PATCH /api/sessions/s1/settings'] = (b) => ({ json: { settings: b } });
     const t = io(['hello', '/model', '2', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain('  1 default (a/b) (now)\n  2 c/d\n');
     expect(seen.find((s) => s.method === 'PATCH')?.body).toEqual({ model: 'c/d' });
   });
@@ -211,7 +211,7 @@ describe('slash commands (§9.2)', () => {
     session();
     routes['PATCH /api/sessions/s1/settings'] = (b) => ({ json: { settings: Object.fromEntries(Object.entries(b as object).filter(([, v]) => v !== null)) } });
     const t = io(['hello', '/complexity high', '/complexity standard', '/mode manual', '/mode auto', '/mode fast', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(seen.filter((s) => s.method === 'PATCH').map((s) => s.body)).toEqual([{ effort: 'high' }, { effort: null }, { mode: 'manual' }, { mode: null }]);
     expect(t.stdout).toContain('✓ Mode: manual (approve each tool)');
     expect(t.stderr).toContain('Mode is auto, manual, plan');
@@ -221,7 +221,7 @@ describe('slash commands (§9.2)', () => {
     session();
     routes['PATCH /api/sessions/s1/settings'] = (b) => ({ json: { settings: b } });
     const t = io(['hello', '/mode plan', '/test', '/test on', 'hello again', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     const creates = seen.filter((s) => s.method === 'POST' && s.path === '/api/sessions').map((s) => s.body);
     expect(creates).toEqual([{ agent: 'faq', source: 'use', channel: 'cli' }, { agent: 'faq', source: 'use', channel: 'cli', test: true, settings: { mode: 'plan' } }]);
     expect(t.stdout).toContain('· Try · CLI · new conversation');
@@ -232,7 +232,7 @@ describe('slash commands (§9.2)', () => {
   it('/files: ask, always or never, shown in the bar', async () => {
     session();
     const t = io(['/files always', null], { tty: true, app: true });
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(stripAnsi(t.stdout)).toContain('✓ Files: always, saved to ./out/');
     expect(t.status.at(-1)?.[0]).toContain('files always');
   });
@@ -247,7 +247,7 @@ describe('slash commands (§9.2)', () => {
     // capability 12: the total tokens are the server's (`totals.tokens`), not summed here (the parts below add up to 11,400)
     ], usage: { totals: { calls: 4, input: 1000, cacheRead: 9800, cacheWrite: 0, output: 600, cost: 0.031, tokens: 12400 }, cacheHitRate: 0.8, turns: [], pricesAsOf: 'x' } } });
     const t = io(['hello', '/context', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain([
       '  Agent file      agents/invoice-final.md, AGENTS.md  1.7k chars',
       '  Memory entries  3 entries                            240 chars',
@@ -272,7 +272,7 @@ describe('slash commands (§9.2)', () => {
     session();
     routes['POST /api/sessions/s1/context/clear'] = () => ({ json: { agent: 'faq', sections: [], totalChars: 0, approxTokens: 0 } });
     const t = io(['hello', '/clear results', '/clear conversation', '/clear', '/clear everything', null], { tty: true, app: true, picks: [3] });
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(seen.filter((s) => s.path.endsWith('/context/clear')).map((s) => s.body)).toEqual([{ what: 'results' }, { what: 'transcript' }, { what: 'all' }]);
     expect(stripAnsi(t.stdout)).toContain('✓ Cleared the conversation.');
     // `all` is the console's "Start over (files kept)" (the same call): its words
@@ -285,7 +285,7 @@ describe('slash commands (§9.2)', () => {
     session();
     routes['POST /api/sessions'] = () => ({ status: 201, json: { id: 's1', tagLine: 'Members · CLI' } });
     const t = io([null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(stripAnsi(t.stdout)).toContain('● faq  · Members · CLI · new conversation');
   });
 
@@ -293,7 +293,7 @@ describe('slash commands (§9.2)', () => {
     session();
     routes['POST /api/sessions/s1/stop'] = () => ({ json: { ok: true, wasRunning: false } });
     const t = io(['hello', '/stop', '/new', '/nope', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     // S2-05: /new makes no conversation until its first message
     expect(calls()).toEqual(['POST /api/sessions', 'POST /api/sessions/s1/messages', 'POST /api/sessions/s1/stop']);
     expect(t.stdout).toContain('Nothing is running.');
@@ -306,7 +306,7 @@ describe('slash commands (§9.2)', () => {
     writeFileSync(path.join(home, 'notes.txt'), 'hello');
     routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'files', files: [{ name: 'notes.txt' }] }, { type: 'text', delta: 'Got it' }, { type: 'done' }] });
     const t = io(['/attach notes.txt', 'read this', 'and this', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain('✓ Attached notes.txt (5 B): it goes with your next message');
     const sent = seen.filter((s) => s.path === '/api/sessions/s1/messages').map((s) => s.body);
     expect(sent).toEqual([{ text: 'read this', files: [{ name: 'notes.txt', type: 'text/plain', data: Buffer.from('hello').toString('base64') }] }, { text: 'and this' }]);
@@ -324,16 +324,16 @@ describe('files the agent makes (§9.1)', () => {
   it('ask: saved to ./out/ after a yes', async () => {
     turn();
     const t = io(['make it', 'y', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain('┃ Save invoice-v1.pdf to ./out/? (y/n)');
     expect(t.stdout).toContain('  ↳ files invoice-v1.pdf (saved to ./out/)');
     expect(readFileSync(out(), 'utf8')).toBe('%PDF-1');
   });
   it('ask answered no, and never: listed, not saved', async () => {
     turn();
-    expect(await main(['faq', 'chat'], io(['make it', 'n', null]))).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], io(['make it', 'n', null]))).toBe(0);
     const t = io(['/files never', 'make it', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain('  ↳ files invoice-v1.pdf\n');
     expect(existsSync(out())).toBe(false);
     expect(calls().filter((c) => c.includes('/files/'))).toEqual([]);
@@ -341,7 +341,7 @@ describe('files the agent makes (§9.1)', () => {
   it('always: saved without asking', async () => {
     turn();
     const t = io(['/files always', 'make it', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).not.toContain('Save invoice');
     expect(existsSync(out())).toBe(true);
     expect(seen.find((s) => s.path.endsWith('/files/invoice-v1.pdf'))?.signed).toBe(true);
@@ -354,7 +354,7 @@ describe('handed to a person (§9.7)', () => {
     routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: "I've passed this to the billing team." }, { type: 'handoff', packet: { team: 'billing' } }, { type: 'state', status: 'waiting_human' }, { type: 'done' }] });
     routes['GET /api/sessions/s1/events'] = () => ({ sse: [{ type: 'human', name: 'Sam', team: 'billing', text: 'Approved, sending now.' }, { type: 'handback', step: 2 }] });
     const t = io(['send it', null], { delayMs: 80 });
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain("faq › I've passed this to the billing team.\n┃ Waiting for a person (billing team). Their reply will appear here.\n");
     expect(t.stdout).toContain('Sam (billing) › Approved, sending now.');
     expect(t.stdout).toContain('faq has the conversation again.');
@@ -372,7 +372,7 @@ describe('handed to a person (§9.7)', () => {
     ] });
     routes['GET /api/sessions/s1/files/receipt.pdf'] = () => ({ bytes: Buffer.from('%PDF') });
     const t = io(['/files never', 'claim $1,450', null], { delayMs: 120 });
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain('faq has the conversation again.');
     expect(t.stdout).toContain('faq › Your expense is approved.');
     expect(t.stdout).toContain('record_expense');
@@ -386,7 +386,7 @@ describe('handed to a person (§9.7)', () => {
       ? { sse: [{ type: 'text', delta: 'All done.' }, { type: 'state', status: 'resolved' }, { type: 'done' }] }
       : { status: 409, json: { error: 'This conversation is finished — start a new one', finished: true, status: 'resolved', afterSend: 'new' } });
     const t = io(['do it', 'and one more', 'still here?', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain('The agent finished. Ask about what happened here, or /new to start a new conversation for new work.');
     expect(t.stderr).toContain('This conversation is finished — start a new one');
     expect(calls().filter((c) => c === 'POST /api/sessions/s1/messages')).toHaveLength(3);
@@ -407,7 +407,7 @@ describe('a tool run waits for an approval in the Inbox', () => {
     routes['POST /api/sessions/s1/messages'] = () => (n++ === 0 ? parked() : { sse: [{ type: 'queued', team: 'unassigned', text: INBOX_APPROVAL_QUEUED }, { type: 'state', status: 'waiting_human' }, { type: 'done' }] });
     routes['GET /api/sessions/s1/events'] = () => ({ sse: [] });
     const t = io(['build my events page', 'any news?', null], { delayMs: 60 });
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain(inboxApprovalWaitText(REQ.title));
     expect(t.stdout).toContain('Waiting for approval in the Inbox… Approval needed: install vite 5.4.10 despite 1 security advisory.');
     expect(t.stdout).not.toContain('Approve? (y/n)');
@@ -425,7 +425,7 @@ describe('a tool run waits for an approval in the Inbox', () => {
       { type: 'turn_summary', calls: 1 }, { type: 'state', step: 1, status: 'active' }, { type: 'done' },
     ] });
     const t = io(['build it', null], { delayMs: 120 });
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain('faq › The packages were approved; your app is built.');
     expect(t.stdout).toMatch(/build-app/);
   });
@@ -439,7 +439,7 @@ describe('a tool run waits for an approval in the Inbox', () => {
       { type: 'state', step: 1, status: 'active' }, { type: 'done' },
     ] });
     const t = io(['build it', null], { delayMs: 1500 });
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(streams).toBeGreaterThanOrEqual(2);
     expect(t.stdout).toContain('faq › The packages were approved; your app is built.');
   });
@@ -454,7 +454,7 @@ describe('a tool run waits for an approval in the Inbox', () => {
     // the first stream is lost; the Owner approves and the turn finishes before the chat subscribes again
     routes['GET /api/sessions/s1/events'] = () => { if (++streams === 2) decided = true; return { sse: [] }; };
     const t = io(['build it', null], { delayMs: 1500 });
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain('faq › The build passed; your app is ready.');
     expect(t.stdout.split('The build passed; your app is ready.')).toHaveLength(2);
     expect(t.stdout).not.toContain('faq › Building.');
@@ -464,11 +464,11 @@ describe('a tool run waits for an approval in the Inbox', () => {
     session();
     routes['POST /api/sessions/s1/messages'] = () => parked();
     let t = io([]);
-    await main(['faq', 'run', 'build it', '--yes'], t);
+    await main(['agent', 'faq', 'run', 'build it', '--yes'], t);
     expect(t.stdout).toContain(`${inboxApprovalWaitText(REQ.title)} (aka inbox · aka conversation s1)`);
     expect(calls()).not.toContain('POST /api/sessions/s1/approval');
     t = io([]);
-    expect(await main(['faq', 'run', 'build it', '--json'], t)).toBe(1);
+    expect(await main(['agent', 'faq', 'run', 'build it', '--json'], t)).toBe(1);
     expect(t.stderr).toContain(`${inboxApprovalWaitText(REQ.title)} (aka inbox · aka conversation s1)`);
     expect(t.stderr).not.toContain('add --yes');
   });
@@ -486,7 +486,7 @@ describe('step 2-2 C4 c: worker progress in the chat, as the console\'s run row'
       { type: 'text', delta: 'Here are your posts.' }, { type: 'done' },
     ] });
     const t = io(['write posts', null]);
-    expect(await main(['faq', 'chat'], t)).toBe(0);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
     expect(t.stdout).toContain('worker writer · LinkedIn (1 of 2) started');
     expect(t.stdout).toContain('worker writer · X (2 of 2) started');
     expect(t.stdout).toMatch(/worker writer · LinkedIn ✓ done/);
@@ -501,7 +501,7 @@ describe('run --json (§10)', () => {
     session();
     routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'text', delta: "No, we're closed on weekends." }, { type: 'files', agent: true, files: [{ name: 'hours.pdf' }] }, { type: 'done' }] });
     const t = io([]);
-    expect(await main(['hours-bot', 'run', 'Are you open on Saturday?', '--json'], t)).toBe(0);
+    expect(await main(['agent', 'hours-bot', 'run', 'Are you open on Saturday?', '--json'], t)).toBe(0);
     expect(JSON.parse(t.stdout)).toEqual({ agent: 'hours-bot', conversation: 's1', reply: "No, we're closed on weekends.", files: ['hours.pdf'], cost: 0.031 });
     expect(t.stdout.trim().split('\n')).toHaveLength(1);
   });
@@ -509,7 +509,7 @@ describe('run --json (§10)', () => {
     session();
     routes['POST /api/sessions/s1/messages'] = () => ({ sse: [{ type: 'approval_needed', approval: { id: 'a1', kind: 'tool', step: 1, items: [{ skill: 'send-email', args: {} }] } }, { type: 'done' }] });
     const t = io([]);
-    expect(await main(['faq', 'run', 'send', '--json'], t)).toBe(1);
+    expect(await main(['agent', 'faq', 'run', 'send', '--json'], t)).toBe(1);
     expect(JSON.parse(t.stdout).reply).toBe('');
     expect(t.stderr).toContain('Waiting for approval: send-email (add --yes to approve)');
   });

@@ -23,7 +23,7 @@ export interface Frontmatter {
   engine?: string;
   /** The agent runtime that runs this agent's steps (`ours` or `claude`); absent: the organization's default. Read only
    *  where the runtime choice is switched on. */
-  runtime?: 'ours' | 'claude';
+  runtime?: 'agentkubeapp' | 'claude';
   /** v3: the channels the agent is used through (harness, widget, teams, sms…). Informational; `builder.channels` is read when absent. */
   channels?: string[];
   builder?: {

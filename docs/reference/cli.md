@@ -1,30 +1,1943 @@
-# CLI
+# CLI reference
 
-One command-line tool ships in this repository. Build it first with `npm ci && npm run build`.
+<!-- Generated from the command list (packages/cli/src/commands.ts, commands/registry.ts, commands/gateway.ts).
+     Do not edit by hand: change a command there, then run AKA_WRITE_REFERENCE=1 npx vitest run test/reference.test.ts
+     in packages/cli. A test fails when this file is out of date. -->
+
+`aka` (also `agentkubeapp`) is AgentKubeApp's command line. Install it with `npm install -g agentkubeapp`, sign in with
+`aka login`, and see [CLI quickstart](../start/cli-quickstart.md) for a first agent.
+
+- Two ways to run the same commands: type `aka` to open the home and run commands inside it, or run `aka agents`
+  straight from your shell for a one-off.
+- One grammar: the thing, which one, then the verb: `aka agent support chat`, `aka project new support`,
+  `aka inbox approve 42`.
+- `aka help` lists the commands; `aka help <command>` (for example `aka help agent`) prints usage and examples.
+- `--json` prints the server's answer for scripts, `--plain` drops colour and the header, `--yes` answers the
+  confirmations, `--project <slug>` acts in another project.
+- Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
+  live).
+
+146 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
-- [agentkubeapp-gateway](#agentkubeapp-gateway)
-- [Related](#related)
+- [Start](#start)
+- [Settings](#settings)
+- [Projects](#projects)
+- [Repository](#repository)
+- [Agents](#agents)
+- [Work](#work)
+- [Gallery](#gallery)
+- [Agent parts](#agent-parts)
+- [Quality](#quality)
+- [Gateway](#gateway)
+- [Release](#release)
+- [Team](#team)
+- [Policy](#policy)
+- [More](#more)
 
-## agentkubeapp-gateway
+## Start
 
-The open gateway tools (`packages/gateway`).
+### signup
 
 ```bash
-npx agentkubeapp-gateway validate --folder <path>             # check the agents, skills and knowledge sources
-npx agentkubeapp-gateway diagnose --folder <path> [--last 20] # the last turns from .agentkubeapp/runtime.log
-npx agentkubeapp-gateway mcp --folder <path> [--port 3999]    # serve tools/*/TOOL.md over MCP
-npx agentkubeapp-gateway mcp --demo --port 3998               # the Northwind demo tools
+aka signup
 ```
 
-- `validate` prints each diagnostic, then `ok: N agents, ...` or the error count. Exit code `1` on errors.
-- `diagnose` prints each turn with its model calls: time, agent, step, duration, outcome, tokens and errors. Use it
-  when a chat hangs and no browser is at hand.
-- `mcp` serves `/mcp` and `/api/health`. Once an `mcp`-scope key exists in `runtime.yaml`, it requires
-  `Authorization: Bearer <key>`.
+Sign up in the browser; this device gets a token.
+
+### login
+
+```bash
+aka login
+```
+
+Sign in in the browser; this device gets a token.
+
+### logout
+
+```bash
+aka logout
+```
+
+Revoke this device's token and forget it.
+
+### whoami
+
+```bash
+aka whoami [--json]
+```
+
+Who and where you are: email, workspace, role, server.
+
+```bash
+aka whoami
+aka whoami --json
+```
+
+### status
+
+```bash
+aka status [--json]
+```
+
+The connection (as the console's sidebar line), version and licence; projects, agents, environments, what is waiting on me (--json: the health view).
+
+```bash
+aka status
+aka status --json
+```
+
+## Settings
+
+### models
+
+```bash
+aka models [--json]
+```
+
+Models and providers: the defaults (the builder's as the console shows it), each provider's live check and key, also available.
+
+```bash
+aka models
+aka models --json
+```
+
+### models test <provider>[/<model>]
+
+```bash
+aka models test <provider>[/<model>] [--json]
+```
+
+Test connection: one tiny call (a provider: the server picks its model, as the console card).
+
+```bash
+aka models test openai
+aka models test openai/gpt-4o-mini
+aka models test anthropic --json
+```
+
+### models set-role default|builder|embedding <provider>/<model>|none
+
+```bash
+aka models set-role default|builder|embedding <provider>/<model>|none [--json]
+```
+
+The Default, Builder or Embedding model picker (none clears it where the console offers "not set").
+
+```bash
+aka models set-role default openai/gpt-4o-mini
+aka models set-role builder anthropic/claude-sonnet-4-5
+aka models set-role embedding none
+```
+
+### models remove <provider>
+
+```bash
+aka models remove <provider> [--yes] [--json]
+```
+
+Remove provider (asks first; the key stays where it is).
+
+```bash
+aka models remove anthropic
+aka models remove anthropic --yes
+```
+
+### models registry
+
+```bash
+aka models registry [--json]
+```
+
+The providers Add a provider offers, with where each key goes.
+
+```bash
+aka models registry
+aka models registry --json
+```
+
+### models add <provider>
+
+```bash
+aka models add <provider>
+```
+
+Add a provider: what it needs (from its settings schema); keys are entered in the browser, never in the terminal.
+
+```bash
+aka models add openai
+aka models add anthropic
+```
+
+### connect models
+
+```bash
+aka connect models
+```
+
+Open Settings › Models and providers in the browser to add your model key.
+
+### connect github
+
+```bash
+aka connect github
+```
+
+Open the console's Repository page to link GitHub for the organization (Owner).
+
+### connect <vendor>
+
+```bash
+aka connect <vendor>
+```
+
+Open Channels in the browser (secrets are never typed in the terminal); a vendor Channels does not offer is refused with the list it offers.
+
+```bash
+aka connect slack
+```
+
+### config
+
+```bash
+aka config [project <slug> | colour auto|off] [--json]
+```
+
+Local settings: the server, the project commands act in, colour.
+
+```bash
+aka config
+aka config project support
+aka config colour off
+```
+
+### engine settings
+
+```bash
+aka engine settings [--json]
+```
+
+Settings › Engine › Orchestration: the worker limits, parallel workers and when the builder uses workers (read-only; set them in runtime.yaml).
+
+```bash
+aka engine settings
+aka engine settings --json
+```
+
+### engine runtime
+
+```bash
+aka engine runtime [--json]
+```
+
+Settings › Engine and gateway › Agent runtime: the runtime agents run on (AgentKubeApp or Claude), whether Claude is available and why not.
+
+```bash
+aka engine runtime
+aka engine runtime --json
+```
+
+### engine runtime set agentkubeapp|claude
+
+```bash
+aka engine runtime set agentkubeapp|claude [--json]
+```
+
+Agent runtime › Change › Save: the organization's runtime (runtime.yaml agent_runtime; Owner or Admin; Claude needs an Anthropic key).
+
+```bash
+aka engine runtime set agentkubeapp
+aka engine runtime set claude
+```
+
+## Projects
+
+### project new <name>
+
+```bash
+aka project new <name> [--type steps] [--agent <name> | --no-agent] [--require-approval] [--example]
+```
+
+Create a project (the console's New project) and make it the current project; its first agent (optional) is then built with aka agent <name> edit.
+
+```bash
+aka project new support
+aka project new onboarding --type steps
+aka project new sandbox --no-agent
+```
+
+### projects
+
+```bash
+aka projects [--json]
+```
+
+List projects.
+
+```bash
+aka projects
+aka projects --json
+```
+
+### project <name>
+
+```bash
+aka project <name> [--json]
+```
+
+Open a project, as the console's project picker: switch to it and show its type, approval, agents, environments, channels, files.
+
+```bash
+aka project support
+aka project support --json
+```
+
+### project <name> repo
+
+```bash
+aka project <name> repo [--json]
+```
+
+Where a project's files are kept, in the console's words (Project › Project repository).
+
+```bash
+aka project support repo
+```
+
+### project <name> connect github
+
+```bash
+aka project <name> connect github [owner/repo] [--branch <branch>] [--yes]
+```
+
+Connect GitHub for this project: pick a repository of the organization's installation; the files move there (asks first).
+
+```bash
+aka project support connect github
+aka project support connect github acme/support-agents --branch main
+```
+
+### project <name> connect repository
+
+```bash
+aka project <name> connect repository [<folder>] [--yes]
+```
+
+Connect a repository for this project where there is no GitHub (the service's folder; self-hosted: a folder); the files move there (asks first).
+
+```bash
+aka project support connect repository
+aka project support connect repository ./support-repo --yes
+```
+
+### project <name> disconnect
+
+```bash
+aka project <name> disconnect [github | repository] [--yes]
+```
+
+Disconnect: the files move back into the organization repository (asks first).
+
+```bash
+aka project support disconnect
+aka project support disconnect github --yes
+```
+
+### project <name> requirements
+
+```bash
+aka project <name> requirements [--json]
+```
+
+A project's requirements document, as the console's Requirements shows it (the file and its last change).
+
+```bash
+aka project support requirements
+```
+
+### project <name> requirements update <text>
+
+```bash
+aka project <name> requirements update <text> | --file <path> [--yes]
+```
+
+Replace the requirements (the console's Edit › Save; asks first).
+
+```bash
+aka project support requirements update "Answer order questions within 2 minutes"
+aka project support requirements update --file requirements.md --yes
+```
+
+### project <name> requirements approve
+
+```bash
+aka project <name> requirements approve
+```
+
+Approve the requirements. *(not available yet)*
+
+```bash
+aka project support requirements approve
+```
+
+### project <name> team add <email> <role>
+
+```bash
+aka project <name> team add <email> <role> [envs]
+```
+
+Add a team member. *(not available yet)*
+
+```bash
+aka project support team add ana@acme.com reviewer production
+```
+
+## Repository
+
+### files
+
+```bash
+aka files [path] [--json]
+```
+
+The repository's files grouped as the console's Repository shows them (only those under path).
+
+```bash
+aka files
+aka files agents/support
+aka files --json
+```
+
+### files show <path>
+
+```bash
+aka files show <path> [--json]
+```
+
+A file as the Repository's Rendered tab shows it: its date, where it is kept, its language line, the form that owns it.
+
+```bash
+aka files show agents/support/agent.md
+aka files show agents/support/agent.md --json
+```
+
+### files view <path>
+
+```bash
+aka files view <path> [--path <file in a zip>] [--open] [--json]
+```
+
+The Repository's Viewer, as `aka conversation <id> files view`: the server's answer (kind, type, size, note); text, pages and tables printed, a site's preview link, an archive's files, anything else saved to ./out/ (--open opens it).
+
+```bash
+aka files view reports/summary.pdf
+aka files view exports/data.zip --path data/orders.csv
+aka files view site/index.html --open
+```
+
+### files history <path>
+
+```bash
+aka files history <path> [--json]
+```
+
+What the Repository's History shows for a file (its last change where the repository keeps one).
+
+```bash
+aka files history agents/support/agent.md
+aka files history agents/support/agent.md --json
+```
+
+### files save <path>
+
+```bash
+aka files save <path> --file <local> [--yes]
+```
+
+The editor's Save with a whole file: shows the change and the message "Edited in file view", then asks.
+
+```bash
+aka files save agents/support/agent.md --file ./agent.md
+aka files save agents/support/agent.md --file ./agent.md --yes
+```
+
+### files delete <path>
+
+```bash
+aka files delete <path> [--yes]
+```
+
+Delete a file where the console offers Delete (the Repository offers none: it says where to go instead).
+
+```bash
+aka files delete reports/old.pdf
+aka files delete reports/old.pdf --yes
+```
+
+## Agents
+
+### agents
+
+```bash
+aka agents
+```
+
+List agents.
+
+### agent-types
+
+```bash
+aka agent-types [<type>] [--json]
+```
+
+The agent types the builder chooses from (the organization's agent-types/ over the shipped ones): what each must have; with a type, what it is, its default steps and what the builder asks.
+
+```bash
+aka agent-types
+aka agent-types support
+aka agent-types --json
+```
+
+### agent new <name>
+
+```bash
+aka agent new <name> [description] [--yes]
+```
+
+The builder chat for a new agent; approve proposals like Apply all.
+
+```bash
+aka agent new support "Answers customer questions about orders"
+aka agent new triage
+```
+
+### agent <name> show
+
+```bash
+aka agent <name> show [--json]
+```
+
+An agent's steps, guardrails, tools, knowledge, memory and last change.
+
+```bash
+aka agent support show
+aka agent support show --json
+```
+
+### agent <name> edit
+
+```bash
+aka agent <name> edit [description] [--yes]
+```
+
+The builder chat on an agent that exists; approve proposals like Apply all.
+
+```bash
+aka agent support edit
+aka agent support edit "also answer refund questions"
+```
+
+### agent <name> chat
+
+```bash
+aka agent <name> chat [--file agents/<agent>.md]
+```
+
+A conversation: streamed, y/n approvals, Ctrl-C stops the turn.
+
+```bash
+aka agent support chat
+```
+
+### agent <name> run "message"
+
+```bash
+aka agent <name> run "message" [--yes]
+```
+
+One message, one answer and its files.
+
+```bash
+aka agent support run "Where is my order 1042?"
+aka agent support run "Summarize this week's tickets" --yes
+```
+
+### agent <name> delete
+
+```bash
+aka agent <name> delete [--yes] [--keep-memory | --remove-memory]
+```
+
+Delete an agent and its files; keeps its memory unless --remove-memory (asks, default keep), then the name to confirm.
+
+```bash
+aka agent support delete
+aka agent support delete --yes --keep-memory
+aka agent support delete --yes --remove-memory
+```
+
+### agent <name> packages
+
+```bash
+aka agent <name> packages [--json]
+```
+
+The packages an agent's tools installed on your gateway.
+
+```bash
+aka agent support packages
+aka agent support packages --json
+```
+
+### agent <name> packages remove <tool>
+
+```bash
+aka agent <name> packages remove <tool>
+```
+
+Remove a tool's installed packages for an agent; the next run installs them again.
+
+```bash
+aka agent support packages remove lookup-order
+```
+
+### agent <name> steps
+
+```bash
+aka agent <name> steps [--json]
+```
+
+An agent's steps as the console's Steps page shows them: each card, its hand-off and routing lines, Guardrails.
+
+```bash
+aka agent support steps
+aka agent support steps --json
+```
+
+### agent <name> steps set
+
+```bash
+aka agent <name> steps set --file <agent.md|steps.json> [--yes]
+```
+
+Steps › Save with a whole edited file (an agent file, or the file of `steps --json`); asks first.
+
+```bash
+aka agent support steps set --file agent.md
+aka agent support steps set --file steps.json --yes
+```
+
+### agent <name> knowledge
+
+```bash
+aka agent <name> knowledge [--json]
+```
+
+The sources an agent reads (where it lists them) and those it could attach, as the console's Knowledge page.
+
+```bash
+aka agent support knowledge
+aka agent support knowledge --json
+```
+
+### agent <name> knowledge attach <source>
+
+```bash
+aka agent <name> knowledge attach <source>
+```
+
+Knowledge › Attach: the agent reads this source on every step.
+
+```bash
+aka agent support knowledge attach help-center
+```
+
+### agent <name> knowledge test "<question>"
+
+```bash
+aka agent <name> knowledge test "<question>" [--json]
+```
+
+Agent › Knowledge › Test a question: the passages a question finds in the sources this agent reads.
+
+```bash
+aka agent support knowledge test "How do I reset my password?"
+aka agent support knowledge test "What is the refund policy?" --json
+```
+
+### agent <name> knowledge detach <source>
+
+```bash
+aka agent <name> knowledge detach <source>
+```
+
+Knowledge › Detach: the agent no longer lists this source.
+
+```bash
+aka agent support knowledge detach help-center
+```
+
+## Work
+
+### inbox
+
+```bash
+aka inbox [--filter all|forme|team|done] [--search <text>] [--json]
+```
+
+The items of my teams, as the console's Inbox lists them (All, For me, Team, Done with their counts; the search box).
+
+```bash
+aka inbox
+aka inbox --filter forme
+aka inbox --search refund --json
+```
+
+### inbox <id>
+
+```bash
+aka inbox <id> [--json]
+```
+
+One Inbox item: its team, its conversation as a thread, and its files; marks it read, as opening it in the console does.
+
+```bash
+aka inbox 42
+```
+
+### inbox reply <id> <text>
+
+```bash
+aka inbox reply <id> <text>
+```
+
+Reply to the customer as the team (picks the item up first, as the console does).
+
+```bash
+aka inbox reply 42 "Your refund is on its way."
+```
+
+### inbox handback <id>
+
+```bash
+aka inbox handback <id> [note]
+aka inbox handback <id> --step <n>
+```
+
+Hand back to the agent: with a private note for it (the Inbox page) or at a step (the Conversation page), one or the other as in the console.
+
+```bash
+aka inbox handback 42 "Customer confirmed the address"
+aka inbox handback 42 --step 2
+```
+
+### inbox close <id>
+
+```bash
+aka inbox close <id>
+```
+
+Close an Inbox item.
+
+```bash
+aka inbox close 42
+```
+
+### inbox pick <id>
+
+```bash
+aka inbox pick <id>
+```
+
+Take an Inbox item.
+
+```bash
+aka inbox pick 42
+```
+
+### inbox approve <id>
+
+```bash
+aka inbox approve <id> [note]
+```
+
+Approve an Inbox item.
+
+```bash
+aka inbox approve 42
+aka inbox approve 42 "Looks good"
+```
+
+### inbox changes <id>
+
+```bash
+aka inbox changes <id> [note]
+```
+
+Request changes on an Inbox item.
+
+```bash
+aka inbox changes 42 "Use the customer's first name"
+```
+
+### conversations
+
+```bash
+aka conversations [--source <tab>] [--agent <name>] [--channel <from>] [--environment <name>] [--status <status>] [--date 30d|7d|today|all] [--search <words>] [--json]
+```
+
+The Conversations list, with the console's filters.
+
+```bash
+aka conversations
+aka conversations --agent support --environment production --date 7d
+aka conversations --status open --search "refund"
+```
+
+### notify <target> <text>
+
+```bash
+aka notify <target> <text>
+```
+
+Post to a channel, team or person. *(not available yet)*
+
+```bash
+aka notify support-team "New release is live"
+```
+
+## Gallery
+
+### gallery
+
+```bash
+aka gallery [--kind all|agents|tools] [--category support|hr|sales|content|operations] [--json]
+```
+
+Gallery › Templates: everyone's templates and your organization's, each with the server's signature check and its badge (Verified by AgentKubeApp: for everyone, reviewed by AgentKubeApp; Verified by <org>: your organization's own, approved by its Owner or Admin; Unverified: for everyone, not reviewed, use at your own risk).
+
+```bash
+aka gallery
+aka gallery --kind agents --category support
+aka gallery --kind tools --json
+```
+
+### gallery <template>
+
+```bash
+aka gallery <template> [--json]
+```
+
+A template's Preview: who published it, the signature check, the unverified warning when AgentKubeApp did not review it, the sample, built-in tools, the hand-offs to set up and the publisher's setup notes (README.md), the secrets it needs (set or missing), its files (each tool's and skill's whole folder).
+
+```bash
+aka gallery support-desk
+aka gallery support-desk --json
+```
+
+### gallery create <template>
+
+```bash
+aka gallery create <template> [--agent <name>] [--tool <from>=<to>,…] [--skill <from>=<to>,…] [--accept-unverified] [--yes] [--json]
+```
+
+Create this agent: copies the agent, its setup notes (agents/<name>/README.md) and its tools' and skills' whole folders as new files into this project, all or nothing (the server's check first, then asks); then prints the setup notes and the hand-offs to set up (they go to the Inbox's unassigned queue until you set your own team). An unverified template shows its warning and asks you to accept the risk; --yes never accepts it, --accept-unverified does.
+
+```bash
+aka gallery create support-desk
+aka gallery create support-desk --agent support
+aka gallery create support-desk --agent support --tool lookup-order=find-order --yes
+aka gallery create community-desk --accept-unverified --yes
+```
+
+### gallery unpublish <template>
+
+```bash
+aka gallery unpublish <template> [--yes] [--json]
+```
+
+Unpublish: takes one of your organization's templates (or its unverified templates for everyone) out of Gallery › Templates (its Owner or Admin; asks first). Agents already made from it keep their files.
+
+```bash
+aka gallery unpublish support-desk
+aka gallery unpublish support-desk --yes
+```
+
+### agent <name> publish
+
+```bash
+aka agent <name> publish [--scope org|global] [--unverified] [--title <title>] [--description <text>] [--category <category>] [--sample <text>] [--readme-file <path>] [--readme <text>] [--yes] [--json]
+```
+
+Publish to Gallery: shows what is sent (the agent with no hand-off team, its setup notes and its tools' and skills' whole folders) and the published template it replaces, then asks, naming who it reaches (your organization: its Owner or Admin approves, an Owner's or Admin's own is published at once; everyone: AgentKubeApp reviews it, Verified; everyone with --unverified: your Owner or Admin approves it as for your organization, listed for everyone as Unverified, not reviewed). Hand-off teams are never sent: an agent that hands off needs setup notes, the repository's agents/<name>/README.md or --readme-file / --readme (at most 2,000 characters typed).
+
+```bash
+aka agent support publish
+aka agent support publish --scope org --title "Support Desk" --category support
+aka agent support publish --scope global --description "Answers customer questions" --sample "Where is my order?" --yes
+aka agent support publish --scope global --unverified --title "Community Desk"
+aka agent support publish --readme-file notes/support-setup.md
+aka agent support publish --readme "Refunds over $200 go to a person: create a Finance team and set it as the hand-off"
+```
+
+## Agent parts
+
+### knowledge
+
+```bash
+aka knowledge [--project <slug>] [--json]
+```
+
+Knowledge sources, as Settings › Knowledge lists them (every project, labelled; --project narrows it).
+
+```bash
+aka knowledge
+aka knowledge --project support
+aka knowledge --project support --json
+```
+
+### knowledge add <file>…
+
+```bash
+aka knowledge add <file>… [--json]
+```
+
+Upload documents: upload files to knowledge and wait for the index.
+
+```bash
+aka knowledge add faq.md
+aka knowledge add faq.md refund-policy.pdf
+```
+
+### knowledge add-source <url|folder>
+
+```bash
+aka knowledge add-source <url|folder> [--id <id>] [--include <path>] [--refresh manual|daily|weekly] [--json]
+```
+
+Add source: a website or a folder, indexed at once (refresh weekly unless given).
+
+```bash
+aka knowledge add-source https://help.acme.com
+aka knowledge add-source https://help.acme.com --id help-center --refresh weekly
+aka knowledge add-source ./docs --include guides
+```
+
+### knowledge remove <source>
+
+```bash
+aka knowledge remove <source> [--yes]
+```
+
+Remove a source from knowledge.yaml (asks first).
+
+```bash
+aka knowledge remove help-center
+aka knowledge remove help-center --yes
+```
+
+### knowledge refresh <source>
+
+```bash
+aka knowledge refresh <source> | --all
+```
+
+Refresh: re-index one source; --all: Index now, every source not indexing.
+
+```bash
+aka knowledge refresh help-center
+aka knowledge refresh --all
+```
+
+### knowledge refresh-schedule <source> manual|daily|weekly
+
+```bash
+aka knowledge refresh-schedule <source> manual|daily|weekly
+```
+
+How often a source is indexed again (a source's Refresh choice).
+
+```bash
+aka knowledge refresh-schedule help-center daily
+aka knowledge refresh-schedule help-center manual
+```
+
+### knowledge test "<question>"
+
+```bash
+aka knowledge test "<question>" [--json]
+```
+
+The passages a question finds.
+
+```bash
+aka knowledge test "How do I reset my password?"
+aka knowledge test "What is the refund policy?" --json
+```
+
+### knowledge check
+
+```bash
+aka knowledge check [--json]
+```
+
+Check the setup: embeddings, the index, a test passage written and found, memory written and deleted.
+
+```bash
+aka knowledge check
+aka knowledge check --json
+```
+
+### agent <name> memory
+
+```bash
+aka agent <name> memory [accept|dismiss <id> | accept|dismiss --all] [--json]
+```
+
+What an agent remembers, and the facts it proposes.
+
+```bash
+aka agent support memory
+aka agent support memory accept m7
+aka agent support memory dismiss --all
+```
+
+### tools
+
+```bash
+aka tools [--json]
+```
+
+Your tool files: kind, needs, used by, what each does, the project it belongs to.
+
+```bash
+aka tools
+aka tools --json
+```
+
+### tools runs-on
+
+```bash
+aka tools runs-on [<tool> agentkubeapp|my-server] [--json]
+```
+
+Settings › MCP › a gateway tool's Runs on: where each tool your gateway serves runs, or switch one (AgentKubeApp or My server).
+
+```bash
+aka tools runs-on
+aka tools runs-on lookup-order my-server
+aka tools runs-on lookup-order agentkubeapp
+```
+
+### tools test <tool>
+
+```bash
+aka tools test <tool> [--args '{"name":"value"}'] [--json]
+```
+
+Test this tool: run it once.
+
+```bash
+aka tools test lookup-order
+aka tools test lookup-order --args '{"orderId":"A1001"}'
+aka tools test lookup-order --args '{"orderId":"A1001"}' --json
+```
+
+### tools save <name>
+
+```bash
+aka tools save <name> --description <text> [--kind http|sql|command] [--method <m>] [--url <url>] [--headers "<Name: value>"] [--body <text>] [--pick <path>] [--sql <query>] [--connection <ENV>] [--command <line>] [--inputs '[{"name":"x","type":"string","description":"…","required":true}]'] [--notes <text>] [--json]
+```
+
++ New tool › Save tool: writes tools/<name>/TOOL.md (a tool of that name is replaced); your MCP serves it within a few seconds.
+
+```bash
+aka tools save lookup-order --description "Look up an order by id" --kind http --method GET --url https://api.acme.com/orders
+aka tools save count-tickets --description "Count open tickets" --kind sql --sql "select count(*) from tickets" --connection DATABASE_URL
+aka tools save disk-usage --description "Show disk usage" --kind command --command "df -h"
+```
+
+### skills
+
+```bash
+aka skills [--json]
+```
+
+Skills: what each is for, the agents using it, when it changed, the project it belongs to.
+
+```bash
+aka skills
+aka skills --json
+```
+
+### mcp
+
+```bash
+aka mcp [--json]
+```
+
+MCP servers and their actions.
+
+```bash
+aka mcp
+aka mcp --json
+```
+
+### mcp reconnect
+
+```bash
+aka mcp reconnect [server] [--json]
+```
+
+Reconnect all: reconnect every MCP server (a name only picks the one to report).
+
+```bash
+aka mcp reconnect
+aka mcp reconnect github
+```
+
+### mcp add <name> (--url <url>
+
+```bash
+aka mcp add <name> (--url <url> [--header "<Name: value>"] | --command "<command line>")
+aka mcp add --demo [--json]
+```
+
++ Add server › Add and connect (streamable-http with --url, stdio with --command), or Add the demo MCP: one more server in .mcp.json, then reconnect.
+
+```bash
+aka mcp add --demo
+aka mcp add github --url https://mcp.acme.com/mcp --header "Authorization: Bearer $TOKEN"
+aka mcp add files --command "npx -y @modelcontextprotocol/server-filesystem ./data"
+```
+
+### agent <name> schedules
+
+```bash
+aka agent <name> schedules [--json]
+```
+
+An agent's schedules as the Schedules card shows them: id, when it runs, active or paused, what it says, next and last run.
+
+```bash
+aka agent support schedules
+aka agent support schedules --json
+```
+
+### agent <name> schedules pause|resume
+
+```bash
+aka agent <name> schedules pause|resume [<id>] [--json]
+```
+
+A schedule row's Pause or Resume: one schedule (without an id, the agent's only one; with several, the list and the usage).
+
+```bash
+aka agent support schedules pause
+aka agent support schedules resume 3
+```
+
+## Quality
+
+### tests
+
+```bash
+aka tests [--agent <name>] [--json]
+```
+
+Test cases and their last run (passed or failed by the Tests page's rule).
+
+```bash
+aka tests
+aka tests --agent support
+aka tests --agent support --json
+```
+
+### tests <case>
+
+```bash
+aka tests <case> [<run>] [--json]
+```
+
+A test case: its file, agents and history; with a run id, that run's status and checks.
+
+```bash
+aka tests refund-request
+aka tests refund-request 3
+aka tests refund-request --json
+```
+
+### agent <name> test
+
+```bash
+aka agent <name> test [<case>] [--yes] [--json]
+```
+
+Re-run: run a test case on the agent for real; shows the estimated cost and asks y/N first (--yes), then the verdict.
+
+```bash
+aka agent support test
+aka agent support test refund-request
+aka agent support test --yes --json
+```
+
+### monitor
+
+```bash
+aka monitor [<agent>] [--by-model] [--window 7d|30d|90d|all] [--json]
+```
+
+Monitor (this project) over one window (30 days unless --window): all model calls, saved by caching and cache hit; conversations, model cost (the builder included), hand-offs, failed checks, per day, by activity and source, per agent (the builder too), by model and per environment; with an agent, its row; --by-model, the By model table.
+
+```bash
+aka monitor
+aka monitor support --window 7d
+aka monitor support --by-model --window 30d
+```
+
+### monitor
+
+```bash
+aka monitor --org [--by-project | --by-model] [--window 7d|30d|90d|all] [--json]
+```
+
+The organization's view (Owner or Admin): cost by project and the whole organization's By model with each model's share, the most used first.
+
+```bash
+aka monitor --org
+aka monitor --org --by-project --window 30d
+aka monitor --org --by-model --window all
+```
+
+## Gateway
+
+### gateway install
+
+```bash
+aka gateway install [--image dev|standard|slim] [--sandbox|--no-sandbox] [--image-tag <local image>] [--name <container>] [--volume <name>] [--network <docker network>]
+```
+
+Run your gateway in Docker on this machine, paired with your account, with the server's install command (dev is the default; the seccomp sandbox for dev when selected).
+
+```bash
+aka gateway install
+aka gateway install --image standard --sandbox
+```
+
+### gateway status
+
+```bash
+aka gateway status [--json]
+```
+
+Online or offline, version, wire, image, sandbox, tools, and the local container.
+
+```bash
+aka gateway status
+aka gateway status --json
+```
+
+### gateway secrets
+
+```bash
+aka gateway secrets [--json]
+```
+
+The keys your agents, tools and channels need, set or missing on your gateway (Settings › Keys and secrets).
+
+```bash
+aka gateway secrets
+```
+
+### gateway disconnect
+
+```bash
+aka gateway disconnect [<id>] [--yes]
+```
+
+Disconnect a paired gateway from your account (its container keeps running until you stop it).
+
+```bash
+aka gateway disconnect
+aka gateway disconnect gw-7f3a --yes
+```
+
+### gateway start
+
+```bash
+aka gateway start
+```
+
+Start the gateway container.
+
+### gateway stop
+
+```bash
+aka gateway stop
+```
+
+Stop the gateway container.
+
+### gateway logs
+
+```bash
+aka gateway logs [--tail <lines>] [--follow]
+```
+
+The gateway container's log.
+
+```bash
+aka gateway logs
+aka gateway logs --tail 100 --follow
+```
+
+### gateway update
+
+```bash
+aka gateway update
+```
+
+Pull the image again and restart the gateway.
+
+### gateway switch standard|dev
+
+```bash
+aka gateway switch standard|dev [--yes]
+```
+
+Settings › Engine and gateway › Switch image: run your gateway on the other image, keeping its pairing and data (sealed as installed); for a gateway aka didn't install, the console's commands to run.
+
+```bash
+aka gateway switch standard
+aka gateway switch dev --yes
+```
+
+### gateway packages
+
+```bash
+aka gateway packages [--json | --sbom] | packages remove <id> [--yes] | packages dependencies [auto|approve|off]
+```
+
+What is installed on your gateway (tool packages, project dependencies, image built-ins), why, checks and size; remove, the project dependencies setting, and a CycloneDX SBOM (Settings › Engine and gateway › Installed); a set waiting for approval is decided in the Inbox (aka inbox, aka approve).
+
+```bash
+aka gateway packages
+aka gateway packages --sbom
+aka gateway packages remove pkg-12 --yes
+aka gateway packages dependencies approve
+```
+
+## Release
+
+### env
+
+```bash
+aka env [name] [--json]
+```
+
+Deploy › 4 · Environments: each environment, where it runs, its runtime's version and connection; or one.
+
+```bash
+aka env
+aka env staging --json
+```
+
+### env define <name>
+
+```bash
+aka env define <name> [--target <target>] [--json]
+```
+
++ Define environment on a target (docker unless named); a production one needs the production role.
+
+```bash
+aka env define staging
+aka env define production --target docker
+```
+
+### cloud-accounts
+
+```bash
+aka cloud-accounts [--json]
+```
+
+The cloud-account records Deploy reads: provider, account, region, status as given, who added it (records only: nothing connects to a cloud).
+
+```bash
+aka cloud-accounts
+aka cloud-accounts --json
+```
+
+### agent <name> deploy <env>
+
+```bash
+aka agent <name> deploy <env>
+aka deploy all <env> [--target <target>] [--out <folder>] [--json]
+```
+
+Start locally / Deploy to: render the deploy files for a target and environment, save them (out/deploy-<target>-<env>/) and print the command to run; nothing is deployed.
+
+```bash
+aka agent support deploy staging
+aka deploy all production --target docker --out ./deploy
+```
+
+### golive
+
+```bash
+aka golive
+aka agent <name> golive [--env <name>] [--json]
+```
+
+Go live: the widget's state and snippet, the hosted chat page, the widget snippet per environment and the schedule, as the console shows them.
+
+```bash
+aka agent support golive --env production
+```
+
+### agent <name> promote <env>
+
+```bash
+aka agent <name> promote <env>
+```
+
+Promote with diff and approvals. *(not available yet)*
+
+```bash
+aka agent support promote production
+```
+
+### agent <name> rollback <env>
+
+```bash
+aka agent <name> rollback <env>
+```
+
+Roll back. *(not available yet)*
+
+```bash
+aka agent support rollback production
+```
+
+## Team
+
+### members
+
+```bash
+aka members [--json]
+```
+
+Members and invitations.
+
+```bash
+aka members
+aka members --json
+```
+
+### members invite <email>
+
+```bash
+aka members invite <email> --role <role>
+```
+
+Invite someone to the workspace.
+
+```bash
+aka members invite ana@acme.com --role builder
+aka members invite ana@acme.com --role admin
+```
+
+### members remove <email>
+
+```bash
+aka members remove <email> [--yes] [--json]
+```
+
+Remove a member, or withdraw an invitation (asks first).
+
+```bash
+aka members remove ana@acme.com
+aka members remove ana@acme.com --yes
+```
+
+### members role <email> <role>[,<role>…]
+
+```bash
+aka members role <email> <role>[,<role>…] [--json]
+```
+
+Set a member's (or an invitation's) organization roles.
+
+```bash
+aka members role ana@acme.com builder
+aka members role ana@acme.com builder,reviewer
+```
+
+### groups
+
+```bash
+aka groups [--json]
+```
+
+The organization's groups: members and default roles.
+
+```bash
+aka groups
+aka groups --json
+```
+
+### groups create <name>
+
+```bash
+aka groups create <name> --role <role>[,<role>…] [--members <email>,…] [--json]
+```
+
+A new group with default roles for every project.
+
+```bash
+aka groups create support-team --role reviewer
+aka groups create support-team --role builder,reviewer --members ana@acme.com,bo@acme.com
+```
+
+### groups delete <id>
+
+```bash
+aka groups delete <id> [--yes] [--json]
+```
+
+Delete a group; its members lose the roles it gives (asks first).
+
+```bash
+aka groups delete g1
+aka groups delete g1 --yes
+```
+
+### groups add <id> <email>
+
+```bash
+aka groups add <id> <email> [--json]
+```
+
+Add a person to a group.
+
+```bash
+aka groups add g1 ana@acme.com
+```
+
+### groups remove <id> <email>
+
+```bash
+aka groups remove <id> <email> [--json]
+```
+
+Take a person out of a group.
+
+```bash
+aka groups remove g1 ana@acme.com
+```
+
+### roles
+
+```bash
+aka roles [<email>] [--json]
+```
+
+What every role can do; with an email, that person's roles and where they come from.
+
+```bash
+aka roles
+aka roles ana@acme.com
+aka roles --json
+```
+
+### teams
+
+```bash
+aka teams [--json]
+```
+
+The hand-off teams: name, pick, hours, members, where they receive hand-offs, the agents handing off to each.
+
+```bash
+aka teams
+aka teams --json
+```
+
+### teams add <id>
+
+```bash
+aka teams add <id> [--name <name>] [--members <email>,…] [--channels chat,email] [--email <address>] [--hours "<hours>"] [--pick queue|round-robin] [--json]
+```
+
+The Hand-off teams form's Save: a new team, or the team with this id edited (the flags change only what they name).
+
+```bash
+aka teams add tier1
+aka teams add tier1 --name "Tier 1 Support" --members ana@acme.com --channels chat,email
+aka teams add tier1 --email support@acme.com --hours "Mon-Fri 9-17" --pick round-robin
+```
+
+### teams remove <id>
+
+```bash
+aka teams remove <id> [--yes] [--json]
+```
+
+The form's Remove: agents that hand off to it land in the unassigned queue (asks first).
+
+```bash
+aka teams remove tier1
+aka teams remove tier1 --yes
+```
+
+### copies
+
+```bash
+aka copies [--agent <agent>] [--json]
+```
+
+The project's copies of organization items: "Copied from org · commit …", edited or up to date, Update available.
+
+```bash
+aka copies
+aka copies --agent support
+```
+
+### copies copy <skill|tool|step> <name>
+
+```bash
+aka copies copy <skill|tool|step> <name> [--json]
+```
+
+Copy into project: the organization's item copied into the current project, with the commit it came from.
+
+```bash
+aka copies copy skill refunds
+aka copies copy tool lookup-order
+```
+
+### copies changes <skill|tool|step> <name>
+
+```bash
+aka copies changes <skill|tool|step> <name> [--json]
+```
+
+See changes: the organization's changes and this project's, conflicts numbered.
+
+```bash
+aka copies changes skill refunds
+aka copies changes tool lookup-order --json
+```
+
+### copies take <skill|tool|step> <name>
+
+```bash
+aka copies take <skill|tool|step> <name> [--resolve <file>#<n>=org|project,…] [--json]
+```
+
+Take org update (the conflicts picked first: Keep this project's or Use the org's).
+
+```bash
+aka copies take skill refunds
+aka copies take skill refunds --resolve SKILL.md#1=org
+```
+
+### copies keep <skill|tool|step> <name>
+
+```bash
+aka copies keep <skill|tool|step> <name> [--json]
+```
+
+Keep mine: the project's files stay; the update is no longer offered.
+
+```bash
+aka copies keep skill refunds
+aka copies keep step greet
+```
+
+### keys
+
+```bash
+aka keys [--json]
+```
+
+API keys (their secrets are never shown).
+
+```bash
+aka keys
+aka keys --json
+```
+
+### keys create
+
+```bash
+aka keys create [--label <label>] [--scope widget,mcp,api,builder|all|full] [--expires <days>] [--agent <agent>,…] [--yes] [--json]
+```
+
+Create key: the new key is printed once, as the console shows it once (widget unless scopes are named; no agents = all). A builder key is for the embedded builder (its key attribute): the builder chat and what it reads, nothing else; an api key never reaches the builder. --scope all is widget, mcp, api and builder, after a warning (y/N). --scope full is full access, everything an Owner can do except manage API keys: an Owner only, for every agent, expiring after --expires days (90 unless given, at most 365), after a warning (y/N).
+
+```bash
+aka keys create
+aka keys create --label website --scope widget
+aka keys create --label backend --scope api,mcp --agent support
+aka keys create --label embedded-builder --scope builder
+aka keys create --label everything --scope all --yes
+aka keys create --label ops --scope full --expires 30
+```
+
+### keys origins
+
+```bash
+aka keys origins [--json]
+```
+
+Domain restrictions: the origins that may embed the widget, and whether the check is on.
+
+```bash
+aka keys origins
+aka keys origins --json
+```
+
+### keys revoke <label>|<id>
+
+```bash
+aka keys revoke <label>|<id> [--yes] [--json]
+```
+
+Revoke a key: sites using it stop working (asks first).
+
+```bash
+aka keys revoke website
+aka keys revoke website --yes
+```
+
+### keys origins add <origin>
+
+```bash
+aka keys origins add <origin> [--json]
+```
+
+Add origin (https:// is added when there is no scheme; one already allowed is refused).
+
+```bash
+aka keys origins add https://www.acme.com
+```
+
+### keys origins remove <origin>
+
+```bash
+aka keys origins remove <origin> [--json]
+```
+
+Remove origin.
+
+```bash
+aka keys origins remove https://www.acme.com
+```
+
+### keys origins enforce on|off
+
+```bash
+aka keys origins enforce on|off [--yes] [--json]
+```
+
+The Disable domain restrictions switch: off lets any site with a key embed your agents (asks first).
+
+```bash
+aka keys origins enforce on
+aka keys origins enforce off --yes
+```
+
+### audit
+
+```bash
+aka audit [n]
+```
+
+The last n audit entries. *(not available yet)*
+
+```bash
+aka audit
+aka audit 50
+```
+
+## Policy
+
+### policy
+
+```bash
+aka policy [--json]
+```
+
+The signed roles policy: version, signed, status, source, alert, and its matrix.
+
+```bash
+aka policy
+aka policy --json
+```
+
+### policy sync
+
+```bash
+aka policy sync [--json]
+```
+
+Sync now: the latest signed policy from AgentKubeApp (Owner, Admin).
+
+```bash
+aka policy sync
+aka policy sync --json
+```
+
+### policy import <file>
+
+```bash
+aka policy import <file> [--json]
+```
+
+Import signed policy: a signed roles.md, as it is (Owner).
+
+```bash
+aka policy import policy.yaml
+aka policy import policy.yaml --json
+```
+
+### policy pending
+
+```bash
+aka policy pending [--json]
+```
+
+Grant changes made outside AgentKubeApp, waiting for an Owner (Owner, Admin).
+
+```bash
+aka policy pending
+aka policy pending --json
+```
+
+### policy approve <id>
+
+```bash
+aka policy approve <id> [--json]
+```
+
+Approve a pending grant change (Owner).
+
+```bash
+aka policy approve 42
+```
+
+### policy scheduled
+
+```bash
+aka policy scheduled [--json]
+```
+
+Owner changes made during a recovery, waiting 24 hours (Owner, Admin).
+
+```bash
+aka policy scheduled
+aka policy scheduled --json
+```
+
+### policy cancel <id>
+
+```bash
+aka policy cancel <id> [--yes] [--json]
+```
+
+Cancel a scheduled Owner change (Owner; asks first).
+
+```bash
+aka policy cancel 42
+aka policy cancel 42 --yes
+```
+
+### policy reject <id>
+
+```bash
+aka policy reject <id> [--json]
+```
+
+Reject a pending grant change: the last applied file is written back (Owner).
+
+```bash
+aka policy reject 42
+```
+
+## More
+
+### completion bash|zsh|fish
+
+```bash
+aka completion bash|zsh|fish
+```
+
+Print a shell completion script (Tab completes commands, agent and project names, flags).
+
+```bash
+aka completion zsh >> ~/.zshrc
+aka completion bash >> ~/.bashrc
+aka completion fish > ~/.config/fish/completions/aka.fish
+```
+
+### conversation <id>
+
+```bash
+aka conversation <id> [--json]
+```
+
+One conversation: the transcript, team decisions and files.
+
+```bash
+aka conversation 42
+aka conversation 42 --json
+```
+
+### conversation <id> delete
+
+```bash
+aka conversation <id> delete [--yes]
+```
+
+Context › Details › Delete conversation: its messages and unsaved files go (asks first).
+
+```bash
+aka conversation 42 delete
+aka conversation 42 delete --yes
+```
+
+### conversation <id> files
+
+```bash
+aka conversation <id> files [--json] · files save <name> [--path <p>] · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] · files download [<name> | --all [--zip]] [--out <folder>]
+```
+
+A conversation's files (the Files panel); save one to the repository; delete the unsaved ones; view one as the Viewer shows it (text in the terminal, a site's preview link, anything else saved to ./out/); download them (--zip: all in one zip, folders kept).
+
+```bash
+aka conversation 42 files
+aka conversation 42 files save report.pdf
+aka conversation 42 files download --all --zip --out ./files
+```
+
+### memory
+
+```bash
+aka memory [accept|dismiss --all] [--json]
+```
+
+Settings › Memory: every agent's pending proposals and facts; Accept all / Dismiss all.
+
+```bash
+aka memory
+aka memory accept --all
+aka memory dismiss --all
+```
 
 ## Related
 
+- [CLI quickstart](../start/cli-quickstart.md)
 - [Agent file format](agent-file-format.md)
-- [Install options](../start/install-options.md)
+- [Troubleshooting](troubleshooting.md)

@@ -2,6 +2,7 @@
 // console's Conversations screen: the list is GET /api/sessions?view=1 (both sources merged, each row as the console draws
 // it, the console's filters applied on the server), and one conversation is GET /api/sessions/:id?view=1 (its status,
 // source, who, the finished line, the team decisions and every file, worked out on the server as the console shows them).
+import { nextLine, table } from '../ui/layout.js';
 import { APP_PREVIEW_WORDS, conversation as getConversation, conversationAppPreview, conversationRows, deleteConversation, type ConversationFilters, type ConversationSummary } from '@agentkubeapp/core';
 import { SYM, markdownAfter, padEnd, visibleWidth, wrapLine } from '../ui/index.js';
 import { client, json, oneLine, str, when, type Ctx } from './context.js';
@@ -43,25 +44,10 @@ export async function conversations(ctx: Ctx): Promise<number> {
     return row.channel ? `${src} · ${L?.channels[row.channel] ?? row.channel}` : src;
   };
   const status = (s: ConversationSummary) => L?.statuses[s.row!.status] ?? s.row!.status;
-  const wId = Math.max(...list.map((s) => s.id.length));
-  const wAgent = Math.max(...list.map((s) => s.row!.agent.length));
-  const wTag = Math.max(...list.map((s) => tag(s).length));
-  const wStatus = Math.max(...list.map((s) => status(s).length));
-  const wWhen = Math.max(...list.map((s) => when(s.row!.created).length));
-  // S2-112 (2-10): columns, two spaces apart (no " · " after padding, so "Try · CLI" reads as one column); on a terminal
-  // the title takes what is left of the width (at most 40), and a row never runs past it
-  const fixed = 2 + wId + 2 + wAgent + 2 + wTag + 2 + wStatus + 2 + wWhen + 2;
-  for (const s of list) {
-    const row = s.row!;
-    const who = ` · ${row.who}`;
-    const room = ui.plain ? 40 : Math.min(40, ui.columns - 1 - fixed - who.length);
-    const head = (last: number) => `  ${padEnd(ui.white(s.id), wId + 2)}${row.agent.padEnd(wAgent + 2)}${ui.grey(`${tag(s).padEnd(wTag + 2)}${status(s).padEnd(wStatus + 2)}${when(row.created).padEnd(last)}`)}`;
-    const text = row.title || row.first || 'No messages yet';
-    // too narrow for the title on the row: the title and who on the next line, indented
-    if (!ui.plain && room < 12) io.out(`${head(0)}\n    ${oneLine(text, Math.max(12, ui.columns - 5 - who.length))}${ui.grey(who)}\n`);
-    else io.out(`${head(wWhen + 2)}${oneLine(text, room)}${ui.grey(who)}\n`);
-  }
-  io.out(`\n  ${ui.grey('aka conversation <id> shows one')}\n`);
+  // a table under headings; the title (and who) wraps under its column, never cut
+  io.out(`${table(ui, [{ head: 'ID', style: ui.white }, { head: 'AGENT' }, { head: 'FROM', style: ui.grey }, { head: 'STATUS', style: ui.grey }, { head: 'STARTED', style: ui.grey }, { head: 'WHAT' }],
+    list.map((s) => { const row = s.row!; return [s.id, row.agent, tag(s), status(s), when(row.created), `${row.title || row.first || 'No messages yet'} · ${row.who}`]; })).join('\n')}\n`);
+  io.out(`\n${nextLine(ui, ['Open one', 'aka conversation <id>'])}\n`);
   return 0;
 }
 

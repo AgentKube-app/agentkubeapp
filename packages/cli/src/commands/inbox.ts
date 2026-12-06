@@ -6,10 +6,13 @@
 //   aka inbox handback <id> [note] | --step <n>              Hand back: with a private note (the Inbox page) or at a step (the
 //                                                           Conversation page), one or the other, as the console offers them
 //   aka inbox close <id>                                    Close (the console's Conversation › Inbox item › Close)
-//   aka pick <id> · aka approve <id> [note] · aka changes <id> [note]
+//   aka inbox pick <id> · aka inbox approve <id> [note] · aka inbox changes <id> [note]
 // The items, the counts (the waiting number is to do only, the console's badge), the thread, the files and every refusal are
 // the server's (GET /api/inbox, GET /api/inbox/:id, POST …/pick|messages|handback|decision|close). A refusal "picked by
 // <Name>" reads as the console's Inbox words it: "<Name> took this over".
+import { nextLine, table } from '../ui/layout.js';
+import { form } from '../grammar.js';
+import { usageOf } from '../commands.js';
 import {
   ApiError, INBOX_FILTERS, closeInboxItem, handBackInboxItem, inboxHandlingText, inboxItem, inboxList, inboxPickerOf, inboxTookOverText, isInboxFilter, pickInboxItem, readInboxItem, replyInboxItem,
   type InboxItemDetail, type InboxItemInfo, type InboxListInfo, type InboxThreadInfo,
@@ -17,8 +20,8 @@ import {
 import { renderMarkdown } from '../ui/index.js';
 import { client, json, shortWhen, str, when, type Ctx } from './context.js';
 
-const USAGE = 'Usage: aka inbox [--filter all|forme|team|done] [--search <text>] [--json] | aka inbox <id> [--json] | aka inbox reply <id> <text> | aka inbox handback <id> [note] | aka inbox handback <id> --step <n> | aka inbox close <id>';
-const HANDBACK_USAGE = 'Usage: aka inbox handback <id> [note] | aka inbox handback <id> --step <n>';
+const USAGE = usageOf('inbox', 'inbox item', 'inbox reply', 'inbox handback', 'inbox close');
+const HANDBACK_USAGE = usageOf('inbox handback');
 const SUBS = new Set(['reply', 'handback', 'close']);
 
 /** The person the Inbox is for: the signed-in email (the console's `as`). */
@@ -63,7 +66,12 @@ async function list(ctx: Ctx): Promise<number> {
   if (l.counts) io.out(`${INBOX_FILTERS.map(([f, label]) => (f === filter ? ui.white(`${label} ${l.counts![f]}`) : ui.grey(`${label} ${l.counts![f]}`))).join(ui.grey(' · '))}\n\n`);
   if (!l.items.length) io.out(search && !(l.counts?.all ?? 0) ? `${ui.grey(`No results for “${search}”. Try another word, or clear the search.`)}\n` : filter === 'all' ? 'Nothing waiting.\n' : `${ui.grey(`No ${INBOX_FILTERS.find(([f]) => f === filter)![1].toLowerCase()} items.`)}\n`);
   // S2-08 (step 2-2): the console row's title (the server's), the reason on an older server
-  for (const it of l.items) io.out(`${str(it.id)}  ${str(it.state)}  ${str(it.agent)}  ${str(it.teamName ?? it.team)}  ${str(it.title ?? it.reason)}\n`);
+  // a table under headings; the title wraps under its column, never cut
+  if (l.items.length) {
+    io.out(`${table(ui, [{ head: 'ID', style: ui.white }, { head: 'STATE', style: ui.grey }, { head: 'AGENT' }, { head: 'TEAM', style: ui.grey }, { head: 'WHAT' }],
+      l.items.map((it) => [str(it.id), str(it.state), str(it.agent), str(it.teamName ?? it.team), str(it.title ?? it.reason)])).join('\n')}\n`);
+    io.out(`\n${nextLine(ui, ['Open one', 'aka inbox <id>'], ['Take it', form.inbox('pick', '<id>')], ['Approve', form.inbox('approve', '<id>')])}\n`);
+  }
   return 0;
 }
 
@@ -156,10 +164,10 @@ async function close(ctx: Ctx, id: string): Promise<number> {
   });
 }
 
-/** `aka pick <id>`: Take over (the console's). */
+/** `aka inbox pick <id>`: Take over (the console's). */
 export async function pick(ctx: Ctx): Promise<number> {
   const [, id] = ctx.words;
-  if (!id) throw ctx.usage('Usage: aka pick <id>');
+  if (!id) throw ctx.usage(usageOf('pick'));
   ctx.needSignIn();
   return acting(ctx, async () => {
     await ctx.sdk().pick(id, asOf(ctx));
@@ -168,7 +176,7 @@ export async function pick(ctx: Ctx): Promise<number> {
   });
 }
 
-/** `aka approve <id> [note]` · `aka changes <id> [note]`: Approve / Request changes, the comment optional as in the console. */
+/** `aka inbox approve <id> [note]` · `aka inbox changes <id> [note]`: Approve / Request changes, the comment optional as in the console. */
 export async function decide(ctx: Ctx): Promise<number> {
   const [w0, id, ...rest] = ctx.words;
   const note = rest.join(' ').trim();

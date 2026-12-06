@@ -10,6 +10,7 @@
 //                                                        is entered in the browser
 // Who may use a control is the server's: `?view=1` says it with the console's faded title, and a person who may not is
 // refused with it before anything is asked or sent. The rules and words are spec's (provider-settings.ts), as the console's.
+import { table } from '../ui/layout.js';
 import {
   ApiError, CARD_STATE_WORDS, MODEL_ROLES, cardState, effectiveBuilder, keyEnv, liveModels, modelChips, providerRegistry, providerRemovalRefusal, providerSchemas, providersView,
   removeProvider, removeProviderQuestion, roleChoices, roleClearRefusal, setProviderRoles, settingsProblems, testProvider, testProviderOf,
@@ -179,11 +180,12 @@ async function registry(ctx: Ctx): Promise<number> {
   const [{ entries }, { schemas }] = await Promise.all([providerRegistry(c), providerSchemas(c)]);
   if (json(ctx, { entries: entries.map((e) => { const { yaml: _y, ...rest } = e as typeof e & { yaml?: string }; return rest; }), schemas })) return 0;
   // Add a provider's list: the name, where its key goes (or its notice), its note's first line
-  io.out(rows(ui, schemas.map((s): [string, string] => {
+  io.out(`${table(ui, [{ head: 'PROVIDER', style: ui.white }, { head: 'NAME' }, { head: 'KEY GOES IN', style: ui.grey }, { head: 'NOTE' }], schemas.map((s) => {
     const key = s.fields.find((f) => f.secret && f.form);
-    const where = s.addable ? (key?.env ? `key → ${key.env}` : 'key') : 'credentials in your secrets';
-    return [s.id, `${s.name} ${ui.grey(`· ${where}${s.note ? ` · ${oneLine(s.note, 70)}` : ''}`)}`];
-  })));
+    const where = s.addable ? (key?.env ? key.env : 'key') : 'your secrets';
+    // the whole note from the registry entry (the settings schema keeps only its first line, for the console's dialog)
+    return [s.id, s.name, where, ui.grey(oneLine(entries.find((e) => e.id === s.id)?.note ?? s.note ?? ''))];
+  })).join('\n')}\n`);
   io.out(`\n  ${ui.grey('Add one: aka models add <provider>')}\n`);
   return 0;
 }

@@ -2,6 +2,7 @@
 // image) in Docker on the machine that runs `aka`. Pairing is the console's own: a one-time code from Settings › Engine and
 // gateway's route (POST /api/connector/pairing), asked for with the CLI's token; online, tools and version come from the
 // route the console reads (GET /api/connector). Everything else is local Docker.
+import { jsonText } from '../ui/json.js';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
@@ -15,7 +16,7 @@ import {
   DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, heldRowText,
   appPreviewRunArgs,
 } from '@agentkubeapp/core';
-import { COMMANDS } from '../commands.js';
+import { COMMANDS, exampleLines } from '../commands.js';
 import { SYM, cliVersion, headerLine, makeUi, type Ui } from '../ui/index.js';
 import type { Io } from '../cli.js';
 import { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME } from '@agentkubeapp/core'; // one source for the gateway's names
@@ -134,16 +135,16 @@ const USAGE = {
   switch: 'aka gateway switch standard|dev [--yes]',
 } as const;
 COMMANDS.push(
-  { name: 'gateway install', usage: USAGE.install, does: "run your gateway in Docker on this machine, paired with your account, with the server's install command (dev is the default; the seccomp sandbox for dev when selected)", operation: 'GET /api/connector; POST /api/connector/pairing; docker pull, run' },
-  { name: 'gateway status', usage: USAGE.status, does: 'online or offline, version, wire, image, sandbox, tools, and the local container', operation: 'GET /api/connector, /api/connector/sandbox; docker inspect' },
-  { name: 'gateway start', usage: USAGE.start, does: 'start the gateway container', operation: 'docker start; GET /api/connector' },
-  { name: 'gateway stop', usage: USAGE.stop, does: 'stop the gateway container', operation: 'docker stop' },
-  { name: 'gateway logs', usage: USAGE.logs, does: "the gateway container's log", operation: 'docker logs' },
-  { name: 'gateway update', usage: USAGE.update, does: 'pull the image again and restart the gateway', operation: 'docker pull, rm, run; GET /api/connector' },
-  { name: 'gateway secrets', usage: USAGE.secrets, does: 'the keys your agents, tools and channels need, set or missing on your gateway (Settings › Keys and secrets)', operation: 'GET /api/connector/secrets' },
-  { name: 'gateway disconnect', usage: USAGE.disconnect, does: 'disconnect a paired gateway from your account (its container keeps running until you stop it)', operation: 'GET /api/connector; DELETE /api/connector/:id' },
-  { name: 'gateway switch', usage: USAGE.switch, does: "Settings › Engine and gateway › Switch image: run your gateway on the other image, keeping its pairing and data (sealed as installed); for a gateway aka didn't install, the console's commands to run", operation: 'GET /api/connector; docker pull, run, rm' },
-  { name: 'gateway packages', usage: USAGE.packages, does: 'what is installed on your gateway (tool packages, project dependencies, image built-ins), why, checks and size; remove, the project dependencies setting, and a CycloneDX SBOM (Settings › Engine and gateway › Installed); a set waiting for approval is decided in the Inbox (aka inbox, aka approve)', operation: 'GET /api/connector/packages, /api/connector/packages/sbom; DELETE /api/connector/packages/:id; PUT /api/connector/packages/policy' },
+  { name: 'gateway install', usage: USAGE.install, does: "run your gateway in Docker on this machine, paired with your account, with the server's install command (dev is the default; the seccomp sandbox for dev when selected)", operation: 'GET /api/connector; POST /api/connector/pairing; docker pull, run', examples: ['aka gateway install', 'aka gateway install --image standard --sandbox'] },
+  { name: 'gateway status', usage: USAGE.status, does: 'online or offline, version, wire, image, sandbox, tools, and the local container', operation: 'GET /api/connector, /api/connector/sandbox; docker inspect', examples: ['aka gateway status', 'aka gateway status --json'] },
+  { name: 'gateway start', usage: USAGE.start, does: 'start the gateway container', operation: 'docker start; GET /api/connector', examples: ['aka gateway start'] },
+  { name: 'gateway stop', usage: USAGE.stop, does: 'stop the gateway container', operation: 'docker stop', examples: ['aka gateway stop'] },
+  { name: 'gateway logs', usage: USAGE.logs, does: "the gateway container's log", operation: 'docker logs', examples: ['aka gateway logs', 'aka gateway logs --tail 100 --follow'] },
+  { name: 'gateway update', usage: USAGE.update, does: 'pull the image again and restart the gateway', operation: 'docker pull, rm, run; GET /api/connector', examples: ['aka gateway update'] },
+  { name: 'gateway secrets', usage: USAGE.secrets, does: 'the keys your agents, tools and channels need, set or missing on your gateway (Settings › Keys and secrets)', operation: 'GET /api/connector/secrets', examples: ['aka gateway secrets'] },
+  { name: 'gateway disconnect', usage: USAGE.disconnect, does: 'disconnect a paired gateway from your account (its container keeps running until you stop it)', operation: 'GET /api/connector; DELETE /api/connector/:id', examples: ['aka gateway disconnect', 'aka gateway disconnect gw-7f3a --yes'] },
+  { name: 'gateway switch', usage: USAGE.switch, does: "Settings › Engine and gateway › Switch image: run your gateway on the other image, keeping its pairing and data (sealed as installed); for a gateway aka didn't install, the console's commands to run", operation: 'GET /api/connector; docker pull, run, rm', examples: ['aka gateway switch standard', 'aka gateway switch dev --yes'] },
+  { name: 'gateway packages', usage: USAGE.packages, does: 'what is installed on your gateway (tool packages, project dependencies, image built-ins), why, checks and size; remove, the project dependencies setting, and a CycloneDX SBOM (Settings › Engine and gateway › Installed); a set waiting for approval is decided in the Inbox (aka inbox, aka approve)', operation: 'GET /api/connector/packages, /api/connector/packages/sbom; DELETE /api/connector/packages/:id; PUT /api/connector/packages/policy', examples: ['aka gateway packages', 'aka gateway packages --sbom', 'aka gateway packages remove pkg-12 --yes', 'aka gateway packages dependencies approve'] },
 );
 
 const VALUE = new Set(['base', 'project', 'image', 'image-tag', 'name', 'volume', 'network', 'tail']);
@@ -180,7 +181,8 @@ export async function gateway(argv: string[], io: GatewayIo): Promise<number> {
   if (!ui.plain && !io.inApp && sub && !f.help) io.out(`${headerLine(ui, cliVersion(), cfg.token ? cfg.org : undefined)}\n\n`);
   if (!sub || f.help || !(sub in USAGE)) {
     if (sub && !f.help && !(sub in USAGE)) { io.err(`${ui.fail(`Unknown command: gateway ${words.join(' ')}`)}\n`); }
-    io.out(`${Object.entries(USAGE).map(([k, u]) => `${ui.blue(u)}\n  ${COMMANDS.find((c) => c.name === `gateway ${k}`)!.does}`).join('\n')}\n`);
+    const one = sub && f.help && sub in USAGE ? [sub] : Object.keys(USAGE); // `aka gateway logs --help`: that one, with its examples
+    io.out(`${one.map((k) => { const c = COMMANDS.find((x) => x.name === `gateway ${k}`)!; return `${ui.blue(c.usage)}\n  ${c.does}${one.length === 1 ? exampleLines(ui, c) : ''}`; }).join('\n')}\n`);
     return sub && !f.help && !(sub in USAGE) ? 2 : 0;
   }
   const c: Ctx = {
@@ -188,7 +190,7 @@ export async function gateway(argv: string[], io: GatewayIo): Promise<number> {
     docker: io.docker ?? dockerRunner,
     sleep: io.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     waitMs: io.waitMs ?? 120_000,
-    api: () => { if (!cfg.token) throw new UsageError(`You're signed out. Run ${ui.blue('aka login')}`); return new AgentKubeApp({ base, token: cfg.token, privateKey: loadKey(dir), project: str(f.project), fetch: io.fetch, session: configSessionStore(dir) }); },
+    api: () => { if (!cfg.token) throw new UsageError(`You're signed out. Run ${ui.blue('aka login')}`); return new AgentKubeApp({ channel: 'cli', base, token: cfg.token, privateKey: loadKey(dir), project: str(f.project), fetch: io.fetch, session: configSessionStore(dir) }); },
   };
   try {
     switch (sub) {
@@ -431,7 +433,7 @@ async function status(c: Ctx): Promise<number> {
   const saved = current(c);
   const name = containerName(c);
   const st = await gatewayStatus(api);
-  if (c.f.json === true) { io.out(`${JSON.stringify(st, null, 2)}\n`); return 0; }
+  if (c.f.json === true) { io.out(jsonText(st, io)); return 0; }
   const local = await inspect(c, name).catch((e: Error) => ({ state: e.message === NO_DOCKER ? 'no Docker here' : 'unknown', image: '' }));
   if (!st.available) {
     io.out(`  ${ui.grey(`The gateway isn't available for this account. See ${settingsPage(c.base)}`)}\n`);
@@ -602,7 +604,7 @@ async function switchImage(c: Ctx, rest: string[]): Promise<number> {
 async function secrets(c: Ctx): Promise<number> {
   const { io, ui } = c;
   const r = await gatewaySecrets(c.api());
-  if (c.f.json === true) { io.out(`${JSON.stringify(r, null, 2)}\n`); return r.status === 200 ? 0 : 1; }
+  if (c.f.json === true) { io.out(jsonText(r, io)); return r.status === 200 ? 0 : 1; }
   const ok = r.status === 200;
   const line = r.line ?? (r.status === 404
     ? { title: 'Gateway not available here', sub: 'This engine does not check keys and secrets: it has no gateway support here, or it is older than this console.' }
@@ -642,7 +644,7 @@ async function packages(c: Ctx, rest: string[]): Promise<number> {
     return 0;
   }
   const r = await gatewayPackages(api);
-  if (!verb && f.json === true) { io.out(`${JSON.stringify(r, null, 2)}\n`); return r.status === 200 ? 0 : 1; }
+  if (!verb && f.json === true) { io.out(jsonText(r, io)); return r.status === 200 ? 0 : 1; }
   const pick = (id: string | undefined) => (id ? r.rows.filter((x) => x.id === id || (id.length >= 6 && x.id.startsWith(id))) : []);
   if (verb === 'dependencies') {
     if (!arg) { io.out(`  ${ui.white(DEPS_SETTING_LABEL)}  ${r.dependencies?.label ?? DEPS_MODE_LABEL.auto}\n`); return 0; }

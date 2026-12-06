@@ -22,19 +22,26 @@ A project groups the agents for one piece of work, for example "Open enrollment 
 **Requirements**, **Conversations**, **Agents**, **Tests**, **Deploy**, **Go live**, **Monitor**, a **Project
 repository** and a **Project team**.
 
-> **Note**
-> Today an organization has one default project, named after the organization. Several projects per organization are
-> coming soon.
+An organization can have several projects. Each one is a folder, `projects/<slug>/`, with `project.yaml` (name, type,
+agents, environments) and `requirements.md`. The default project is named after the organization and holds every agent
+no other project lists. An agent belongs to one project at most.
+
+Start a project with **Gallery** › **New project**, or `aka project new <name>`. A project's type is `requirements`,
+`steps`, `workflow`, `prompt` or `task`.
 
 ## Agents
 
-An agent is one markdown file, `agents/<name>.md`, with three views in the console:
+An agent is one markdown file, `agents/<name>.md`, with these views in the console:
 
 - **Build**: describe a change in plain words and AgentKubeApp edits the file. Every change is committed.
 - **Steps**: the steps, settings, tools, skills, knowledge, channels and schedules, edited directly.
 - **Knowledge**: the sources the agent answers from, its memory, and a test question.
+- **Try**: a conversation with the agent in Test mode.
 
-![Steps](../assets/screenshots/steps.png)
+From the CLI: `aka agent new <name>` builds one, `aka agent <name> edit` changes it, `aka agent <name> chat` talks to
+it, and `aka agent <name> show` shows it.
+
+![Steps](../assets/hosted/agent-steps.png)
 
 ## Steps, skills, tools and knowledge
 
@@ -53,7 +60,11 @@ The full format: [Agent file format](../reference/agent-file-format.md).
 
 **Conversations** lists every conversation from every source: members, the public widget, schedules, Try and the test
 suite. A `handoff` row pauses the conversation and puts it in the hand-off team's **Inbox**. A person replies as
-themselves, then hands back to the agent at a chosen step. Teams are defined in `teams.yaml`.
+themselves, then hands back to the agent at a chosen step. Teams are defined in `teams.yaml`. From the CLI:
+`aka inbox`, `aka inbox reply <id> <text>`, `aka inbox handback <id> --step <n>`.
+
+The Inbox also holds approvals, for example a workflow step that changes a system, or a tool package held for a security
+advisory. Approve one with **Approve** or `aka inbox approve <id>`.
 
 ## Related
 

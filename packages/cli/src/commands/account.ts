@@ -2,9 +2,10 @@
 // Organization and members (capability 3): every command calls the one route shape (`/api/org/…`, the same on hosted and
 // self-hosted) or the roles table, as the console's Settings › Teams and groups and Project team do. The roles, labels,
 // merged assignments and refusals are the server's; nothing about roles is worked out here.
+import { table } from '../ui/layout.js';
 import { accessView, createGroup, deleteGroup, inviteMember, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type OrgMember, type RolesTableView } from '@agentkubeapp/core';
 import {
-  ApiError, accessKeysView, addAccessOrigin, createAccessKey, removeAccessOrigin, revokeAccessKey, setEnforceOrigins, isKeyScope, isEmptyOrigin, KEY_SCOPE_LABELS,
+  ApiError, accessKeysView, addAccessOrigin, createAccessKey, removeAccessOrigin, revokeAccessKey, setEnforceOrigins, isKeyScope, isEmptyOrigin, KEY_SCOPE_LABELS, KEY_SCOPES_TEXT, ALL_SCOPES_WARNING, expandKeyScopes, fullKeyDays, fullKeyExpiry, fullKeyWarning,
   NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText, addedOriginText, removedOriginText, ORIGIN_USED_BY, NO_ORIGINS_YET,
   ENFORCE_OFF_WARNING, ENFORCE_OFF_EXPOSES, enforceStatusText, type KeysAllowed,
 } from '@agentkubeapp/core';
@@ -75,10 +76,10 @@ export async function members(ctx: Ctx): Promise<number> {
   const invites = r.invites ?? [];
   if (!people.length && !invites.length) { io.out('  No members yet.\n'); return 0; }
   const label = (m: { role: string; labels?: string[] }) => (m.labels?.length ? m.labels.join(', ') : m.role);
-  io.out(rows(ui, [
-    ...people.map((m): [string, string] => [m.email, label(m)]),
-    ...invites.map((i): [string, string] => [i.email, `${label(i)} ${ui.grey(`· invited${i.at ? ` ${when(i.at)}` : ''}`)}`]),
-  ]));
+  io.out(`${table(ui, [{ head: 'PERSON', style: ui.white }, { head: 'ROLES' }, { head: 'STATUS', style: ui.grey }], [
+    ...people.map((m) => [m.email, label(m), 'member']),
+    ...invites.map((i) => [i.email, label(i), `invited${i.at ? ` ${when(i.at)}` : ''}`]),
+  ]).join('\n')}\n`);
   return 0;
 }
 
@@ -130,7 +131,8 @@ export async function groups(ctx: Ctx): Promise<number> {
   if (json(ctx, r)) return 0;
   const gs = r.groups ?? [];
   if (!gs.length) { io.out(`  No groups yet. ${ui.grey('Create one with aka groups create <name> --role <role>.')}\n`); return 0; }
-  io.out(rows(ui, gs.map((g): [string, string] => [g.name, ui.grey([g.id, g.source && g.source !== 'local' ? g.source : '', plural(g.members.length, 'member'), (g.labels ?? g.roles).join(', ') || 'no roles'].filter(Boolean).join(' · '))])));
+  io.out(`${table(ui, [{ head: 'GROUP', style: ui.white }, { head: 'ID', style: ui.grey }, { head: 'MEMBERS', style: ui.grey }, { head: 'ROLES' }],
+    gs.map((g) => [g.name, [g.id, g.source && g.source !== 'local' ? g.source : ''].filter(Boolean).join(' · '), String(g.members.length), (g.labels ?? g.roles).join(', ') || 'no roles'])).join('\n')}\n`);
   return 0;
 }
 
@@ -193,10 +195,8 @@ export async function keys(ctx: Ctx): Promise<number> {
   // capability 22: the console's tab is "API keys"
   if (!list.length) { ctx.io.out(`  No API keys. ${ctx.ui.grey('Create one in Settings › API keys.')}\n`); return 0; }
   const { ui } = ctx;
-  ctx.io.out(rows(ui, list.map((k): [string, string] => {
-    const meta = [scopeWords(k.scopes), k.agents.join(', ') || 'all agents', k.created ? `created ${day(k.created)}` : '', k.masked, k.id].filter(Boolean);
-    return [k.label || k.id, ui.grey(meta.join(' · '))];
-  })));
+  ctx.io.out(`${table(ui, [{ head: 'KEY', style: ui.white }, { head: 'SCOPE' }, { head: 'VALUE', style: ui.grey }, { head: 'CREATED', style: ui.grey }, { head: 'AGENTS · ID' }],
+    list.map((k) => [k.label || k.id, scopeWords(k.scopes), k.masked ?? '', k.created ? day(k.created) : '', [k.agents.join(', ') || 'all agents', k.id].join(' · ')])).join('\n')}\n`);
   return 0;
 }
 
@@ -204,7 +204,7 @@ export async function keys(ctx: Ctx): Promise<number> {
 // Who may use a control is the server's (`GET /api/access?view=1` says it with the console's faded title); a person who may
 // not is refused with it before anything is asked or sent. The rules and words are spec's (access-keys.ts), as the console's.
 // A new key's value is printed once, as the console shows it once; no other command prints a value.
-const CREATE_USAGE = 'Usage: aka keys create [--label <label>] [--scope widget,mcp,api] [--agent <agent>,…] [--json]';
+const CREATE_USAGE = 'Usage: aka keys create [--label <label>] [--scope widget,mcp,api,builder|all|full] [--expires <days>] [--agent <agent>,…] [--yes] [--json]';
 const REVOKE_USAGE = 'Usage: aka keys revoke <label>|<id> [--yes]';
 const ORIGINS_USAGE = 'Usage: aka keys origins [add <origin> | remove <origin> | enforce on|off [--yes]] [--json]';
 
@@ -242,10 +242,17 @@ async function yes(ctx: Ctx, question: string): Promise<boolean> {
 async function keysCreate(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
   if (ctx.words.length > 2) throw ctx.usage(CREATE_USAGE);
-  const scopes = ctx.flags.scope !== undefined ? list(ctx.flags.scope) : ['widget'];
+  const typed = ctx.flags.scope !== undefined ? list(ctx.flags.scope) : ['widget'];
+  // `all`: the four everyday scopes (a convenience, not a new power)
+  const scopes = expandKeyScopes(typed);
   const bad = scopes.find((s) => !isKeyScope(s));
-  if (bad || !scopes.length) throw ctx.usage(`A scope is widget, mcp or api${bad ? ` (not "${bad}")` : ''}. ${CREATE_USAGE}`);
+  if (bad || !scopes.length) throw ctx.usage(`A scope is ${KEY_SCOPES_TEXT}${bad ? ` (not "${bad}")` : ''}. ${CREATE_USAGE}`);
   const agents = list(ctx.flags.agent);
+  // full access: alone, for every agent, always expiring (90 days unless --expires)
+  const full = scopes.includes('full');
+  if (!full && ctx.flags.expires !== undefined) throw ctx.usage(`--expires is for a full-access key (--scope full). ${CREATE_USAGE}`);
+  const days = full ? fullKeyDays(ctx.flags.expires) : null;
+  if (days && days.days === null) throw ctx.usage(`${days.error} ${CREATE_USAGE}`);
   const c = client(ctx);
   const v = await keysView(c);
   if (keysRefused(ctx, v.can?.create)) return 1;
@@ -257,15 +264,21 @@ async function keysCreate(ctx: Ctx): Promise<number> {
     const unknown = agents.find((a) => !names.includes(a));
     if (unknown) throw noAgent(ctx, unknown, names);
   }
+  // the console's warnings, asked as y/N (--yes accepts): all scopes (amber), full access (red, with its expiry)
+  const warning = full && days?.days ? fullKeyWarning(fullKeyExpiry(days.days)) : typed.includes('all') ? ALL_SCOPES_WARNING : null;
+  if (warning && !ctx.flags.yes) {
+    io.out(`  ${full ? ui.red(warning) : ui.amber(warning)}\n`);
+    if (!(await yes(ctx, 'Create this key?'))) { io.out(`  ${ui.grey('Not created.')}\n`); return 1; }
+  }
   let r;
-  try { r = await createAccessKey(c, { label: (ctx.flags.label ?? '').trim(), scopes, agents }); } catch (e) { return keysFailed(ctx, e); }
+  try { r = await createAccessKey(c, { label: (ctx.flags.label ?? '').trim(), scopes, agents, ...(full && days?.days ? { expires_days: days.days } : {}) }); } catch (e) { return keysFailed(ctx, e); }
   // S2-63: every key made, its value printed this once (two when a widget scope and a secret one were asked for)
   const made = r.new_keys?.length ? r.new_keys : [r.key];
   if (json(ctx, { key: r.key, new_keys: made })) return 0;
   io.out(`  ${ui.white(NEW_KEY_TITLE)}\n`);
   for (const k of made) io.out(`  ${made.length > 1 ? `${ui.grey(`${scopeWords(k.scopes)}:`)} ` : ''}${str(k.key)}\n`);
   io.out(`  ${ui.grey(NEW_KEY_NOTE)}\n`);
-  for (const k of made) io.out(`  ${ui.ok(KEY_CREATED)} ${ui.grey(`· ${str(k.label)} · ${scopeWords(k.scopes)} · ${(k.agents ?? []).join(', ') || 'all agents'} · ${str(k.id)}`)}\n`);
+  for (const k of made) io.out(`  ${ui.ok(KEY_CREATED)} ${ui.grey(`· ${str(k.label)} · ${scopeWords(k.scopes)} · ${(k.agents ?? []).join(', ') || 'all agents'} · ${str(k.id)}${(k as { expires?: unknown }).expires ? ` · expires ${str((k as { expires?: unknown }).expires)}` : ''}`)}\n`);
   return 0;
 }
 
@@ -306,7 +319,7 @@ async function keysOrigins(ctx: Ctx): Promise<number> {
     const origins = v.allowed_origins ?? [];
     if (!origins.length) io.out(`  ${ui.grey(NO_ORIGINS_YET)}\n`);
     // S2-69: the date the server keeps (origins_added), as the console's Added column; "—" for origins added before it was kept
-    else io.out(rows(ui, origins.map((o): [string, string] => [o, ui.grey(`${ORIGIN_USED_BY} · added ${day(v.origins_added?.[o])}`)])));
+    else io.out(`${table(ui, [{ head: 'ALLOWED ORIGIN', style: ui.white }, { head: 'ADDED', style: ui.grey }, { head: 'USED BY', style: ui.grey }], origins.map((o) => [o, day(v.origins_added?.[o]), ORIGIN_USED_BY])).join('\n')}\n`);
     const on = v.enforce_origins !== false;
     io.out(`\n${fields(ui, [['Domain restrictions', on ? ui.green('on') : ui.amber('off')]])}`);
     if (!on) io.out(`  ${ui.needs(ENFORCE_OFF_WARNING)}\n`);
