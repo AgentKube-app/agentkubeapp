@@ -65,7 +65,7 @@ export {
   type MonitorStats, type MonitorSession, type MonitorRun, type MonitorInput, type MonitorView, type EnvironmentNumbers, type MonitorEnvRow,
   type UsageNumbers, type MonitorCaching, type MonitorAgentRow, type MonitorSource, type MonitorSummary,
 } from './monitor.js';
-export { hostedConnection, runtimeConnection, licenceText, isNewer, updateText, modeLabel, type Connection, type ServicesFacts, type RuntimeFacts, type LicenceFacts } from './health.js';
+export { hostedConnection, runtimeConnection, licenceText, isNewer, updateText, modeLabel, STORE_UNAVAILABLE, SIGNIN_UNAVAILABLE, SERVICE_STATE_LABEL, servicesNeedingAttention, DATA_UNAVAILABLE_ACTION, ACCOUNTS_UNAVAILABLE_ACTION, isStoreUnavailable, type Connection, type ServicesFacts, type RuntimeFacts, type LicenceFacts } from './health.js';
 export {
   CHANNEL_VENDORS, channelVendor, unknownChannelText, CHANNELS_NOT_AVAILABLE, channelSettingsProblems, type ChannelSettingField, type ChannelSettingsSchema,
 } from './channels.js';

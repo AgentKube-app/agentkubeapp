@@ -936,13 +936,13 @@ describe('capability 29: aka status (the console\'s connection, version and lice
     expect(t.stdout).toMatch(/Licence +Not required · hosted by AgentKubeApp/);
     expect(seen[0].query).toBe('?view=1');
   });
-  it('--json prints the server\'s health view as JSON (one call, no text lines)', async () => {
+  it('--json prints the server\'s health view as JSON (no text lines); hosted, it also asks for the services report and leaves it out when that fails', async () => {
     const H = { ok: true, connection: { ok: true, label: 'Hosted · all services active' }, mode: 'hosted', version: '0.1.0', update: 'up to date · 0.1.0', licence: 'Not required · hosted by AgentKubeApp' };
     route({ 'GET /api/health': H });
     signIn();
     seen = [];
     expect(await runJson(['status'])).toEqual(H);
-    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(['GET /api/health']);
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(['GET /api/health', 'GET /api/services']);
     expect(seen[0].query).toBe('?view=1');
   });
 });

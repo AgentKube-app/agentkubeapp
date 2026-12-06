@@ -40,3 +40,7 @@ export interface HealthViewInfo {
 }
 /** GET /api/health?view=1. */
 export const healthView = (c: Client) => c.request<HealthViewInfo>('GET', '/api/health?view=1');
+/** One service as the hosted report gives it (the console's Services panel draws the same). */
+export interface ServiceInfo { id: string; name: string; state: 'active' | 'unavailable' | 'setup'; place: string; action?: string }
+/** GET /api/services (hosted): every service, its state, where it runs and what to do when it isn't active. */
+export const servicesReport = (c: Client) => c.request<{ place: string; services: ServiceInfo[] }>('GET', '/api/services');

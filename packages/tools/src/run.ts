@@ -93,7 +93,7 @@ export async function runTool(t: ToolFile, rawArgs: Record<string, unknown>, ctx
       if (ctx.checkOutbound) await ctx.checkOutbound(conn);
       const pools = ctx.pools ?? (ctx.pools = new Map());
       let pool = pools.get(conn);
-      if (!pool) { const pg = await import('pg'); pool = new pg.default.Pool({ connectionString: conn }); pools.set(conn, pool); }
+      if (!pool) { const pg = await import('pg'); pool = new pg.default.Pool({ connectionString: conn }); pool.on('error', () => undefined); pools.set(conn, pool); } // a dropped idle connection is replaced on the next query instead of ending the process
       const { text, values } = bindSql(t.sql ?? '', args, Object.fromEntries(t.args.map((a) => [a.name, a.type])));
       const r = await pool.query(text, values);
       return { ok: true, result: r.rows };

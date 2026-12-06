@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import {
-  AgentKubeApp, ApiError, configDir, gatewayDisconnect, gatewayPairing, gatewaySandbox, gatewaySecrets, gatewayStatus, loadKey, readConfig, resolveBase,
+  AgentKubeApp, ApiError, configDir, configSessionStore, gatewayDisconnect, gatewayPairing, gatewaySandbox, gatewaySecrets, gatewayStatus, loadKey, readConfig, resolveBase,
   gatewayPackages, gatewayPackageRemove, gatewayDependencies, gatewaySbom,
   type GatewayInstallOption, type GatewayPairImage, type GatewayStatus, type GatewayView,
 } from '@agentkubeapp/core';
@@ -187,7 +187,7 @@ export async function gateway(argv: string[], io: GatewayIo): Promise<number> {
     docker: io.docker ?? dockerRunner,
     sleep: io.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     waitMs: io.waitMs ?? 120_000,
-    api: () => { if (!cfg.token) throw new UsageError(`You're signed out. Run ${ui.blue('aka login')}`); return new AgentKubeApp({ base, token: cfg.token, privateKey: loadKey(dir), project: str(f.project), fetch: io.fetch }); },
+    api: () => { if (!cfg.token) throw new UsageError(`You're signed out. Run ${ui.blue('aka login')}`); return new AgentKubeApp({ base, token: cfg.token, privateKey: loadKey(dir), project: str(f.project), fetch: io.fetch, session: configSessionStore(dir) }); },
   };
   try {
     switch (sub) {

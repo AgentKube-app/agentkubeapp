@@ -16,7 +16,14 @@ export interface ClientOptions {
   /** Sent as x-agentkubeapp-project, like the console's current project. */
   project?: string;
   fetch?: typeof fetch;
+  /** keeps the web's session cookie the server sets and sends it back, as a browser does. */
+  session?: SessionStore;
 }
+
+/** where a client keeps its session cookie's value between runs (the CLI: its config folder). */
+export interface SessionStore { get(): string | undefined; set(v: string): void }
+/** The web's session cookie (the frontend's ak_session): the CLI receives and returns the same cookie. */
+export const SESSION_COOKIE = 'ak_session';
 
 /** One server-sent event's data, parsed as JSON. */
 export type StreamEvent = { type: string; [k: string]: unknown };
@@ -27,6 +34,7 @@ export class Client {
   privateKey?: KeyObject | null;
   project?: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly session?: SessionStore;
 
   constructor(o: ClientOptions) {
     this.base = o.base.replace(/\/+$/, '');
@@ -34,12 +42,13 @@ export class Client {
     this.privateKey = o.privateKey;
     this.project = o.project;
     this.fetchImpl = o.fetch ?? fetch;
+    this.session = o.session;
   }
 
   /** The same client for another project (undefined: no project header, as the console's organization screens that list
    *  every project). */
   withProject(project: string | undefined): Client {
-    return new Client({ base: this.base, token: this.token, privateKey: this.privateKey, project, fetch: this.fetchImpl });
+    return new Client({ base: this.base, token: this.token, privateKey: this.privateKey, project, fetch: this.fetchImpl, session: this.session });
   }
 
   /** The headers of one call: bearer, signature over (method, path, body), project. */
@@ -49,12 +58,25 @@ export class Client {
     if (this.token) h.authorization = `Bearer ${this.token}`;
     if (this.privateKey) Object.assign(h, signCliRequest({ privateKey: this.privateKey, method, path, body }));
     if (this.project) h['x-agentkubeapp-project'] = this.project;
+    const session = this.token ? this.session?.get() : undefined;
+    if (session) h.cookie = `${SESSION_COOKIE}=${encodeURIComponent(session)}`;
     return h;
+  }
+
+  /** keep a renewed session cookie the server set on its answer (Set-Cookie), as a browser does. */
+  private keep(res: Response): Response {
+    if (!this.session) return res;
+    const set = res.headers.getSetCookie?.() ?? [];
+    const line = set.find((x) => x.startsWith(`${SESSION_COOKIE}=`));
+    if (!line) return res;
+    const v = decodeURIComponent(line.split(';')[0].slice(SESSION_COOKIE.length + 1));
+    if (v && v !== this.session.get()) { try { this.session.set(v); } catch { /* read-only config: next run asks again */ } }
+    return res;
   }
 
   private send(method: string, path: string, body: unknown, accept: string, signal?: AbortSignal): Promise<Response> {
     const text = body === undefined ? '' : JSON.stringify(body);
-    return this.fetchImpl(this.base + path, { method, headers: this.headers(method, path, text, { accept }), body: text || undefined, signal });
+    return this.fetchImpl(this.base + path, { method, headers: this.headers(method, path, text, { accept }), body: text || undefined, signal }).then((r) => this.keep(r));
   }
 
   /** A JSON call. Throws ApiError with the server's `error` (or `message`) on a non-2xx answer. */
@@ -67,7 +89,7 @@ export class Client {
 
   /** A call with a body that is already text (a multipart upload): `contentType` names it, the signature covers it. */
   async requestText<T = unknown>(method: string, path: string, text: string, contentType: string, signal?: AbortSignal): Promise<T> {
-    const res = await this.fetchImpl(this.base + path, { method, headers: this.headers(method, path, text, { accept: 'application/json', 'content-type': contentType }), body: text, signal });
+    const res = this.keep(await this.fetchImpl(this.base + path, { method, headers: this.headers(method, path, text, { accept: 'application/json', 'content-type': contentType }), body: text, signal }));
     const data = await readBody(res);
     if (!res.ok) throw apiError(res, data);
     return data as T;

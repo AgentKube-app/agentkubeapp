@@ -12,6 +12,9 @@ export interface CliConfig {
   /** API base, no trailing slash. */
   base?: string;
   token?: string;
+  /** the web's session cookie (ak_session) the server sets on the token's answers, sent back like a browser does, so
+   *  the CLI stays signed in while accounts is briefly down, exactly as the console does. */
+  cliSession?: string;
   /** The path of the private key (PKCS#8 PEM). */
   keyPath?: string;
   /** The organization the token acts in. */
@@ -61,7 +64,12 @@ export function updateConfig(patch: Partial<CliConfig>, dir = configDir()): CliC
 }
 /** Logout: the token, org and email go; the key and base stay (the key is made once). */
 export function clearToken(dir = configDir()): CliConfig {
-  return updateConfig({ token: undefined, org: undefined, email: undefined }, dir);
+  return updateConfig({ token: undefined, cliSession: undefined, org: undefined, email: undefined }, dir);
+}
+
+/** where the client keeps its session cookie: this config folder (the plug of the client's SessionStore). */
+export function configSessionStore(dir = configDir()): { get(): string | undefined; set(v: string): void } {
+  return { get: () => readConfig(dir).cliSession, set: (v) => { if (readConfig(dir).token) updateConfig({ cliSession: v }, dir); } };
 }
 
 /** The base URL: --base, else AGENTKUBEAPP_BASE, else the saved one, else agentkube.app. */
