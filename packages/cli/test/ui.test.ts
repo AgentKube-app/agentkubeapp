@@ -32,11 +32,11 @@ describe('plain mode', () => {
         const code = await main(argv, io);
         return { code, out, err };
       };
-      const piped = await run({}, ['promote', 'x', 'y']);
+      const piped = await run({}, ['agent', 'x', 'promote', 'y']);
       expect(piped.code).toBe(2);
       expect(piped.out).toBe('');
       expect(piped.err).toBe('aka promote: not available yet\n');
-      const tty = await run({ tty: true }, ['promote', 'x', 'y']);
+      const tty = await run({ tty: true }, ['agent', 'x', 'promote', 'y']);
       expect(tty.code).toBe(2);
       expect(stripAnsi(tty.out)).toBe('▲ AgentKubeApp v0.1.0 · acme\n\n');
       expect(tty.err).toMatch(/\x1b\[38;2;/);
@@ -97,11 +97,11 @@ describe('the brand header', () => {
       '│                                                                      │',
       '│   ▄▀█ █▀▀ █▀▀ █▄ █ ▀█▀ █▄▀ █ █ █▄▄ █▀▀   ▄▀█ █▀█ █▀█        v0.1.0   │',
       '│   █▀█ █▄█ ██▄ █ ▀█  █  █ █ █▄█ █▄█ ██▄ ▄ █▀█ █▀▀ █▀▀                 │',
-      '│   build agents from a conversation · run them anywhere               │',
+      '│   Make any application agentic                                       │',
       '│                                                                      │',
       '│   Welcome back, tari                 │  Get started                  │',
-      '│   workspace  your-workspace          │  build <name>                 │',
-      '│   project    my-first-project        │  <agent> chat                 │',
+      '│   workspace  your-workspace          │  agent new <name>             │',
+      '│   project    my-first-project        │  agent <name> chat            │',
       '│   agents     3  waiting 1            │  connect models               │',
       '│                                                                      │',
       '╰──────────────────────────────────────────────────────────────────────╯',
@@ -230,6 +230,16 @@ describe('the aka app', () => {
     expect(ran).toEqual([['help'], ['boom']]);
     expect(a.screen.text().join('\n')).toContain('✗ it broke');
     a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('every command works with a leading /: /agents is agents, / alone lists them, /exit leaves', async () => {
+    const ran: string[][] = [];
+    const a = start(async (words) => { ran.push(words); return 0; });
+    await tick();
+    for (const line of ['/agents', '/agent support show', '/', 'inbox']) { a.input.write(`${line}\r`); await tick(); }
+    expect(ran).toEqual([['agents'], ['agent', 'support', 'show'], ['help'], ['inbox']]);
+    a.input.write('/exit\r');
     expect(await a.done).toBe(0);
   });
 

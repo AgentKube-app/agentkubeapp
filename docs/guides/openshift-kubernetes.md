@@ -1,6 +1,7 @@
 # OpenShift and Kubernetes
 
-About 5 minutes to run the gateway in a cluster. The same rules apply to the enterprise runtime image.
+About 5 minutes to run the gateway (`agentkubeapp/gateway`) in a cluster. The same rules apply to the enterprise
+runtime image, which is private and not publicly available.
 
 **On this page**
 
@@ -13,8 +14,14 @@ About 5 minutes to run the gateway in a cluster. The same rules apply to the ent
 ## Arbitrary user ids (OpenShift)
 
 The images never need root. Everything they write belongs to **group 0** with group write (folders `0770`). OpenShift
-starts containers as a random user id in group 0, and the images run that way with no changes to the image. Rootless
-Podman works the same way.
+starts containers as a random user id in group 0. The gateway starts that way and can use `/data`. Rootless Podman works
+too.
+
+Tool runs are different. A random user id is not in the image's `tools` group, so the gateway cannot hand a
+conversation's folder to a separate tools user. By default it then refuses every tool run and logs
+`tools cannot run: this gateway runs as user id ...`. Either run the image's own user (`runAsUser: 1001`, which your
+security context constraint must allow), or set `AGENTKUBEAPP_SANDBOX_SAME_UID=1`. With that setting, tools run
+as the gateway's own user and **can read its keys and secrets under `/data`**. Use it only when every tool is trusted.
 
 > **Note**
 > The sandbox helper needs `allowPrivilegeEscalation: true` (below). If your security context constraint forbids it,
@@ -35,7 +42,7 @@ spec:
       securityContext:
         runAsNonRoot: true
       containers:
-        - name: connector
+        - name: gateway
           image: agentkubeapp/gateway
           env:
             - name: AGENTKUBEAPP_PAIR
@@ -47,7 +54,7 @@ spec:
 ```
 
 Run **one** replica per pairing: the identity lives in the `/data` volume. No Service or Ingress is needed; the
-connector only connects out.
+gateway only connects out, to `https://agentkube.app` (set `AGENTKUBEAPP_URL` for another address).
 
 ## Seccomp profile
 
@@ -61,7 +68,7 @@ For the sealed sandbox, copy `agentkube-seccomp.json` to the kubelet's seccomp f
           type: Localhost
           localhostProfile: agentkube-seccomp.json
       containers:
-        - name: connector
+        - name: gateway
           securityContext: { allowPrivilegeEscalation: true }
 ```
 
@@ -72,7 +79,7 @@ that block user namespaces it stays in weak mode. gVisor and sysbox: see [`conne
 ## Secrets
 
 - Pairing code: a Kubernetes Secret, as above. Remove it after the first start if you like.
-- Runtime image: mount the runtime's private key and session secret read-only from your secret store (for example the
+- Runtime image (Enterprise only): mount the runtime's private key and session secret read-only from your secret store (for example the
   Secrets Store CSI driver) and point `AGENTKUBEAPP_SECRETS_DIR` at the mount. It must not be inside `/data` or
   `/var/lib/agentkubeapp`. See [Keys and secrets](keys-and-secrets.md).
 

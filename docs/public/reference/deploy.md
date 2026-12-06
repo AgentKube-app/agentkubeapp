@@ -1,26 +1,33 @@
 # Deploy targets
 
-One image, `agentkubeapp/runtime`, runs everywhere. In the console, Deploy has two tabs: **Environments**, one card per environment the organization defined (name, where it runs, key:value tags, runtime version, connected or not, with a detail of containers, what is running, service URLs, tags and the bundle), plus **+ New environment** (name, tags, where it runs, what to deploy → the bundle and commands; Waiting until its runtime connects); and **Deployments**, what each environment's runtime is running from its check-ins. Rollouts by share of conversations, test cases and automatic rollback belong to the one-click executor (Phase 4) and are not shown until they exist. The runtime renders a deploy config for the folder it serves and the UI's Deploy tab of Settings (`#/settings/deploy`; `#/deploy` still works) offers it as downloads, a copyable command, and three steps. Nothing is sent to our cloud; the customer runs the commands in their own account. Pairing to a hosted relay is Phase 3 (plan) and the templates reserve no slot for it yet.
+Deploy renders the files and commands for a target and an environment; it never starts, stops or changes anything. You run the commands in your own account. Nothing is sent to AgentKubeApp.
+
+- **Console:** Deploy has two tabs: **Environments**, one card per environment the organization defined (name, where it runs, key:value tags, version, connected or not), with **+ New environment**; and **Deployments**, what each environment is running from its check-ins.
+- **CLI:** `aka agent <name> deploy <env>` (or `aka deploy all <env>`) renders the files, saves them to `out/deploy-<target>-<env>/` (`--out <folder>` to change it; `--target <target>`, else the environment's target, else `docker`) and prints the command to run. `aka env` lists the environments, `aka env define <name> [--target <target>]` adds one.
+
+Rendered files use the gateway image, `agentkubeapp/gateway:<latest version>`, unless the call names another (`?image=`).
+
+Promote, rollback and rollouts are not built yet (`aka agent <name> promote` and `rollback` say "not available yet").
 
 ## Targets
 
 | id | Name | Status | Template folder | Files | Command |
 | --- | --- | --- | --- | --- | --- |
-| `docker` | Docker on this machine | ready | assembled in code (`composeFor`) | `docker-compose.yml` | `docker compose up -d` |
+| `docker` | Docker on this machine | ready | none: the compose file is assembled | `docker-compose.yml` | `docker compose up -d` |
 | `podman` | Podman on this machine | ready | the same compose with `host.containers.internal`, `:Z` bind-mount labels for SELinux, `podman compose` | `docker-compose.yml` | `podman compose up -d` |
 | `cloudrun` | Google Cloud Run | ready | `deploy/cloudrun/` | `service.yaml` | `gcloud run deploy agentkube --image … --port … --set-env-vars …` |
 | `appservice` | Azure App Service for Containers | ready | `deploy/appservice/` | `parameters.json` | `az group create`, `az appservice plan create --is-linux`, `az webapp create --deployment-container-image-name …`, `az webapp config appsettings set …` |
 | `aws` | AWS, service to be decided | placeholder | `deploy/apprunner/` | `apprunner.yaml` | `aws ecr create-repository`, `docker push`, `aws apprunner create-service --cli-input-yaml file://apprunner.yaml` |
 
-The AWS entry is a placeholder per plan App Runner is the closest equivalent to Cloud Run; ECS Fargate stays the alternative if more control is wanted. `apprunner` is accepted as an alias of `aws` on the route.
+The AWS entry is a placeholder: App Runner is the closest equivalent to Cloud Run; ECS Fargate is the alternative if more control is wanted. `apprunner` is accepted as an alias of `aws` on the route.
 
-Templates live in `packages/gateway/deploy/<folder>/` and ship inside the image (the Dockerfile copies the folder beside `dist/`). Each folder holds:
+Each target's templates are one folder (the column above). Each folder holds:
 
 - the config file(s) offered as downloads (everything that is not `commands.txt` or `steps.json`),
 - `commands.txt`: one shell command per line; blank lines and `#` comments are dropped,
 - `steps.json`: a JSON array of exactly three plain-language steps.
 
-`deploy/latest.json` holds `{ version }`, the newest published runtime version; Settings compares it with `/api/version`.
+`GET /api/deploy/latest` answers `{ version }`, the newest published version; Settings compares it with `/api/version`.
 
 ## Components
 
@@ -36,7 +43,7 @@ A deploy is a set of components, each its own container:
 
 `GET /api/deploy/{target}?components=runtime,state,memory,mcp,demo&image=&port=&mcpPort=&demoMcpPort=&databaseUrl=&memoryDatabaseUrl=&demoDatabaseUrl=&environment=` (`environment`: the tag stamped as `AGENTKUBEAPP_ENVIRONMENT`; docker defaults to `local`, cloud targets to `prod`; the Deploy page offers the organization's tags and adds new ones); `GET /api/deploy/components` lists them with names and notes. The response carries `components`.
 
-Docker assembles one compose in code (`composeFor` in `deploy.ts`): the selected services, one Postgres server with the state and memory databases (`deploy-init/create-databases.sh` creates the second), a separate demo Postgres. Cloud targets take per-component template files: `<component>.commands.txt`, `<component>.steps.json` and config files `<component>.<name>` (runtime files publish without the prefix, others as `<component>-<name>`), concatenated in component order. A line starting with `{{if:<component>}} ` is kept only when that component is selected.
+Docker assembles one compose file: the selected services, one Postgres server with the state and memory databases (`deploy-init/create-databases.sh` creates the second), a separate demo Postgres. Cloud targets take per-component template files: `<component>.commands.txt`, `<component>.steps.json` and config files `<component>.<name>` (runtime files publish without the prefix, others as `<component>-<name>`), concatenated in component order. A line starting with `{{if:<component>}} ` is kept only when that component is selected.
 
 The app does not execute deploys; it renders the bundle and the customer runs the commands.
 
@@ -44,7 +51,7 @@ The app does not execute deploys; it renders the bundle and the customer runs th
 
 | Placeholder | Renders as | Source |
 | --- | --- | --- |
-| `{{image}}` | image tag | `?image=` on the route, default `agentkubeapp/runtime:dev` |
+| `{{image}}` | image tag | `?image=` on the route, default `agentkubeapp/gateway:<latest version>` |
 | `{{port}}` | container port | `?port=` on the route, default `4000` |
 | `{{databaseUrl}}` | Postgres connection string | `?databaseUrl=`, default `postgres://agentkube:agentkube@db:5432/agentkube` (the compose sidecar) |
 | `{{demo}}` | `1` or `0` | `1` when the `demo` component is selected |
@@ -58,7 +65,7 @@ The app does not execute deploys; it renders the bundle and the customer runs th
 | `{{envKeys:json}}` | `{ "name": "KEY", "value": "" }` per key, comma-joined | ARM parameters `appSettings` |
 | `{{envKeys:map}}` | `KEY: ""` per key | App Runner `RuntimeEnvironmentVariables` |
 
-A block placeholder (`yaml`, `json`, `map`) alone on its line is removed when the folder references no keys, and a trailing comma left before a closing `]` is cleaned, so the JSON stays valid. Rendering is `render(target, { image, port, envKeys, databaseUrl })` in `packages/gateway/src/deploy.ts`; the test suite asserts that no `{{` survives in any target.
+A block placeholder (`yaml`, `json`, `map`) alone on its line is removed when the folder references no keys, and a trailing comma left before a closing `]` is cleaned, so the JSON stays valid. No `{{` is left in any rendered file.
 
 ## Licence and network
 
@@ -75,4 +82,4 @@ Without a valid licence, creating agents is refused with 402; agents already in 
 
 ## Version and update check
 
-`GET /api/version` returns `{ version, build, node, mode, folder }`: the runtime package version, the image build time (`AGENTKUBEAPP_BUILD`, set by the Dockerfile `ARG`/`ENV` pair and passed from `docker-compose.yml`; a `dist/build-stamp` written at image build is the fallback; `null` in a dev checkout), the Node version, `postgres` or `files` depending on `DATABASE_URL`, and the folder basename. Settings shows these on the Runtime card with the last check-in time, and "Update available · x.y.z" when `/api/deploy/latest` is newer. `GET /api/health` carries `workspace`, the first H1 of `AGENTS.md` (else the folder basename), which the sidebar and the Deploy page's "Connected · Northwind Health v0.1.0 · just now" line use instead of the mount point name.
+`GET /api/version` returns `{ version, build, node, mode, folder }`: the version, the image build time (`AGENTKUBEAPP_BUILD`; `null` in a dev checkout), the Node version, `postgres` or `files` depending on `DATABASE_URL`, and the folder basename. Settings shows these on the Runtime card with the last check-in time, and "Update available · x.y.z" when `/api/deploy/latest` is newer. `GET /api/health` carries `workspace`, the first H1 of `AGENTS.md` (else the folder basename), which the sidebar and the Deploy page's "Connected · Northwind Health v0.1.0 · just now" line use instead of the mount point name.

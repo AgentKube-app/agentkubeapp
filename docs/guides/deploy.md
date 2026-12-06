@@ -13,12 +13,14 @@ never runs a deploy for you: you run the commands.
 - [Related](#related)
 
 > **Note**
-> Deploy is for self-hosted runtimes. On hosted plans it is not shown.
+> Deploy is for self-hosted runtimes. On hosted plans it is not shown. The runtime image the files name is private and
+> not publicly available today; self-hosted runtimes are an Enterprise arrangement. See [Self-hosted and air-gapped](self-hosted.md).
 
 ## Environments
 
 Your organization defines its environments, for example `dev`, `qa` and `prod`, each with tags and a target. Each
-deployment is stamped with its environment (`AGENTKUBEAPP_ENVIRONMENT`), which the console shows in its header.
+deployment is stamped with its environment (`AGENTKUBEAPP_ENVIRONMENT`), and each conversation records the environment
+it ran in.
 
 ## Targets
 
@@ -42,9 +44,14 @@ deployment is stamped with its environment (`AGENTKUBEAPP_ENVIRONMENT`), which t
 
 ## Run it locally with Compose
 
-1. Open **Deploy**, pick **Docker on this machine** and the components.
-2. Download the files and put your keys in `.env` beside `docker-compose.yml`.
+1. Open **Deploy**, pick the components and **Docker on this machine**.
+2. Select **Download deploy files**. Put `docker-compose.yml` in a folder with your keys in `.env` and your agent
+   folder in `agents-folder/`.
 3. Run `docker compose up -d`, then open `http://localhost:4000`.
+
+With the CLI, `aka agent <name> deploy <env>` (one agent) or `aka deploy all <env>` renders the same files and saves
+them in `out/deploy-<target>-<env>/`; add `--target` and `--out` to choose. `aka env` lists the environments and
+`aka env define <name>` adds one. Nothing is deployed: you run the command it prints.
 
 ## Production
 

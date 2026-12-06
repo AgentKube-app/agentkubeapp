@@ -16,67 +16,54 @@ About 5 minutes to read. AgentKubeApp splits into two halves: the **cloud** at A
 
 ## The picture
 
-```mermaid
-flowchart LR
-  subgraph Browser["Browser"]
-    Console["Console"]
-    Widget["Site widget w.js<br/>and hosted chat page"]
-  end
+![AgentKubeApp architecture: the browser calls the AgentKube.app cloud; your gateway opens one outbound HTTPS link to the cloud and runs tools next to your systems](../assets/architecture/architecture.svg)
 
-  subgraph Cloud["AgentKube.app cloud: the brain"]
-    API["Platform API<br/>(openapi.yaml)"]
-    Engine["Turn engine and<br/>agent building"]
-    Accounts["Accounts, organizations,<br/>licences"]
-    Router["Model router<br/>(caching per provider)"]
-  end
+In words:
 
-  subgraph Yours["Your side: the hands and your data"]
-    subgraph GW["Gateway: agentkubeapp/gateway"]
-      Link["Connector link<br/>(dials out, HTTPS)"]
-      Sandbox["Sandbox per conversation<br/>(tools user, proxy)"]
-      Tools["Your tools<br/>(TOOL.md, MCP)"]
-    end
-    Repo[("Repository<br/>agents/, skills/, tools/,<br/>.agentkubeapp/")]
-    Vault[("Key vault or<br/>mounted secrets")]
-    Systems["Your systems<br/>(APIs, databases)"]
-  end
+- **Browser**: the console, the site widget (`w.js`) and the hosted chat page (`/chat/<agent>`) call the cloud over HTTPS.
+- **AgentKube.app cloud**: accounts, the Platform API, the turn engine and the model router. The router calls the model
+  providers with your keys.
+- **Your gateway**: the tool runner, MCP servers, a sandbox per conversation, files, the secrets scan, web reading,
+  packages, schedules and previews, with its state in the `/data` volume.
+- **One connection**: the gateway dials out to the cloud over HTTPS. Work comes in and results go back on that link. No
+  inbound port.
+- **Your systems**: tools reach them from the gateway, only on the hosts a tool lists.
+- **Your repository**: the cloud reads and commits the agent files (GitHub, or a folder when self-hosted).
+- Without a gateway (Free, Developer), tools run on AgentKube.app.
 
-  Providers["Model providers<br/>(your keys)"]
-
-  Console --> API
-  Widget --> API
-  API --> Engine
-  Engine --> Router --> Providers
-  Engine <-->|work and results| Link
-  Link --> Sandbox --> Tools --> Systems
-  GW --- Repo
-  GW --- Vault
-  Accounts -. signed licence and check-in .- GW
-```
-
-Open source in this repository: the agent file format, the gateway and connector, the model adapters and the API
-contract. Closed: the console, the widget, the hosted turn engine and AgentKube.app's accounts service.
+Open source in this repository: the agent file format (`packages/spec`), the gateway (`packages/connector`,
+`packages/tools`, `containers/gateway`), the model adapters (`packages/providers`), the API contract (`packages/api`),
+the CLI (`packages/cli`), the SDK (`packages/core`) and the licence check (`packages/licence-check`). Closed: the
+console, the widget, the hosted turn engine, AgentKube.app's accounts service and the enterprise runtime image.
 
 ## The cloud: the brain
 
 - **Platform API**: sign-in, organizations, environments, licences, check-in. The contract is public:
   [`packages/api/openapi.yaml`](../../packages/api/openapi.yaml).
 - **Turn engine**: runs each conversation turn. It reads the agent's steps, calls the model, and asks the gateway to
-  run tools.
+  run tools. Agents run on the AgentKubeApp runtime (`agentkubeapp`). A Claude runtime (`claude`) is in a pilot behind
+  the `engine.agentRuntime` flag; see [Feature flags](feature-flags.md).
 - **Agent building**: you describe an agent in a conversation and AgentKubeApp writes the agent file.
-- **Model router**: one `cache` switch, translated for each provider (Anthropic, OpenAI, Gemini, Bedrock,
-  OpenAI-compatible).
+- **Model router**: calls the model through the provider adapters (Anthropic, OpenAI and OpenAI-compatible, Gemini,
+  Bedrock), with prompt caching set up for each provider.
 - **Accounts and licences**: who belongs to which organization, and which runtimes are licensed.
 
 ## Your gateway: the hands
 
 The gateway is the `agentkubeapp/gateway` container. It runs on your machine, in your cloud or in your cluster.
 
-- **Dials out, listens on nothing.** It opens an HTTPS link to AgentKube.app. No inbound port, no VPN.
+- **Dials out, listens on nothing.** It opens an HTTPS link to AgentKube.app and long-polls it for work. No inbound
+  port, no VPN. The one exception is opt-in: app previews on port 8800, see
+  [Container types](container-types.md#ports-env-and-volumes).
 - **Pairs once.** A one-time code from the console. Its identity stays in its `/data` volume.
-- **Runs tools in a sandbox per conversation**, as a separate `tools` user, with network only through the gateway's
-  proxy to the hosts a tool lists. See [`connector/sandbox.md`](../connector/sandbox.md).
-- **Never runs as root.** User 1001 in the image, any user id in group 0 on OpenShift.
+- **Signs and checks.** It signs every request with its own key, and checks every piece of work against AgentKube.app's
+  key before it runs anything.
+- **Runs tools in a sandbox per conversation**, as a separate user, with network only through the gateway's proxy to the
+  hosts a tool lists. See [`connector/sandbox.md`](../connector/sandbox.md).
+- **Keeps files on your side.** What a conversation uploads or makes stays in `/data/sessions/`. AgentKube.app keeps only
+  each file's details: name, type, size and checksum.
+- **Never runs as root.** User 1001 in the image. See
+  [OpenShift and arbitrary user ids](container-types.md#openshift-and-arbitrary-user-ids).
 
 ## What runs where
 
@@ -86,7 +73,7 @@ The gateway is the `agentkubeapp/gateway` container. It runs on your machine, in
 | Turn engine | AgentKube.app | AgentKube.app | your runtime image, under your licence |
 | Tool runs | AgentKube.app | your gateway | your gateway |
 | Agent files | hosted folder or your GitHub | your GitHub | your repository |
-| Conversations and data | AgentKube.app, encrypted per organization | your environment | your environment |
+| Conversations | AgentKube.app, encrypted per organization | messages on AgentKube.app; files on your gateway | your environment |
 | Model keys | stored for your workspace | can stay in your environment | your vault |
 | Accounts and licence | AgentKube.app | AgentKube.app | AgentKube.app issues; offline licence for air-gapped |
 
@@ -97,8 +84,10 @@ The gateway is the `agentkubeapp/gateway` container. It runs on your machine, in
 | Agents, skills, tools, knowledge sources, teams | your repository (`agents/`, `skills/`, `tools/`, ...) | no |
 | Runtime id and public key, the signed licence, the signed roles policy and grants | `.agentkubeapp/` in your repository | no, signed or verified |
 | Runtime private key, session secret | your key vault, or a mounted secret folder (`AGENTKUBEAPP_SECRETS_DIR`) | yes |
-| Model keys and tool secrets | `.env` beside your files, or your vault | yes |
-| Sessions, caches, indexes | the gateway's data volume | no; rebuildable |
+| Model keys and tool secrets (self-hosted) | `.env` beside your files, or your vault | yes |
+| Tool secrets on your gateway | the gateway's environment, or `/data/.env` | yes |
+| Conversation files, tool packages, previews | the gateway's `/data` volume | no |
+| Runtime state (self-hosted): policy state, log, last good licence, cached engine | the runtime's own volume, `/var/lib/agentkubeapp` | no |
 
 Because the identity lives in the repository and the vault, a reinstall or a wiped volume comes back as the **same**
 runtime. See [Files and repository](files-and-repository.md) and [Keys and secrets](../guides/keys-and-secrets.md).
@@ -119,7 +108,8 @@ runtime. See [Files and repository](files-and-repository.md) and [Keys and secre
 1. A visitor writes in the widget, or a member in the console.
 2. The engine loads the agent's steps and the conversation, and calls the model with your key.
 3. The model asks for a tool. The engine sends the job to your gateway over its link.
-4. The gateway runs the tool in the conversation's sandbox and sends the result back.
+4. The gateway checks the work against AgentKube.app's key, runs the tool in the conversation's sandbox and sends the
+   result back on the same link.
 5. The engine streams the reply. A hand-off pauses the conversation for a person in the **Inbox**.
 
 ## Related

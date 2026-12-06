@@ -182,13 +182,13 @@ export function parseAgent(src: string): ParseResult {
     } else frontmatter.web = (list as string[]).map((x) => x.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase());
   }
 
-  // The agent runtime: ours or claude (absent: the organization's default). Another value is a warning and is dropped, so
+  // The agent runtime: agentkubeapp or claude (absent: the organization's default). Another value is a warning and is dropped, so
   // the agent still runs (on the default).
   if (frontmatter.runtime !== undefined) {
     const v = typeof frontmatter.runtime === 'string' ? (frontmatter.runtime as string).trim().toLowerCase() : frontmatter.runtime;
-    if (v === 'ours' || v === 'claude') frontmatter.runtime = v;
+    if (v === 'agentkubeapp' || v === 'claude') frontmatter.runtime = v; else if (v === 'ours') frontmatter.runtime = 'agentkubeapp'; // an agent file saved before the rename
     else {
-      diagnostics.push({ level: 'warning', message: 'frontmatter "runtime" must be ours or claude; using the organization\'s default', line: 2 });
+      diagnostics.push({ level: 'warning', message: 'frontmatter "runtime" must be agentkubeapp or claude; using the organization\'s default', line: 2 });
       delete frontmatter.runtime;
     }
   }

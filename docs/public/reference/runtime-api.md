@@ -1,6 +1,6 @@
-# Gateway HTTP API
+# HTTP API
 
-Served by the runtime on `http://localhost:4000`. JSON unless noted. All paths are relative to the mounted agent folder. Sign-in: see "Console sign-in" below.
+AgentKubeApp's `/api/*` routes: what the console, the `aka` CLI and the widget call. Served by AgentKube.app (the CLI's default base is `https://agentkube.app/console`), or by the enterprise runtime when self-hosted (port `4000` by default). "The runtime" below means whichever serves them. JSON unless noted. All paths are relative to the agent folder. Sign-in: see "Console sign-in" below. The CLI's command for each route: `docs/reference/cli.md`.
 
 **CORS.** Routes are same-origin except `/api/sessions` and `/api/sessions/*`, which answer any origin (`Access-Control-Allow-Origin: *`, methods GET, POST, OPTIONS, headers `content-type`, `accept`) so the chat widget works on the customer's website. See `widget.md`.
 
@@ -110,7 +110,7 @@ The console's **Build** chat uses `/api/builder/sessions` (create, send a messag
 ## Tools, MCP servers and deploy components
 - `GET /api/tools` → `{ tools: [{ name, path, tool, schema, usedBy, diagnostics }], dir }`; `POST /api/tools` (a ToolFile) writes `tools/<name>/TOOL.md`; `POST /api/tools/{name}/test` `{ args }` → `{ ok, result | error, ms }`. See `tools.md`.
 - `POST /api/actions/reconnect` → `{ servers }` — closes every MCP connection and connects again; same shape as `GET /api/actions`.
-- The MCP servers are separate processes (`agentkube mcp`, `agentkube mcp --demo`): `/mcp` and `GET /api/health` → `{ ok, role: 'mcp', mode: 'business' | 'demo', data, tools, toolsDir }`. The runtime no longer serves an MCP endpoint itself.
+- The business and demo MCP servers run as their own services (see `tools.md`): `/mcp` and `GET /api/health` → `{ ok, role: 'mcp', mode: 'business' | 'demo', data, tools, toolsDir, auth }`.
 - `GET /api/deploy/components` and `GET /api/deploy/{target}?components=…`; see `deploy.md`.
 
 ## Go live (`widget.md`)
@@ -138,9 +138,9 @@ The console's **Build** chat uses `/api/builder/sessions` (create, send a messag
 ## Health, version, deploy (docs/public/reference/deploy.md)
 - `GET /api/health` → `{ ok, agents, builder, license: { required, state, org?, expires? }, workspace, environment, runtimeId }`; `environment` is this deployment's tag (`AGENTKUBEAPP_ENVIRONMENT`, `local` when unset; shown as a pill in the console header, highlighted for prod-like names) and `runtimeId` the runtime's id, derived from its public key and kept in `.agentkubeapp/runtime.json` (the private key is in the operator's secret store); `workspace` is the first H1 of `AGENTS.md`, else the folder basename; `license.state` is `ok`, `not required`, or why the token fails (`missing`, `expired`, `bad signature`, `malformed`, `not yet valid`)
 - `GET /api/version` → `{ version, build, node, mode: 'postgres'|'files', folder }`; `build` is `AGENTKUBEAPP_BUILD` from the image (null in a dev checkout)
-- `GET /api/deploy/targets` → `[{ id, name, note, status: 'ready'|'placeholder', mono }]` (docker, cloudrun, appservice, aws)
-- `GET /api/deploy/{target}?image=&port=&databaseUrl=` → `{ target, files: [{ name, content }], commands: string[], steps: string[], envKeys: string[] }`; defaults `agentkubeapp/runtime:dev`, `4000`; `envKeys` are the `${VAR}` names in the folder's providers.yaml; 404 for an unknown target
-- `GET /api/deploy/latest` → `{ version }` from `packages/gateway/deploy/latest.json`
+- `GET /api/deploy/targets` → `[{ id, name, note, status: 'ready'|'placeholder', mono }]` (docker, podman, cloudrun, appservice, aws)
+- `GET /api/deploy/{target}?image=&port=&databaseUrl=` → `{ target, files: [{ name, content }], commands: string[], steps: string[], envKeys: string[] }`; the image defaults to `agentkubeapp/gateway:<latest version>`, the port to `4000`; `envKeys` are the `${VAR}` names in the folder's providers.yaml; 404 for an unknown target
+- `GET /api/deploy/latest` → `{ version }`, the newest published version
 
 ## Events (server-sent, `data:` JSON per line)
 ```ts
@@ -211,14 +211,14 @@ turn_summary, state, done     state.step is 3; turn_summary.calls includes the w
 
 ## Console sign-in
 
-On whenever a control plane is configured (`AGENTKUBEAPP_CONTROL_URL`), or by `AGENTKUBEAPP_AUTH=on|off`. When on, every `/api/*` route needs a session cookie or `Authorization: Bearer <api-scope key>` (Settings › API keys), except the public set: `/api/health`, `/api/version`, `/api/auth/*`, `/api/license/callback`, `/api/sessions` and `/api/sessions/*` (the widget and hosted page, gated by API keys and domain restrictions), `/api/reachability`, and everything outside `/api` (the console files, `/w.js`, `/builder.js`, `/chat/*`). A refused call answers `401 { error: 'sign in required', signin: '/api/auth/start' }`.
+On whenever a control plane is configured (`AGENTKUBEAPP_CONTROL_URL`), or by `AGENTKUBEAPP_AUTH=on|off`. When on, every `/api/*` route needs a session cookie or `Authorization: Bearer <key>` with an `api`-, `builder`- or `full`-scope key (Settings › API keys), except the public set: `/api/health`, `/api/version`, `/api/auth/*`, `/api/license/callback`, `/api/sessions` and `/api/sessions/*` (the widget and hosted page, gated by API keys and domain restrictions), `/api/reachability`, and everything outside `/api` (the console files, `/w.js`, `/builder.js`, `/chat/*`). A refused call answers `401 { error: 'sign in required', signin: '/api/auth/start' }`. An api-scope key reaches only the agent actions, with the same rules as on AgentKube.app (see the SDK reference, "Sign in"): listing and reading agents, running and chatting with them, reading conversations and their files, and answering approvals; every other route (the builder, files, settings, keys, providers, policy, members) answers `403 { error: 'forbidden', message }` for a key. A builder-scope key is the embedded builder's and reaches only what the element calls: the builder chat (`POST /api/builder/sessions`, `GET /api/builder/sessions/{id}`, its `messages`, `stop`, `reject`, `apply`, `seen` and `archive`), what it reads to show itself (`GET /api/auth/me`, `/api/health`, `/api/agents`, `/api/agents/{name}`, `/api/folder`, `/api/stats`, `/api/reachability`) and the builder's own Create and Apply (`PUT /api/files/{path}`, `POST /api/files/apply`), which must name the builder chat they came from (`builderSession`) and never change `runtime.yaml`. Everything else (members, policy, keys, the licence, settings, providers, the agent actions) answers the same 403. A key with both scopes gets both. A builder key limited to some agents is refused the builder (it works across agents). A full-access key (`full`, an Owner's, always expiring: 401 once expired) acts with the Owner role on every route except managing API keys (`GET /api/access`, `/api/access/keys`, `/api/access/origins` answer the same 403).
 
 - `GET /api/auth/me` → `{ enabled, control, user: { uid, email, org, role } | null }`.
 - `GET /api/auth/start` → 302 to the control plane's `/signin?return=<origin>/api/auth/callback&runtime=<workspace>&purpose=session`.
 - `GET /api/auth/callback?code=` → the runtime exchanges the code server to server, checks that the person belongs to this runtime's organization (the licence's org, else `org.id` in runtime.yaml), sets the `ak_session` cookie (HttpOnly, SameSite=Lax, Secure on https, 12 hours, HMAC-signed with the session secret from the secret store: `AGENTKUBEAPP_SESSION_SECRET` or `AGENTKUBEAPP_SECRETS_DIR/session-secret`) and goes to `/`; a stranger is sent to `/#/signin?error=…` with no cookie. An owner signing in to a runtime that has no licence yet is sent on through `/api/license/connect`.
 - `POST /api/auth/logout` clears the cookie.
 
-The console shows a Sign in page until there is a session and the signed-in email with Sign out in the sidebar. The embedded builder (`<agent-builder key="…">`) passes an api-scope key instead, sent as a bearer on every call. The runtime never sees a password: identity is the control plane's.
+The console shows a Sign in page until there is a session and the signed-in email with Sign out in the sidebar. The embedded builder (`<agent-builder key="…">`) passes a builder-scope key instead (`aka keys create --scope builder`, or Settings › API keys), sent as a bearer on every call; an api-scope key gets 403 on the builder. The runtime never sees a password: identity is the control plane's.
 
 ## Onboarding in the console
 
@@ -259,4 +259,4 @@ The runtime appends JSON lines to `<folder>/.agentkubeapp/runtime.log` (ignored 
 
 Agent calls carry `step`. `toolCalled` lists the tool names the model called, comma-separated. A call that timed out and was retried is logged with `outcome: 'retry'`, followed by the retry's own line.
 
-`agentkube diagnose --folder <path> [--last 20]` prints the last N turns from `runtime.log.1` and `runtime.log`, each followed by its calls indented: time, agent, step, call count, duration, outcome; per call model, tool, duration, outcome, tokens and the error when there is one. Read it when a chat hangs and the browser is not available.
+When a chat hangs, stop the turn (Ctrl-C in `aka agent <name> chat`, **Stop** in the console) and open the conversation in **Conversations**, or read it with `aka conversation <id>`.

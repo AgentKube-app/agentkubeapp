@@ -5,7 +5,8 @@
 
 AgentKubeApp builds agents from a conversation and keeps them as markdown files in a repository you own. You bring the
 model, the infrastructure, the data and the actions. This repository is the open-source part, under the Apache License
-2.0: the agent file format and the gateway that runs your agents' tools next to your data.
+2.0: the agent file format, the `aka` command line and its SDK, the model adapters, the tool runner, and the gateway that
+runs your agents' tools next to your data.
 
 **[Get started](docs/start/getting-started.md)** · **[Documentation](docs/README.md)** ·
 **[Architecture](docs/concepts/architecture.md)** · **[agentkube.app](https://agentkube.app)**
@@ -17,8 +18,8 @@ Build and run agents from your terminal (Node.js 20 or later):
 ```bash
 curl -fsSL https://agentkube.app/install.sh | sh
 aka signup
-aka build my-agent "What the agent should do"
-aka my-agent chat
+aka agent new my-agent "What the agent should do"
+aka agent my-agent chat
 ```
 
 ![The aka CLI: the AgentKube.app header and a chat with an agent](docs/assets/cli/chat.png)
@@ -42,11 +43,13 @@ The full table of contents is in **[docs/README.md](docs/README.md)**:
 | Path | What it is |
 |---|---|
 | `packages/spec` | The agent file format and its parser (`@agentkubeapp/spec`): steps, `do` rows, hand-offs, roles, flags |
-| `packages/api` | The Platform API contract (`openapi.yaml`) |
-| `packages/providers` | Model adapters: Anthropic, OpenAI-compatible, Gemini, Bedrock, and the provider registry |
+| `packages/cli` | The command line, `aka` (also `agentkubeapp`; npm package `agentkubeapp`) |
+| `packages/core` | The SDK the CLI uses (`@agentkubeapp/core`): a client on AgentKubeApp's API, sign-in and request signing |
+| `packages/api` | The Platform API contract (`@agentkubeapp/api`, `openapi.yaml`) |
+| `packages/providers` | Model adapters (`@agentkubeapp/providers`): Anthropic, OpenAI-compatible, Gemini, Bedrock, and the provider registry |
 | `packages/tools` | Tool files (`@agentkubeapp/tools`): the `TOOL.md` parser, the tool runner (sql, http, command), HTML to text, the Northwind demo tools and data |
 | `packages/connector` | The gateway: runs your tools on your machine and connects out (image `agentkubeapp/gateway`) |
-| `packages/licence-check` | Verifies AgentKubeApp licence tokens with the public key |
+| `packages/licence-check` | Verifies AgentKubeApp licence tokens with the public key (`@agentkubeapp/licence-check`) |
 | `containers/gateway` | The `agentkubeapp/gateway` image: standard, dev and slim tags |
 | `examples/northwind` | A synthetic example workspace |
 | `docs/` | The documentation |

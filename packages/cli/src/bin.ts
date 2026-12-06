@@ -2,7 +2,8 @@
 // The `agentkubeapp` and `aka` commands. `aka` alone on a terminal opens the app (cli-look-and-feel.md §4.1); anything
 // else runs one command.
 import { spawn } from 'node:child_process';
-import { appHeader, appHeaderInfo, appStatus, main, refreshesHeader, type Io } from './cli.js';
+import { FIRST_WORDS, appHeader, appHeaderInfo, appStatus, main, refreshesHeader, type Io } from './cli.js';
+import { opensChatApp } from './grammar.js';
 import { lineReader } from './lines.js';
 import { defaultModel } from './chat/model.js';
 import { makeUi, runApp } from './ui/index.js';
@@ -18,8 +19,8 @@ const argv = process.argv.slice(2);
 const tty = process.stdout.isTTY === true;
 const ui = makeUi({ tty, env: process.env, columns: process.stdout.columns });
 
-// `aka <agent> chat` on a terminal opens the app too, with the chat running in it (§9).
-const chatInApp = argv.length >= 2 && argv[1] === 'chat' && !argv.includes('--plain') && !argv.includes('--help') && !argv.includes('-h');
+// `aka agent <name> chat` on a terminal opens the app too, with the chat running in it (§9).
+const chatInApp = opensChatApp(argv, FIRST_WORDS);
 if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.plain) {
   // The app: raw keys from the terminal, the screen drawn by runApp. The terminal is restored however it ends.
   let restoreNeeded = true;

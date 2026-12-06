@@ -17,13 +17,15 @@ same files: agents are markdown with standard frontmatter, and skills follow the
 AGENTS.md              shared instructions for every agent
 agents/<name>.md       one agent
 agents/<name>/memory/  its memory, one fact per file
+agents/steps/<topic>.md shared steps any agent may use
+projects/<slug>/       one project: project.yaml, requirements.md
 skills/<name>/SKILL.md reusable instructions
 tools/<name>/TOOL.md   your tools, served by the business MCP server
 knowledge.yaml         knowledge sources; knowledge/ holds folders and uploads
 .mcp.json              MCP servers, standard format
 providers.yaml         model connections; keys as ${VAR}
 teams.yaml             hand-off teams
-runtime.yaml           organization id, allowed origins, keys, limits, feature overrides
+runtime.yaml           organization id, allowed origins, keys, limits, feature overrides, agent runtime
 environments/*.yaml    environments (dev, qa, prod)
 .agentkubeapp/         signed runtime identity, licence and policy (below)
 ```
@@ -38,7 +40,7 @@ Non-secret, verified state that must survive a reinstall:
 |---|---|
 | `runtime.json` | The runtime id and its **public** key |
 | `licence` | The licence AgentKube.app signed: organization, owners, recovery contacts, serial |
-| `policy/roles.md`, `policy/grants.yaml` | The signed roles policy, and who holds which role in this project |
+| `policy/roles.md`, `policy/grants.yaml` | The signed roles policy, and who holds which role (in the organization repository; in a project repository, its project roles only) |
 
 The files API cannot write there. A hand edit fails verification, or waits as a pending change for an Owner. Runtime
 logs and stats are also written under `.agentkubeapp/` but are ignored by git.

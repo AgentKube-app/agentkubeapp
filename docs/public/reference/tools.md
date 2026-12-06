@@ -1,6 +1,6 @@
 # Tool files and the business MCP server
 
-A tool is one folder under `tools/` in the agent folder with a `TOOL.md`: what the tool is (frontmatter) and how it runs (body). The business MCP server (`agentkube mcp`) serves every tool file as an MCP tool. Agents list the tools they may use in frontmatter `tools:` and run one from a step with `do <name>(args)`. The console lists, creates, edits and tests them under Actions. Secrets never live in the file: `${VAR}` is read from the environment at run time.
+A tool is one folder under `tools/` in the agent folder with a `TOOL.md`: what the tool is (frontmatter) and how it runs (body). The business MCP server serves every tool file as an MCP tool. The file format and the runner (sql, http, command) are `@agentkubeapp/tools`. Agents list the tools they may use in frontmatter `tools:` and run one from a step with `do <name>(args)`. The console lists, creates, edits and tests them under Actions. Secrets never live in the file: `${VAR}` is read from the environment at run time.
 
 ## TOOL.md
 
@@ -59,15 +59,19 @@ node scripts/lookup.js
 
 Runs in the agent folder with the arguments as JSON on stdin; stdout is the result (parsed as JSON when it is JSON). Non-zero exit is an error.
 
+## Where tools run
+
+A tool runs on AgentKubeApp or on your gateway (`agentkubeapp/gateway`), next to your data. `aka tools runs-on` lists where each tool your gateway serves runs, and `aka tools runs-on <tool> agentkubeapp|my-server` moves one (Settings › MCP, **Runs on**).
+
 ## The server
 
-`agentkube mcp --folder <path> [--port 3999] [--tools <dir>]` serves `/mcp` (streamable HTTP, stateless) and `GET /api/health` → `{ ok, role: 'mcp', mode: 'business', tools, toolsDir }`. In business mode the tools directory is re-read every two seconds, so a tool created in the console is served without a restart. In the image: `AGENTKUBEAPP_ROLE=mcp`.
+The business MCP server serves `/mcp` (streamable HTTP, stateless) on port 3999 by default, and `GET /api/health` → `{ ok, role: 'mcp', mode: 'business', data, tools, toolsDir, auth }`. In business mode the tools directory is re-read every two seconds, so a tool created in the console is served without a restart. Once the folder has an API key with the `mcp` scope, `/mcp` needs `Authorization: Bearer <key>` (`widget.md`, "Access").
 
-`agentkube mcp --demo` (or `AGENTKUBEAPP_MCP=demo`) serves the shipped Northwind tools (`packages/gateway/demo/tools`) against `DEMO_DATABASE_URL`, seeding `demo_patients`, `demo_invoices` and `demo_appointments` on first start; without a database an in-memory copy answers the same four tools.
+The demo MCP server serves the shipped Northwind tools (`packages/tools/demo/tools`: `find-patient`, `lookup-invoice`, `list-appointments`, `book-appointment`, `apply-refund`) against `DEMO_DATABASE_URL`, seeding `demo_patients`, `demo_invoices` and `demo_appointments` on first start; without a database an in-memory copy of the same data answers instead.
 
 ## Console
 
-The Build chat can propose tool files; Create writes the same `TOOL.md` the editor below does, and the business MCP serves it on its next re-read.
+The Build chat can propose tool files; Create writes the same `TOOL.md` the editor below does, and the business MCP serves it on its next re-read. From the terminal: `aka tools`, `aka tools save <name> …` and `aka tools test <tool>`.
 
 - `GET /api/tools` → `{ tools: [{ name, path, tool, schema, usedBy, diagnostics }], dir }`.
 - `POST /api/tools` with a ToolFile body writes `tools/<name>/TOOL.md` (201 new, 200 edited; 422 with diagnostics when it does not parse) and refreshes the runtime's tool index a moment later.
@@ -82,4 +86,4 @@ The Build chat can propose tool files; Create writes the same `TOOL.md` the edit
 | Memory | runtime | `agents/<name>/memory` files or Postgres `MEMORY_DATABASE_URL` | runtime (+ db, database agentkube_memory) |
 | Business MCP | customer's tools | `tools/` | mcp |
 | Demo data | demo | Postgres `DEMO_DATABASE_URL` | demo-db |
-| Demo MCP | demo tools | shipped in the image | demo-mcp |
+| Demo MCP | demo tools | shipped with AgentKubeApp | demo-mcp |

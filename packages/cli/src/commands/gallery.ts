@@ -2,29 +2,42 @@
 // Preview, Create this agent and Publish to Gallery, on the same routes with the same server rules.
 //   aka gallery [--kind all|agents|tools] [--category <c>] [--json]   the template cards, with the server's verdict on each
 //   aka gallery <template> [--json]                                    Preview: who published it, the signature line, the
-//                                                                      sample, built-in tools, teams, secrets, files
-//   aka gallery create <template> [--agent <n>] [--tool a=b,…] [--skill a=b,…] [--yes] [--json]
+//                                                                      sample, built-in tools, the hand-offs to set up and
+//                                                                      the setup notes (README.md), secrets, files
+//   aka gallery create <template> [--agent <n>] [--tool a=b,…] [--skill a=b,…] [--accept-unverified] [--yes] [--json]
 //                                                                      Create this agent: the server's dry run first (roles,
-//                                                                      names, built-in tools that bind, secrets), then asks
-//   aka publish <agent> [--scope org|global] [--title …] [--description …] [--category …] [--sample …] [--yes] [--json]
+//                                                                      names, built-in tools that bind, secrets), then asks;
+//                                                                      an unverified template shows its warning and asks
+//                                                                      for acceptance first (--yes never accepts it; only
+//                                                                      --accept-unverified does); after creating, the setup
+//                                                                      notes and the hand-offs to set up
+//   aka publish <agent> [--scope org|global] [--unverified] [--title …] [--description …] [--category …] [--sample …]
+//                       [--readme-file <path> | --readme "<text>"] [--yes] [--json]
 //                                                                      Publish to Gallery: what is sent, then a y/N that says
-//                                                                      who it reaches
+//                                                                      who it reaches (--unverified: for everyone without
+//                                                                      AgentKubeApp's review, marked Unverified); no hand-off
+//                                                                      team is sent: the setup notes say what to set up
 // A person who may not act is refused with the server's own words before anything is asked (the dry run's and the
 // snapshot's refusals). The words are spec's (gallery.ts), as the console's.
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { usageOf } from '../commands.js';
+import { form } from '../grammar.js';
 import {
   ApiError, galleryCreate, gallerySnapshot, gallerySubmit, galleryTemplates, gatewaySecrets, galleryDescriptionOf, whoAmI,
   GALLERY_CATEGORIES, GALLERY_CATEGORY_LABELS, GALLERY_CREATE_NOTE, GALLERY_NAME_STATE_TEXT, GALLERY_NEEDS_HOSTED, GALLERY_NEVER_SENT, GALLERY_NO_CATALOG, GALLERY_NO_TEMPLATES,
-  GALLERY_NO_TOOL_TEMPLATES, GALLERY_NOT_HERE, GALLERY_SCOPE_LABELS, GALLERY_SECRET_NOT_CHECKED, GALLERY_TEAMS_NOTE, galleryBindsText, galleryCheckFailText, galleryCheckLine,
-  galleryCreateTitle, galleryPublishedText, galleryPublishQuestion, galleryPublisherText, galleryScopeNote, galleryTitleOf, isGalleryCategory, isGalleryScope,
+  GALLERY_NO_TOOL_TEMPLATES, GALLERY_NOT_HERE, GALLERY_SCOPE_LABELS, GALLERY_SECRET_NOT_CHECKED, galleryBindsText, galleryCheckFailText, galleryCheckLine,
+  galleryCreateTitle, galleryPublishedText, galleryPublishQuestion, galleryScopeNote, galleryTitleOf, isGalleryCategory, isGalleryScope,
   galleryReplaces, galleryReplacesText, galleryUnpublish, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_GLOBAL, GALLERY_UNPUBLISH_REFUSED,
+  galleryIsUnverified, galleryMayUnpublish, galleryReadmeOf, galleryHandoffsOf, galleryHandoffsText, galleryReadmeSource, GALLERY_BEFORE_USE, GALLERY_HANDOFFS_STANDARD, GALLERY_README_LABEL, GALLERY_TEAMS_NEVER_SENT, GALLERY_UNVERIFIED_ACCEPT, GALLERY_UNVERIFIED_BADGE, GALLERY_UNVERIFIED_WARNING, GALLERY_PUBLISHED_BY, galleryBadgeMark, galleryBadgeOfTemplate, galleryBadgeText, type GalleryVerification,
   type Client, type GalleryNameState, type GalleryTemplate, type Me,
 } from '@agentkubeapp/core';
 import { client, fields, json, str, type Ctx } from './context.js';
 
-const GALLERY_USAGE = 'Usage: aka gallery [--kind all|agents|tools] [--category <category>] | aka gallery <template> | aka gallery create <template> [--agent <name>] [--tool <from>=<to>,…] [--skill <from>=<to>,…] [--yes] | aka gallery unpublish <template> [--yes]';
-const CREATE_USAGE = 'Usage: aka gallery create <template> [--agent <name>] [--tool <from>=<to>,…] [--skill <from>=<to>,…] [--yes]';
-const UNPUBLISH_USAGE = 'Usage: aka gallery unpublish <template> [--yes]';
-const PUBLISH_USAGE ='Usage: aka publish <agent> [--scope org|global] [--title <title>] [--description <text>] [--category <category>] [--sample <text>] [--yes]';
+const GALLERY_USAGE = usageOf('gallery', 'gallery preview', 'gallery create', 'gallery unpublish');
+const CREATE_USAGE = usageOf('gallery create');
+const UNPUBLISH_USAGE = usageOf('gallery unpublish');
+const PUBLISH_USAGE = usageOf('publish');
 
 /** The signed-in person's organization and whether they approve their organization's Gallery (Owner or Admin). */
 async function whoIs(c: Client): Promise<{ org: string; approver: boolean }> {
@@ -83,6 +96,8 @@ function findTemplate(ctx: Ctx, list: GalleryTemplate[], name: string): GalleryT
   return 2;
 }
 const categoryLabel = (c: string) => (isGalleryCategory(c) ? GALLERY_CATEGORY_LABELS[c] : c);
+/** The setup notes, indented under their label. */
+const readmeLines = (ctx: Ctx, label: string, text: string) => `  ${ctx.ui.white(label)}\n${text.replace(/\s+$/, '').split('\n').map((l) => `    ${l}`).join('\n')}\n`;
 
 export async function gallery(ctx: Ctx): Promise<number> {
   const [, sub, ...rest] = ctx.words;
@@ -109,7 +124,9 @@ export async function gallery(ctx: Ctx): Promise<number> {
   for (const t of shown) {
     const b = t.template.body;
     const ok = t.check.ok;
-    io.out(`  ${ui.white(b.title)}  ${ok && t.verified ? `${ui.green('✓ Verified')} ${ui.grey('·')} ` : ''}${ui.grey([categoryLabel(b.category), b.publisher, t.id].join(' · '))}\n`);
+    const b2 = badgeText(ctx, t);
+    const badge = b2 ? `${b2} ${ui.grey('·')} ` : '';
+    io.out(`  ${ui.white(b.title)}  ${badge}${ui.grey([categoryLabel(b.category), b.publisher, t.id].join(' · '))}\n`);
     io.out(`    ${b.description}\n`);
     if (b.tools.length) io.out(`    ${ui.grey(`tools: ${b.tools.join(', ')}`)}\n`);
     if (!ok) io.out(`    ${ui.red(galleryCheckFailText(t.check))}\n`);
@@ -118,21 +135,35 @@ export async function gallery(ctx: Ctx): Promise<number> {
   return 0;
 }
 
+/** A template's one badge, as the console's template page draws it (console item #16): ✓ Verified by AgentKubeApp,
+ *  ✓ Verified by <org>, or ! Unverified; none when the check failed. */
+function badgeText(ctx: Ctx, t: GalleryTemplate): string {
+  const kind = galleryBadgeOfTemplate(t);
+  if (!kind) return '';
+  const text = `${galleryBadgeMark(kind)} ${galleryBadgeText(kind, t.template.body.publisher)}`;
+  return kind === 'unverified' ? ctx.ui.amber(text) : ctx.ui.green(text);
+}
+
 /** A template's Preview, as the console draws it. */
 async function preview(ctx: Ctx, c: Client, t: GalleryTemplate): Promise<number> {
   if (json(ctx, t)) return 0;
   const { ui, io } = ctx;
   const b = t.template.body;
   const secrets = b.secrets.length ? await secretStates(ctx) : null;
-  io.out(`  ${ui.white(b.title)}  ${ui.grey(t.id)}\n`);
-  io.out(`  ${ui.grey(`${galleryPublisherText(b.scope === 'global', b.publisher)} · ${categoryLabel(b.category)} · ${b.published.slice(0, 10)}`)}\n`);
+  const badge = badgeText(ctx, t);
+  io.out(`  ${ui.white(b.title)}  ${badge ? `${badge}  ` : ''}${ui.grey(t.id)}\n`);
+  io.out(`  ${ui.grey(`${GALLERY_PUBLISHED_BY} ${b.publisher} · ${categoryLabel(b.category)} · ${b.published.slice(0, 10)}`)}\n`);
   io.out(`  ${t.check.ok ? ui.green(galleryCheckLine(t.check)) : t.check.reason === 'unchecked' ? ui.grey(galleryCheckLine(t.check)) : ui.red(galleryCheckLine(t.check))}\n`);
+  if (galleryIsUnverified(t)) io.out(`  ${ui.amber(GALLERY_UNVERIFIED_WARNING)}\n`);
   io.out(`  ${b.description}\n`);
   if (b.sample) io.out(`\n${b.sample.split('\n').map((l) => `    ${ui.grey(l)}`).join('\n')}\n`);
   const rows: Array<[string, string]> = [];
   if (b.builtinTools.length) rows.push(['Built-in tools', b.builtinTools.join(', ')]);
-  if (b.teams.length) rows.push(['Hands off to', `${b.teams.join(', ')} ${ui.grey(GALLERY_TEAMS_NOTE)}`]);
+  const handoffs = galleryHandoffsOf(b);
+  if (handoffs) rows.push(['Hand-offs', `${galleryHandoffsText(handoffs)} ${ui.grey(`· ${GALLERY_HANDOFFS_STANDARD}`)}`]);
   io.out(`\n${rows.length ? fields(ui, rows) : ''}`);
+  const readme = galleryReadmeOf(b);
+  if (readme !== null) io.out(readmeLines(ctx, GALLERY_README_LABEL, readme));
   io.out(`  ${ui.white('Secrets it needs')}\n`);
   if (!b.secrets.length) io.out(`    ${ui.grey('None')}\n`);
   for (const n of b.secrets) {
@@ -190,12 +221,26 @@ async function galleryCreateCommand(ctx: Ctx, args: string[]): Promise<number> {
     return 1;
   }
   io.out('\n');
+  // an unverified template: its warning, then its own acceptance (--accept-unverified, or y/N); --yes alone never accepts it
+  const unverified = view.unverified === true || galleryIsUnverified(t);
+  if (unverified) {
+    io.out(`  ${ui.amber(GALLERY_UNVERIFIED_WARNING)}\n\n`);
+    if (!ctx.flags['accept-unverified']) {
+      if (ctx.flags.yes) { io.err(`${ui.fail('This template is unverified: --yes does not accept that. Add --accept-unverified to accept the risk.')}\n`); return 1; }
+      if (!(await yes(ctx, `${GALLERY_UNVERIFIED_ACCEPT}?`))) { io.out(`  ${ui.grey('Not created.')}\n`); return 1; }
+    }
+  }
   if (!ctx.flags.yes && !(await yes(ctx, `Create this agent (${view.plan.agent}) in project ${view.project}?`))) { io.out(`  ${ui.grey('Not created.')}\n`); return 1; }
   let done;
-  try { done = await galleryCreate(c, t.id, names); } catch (e) { return failed(ctx, e); }
+  try { done = await galleryCreate(c, t.id, names, false, unverified); } catch (e) { return failed(ctx, e); }
   if (json(ctx, done)) return 0;
   io.out(`  ${ui.ok(`Created ${ui.white(str(done.agent))} in project ${done.project}`)}\n${(done.written ?? []).map((p) => `    ${ui.grey(p)}\n`).join('')}`);
-  io.out(`\n  Next: ${ui.blue(`aka ${str(done.agent)} show`)}\n`);
+  // template v2: the publisher's setup notes and the hand-offs the customer sets a team for (the server's, else the template's)
+  const readme = typeof done.readme === 'string' ? done.readme : galleryReadmeOf(b);
+  const handoffs = typeof done.handoffs === 'number' ? done.handoffs : galleryHandoffsOf(b);
+  if (readme !== null) io.out(`\n${readmeLines(ctx, GALLERY_BEFORE_USE, readme)}`);
+  if (handoffs) io.out(`\n  ${ui.amber(galleryHandoffsText(handoffs))}\n  ${ui.grey(GALLERY_HANDOFFS_STANDARD)}\n`);
+  io.out(`\n  Next: ${ui.blue(form.agent(str(done.agent), 'show'))}\n`);
   return 0;
 }
 
@@ -213,9 +258,10 @@ async function galleryUnpublishCommand(ctx: Ctx, args: string[]): Promise<number
   if (typeof t === 'number') return t;
   const b = t.template.body;
   const who = await whoIs(c);
-  if (b.scope !== 'org') { io.err(`${ui.fail(GALLERY_UNPUBLISH_GLOBAL)}\n`); return 1; }
+  // the organization's own: its templates, and its unverified templates for everyone (a verified one is staff's)
+  if (!galleryMayUnpublish(b.scope, galleryIsUnverified(t))) { io.err(`${ui.fail(GALLERY_UNPUBLISH_GLOBAL)}\n`); return 1; }
   if (!who.approver) { io.err(`${ui.fail(GALLERY_UNPUBLISH_REFUSED)}\n`); return 1; }
-  if (!ctx.flags.yes && !(await yes(ctx, galleryUnpublishQuestion(b.title, 'org')))) { io.out(`  ${ui.grey('Not unpublished.')}\n`); return 1; }
+  if (!ctx.flags.yes && !(await yes(ctx, galleryUnpublishQuestion(b.title, b.scope)))) { io.out(`  ${ui.grey('Not unpublished.')}\n`); return 1; }
   let r;
   try { r = await galleryUnpublish(c, who.org, t.id); } catch (e) { return failed(ctx, e); }
   if (json(ctx, r)) return 0;
@@ -229,17 +275,27 @@ async function galleryUnpublishCommand(ctx: Ctx, args: string[]): Promise<number
 export async function publish(ctx: Ctx): Promise<number> {
   const [, agent, ...extra] = ctx.words;
   if (!agent || extra.length) throw ctx.usage(PUBLISH_USAGE);
-  const scope: string = ctx.flags.scope ?? 'org';
+  // --unverified: for everyone without AgentKubeApp's review (it implies --scope global; with --scope org it is refused)
+  const verification: GalleryVerification = ctx.flags.unverified ? 'unverified' : 'verified';
+  const scope: string = ctx.flags.scope ?? (ctx.flags.unverified ? 'global' : 'org');
   if (!isGalleryScope(scope)) throw ctx.usage(`--scope is org (this organization) or global (everyone). ${PUBLISH_USAGE}`);
+  if (ctx.flags.unverified && scope !== 'global') throw ctx.usage(`--unverified is for everyone only (--scope global). ${PUBLISH_USAGE}`);
   const category: string = ctx.flags.category ?? 'support';
   if (!isGalleryCategory(category)) throw ctx.usage(`--category is ${GALLERY_CATEGORIES.join(', ')}. ${PUBLISH_USAGE}`);
+  // the setup notes given at publish: typed, or a local file's text (the repository's agents/<name>/README.md comes first)
+  if (ctx.flags.readme !== undefined && ctx.flags['readme-file'] !== undefined) throw ctx.usage(`--readme and --readme-file: give one. ${PUBLISH_USAGE}`);
+  let readme = ctx.flags.readme;
+  const readmeFile = ctx.flags['readme-file'];
+  if (readmeFile !== undefined) {
+    try { readme = readFileSync(path.resolve(ctx.io.cwd ?? process.cwd(), readmeFile), 'utf8'); } catch { throw ctx.usage(`Cannot read ${readmeFile}`); }
+  }
   const { ui, io } = ctx;
   const c = client(ctx);
   const who = await whoIs(c);
   if (!who.org) { io.err(`${ui.fail(GALLERY_NEEDS_HOSTED)}\n`); return 1; }
   let snap;
   // the server's refusal or error as it is (no added full stop), as `aka gallery create`
-  try { snap = await gallerySnapshot(c, agent); } catch (e) { return failed(ctx, e); }
+  try { snap = await gallerySnapshot(c, agent, readme); } catch (e) { return failed(ctx, e); }
   const s = snap.snapshot;
   const agentFile = s.files.find((f) => f.path === `agents/${s.agent}.md`)?.content ?? '';
   const listing = {
@@ -247,19 +303,21 @@ export async function publish(ctx: Ctx): Promise<number> {
     ...(ctx.flags.sample?.trim() ? { sample: ctx.flags.sample.trim() } : {}),
   };
   io.out(`  ${ui.white(`Publish ${agent} to Gallery`)} ${ui.grey(`· project ${snap.project}`)}\n\n`);
-  io.out(fields(ui, [['Who sees it', `${GALLERY_SCOPE_LABELS[scope]} ${ui.grey(`· ${galleryScopeNote(scope, who.approver)}`)}`], ['Title', listing.title], ['Description', listing.description || ui.grey('—')], ['Category', GALLERY_CATEGORY_LABELS[category]], ...(listing.sample ? [['Sample output', listing.sample] as [string, string]] : [])]));
+  io.out(fields(ui, [['Who sees it', `${GALLERY_SCOPE_LABELS[scope]}${verification === 'unverified' ? `, ${GALLERY_UNVERIFIED_BADGE.toLowerCase()}` : ''} ${ui.grey(`· ${galleryScopeNote(scope, who.approver, verification)}`)}`], ['Title', listing.title], ['Description', listing.description || ui.grey('—')], ['Category', GALLERY_CATEGORY_LABELS[category]], ...(listing.sample ? [['Sample output', listing.sample] as [string, string]] : [])]));
   io.out(`\n  ${ui.white('What is sent')}\n${s.files.map((f) => `    ${f.path}`).join('\n')}\n`);
   if (s.builtinTools.length) io.out(`    Built-in tools (names only): ${s.builtinTools.join(', ')}\n`);
-  io.out(`    Teams it hands off to (names only): ${s.teams.length ? s.teams.join(', ') : 'none'}\n`);
+  io.out(`    ${GALLERY_README_LABEL}: ${galleryReadmeSource(snap.readmeFrom ?? null, s.agent)}\n`);
+  if (s.handoffs) io.out(`    ${galleryHandoffsText(s.handoffs)}\n`);
+  io.out(`    ${ui.grey(GALLERY_TEAMS_NEVER_SENT)}\n`);
   io.out(`    Secrets it needs (names only): ${s.secrets.length ? s.secrets.join(', ') : 'none'}\n`);
   io.out(`    ${ui.grey(GALLERY_NEVER_SENT)}\n\n`);
   // step 2 (S2-81): the published template this replaces (the same agent and scope), as the console's dialog says it
   const prev = await galleryReplaces(c, who.org, s.agent, scope).then((r) => r.replaces, () => null);
   if (prev) io.out(`  ${ui.amber(galleryReplacesText(prev))}\n\n`);
-  if (!ctx.flags.yes && !(await yes(ctx, galleryPublishQuestion(agent, scope, who.approver)))) { io.out(`  ${ui.grey('Not published.')}\n`); return 1; }
+  if (!ctx.flags.yes && !(await yes(ctx, galleryPublishQuestion(agent, scope, who.approver, verification)))) { io.out(`  ${ui.grey('Not published.')}\n`); return 1; }
   let r;
-  try { r = await gallerySubmit(c, { agent, ...listing }); } catch (e) { return failed(ctx, e); }
+  try { r = await gallerySubmit(c, { agent, ...listing, ...(verification === 'unverified' ? { verification } : {}), ...(readme !== undefined && snap.readmeFrom === 'publish' ? { readme } : {}) }); } catch (e) { return failed(ctx, e); }
   if (json(ctx, prev ? { ...r, replaces: prev } : r)) return 0;
-  io.out(`  ${ui.ok(galleryPublishedText(r.submission?.status === 'published', scope))} ${ui.grey(`· ${str(r.submission?.id)}`)}\n`);
+  io.out(`  ${ui.ok(galleryPublishedText(r.submission?.status === 'published', scope, verification))} ${ui.grey(`· ${str(r.submission?.id)}`)}\n`);
   return 0;
 }

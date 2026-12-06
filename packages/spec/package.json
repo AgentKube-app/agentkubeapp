@@ -25,6 +25,8 @@
     }
   },
   "files": [
+    "LICENSE",
+    "NOTICE",
     "dist",
     "!dist/**/*.map",
     "!dist/**/*.test.*"
@@ -45,5 +47,8 @@
     "typescript": "^5.5.0",
     "vitest": "^2.0.0",
     "@types/node": "^20.14.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

@@ -1,5 +1,6 @@
 // The brand header (cli-look-and-feel.md §1a): "AGENTKUBE.APP" in a two-row block font with a blue-to-pink sweep, in one
 // rounded box 72 columns wide. Below 72 columns it is one line. The lower half changes: welcome, signed out, install.
+import { CLI_FORM, PRODUCT_TAGLINE } from '@agentkubeapp/core';
 import { GRADIENT, sweep, type Paint } from './color.js';
 import { SYM, box, padEnd, truncate } from './box.js';
 
@@ -11,7 +12,7 @@ export const LOGO = [
 ] as const;
 /** The first column of each of the 13 letters (A G E N T K U B E . A P P). */
 const LETTER_STARTS = [0, 4, 8, 12, 17, 21, 25, 29, 33, 37, 39, 43, 47];
-export const TAGLINE = 'build agents from a conversation · run them anywhere';
+export const TAGLINE = PRODUCT_TAGLINE;
 
 export type HeaderInfo =
   | { kind: 'welcome'; version: string; name: string; workspace: string; project?: string; agents?: number; waiting?: number }
@@ -41,7 +42,7 @@ function lowerHalf(p: Paint, h: HeaderInfo): string[] {
   if (h.kind === 'install') return [`   ${p.white('Install the CLI')} ${p.grey('· 3 steps')}`];
   if (h.kind === 'signed-out') {
     return [
-      `   ${p.white('Build agents from a conversation, run them anywhere.')}`,
+      `   ${p.white(`${PRODUCT_TAGLINE}.`)}`,
       `   Start with ${p.blue('aka signup')}, or ${p.blue('aka login')} if you have an account.`,
     ];
   }
@@ -53,7 +54,9 @@ function lowerHalf(p: Paint, h: HeaderInfo): string[] {
     `${label('project')}${truncate(h.project ?? '–', LEFT - 15)}`,
     `${label('agents')}${num(h.agents)}  ${p.grey('waiting')} ${h.waiting ? p.amber(String(h.waiting)) : num(h.waiting)}`,
   ];
-  const right = [p.blue('Get started'), 'build <name>', '<agent> chat', 'connect models'];
+  // the shared forms without `aka ` (the panel lists what to type after it), so a changed form shows here by itself
+  const bare = (line: string) => line.replace(/^aka /, '');
+  const right = [p.blue('Get started'), bare(CLI_FORM.newAgent()), bare(CLI_FORM.agent('<name>', 'chat')), 'connect models'];
   return left.map((l, i) => `${padEnd(`   ${l}`, LEFT)}${p.blue('│')}${padEnd(`  ${right[i]}`, RIGHT)}`);
 }
 

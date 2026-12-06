@@ -1,7 +1,7 @@
 // The browser hand-back: the one-time listener, the state check, the token exchange and the timeout.
 import { createServer, type Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SIGNED_IN_PAGE, TIMEOUT_MESSAGE, browserSignIn, listenForCallback, newState, sameState } from '../src/auth.js';
+import { SIGNED_IN_PAGE, TIMEOUT_MESSAGE, browserSignIn, callbackListenOf, callbackPortInUse, listenForCallback, newState, sameState } from '../src/auth.js';
 
 const servers: Server[] = [];
 afterEach(() => { for (const s of servers.splice(0)) s.close(); });
@@ -36,6 +36,27 @@ describe('callback listener', () => {
     expect(sameState(s + 'x', s)).toBe(false);
     expect(sameState(null, s)).toBe(false);
     expect(newState()).not.toBe(newState());
+  });
+});
+
+describe('a fixed callback port (the container)', () => {
+  it('reads AGENTKUBEAPP_CALLBACK_PORT and _HOST; none means a random port on 127.0.0.1; bad values are refused', () => {
+    expect(callbackListenOf({})).toEqual({ port: 0, host: '127.0.0.1' });
+    expect(callbackListenOf({ AGENTKUBEAPP_CALLBACK_PORT: '47100', AGENTKUBEAPP_CALLBACK_HOST: '0.0.0.0' })).toEqual({ port: 47100, host: '0.0.0.0' });
+    expect(callbackListenOf({ AGENTKUBEAPP_CALLBACK_PORT: '80' })).toHaveProperty('error');
+    expect(callbackListenOf({ AGENTKUBEAPP_CALLBACK_PORT: 'x' })).toHaveProperty('error');
+    expect(callbackListenOf({ AGENTKUBEAPP_CALLBACK_HOST: '10.0.0.5' })).toHaveProperty('error');
+  });
+  it('listens on the fixed port, answers there, and says so plainly when the port is taken', async () => {
+    const state = newState();
+    const probe = createServer(); await new Promise<void>((r) => probe.listen(0, '127.0.0.1', () => r()));
+    const port = (probe.address() as { port: number }).port; await new Promise<void>((r) => probe.close(() => r()));
+    const cb = await listenForCallback(state, 5_000, { port, host: '127.0.0.1' });
+    expect(cb.port).toBe(port);
+    await expect(listenForCallback(newState(), 5_000, { port, host: '127.0.0.1' })).rejects.toThrow(callbackPortInUse(port));
+    const res = await fetch(`http://127.0.0.1:${port}/callback?code=c1&state=${encodeURIComponent(state)}`);
+    expect(res.status).toBe(200);
+    await expect(cb.code).resolves.toBe('c1');
   });
 });
 

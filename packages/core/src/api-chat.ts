@@ -30,10 +30,11 @@ export interface SessionView { id: string; agent: string; status?: string; test?
 /** A file sent with a message: the name, its type and the bytes in base64. */
 export interface Upload { name: string; type: string; data: string }
 
-/** A new conversation in the agent chat (the console's Use tab), marked as started from the CLI (`channel: 'cli'`): `test` keeps it out of the counts. */
+/** A new conversation in the agent chat (the console's Use tab), marked with the client's channel (`api`, or `cli` from
+ *  the CLI): `test` keeps it out of the counts. */
 export function createConversation(api: AgentKubeApp | Client, agent: string, o: { test?: boolean; settings?: SessionSettings } = {}) {
   const settings = o.settings && Object.keys(o.settings).length ? o.settings : undefined;
-  return clientOf(api).request<{ id: string; test?: boolean; settings?: SessionSettings; /** capability 12: the row's tags ("Members · CLI"). */ tagLine?: string }>('POST', '/api/sessions', { agent, source: 'use', channel: 'cli', ...(o.test ? { test: true } : {}), ...(settings ? { settings } : {}) });
+  return clientOf(api).request<{ id: string; test?: boolean; settings?: SessionSettings; /** capability 12: the row's tags ("Members · CLI"). */ tagLine?: string }>('POST', '/api/sessions', { agent, source: 'use', channel: clientOf(api).channel, ...(o.test ? { test: true } : {}), ...(settings ? { settings } : {}) });
 }
 export function getConversation(api: AgentKubeApp | Client, id: string) { return clientOf(api).request<SessionView>('GET', `/api/sessions/${enc(id)}`); }
 export function patchSettings(api: AgentKubeApp | Client, id: string, patch: SettingsPatch) { return clientOf(api).request<{ settings: SessionSettings }>('PATCH', `/api/sessions/${enc(id)}/settings`, patch); }

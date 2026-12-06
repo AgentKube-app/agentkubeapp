@@ -30,10 +30,10 @@ export { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit } from './mess
 
 type Run = (ctx: Ctx) => Promise<number>;
 const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, test, knowledge, memory: memoryAll, tools, skills, mcp, members, groups, roles, keys, policy, files, teams, copies, inbox, pick, approve: decide, changes: decide, schedule, env, deploy, golive, gallery, publish, 'cloud-accounts': cloudAccountsCommand, monitor, 'agent-types': agentTypes, engine };
-/** `aka <agent> <word>`. */
+/** `aka agent <name> <word>`. */
 const AGENT: Record<string, Run> = { show, delete: remove, memory, packages, steps, knowledge: agentKnowledge, schedules };
 
-/** The first words of the registry's commands (and the gateway's): never an agent name in `aka <agent> show`. */
+/** The first words of the registry's commands (and the gateway's): never an agent name in `aka agent <name> show`. */
 const reserved = () => new Set([...COMMANDS.map((c) => c.usage.split(' ')[1]).filter((w) => w && !w.startsWith('<')), 'gateway']);
 
 export async function runAreaCommand(ctx: Ctx): Promise<number | undefined> {

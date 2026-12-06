@@ -5,7 +5,7 @@ import { agentTypeView, agentTypesList, engineRuntimeView, engineSettingsView, o
 import { client, fields, json, type Ctx } from './context.js';
 
 const TYPES_USAGE = 'Usage: aka agent-types [<type>] [--json]';
-const ENGINE_USAGE = 'Usage: aka engine settings [--json] | aka engine runtime [set ours|claude] [--json]';
+const ENGINE_USAGE = 'Usage: aka engine settings [--json] | aka engine runtime [set agentkubeapp|claude] [--json]';
 const SECTIONS = ['What it is', 'Required parts', 'Default steps', 'Questions the builder must ask'];
 
 export async function agentTypes(ctx: Ctx): Promise<number> {
@@ -27,7 +27,8 @@ export async function agentTypes(ctx: Ctx): Promise<number> {
   if (json(ctx, r)) return 0;
   const w = Math.max(...r.types.map((t) => t.type.length)) + 3;
   const tw = Math.max(...r.types.map((t) => t.title.length)) + 3;
-  for (const t of r.types) {
+  for (const [i, t] of r.types.entries()) {
+    if (i) io.out('\n'); // a blank line between types: each one's lines stay together
     io.out(`  ${ui.white(t.type.padEnd(w))}${t.title.padEnd(tw)}${t.status ? ui.grey(`${t.status} · `) : ''}${t.summary}\n`);
     io.out(`  ${' '.repeat(w + tw)}${ui.grey(t.requires)}\n`);
   }
@@ -37,7 +38,7 @@ export async function agentTypes(ctx: Ctx): Promise<number> {
 }
 
 /** Work package 2-12: `aka engine runtime` (Settings › Engine and gateway › Agent runtime's rows) and `aka engine runtime
- *  set ours|claude` (its Change › Save). The words, the rows and every refusal (not available yet, Owner or Admin, Claude
+ *  set agentkubeapp|claude` (its Change › Save). The words, the rows and every refusal (not available yet, Owner or Admin, Claude
  *  needs an Anthropic key) are the server's, as the console shows them. */
 async function runtime(ctx: Ctx, rest: string[]): Promise<number> {
   const { ui, io } = ctx;
@@ -48,7 +49,7 @@ async function runtime(ctx: Ctx, rest: string[]): Promise<number> {
     const w = Math.max(...v.rows.map((r) => r.k.length)) + 3;
     const vw = Math.max(...v.rows.map((r) => r.v.length)) + 3;
     for (const r of v.rows) io.out(`  ${ui.white(r.k.padEnd(w))}${r.v.padEnd(vw)}${ui.grey(r.d)}\n`);
-    io.out(`\n  ${ui.grey(v.can.set.allowed ? 'aka engine runtime set ours|claude to change it' : v.can.set.title)}\n`);
+    io.out(`\n  ${ui.grey(v.can.set.allowed ? 'aka engine runtime set agentkubeapp|claude to change it' : v.can.set.title)}\n`);
     return 0;
   }
   if (rest[0] !== 'set' || rest.length !== 2) throw ctx.usage(ENGINE_USAGE);

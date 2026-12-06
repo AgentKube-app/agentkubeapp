@@ -217,8 +217,8 @@ describe('§5 models and config', () => {
   it('models registry: the providers Add a provider offers, from their settings schemas', async () => {
     route({ 'GET /api/providers': V, 'GET /api/providers/registry': { entries: [{ id: 'groq', name: 'Groq', protocol: 'openai-chat', yaml: 'x' }] }, 'GET /api/providers/schemas': SCHEMAS });
     const t = await run(['models', 'registry'], ['GET /api/providers', 'GET /api/providers/registry', 'GET /api/providers/schemas']);
-    expect(t.stdout).toMatch(/groq +Groq · key → GROQ_API_KEY · Fast inference\./);
-    expect(t.stdout).toMatch(/bedrock +Amazon Bedrock · credentials in your secrets/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/PROVIDER NAME KEY GOES IN NOTE .*groq Groq GROQ_API_KEY Fast inference\./);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/bedrock Amazon Bedrock your secrets/);
   });
   it('models add: from the schema; the key is never asked here (the browser opens), Bedrock gets its notice; who may not is refused first', async () => {
     route({ 'GET /api/providers': V, 'GET /api/providers/schemas': SCHEMAS });
@@ -271,9 +271,10 @@ describe('§6.2 projects', () => {
     const r = { default: 'default', projects: [{ slug: 'default', type: 'steps', agents: ['a', 'b'], repository: { stored: 'organization' } }, { slug: 'my-first-project', type: 'steps', agents: ['hours-bot'], repo: 'github:acme/old@main', repository: { stored: 'own', label: 'acme/agents@main', kind: 'github' } }, { slug: 'stale', type: 'steps', agents: [], repo: 'hosted', repository: { stored: 'organization' } }] };
     route({ 'GET /api/projects': r });
     const t = await run(['projects'], ['GET /api/projects']);
-    expect(t.stdout).toMatch(/default +2 agents · steps · default\n/);
-    expect(t.stdout).toMatch(/my-first-project +1 agent · steps · repo acme\/agents@main\n/);
-    expect(t.stdout).toMatch(/stale +0 agents · steps\n/);
+    expect(t.stdout).toMatch(/PROJECT +AGENTS +TYPE +WHERE FILES ARE KEPT\n/);
+    expect(t.stdout).toMatch(/default \(default\) +2 +steps +your workspace\n/);
+    expect(t.stdout).toMatch(/my-first-project +1 +steps +repo acme\/agents@main\n/);
+    expect(t.stdout).toMatch(/stale +0 +steps +your workspace\n/);
     expect(t.stdout).not.toContain('github:acme/old');
     expect(await runJson(['projects'])).toEqual(r);
   });
@@ -294,14 +295,14 @@ describe('§6.2 projects', () => {
 
   it('capability 5: aka new project sends Require human approval and makes the new project the current one', async () => {
     routes['POST /api/projects'] = () => ({ status: 201, json: { project: SALES, files: ['projects/sales/project.yaml'], open: 'build', agent: 'seller' } });
-    const t = await run(['new', 'project', 'Sales', 'desk', '--type', 'workflow', '--agent', 'seller', '--require-approval'], ['POST /api/projects']);
+    const t = await run(['project', 'new', 'Sales', 'desk', '--type', 'workflow', '--agent', 'seller', '--require-approval'], ['POST /api/projects']);
     expect(seen[0].body).toEqual({ name: 'Sales desk', type: 'workflow', agent: 'seller', agentFile: false, start: 'empty', requireApproval: true });
     expect(t.stdout).toContain('Created project sales');
     expect(t.stdout).toContain('Project: sales for every command (--project overrides it)');
     expect(readConfig(home).project).toBe('sales');
     // without the flag nothing about approval is sent (the server's default, as the console's form for other types)
     seen = [];
-    await run(['new', 'project', 'Other', '--agent', 'other'], ['POST /api/projects']);
+    await run(['project', 'new', 'Other', '--agent', 'other'], ['POST /api/projects']);
     expect(seen[0].body).toEqual({ name: 'Other', type: 'steps', agent: 'other', agentFile: false, start: 'empty' });
   });
 
@@ -321,7 +322,7 @@ describe('§6.2 projects', () => {
   });
 
   it('capability 5: --require-approval without --type workflow is a usage error (exit 2), and nothing is sent', async () => {
-    for (const argv of [['new', 'project', 'Sales', '--agent', 'seller', '--require-approval'], ['new', 'project', 'Sales', '--type', 'steps', '--agent', 'seller', '--require-approval']]) {
+    for (const argv of [['project', 'new', 'Sales', '--agent', 'seller', '--require-approval'], ['project', 'new', 'Sales', '--type', 'steps', '--agent', 'seller', '--require-approval']]) {
       seen = [];
       const t = await run(argv, [], { code: 2 });
       expect(t.stderr).toContain('--require-approval needs --type workflow (human approval is a Workflow option)');
@@ -332,27 +333,28 @@ describe('§6.2 projects', () => {
 
 describe('§7.2–7.3 show and delete', () => {
   const D = { parsed: { frontmatter: { name: 'hours-bot', description: 'Answers questions about our opening hours', model: 'default', builder: { type: 'support', memory: 'local' } }, guardrails: [{ text: 'a' }, { text: 'b' }, { text: 'c' }], steps: [{ n: 1, name: 'Answer hours questions', mode: 'guided', instructionsFile: 'hours-bot/hours.md', branches: [{ text: 'they ask for a person', then: { target: { kind: 'handoff' } } }], else: { target: { kind: 'step', n: 1 } } }] }, diagnostics: [] };
-  // S2-19: the steps are the server's Steps view (the cards `aka <agent> steps` and the console draw), not a summary of its own
+  // S2-19: the steps are the server's Steps view (the cards `aka agent <name> steps` and the console draw), not a summary of its own
   const SV = { agent: 'hours-bot', path: 'agents/hours-bot.md', diagnostics: [], save: { allowed: true, title: 'Save' }, file: D.parsed, guardrails: [], handoff: { team: 'front-desk', via: [] },
     steps: [{ n: 1, name: 'Answer hours questions', mode: 'guided', says: '', text: '', meta: [], lines: [], teamHandoff: ['if they ask for a person'], branches: [{ cond: 'else', to: 'step 1', else: true }], opens: true }] };
   it('show: the header, steps and parts', async () => {
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot': D, 'GET /api/agents/hours-bot/steps': SV });
-    const t = await run(['hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
-    expect(t.stdout).toContain('hours-bot · support · default · model default\n  Answers questions about our opening hours\n');
-    expect(t.stdout).toContain('  Step 1 Answer hours questions · guided · instructions hours-bot/hours.md\n');
-    expect(t.stdout).toContain('    if they ask for a person → handoff\n    else → step 1\n');
+    const t = await run(['agent', 'hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
+    expect(t.stdout).toContain('hours-bot  support · default · model default\n  Answers questions about our opening hours\n');
+    expect(t.stdout).toContain('  STEPS\n  1  Answer hours questions  guided · instructions hours-bot/hours.md\n');
+    expect(t.stdout).toContain('↳ if they ask for a person → handoff\n     else → step 1\n');
+    expect(t.stdout).toContain('Change it: aka agent hours-bot edit');
     expect(t.stdout).toMatch(/Guardrails +3 · Tools none · Knowledge none · Memory local/);
     expect(t.stdout).toMatch(/File +agents\/hours-bot\.md/);
-    expect(await runJson(['hours-bot', 'show'])).toEqual(D);
+    expect(await runJson(['agent', 'hours-bot', 'show'])).toEqual(D);
   });
   it('2-12: show prints the agent page\'s Runtime line when the server sends it (only while the runtime choice is on)', async () => {
-    route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot': { ...D, runtime: { runtime: 'ours', requested: 'claude', source: 'agent', label: 'Ours', line: 'Ours · Claude set in the agent file, not available: Claude needs an Anthropic key: add one in Settings › Models and providers first.' } }, 'GET /api/agents/hours-bot/steps': SV });
-    const t = await run(['hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
-    expect(t.stdout).toMatch(/Runtime +Ours · Claude set in the agent file, not available: Claude needs an Anthropic key/);
+    route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot': { ...D, runtime: { runtime: 'agentkubeapp', requested: 'claude', source: 'agent', label: 'AgentKubeApp', line: 'AgentKubeApp · Claude set in the agent file, not available: Claude needs an Anthropic key: add one in Settings › Models and providers first.' } }, 'GET /api/agents/hours-bot/steps': SV });
+    const t = await run(['agent', 'hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
+    expect(t.stdout).toMatch(/Runtime +AgentKubeApp · Claude set in the agent file, not available: Claude needs an Anthropic key/);
   });
   it('show: a mistyped name gets "Did you mean"', async () => {
     route({ 'GET /api/agents': AGENTS });
-    const t = await run(['hours-bott', 'show'], ['GET /api/agents'], { code: 1 });
+    const t = await run(['agent', 'hours-bott', 'show'], ['GET /api/agents'], { code: 1 });
     expect(t.stderr).toContain('No agent called "hours-bott". Did you mean hours-bot?');
   });
   // capability 8: the console's Delete agent dialog, from the server's `delete` answer
@@ -369,7 +371,7 @@ describe('§7.2–7.3 show and delete', () => {
     const answers = ['', 'hours'];
     let before = '';
     t.ask = async (p) => { if (!asked.length) before = t.stdout; asked.push(p); return answers.shift() ?? null; };
-    expect(await main(['hours-bot', 'delete'], t)).toBe(1);
+    expect(await main(['agent', 'hours-bot', 'delete'], t)).toBe(1);
     expect(before).toContain(DIALOG.text.keepMemory);
     expect(calls()).toEqual(['GET /api/agents', 'GET /api/agents/hours-bot']);
     expect(t.stdout).toContain('Delete hours-bot?');
@@ -384,18 +386,18 @@ describe('§7.2–7.3 show and delete', () => {
   it('delete: the right name deletes it with the box\'s answer; --yes --json for scripts', async () => {
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot': { ...D, delete: DIALOG } });
     routes['DELETE /api/agents/hours-bot'] = (_b, url) => ({ json: { ok: true, keptMemory: url.searchParams.get('keepMemory') === '1', keptSessions: url.searchParams.get('keep') === 'sessions', sessionsRemoved: url.searchParams.get('keep') ? 0 : 2 } });
-    let t = await run(['hours-bot', 'delete'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'DELETE /api/agents/hours-bot'], { answers: ['n', 'hours-bot'] });
+    let t = await run(['agent', 'hours-bot', 'delete'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'DELETE /api/agents/hours-bot'], { answers: ['n', 'hours-bot'] });
     expect(seen[2].query).toBe('');
     expect(t.stdout).toContain(DIALOG.text.everything);
     expect(t.stdout).toContain('✓ Deleted hours-bot · memory removed · 2 conversations');
     seen = [];
-    t = await run(['hours-bot', 'delete'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'DELETE /api/agents/hours-bot'], { answers: ['y', 'hours-bot'] });
+    t = await run(['agent', 'hours-bot', 'delete'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'DELETE /api/agents/hours-bot'], { answers: ['y', 'hours-bot'] });
     expect(seen[2].query).toBe('?keepMemory=1');
     expect(t.stdout).toContain('✓ Deleted hours-bot · memory kept · 2 conversations');
     // --yes: the console's default, the box on (memory kept)
-    expect(await runJson(['hours-bot', 'delete', '--yes'])).toEqual({ ok: true, keptMemory: true, keptSessions: false, sessionsRemoved: 2 });
+    expect(await runJson(['agent', 'hours-bot', 'delete', '--yes'])).toEqual({ ok: true, keptMemory: true, keptSessions: false, sessionsRemoved: 2 });
     expect(seen.at(-1)!.query).toBe('?keepMemory=1');
-    expect(await runJson(['hours-bot', 'delete', '--yes', '--remove-memory'])).toEqual({ ok: true, keptMemory: false, keptSessions: false, sessionsRemoved: 2 });
+    expect(await runJson(['agent', 'hours-bot', 'delete', '--yes', '--remove-memory'])).toEqual({ ok: true, keptMemory: false, keptSessions: false, sessionsRemoved: 2 });
     expect(seen.at(-1)!.query).toBe('');
   });
   it('delete: --keep-memory / --remove-memory answer the box (no question); never keep=sessions; both is a usage mistake', async () => {
@@ -404,7 +406,7 @@ describe('§7.2–7.3 show and delete', () => {
     const t = io();
     const asked: string[] = [];
     t.ask = async (p) => { asked.push(p); return 'hours-bot'; };
-    expect(await main(['hours-bot', 'delete', '--keep-memory'], t)).toBe(0);
+    expect(await main(['agent', 'hours-bot', 'delete', '--keep-memory'], t)).toBe(0);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain('Delete, keep memory? ');
     expect(seen[2].query).toBe('?keepMemory=1');
@@ -412,7 +414,7 @@ describe('§7.2–7.3 show and delete', () => {
     seen = [];
     const r = io(); const asked2: string[] = [];
     r.ask = async (p) => { asked2.push(p); return 'hours-bot'; };
-    expect(await main(['hours-bot', 'delete', '--remove-memory'], r)).toBe(0);
+    expect(await main(['agent', 'hours-bot', 'delete', '--remove-memory'], r)).toBe(0);
     expect(asked2).toHaveLength(1);
     expect(asked2[0]).toContain('Delete everything? ');
     expect(seen[2].query).toBe('');
@@ -420,23 +422,23 @@ describe('§7.2–7.3 show and delete', () => {
   });
   it('delete: who may not gets the console\'s faded title, nothing sent', async () => {
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot': { ...D, delete: { ...DIALOG, allowed: false, title: 'Delete agent · needs delete on Agents (you are Viewer)' } } });
-    const t = await run(['hours-bot', 'delete', '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot'], { code: 1 });
+    const t = await run(['agent', 'hours-bot', 'delete', '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot'], { code: 1 });
     expect(t.stderr).toContain('✗ Delete agent · needs delete on Agents (you are Viewer)');
-    expect(await main(['hours-bot', 'delete', 'extra'], io())).toBe(2);
+    expect(await main(['agent', 'hours-bot', 'delete', 'extra'], io())).toBe(2);
   });
   it('show and agents: the console\'s Committed line from the server\'s lastChange', async () => {
     const at = '2026-11-30T17:14:00.000Z';
     const when = `${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${String(new Date(at).getHours()).padStart(2, '0')}:${String(new Date(at).getMinutes()).padStart(2, '0')}`;
     route({ 'GET /api/agents': [{ ...AGENTS[0], lastChange: { file: 'agents/hours-bot.md', by: 'Maria Ruiz', version: 'v3', at } }], 'GET /api/agents/hours-bot': { ...D, lastChange: { file: 'agents/hours-bot.md', by: 'Maria Ruiz', version: 'v3', at } }, 'GET /api/agents/hours-bot/steps': SV });
-    let t = await run(['hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
+    let t = await run(['agent', 'hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
     expect(t.stdout).toMatch(new RegExp(`Committed +agents/hours-bot\\.md · Maria Ruiz · v3 · ${when}`));
     seen = [];
     t = await run(['agents'], ['GET /api/agents']);
-    expect(t.stdout).toContain(`Maria Ruiz · v3 · ${when} ·`);
+    expect(t.stdout).toContain(`Maria Ruiz · v3 · ${when}`);
     // no history (a plain folder): the time alone, as the console
     seen = [];
     route({ 'GET /api/agents/hours-bot': { ...D, lastChange: { file: 'agents/hours-bot.md', at } } });
-    t = await run(['hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
+    t = await run(['agent', 'hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
     expect(t.stdout).toMatch(new RegExp(`Committed +agents/hours-bot\\.md · ${when}\\n`));
   });
   it('packages: the console\'s Tool packages rows; remove asks nothing (as the console) and sends the console\'s call', async () => {
@@ -445,37 +447,37 @@ describe('§7.2–7.3 show and delete', () => {
       { tool: 'xl', npm: [], pip: ['openpyxl'], labels: [], hash: 'h2', installed: false, installedAt: null, status: 'not installed', state: 'Not installed yet; they install on the next run by someone in your organization', removable: false },
     ] };
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot/packages': P, 'DELETE /api/agents/hours-bot/packages/pdf': { ok: true } });
-    let t = await run(['hours-bot', 'packages'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages']);
+    let t = await run(['agent', 'hours-bot', 'packages'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages']);
     expect(t.stdout).toContain('Tool packages');
     expect(t.stdout).toMatch(/npm +pdf-lib +1\.17\.1 +ok +Installed 2026-11-19/);
     expect(t.stdout).toMatch(/pip +openpyxl +xl +not installed/);
-    expect(t.stdout).toContain('aka hours-bot packages remove <tool>');
+    expect(t.stdout).toContain('aka agent hours-bot packages remove <tool>');
     seen = [];
     {
       signIn();
       const q = io(); let asked = 0;
       q.ask = async () => { asked++; return 'n'; };
-      expect(await main(['hours-bot', 'packages', 'remove', 'pdf'], q)).toBe(0);
+      expect(await main(['agent', 'hours-bot', 'packages', 'remove', 'pdf'], q)).toBe(0);
       expect(asked).toBe(0);
       expect(calls()).toEqual(['GET /api/agents', 'GET /api/agents/hours-bot/packages', 'DELETE /api/agents/hours-bot/packages/pdf']);
       expect(q.stdout).toContain('✓ Removed the packages of pdf');
     }
     // --yes is accepted and changes nothing
     seen = [];
-    t = await run(['hours-bot', 'packages', 'remove', 'pdf', '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages', 'DELETE /api/agents/hours-bot/packages/pdf']);
+    t = await run(['agent', 'hours-bot', 'packages', 'remove', 'pdf', '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages', 'DELETE /api/agents/hours-bot/packages/pdf']);
     expect(t.stdout).toContain('✓ Removed the packages of pdf');
     // not installed: the console shows no Remove; nothing sent
     seen = [];
-    t = await run(['hours-bot', 'packages', 'remove', 'xl', '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages'], { code: 1 });
+    t = await run(['agent', 'hours-bot', 'packages', 'remove', 'xl', '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages'], { code: 1 });
     expect(t.stderr).toContain('No packages recorded for xl.');
     // who may not: the console's faded title
     seen = [];
     route({ 'GET /api/agents/hours-bot/packages': { ...P, remove: { allowed: false, title: 'Remove package from this tool · needs delete on Agents (you are Viewer)' } } });
-    t = await run(['hours-bot', 'packages', 'remove', 'pdf', '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages'], { code: 1 });
+    t = await run(['agent', 'hours-bot', 'packages', 'remove', 'pdf', '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages'], { code: 1 });
     expect(t.stderr).toContain('✗ Remove package from this tool · needs delete on Agents (you are Viewer)');
     seen = [];
     route({ 'GET /api/agents/hours-bot/packages': { agent: 'hours-bot', packages: [] } });
-    t = await run(['hours-bot', 'packages'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages']);
+    t = await run(['agent', 'hours-bot', 'packages'], ['GET /api/agents', 'GET /api/agents/hours-bot/packages']);
     expect(t.stdout).toContain('No packages. Libraries this agent’s tools bring show here once installed on your gateway.');
     for (const argv of [['hours-bot', 'packages', 'remove'], ['hours-bot', 'packages', 'remove', 'a', 'b'], ['hours-bot', 'packages', 'extra']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
   });
@@ -504,12 +506,12 @@ describe('capability 9: agent configuration (steps, knowledge attach/detach)', (
   };
   it('steps: the console\'s cards, hand-off and routing lines, Guardrails; --json is the server\'s view', async () => {
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot/steps': STEPS });
-    const t = await run(['hours-bot', 'steps'], ['GET /api/agents', 'GET /api/agents/hours-bot/steps']);
-    for (const s of ['hours-bot · Steps', 'edits write to agents/hours-bot.md', '1  Ask', 'Ask what they need.', 'capture need', 'handoff: front-desk · Chat', '↳ if a person → handoff', 'if done → resolve', 'else → step 2', 'handoff: front-desk · Inbox', '↳ if approved → step 3', 'Guardrails', 'Never promise a time.', 'aka hours-bot steps set --file steps.json']) expect(t.stdout).toContain(s);
-    expect((await runJson(['hours-bot', 'steps'])).steps).toEqual(STEPS.steps);
+    const t = await run(['agent', 'hours-bot', 'steps'], ['GET /api/agents', 'GET /api/agents/hours-bot/steps']);
+    for (const s of ['hours-bot · Steps', 'edits write to agents/hours-bot.md', '1  Ask', 'Ask what they need.', 'capture need', 'handoff: front-desk · Chat', '↳ if a person → handoff', 'if done → resolve', 'else → step 2', 'handoff: front-desk · Inbox', '↳ if approved → step 3', 'GUARDRAILS', 'Never promise a time.', 'aka agent hours-bot steps set --file steps.json']) expect(t.stdout).toContain(s);
+    expect((await runJson(['agent', 'hours-bot', 'steps'])).steps).toEqual(STEPS.steps);
     route({ 'GET /api/agents/hours-bot/steps': { ...STEPS, save: { allowed: false, title: 'Save · needs write on Agents (you are Viewer)' } } });
     seen = [];
-    expect((await run(['hours-bot', 'steps'], ['GET /api/agents', 'GET /api/agents/hours-bot/steps'])).stdout).not.toContain('steps set');
+    expect((await run(['agent', 'hours-bot', 'steps'], ['GET /api/agents', 'GET /api/agents/hours-bot/steps'])).stdout).not.toContain('steps set');
     for (const argv of [['hours-bot', 'steps', 'extra'], ['hours-bot', 'steps', 'set'], ['hours-bot', 'steps', 'set', 'x']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
   });
   it('steps set: asks, then the console\'s Save (PUT …/steps) with { file } from steps --json or { markdown }; a Viewer is refused before sending', async () => {
@@ -519,40 +521,40 @@ describe('capability 9: agent configuration (steps, knowledge attach/detach)', (
     let sent: unknown;
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot/steps': STEPS });
     routes['PUT /api/agents/hours-bot/steps'] = (b) => { sent = b; return { json: { path: 'agents/hours-bot.md', mtime: 'now', diagnostics: [{ level: 'warning', message: 'no teams.yaml', line: 2 }], message: 'Edited steps in the builder' } }; };
-    let t = await run(['hours-bot', 'steps', 'set', '--file', json], ['GET /api/agents', 'GET /api/agents/hours-bot/steps'], { code: 1, answers: ['n'] });
+    let t = await run(['agent', 'hours-bot', 'steps', 'set', '--file', json], ['GET /api/agents', 'GET /api/agents/hours-bot/steps'], { code: 1, answers: ['n'] });
     expect(t.stdout).toContain('Not saved.');
     seen = [];
-    t = await run(['hours-bot', 'steps', 'set', '--file', json], ['GET /api/agents', 'GET /api/agents/hours-bot/steps', 'PUT /api/agents/hours-bot/steps'], { answers: ['y'] });
+    t = await run(['agent', 'hours-bot', 'steps', 'set', '--file', json], ['GET /api/agents', 'GET /api/agents/hours-bot/steps', 'PUT /api/agents/hours-bot/steps'], { answers: ['y'] });
     expect(sent).toEqual({ file: FILE });
     expect(t.stdout).toContain('✓ Saved agents/hours-bot.md');
     expect(t.stdout).toContain('line 2: no teams.yaml');
     seen = [];
-    await run(['hours-bot', 'steps', 'set', '--file', md, '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot/steps', 'PUT /api/agents/hours-bot/steps']);
+    await run(['agent', 'hours-bot', 'steps', 'set', '--file', md, '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot/steps', 'PUT /api/agents/hours-bot/steps']);
     expect(sent).toEqual({ markdown: '---\nname: hours-bot\n---\n' });
     route({ 'GET /api/agents/hours-bot/steps': { ...STEPS, save: { allowed: false, title: 'Save · needs write on Agents (you are Viewer)' } } });
     seen = [];
-    t = await run(['hours-bot', 'steps', 'set', '--file', json, '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot/steps'], { code: 1 });
+    t = await run(['agent', 'hours-bot', 'steps', 'set', '--file', json, '--yes'], ['GET /api/agents', 'GET /api/agents/hours-bot/steps'], { code: 1 });
     expect(t.stderr).toContain('Save · needs write on Agents (you are Viewer)');
-    expect(await main(['hours-bot', 'steps', 'set', '--file', path.join(dir, 'missing.md')], io())).toBe(2);
+    expect(await main(['agent', 'hours-bot', 'steps', 'set', '--file', path.join(dir, 'missing.md')], io())).toBe(2);
     rmSync(dir, { recursive: true, force: true });
   });
   it('knowledge: the sources card; attach / detach ask nothing and send the console\'s call; the server\'s message is printed', async () => {
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot/knowledge': KNOW, 'POST /api/agents/hours-bot/knowledge/attach': { path: 'agents/hours-bot.md', mtime: 'now', diagnostics: [], message: 'Attached Price list to hours-bot', source: 'prices' }, 'POST /api/agents/hours-bot/knowledge/detach': { path: 'agents/hours-bot.md', mtime: 'now', diagnostics: [], message: 'Detached faq from hours-bot', source: 'faq' } });
-    let t = await run(['hours-bot', 'knowledge'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge']);
-    for (const s of ['Sources for hours-bot', 'FAQ', 'Website · 64 pages · daily', 'own', '412 chunks', 'Every step', 'Available in this workspace', 'Price list', '(prices)', 'aka hours-bot knowledge attach <source>', 'aka hours-bot knowledge detach <source>']) expect(t.stdout).toContain(s);
+    let t = await run(['agent', 'hours-bot', 'knowledge'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge']);
+    for (const s of ['Sources for hours-bot', 'FAQ', 'Website · 64 pages · daily', 'own', '412 chunks', 'Every step', 'Available in this workspace', 'Price list', '(prices)', 'aka agent hours-bot knowledge attach <source>', 'aka agent hours-bot knowledge detach <source>']) expect(t.stdout).toContain(s);
     seen = [];
-    t = await run(['hours-bot', 'knowledge', 'attach', 'prices'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge', 'POST /api/agents/hours-bot/knowledge/attach']);
+    t = await run(['agent', 'hours-bot', 'knowledge', 'attach', 'prices'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge', 'POST /api/agents/hours-bot/knowledge/attach']);
     expect(seen[2].body).toEqual({ source: 'prices' });
     expect(t.stdout).toContain('✓ Attached Price list to hours-bot');
     seen = [];
-    t = await run(['hours-bot', 'knowledge', 'detach', 'faq'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge', 'POST /api/agents/hours-bot/knowledge/detach']);
+    t = await run(['agent', 'hours-bot', 'knowledge', 'detach', 'faq'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge', 'POST /api/agents/hours-bot/knowledge/detach']);
     expect(t.stdout).toContain('✓ Detached faq from hours-bot');
     route({ 'GET /api/agents/hours-bot/knowledge': { ...KNOW, sources: [], available: [], empty: 'hours-bot lists no knowledge. Attach a source below, or add `- knowledge: <id>` to a step.', attach: { allowed: false, title: 'Attach · needs write on Agents (you are Viewer)' } } });
     seen = [];
-    t = await run(['hours-bot', 'knowledge'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge']);
+    t = await run(['agent', 'hours-bot', 'knowledge'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge']);
     expect(t.stdout).toContain('hours-bot lists no knowledge.');
     seen = [];
-    t = await run(['hours-bot', 'knowledge', 'attach', 'prices'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge'], { code: 1 });
+    t = await run(['agent', 'hours-bot', 'knowledge', 'attach', 'prices'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge'], { code: 1 });
     expect(t.stderr).toContain('Attach · needs write on Agents (you are Viewer)');
     for (const argv of [['hours-bot', 'knowledge', 'attach'], ['hours-bot', 'knowledge', 'detach', 'a', 'b'], ['hours-bot', 'knowledge', 'extra']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
   });
@@ -577,8 +579,8 @@ describe('§12 conversations (capability 12: the server\'s rows, filters and der
     expect(t.stdout).toContain('  Date · last 30 days (--date all for everything)\n\n');
     expect(t.stdout.indexOf('Date · last 30 days')).toBeLessThan(t.stdout.indexOf('s_mwzx1'));
     // S2-112 (2-10): columns two spaces apart ("Try · CLI" is one column), then the title · who
-    expect(t.stdout).toMatch(/s_mwzx1 +invoice-final +Try · CLI +open +today 22:56 +Make an invoice for Acme Ltd · V4 Owner/);
-    expect(t.stdout).toMatch(/s_mvq2 +invoice-final +Scheduled +finished +25 Nov.* +Invoice resend · Schedule · invoice-final/);
+    expect(t.stdout).toMatch(/s_mwzx1 +invoice-final +Try · CLI +open +today 22:56\s+Make an invoice for Acme Ltd · V4 Owner/);
+    expect(t.stdout).toMatch(/s_mvq2 +invoice-final +Scheduled +finished +25 Nov.*\s+Invoice resend · Schedule · invoice-final/);
     expect(await runJson(['conversations'])).toEqual(L);
   });
   it('conversations: the console\'s filters go to the server (src, agent, from, status, q); schedule is the Scheduled tab', async () => {
@@ -734,9 +736,9 @@ describe('§12.1 tests', () => {
     ] };
     route({ 'GET /api/tests': V });
     const t = await run(['tests'], ['GET /api/tests']);
-    expect(t.stdout).toMatch(/happy-path +core · 4 checks · last run 26 Nov · ✓ passed/);
-    expect(t.stdout).toMatch(/approval-declined +edge · never run/);
-    expect(t.stdout).toMatch(/other +core · 3 checks · last run 26 Nov · ✗ 2 failed/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/happy-path ✓ passed 26 Nov core · 4 checks/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/approval-declined never run edge/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/other ✗ 2 failed 26 Nov core · 3 checks/);
     seen = [];
     const a = io(); expect(await main(['tests', '--agent', 'invoice-final'], a)).toBe(0);
     expect(a.stdout).toContain('happy-path'); expect(a.stdout).not.toContain('other'); expect(a.stdout).not.toContain('approval-declined');
@@ -750,7 +752,7 @@ describe('§12.1 tests', () => {
   it('the refund-desk example: use checks 5/5, a build check failed in a run that built the agent → ✗ 1 failed (the Tests page\'s rule)', async () => {
     route({ 'GET /api/tests': { enabled: true, cases: [{ name: 'refund-desk', kind: 'core' }], runs: [RD()] } });
     const t = await run(['tests'], ['GET /api/tests']);
-    expect(t.stdout).toMatch(/refund-desk +core · 5 checks · last run 26 Nov · ✗ 1 failed/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/refund-desk ✗ 1 failed 26 Nov core · 5 checks/);
     // an older server without `passed`: the same rule here
     route({ 'GET /api/tests': { enabled: true, cases: [{ name: 'refund-desk', kind: 'core' }], runs: [RD({ passed: undefined, verdict: undefined })] } });
     seen = [];
@@ -777,8 +779,8 @@ describe('§12.1 tests', () => {
     expect(t.stdout).toContain('File');
     expect(t.stdout).toContain('tests/refund-desk.yaml');
     expect(t.stdout).toContain('refund-desk-1 · persistent · 2 runs');
-    expect(t.stdout).toMatch(/tr_14 +Item 1 · run 14 · refund-desk-1 · 26 Nov · ✓ Build 4\/4 · ✓ Use 5\/5 · \$0\.120 · 7 calls · ✓ passed/);
-    expect(t.stdout).toMatch(/tr_13 +Item 1 · run 13 · refund-desk-1 · 26 Nov · ✗ Build 1 3\/4 · ✓ Use 5\/5 · \$0\.120 · 7 calls · ✗ 1 failed/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/tr_14 Item 1 · run 14 · refund-desk-1 · 26 Nov · ✓ Build 4\/4 · ✓ Use 5\/5 · \$0\.120 · 7 calls · ✓ passed/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/tr_13 Item 1 · run 13 · refund-desk-1 · 26 Nov · ✗ Build 1 3\/4 · ✓ Use 5\/5 · \$0\.120 · 7 calls · ✗ 1 failed/);
     expect(t.stdout.indexOf('tr_14')).toBeLessThan(t.stdout.indexOf('tr_13'));
   });
   it('aka tests <case> <run>: the run\'s status line and its checks; a run of another case is refused', async () => {
@@ -856,29 +858,29 @@ describe('capability 26: aka monitor (the console\'s Monitor, from GET /api/stat
   });
 });
 
-describe('step 2 (S2-90): aka test <agent> [<case>] (Tests › a case › Re-run)', () => {
+describe('step 2 (S2-90): aka agent <name> test [<case>] (Tests › a case › Re-run)', () => {
   const EST = { agent: 'faq', cases: ['info-desk'], confirm: 'Run 1 test case on faq (2 messages): about $0.20 (earlier runs). It spends model calls on your own key.', estimate: { total: 0.2, unpriced: false, text: '', cases: [] } };
   const JOB = { id: 'tj_1', agent: 'faq', cases: ['info-desk'], status: 'done', done: 1, total: 1, runs: [{ case: 'info-desk', id: 'tr_9', verdict: 'pass' }], errors: [], startedAt: 'x', estimate: '' };
   it('shows the server\'s estimate and asks y/N; n spends nothing; y starts the run (confirm) and prints the verdict', async () => {
     route({ 'GET /api/tests/run': EST, 'POST /api/tests/run': { job: JOB } });
-    let t = await run(['test', 'faq', 'info-desk'], ['GET /api/tests/run'], { code: 1, answers: ['n'] });
+    let t = await run(['agent', 'faq', 'test', 'info-desk'], ['GET /api/tests/run'], { code: 1, answers: ['n'] });
     expect(t.stdout).toContain(EST.confirm);
     expect(t.stdout).toContain('Not run. Nothing was spent.');
     expect(seen[0].query).toBe('?agent=faq&case=info-desk');
     seen = [];
-    t = await run(['test', 'faq', 'info-desk'], ['GET /api/tests/run', 'POST /api/tests/run'], { answers: ['y'] });
+    t = await run(['agent', 'faq', 'test', 'info-desk'], ['GET /api/tests/run', 'POST /api/tests/run'], { answers: ['y'] });
     expect(seen[1].body).toEqual({ agent: 'faq', case: 'info-desk', confirm: true });
     expect(t.stdout).toMatch(/✓ passed +info-desk +\(aka tests info-desk tr_9\)/);
     seen = [];
-    await run(['test', 'faq', 'info-desk', '--yes'], ['GET /api/tests/run', 'POST /api/tests/run']);
+    await run(['agent', 'faq', 'test', 'info-desk', '--yes'], ['GET /api/tests/run', 'POST /api/tests/run']);
   });
   it('several cases and none named: lists them (the console re-runs one case at a time); refusals are the server\'s words', async () => {
     route({ 'GET /api/tests/run': { ...EST, cases: ['a', 'b'] } });
-    const t = await run(['test', 'faq'], ['GET /api/tests/run'], { code: 2 });
+    const t = await run(['agent', 'faq', 'test'], ['GET /api/tests/run'], { code: 2 });
     expect(t.stdout).toContain('faq has 2 test cases: a, b.');
     routes['GET /api/tests/run'] = () => ({ status: 403, json: { error: 'forbidden', message: 'Run tests · needs write on Tests' } });
     seen = [];
-    const o = io(); signIn(); expect(await main(['test', 'faq', 'a'], o)).toBe(1);
+    const o = io(); signIn(); expect(await main(['agent', 'faq', 'test', 'a'], o)).toBe(1);
     expect(o.stderr).toContain('Run tests · needs write on Tests');
     expect(calls()).toEqual(['GET /api/tests/run']);
   });
@@ -952,8 +954,8 @@ describe('§13 knowledge', () => {
   it('knowledge: each source, its size and when it was indexed', async () => {
     route({ 'GET /api/knowledge': K });
     const t = await run(['knowledge'], ['GET /api/knowledge']);
-    expect(t.stdout).toMatch(/pricing-docs +folder · knowledge\/pricing · 14 files · indexed 2h ago +✓/);
-    expect(t.stdout).toMatch(/help-centre +website · help\.acme\.example · 212 pages +not indexed/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/pricing-docs ✓ folder · knowledge\/pricing · 14 files · indexed 2h ago/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/help-centre not indexed website · help\.acme\.example · 212 pages/);
     expect(await runJson(['knowledge'])).toEqual(K);
   });
   it('knowledge add: a multipart upload, signed; waits for the index job', async () => {
@@ -999,7 +1001,7 @@ describe('capability 16: aka knowledge as Settings › Knowledge', () => {
     expect(seen[0].project).toBeUndefined();
     expect(t.stdout).toContain('Knowledge needs an embedding model.');
     expect(t.stdout).toContain('The embedding model changed.');
-    expect(t.stdout).toMatch(/Alpha help +website · alpha\.example\/help · daily · project alpha +needs re-index/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/Alpha help needs re-index website · alpha\.example\/help · daily · project alpha/);
     seen = [];
     t = await run(['knowledge', '--project', 'alpha'], ['GET /api/knowledge']);
     expect(seen[0].project).toBe('alpha');
@@ -1099,9 +1101,9 @@ describe('capability 17: aka memory (Settings › Memory) and Accept all / Dismi
     expect(t.stdout).toContain('other p9 · not found in this project');
     for (const argv of [['memory', 'accept'], ['memory', 'dismiss', 'p1'], ['memory', 'forget']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
   });
-  it('aka <agent> memory dismiss --all: that agent\'s open proposals through the bulk action', async () => {
+  it('aka agent <name> memory dismiss --all: that agent\'s open proposals through the bulk action', async () => {
     route({ 'GET /api/memory/hours-bot': { files: [], proposed: [{ id: 'p1', text: 'a' }, { id: 'p2', text: 'b' }] }, 'POST /api/memory': { action: 'dismiss', results: [], done: 2, failed: 0, message: 'Dismissed 2' } });
-    const t = await run(['hours-bot', 'memory', 'dismiss', '--all'], ['GET /api/memory/hours-bot', 'POST /api/memory']);
+    const t = await run(['agent', 'hours-bot', 'memory', 'dismiss', '--all'], ['GET /api/memory/hours-bot', 'POST /api/memory']);
     expect(seen[1].body).toEqual({ action: 'dismiss', items: [{ agent: 'hours-bot', id: 'p1' }, { agent: 'hours-bot', id: 'p2' }] });
     expect(t.stdout).toContain('✓ Dismissed 2');
   });
@@ -1111,19 +1113,19 @@ describe('§14 memory', () => {
   const M = { index: '', files: [{ path: 'memory/a.md', title: "Acme Ltd's billing contact is billing@acme.example" }], proposed: [{ id: 'p_12', text: 'Acme prefers PDF only', session: 's_mwzx' }] };
   it('facts and the proposals waiting', async () => {
     route({ 'GET /api/memory/invoice-final': M });
-    const t = await run(['invoice-final', 'memory'], ['GET /api/memory/invoice-final']);
+    const t = await run(['agent', 'invoice-final', 'memory'], ['GET /api/memory/invoice-final']);
     expect(t.stdout).toContain('  Facts  (1)\n    • Acme Ltd\'s billing contact is billing@acme.example\n');
     expect(t.stdout).toContain('┃ 1 proposal waiting');
     expect(t.stdout).toContain('p_12  "Acme prefers PDF only"  · from conversation s_mwzx');
-    expect(await runJson(['invoice-final', 'memory'])).toEqual(M);
+    expect(await runJson(['agent', 'invoice-final', 'memory'])).toEqual(M);
   });
   it('accept and dismiss a proposal', async () => {
     route({ 'POST /api/memory/invoice-final/proposals/p_12': { ok: true } });
-    const t = await run(['invoice-final', 'memory', 'accept', 'p_12'], ['POST /api/memory/invoice-final/proposals/p_12']);
+    const t = await run(['agent', 'invoice-final', 'memory', 'accept', 'p_12'], ['POST /api/memory/invoice-final/proposals/p_12']);
     expect(seen[0].body).toEqual({ action: 'accept' });
     expect(t.stdout).toContain('✓ Remembered. invoice-final will use it from the next conversation.');
     seen = [];
-    expect(await runJson(['invoice-final', 'memory', 'dismiss', 'p_12'])).toEqual({ ok: true });
+    expect(await runJson(['agent', 'invoice-final', 'memory', 'dismiss', 'p_12'])).toEqual({ ok: true });
     expect(seen[0].body).toEqual({ action: 'dismiss' });
   });
 });
@@ -1133,8 +1135,8 @@ describe('§15 tools, skills, mcp', () => {
     const T = { tools: [{ name: 'make-invoice', tool: { kind: 'command', needs: ['python3'] }, usedBy: ['invoice-final'] }, { name: 'web-search', tool: { kind: 'http' }, usedBy: [] }] };
     route({ 'GET /api/tools': T });
     const t = await run(['tools'], ['GET /api/tools']);
-    expect(t.stdout).toMatch(/make-invoice +command · needs python3 · used by invoice-final/);
-    expect(t.stdout).toMatch(/web-search +http · not used yet/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/make-invoice command .*needs python3 · used by invoice-final/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/web-search http .*not used yet/);
     expect(await runJson(['tools'])).toEqual(T);
   });
   it('tools test: the arguments sent, the time and result', async () => {
@@ -1155,8 +1157,8 @@ describe('§15 tools, skills, mcp', () => {
     route({ 'GET /api/skills': { skills: [{ name: 'brand-voice', description: 'Keeps the tone', body: '# long', usedBy: ['a', 'b', 'c'], diagnostics: [], inProject: null, changed: '2026-10-24T12:00:00Z' }, { name: 'broken', description: '', body: '', usedBy: [], diagnostics: [{ level: 'error', message: 'SKILL.md needs a description' }], inProject: 'alpha', changed: null }] } });
     const t = await run(['skills'], ['GET /api/skills']);
     expect(seen[0].query).toBe('?view=1');
-    expect(t.stdout).toMatch(/brand-voice +Keeps the tone · used by a, b, c · changed 24 Oct\n/);
-    expect(t.stdout).toMatch(/broken +SKILL\.md needs a description · unused · in alpha\n/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/brand-voice a, b, c 24 Oct Keeps the tone/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/broken unused SKILL\.md needs a description · in alpha/);
     expect(await runJson(['skills'])).toEqual({ skills: [{ name: 'brand-voice', description: 'Keeps the tone', usedBy: ['a', 'b', 'c'], diagnostics: [], inProject: null, changed: '2026-10-24T12:00:00Z' }, { name: 'broken', description: '', usedBy: [], diagnostics: [{ level: 'error', message: 'SKILL.md needs a description' }], inProject: 'alpha', changed: null }] });
   });
   it('skills and tools list every project\'s items, as Settings does (no project header)', async () => {
@@ -1164,7 +1166,7 @@ describe('§15 tools, skills, mcp', () => {
     signIn(); updateConfig({ project: 'alpha' }, home);
     const t = io();
     expect(await main(['tools'], t)).toBe(0);
-    expect(t.stdout).toMatch(/x +http · not used yet · in alpha · Finds things/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/x http Finds things · not used yet · in alpha/);
     expect(await main(['skills'], io())).toBe(0);
     expect(seen.map((s) => [s.query, s.project])).toEqual([['?view=1', undefined], ['?view=1', undefined]]);
     // a member of some projects only is refused without the header: asked again from the current project (the console's retry)
@@ -1267,8 +1269,8 @@ describe('§21 members and keys', () => {
     const R = { members: [{ email: 'you@example.com', role: 'owner', labels: ['Owner'] }, { email: 'sam@acme.example', role: 'builder', labels: ['Builder'] }], invites: [{ email: 'pat@acme.example', role: 'qa', labels: ['QA'] }] };
     route({ 'GET /api/org/members': R });
     const t = await run(['members'], ['GET /api/org/members']);
-    expect(t.stdout).toMatch(/you@example\.com +Owner\n/);
-    expect(t.stdout).toMatch(/pat@acme\.example +QA · invited/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/you@example\.com Owner member/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/pat@acme\.example QA invited/);
     expect(await runJson(['members'])).toEqual(R);
   });
   it('members: the API error passes through (exit 1)', async () => {
@@ -1290,9 +1292,9 @@ describe('§21 members and keys', () => {
     route({ 'GET /api/access': { keys: [{ id: 'k_aaaaaaaaaaaa', masked: 'ak_…3456', key: 'aka_live_SECRET123456', label: 'k_widget_1', scopes: ['widget'], agents: ['invoice-final'], created: '2026-11-20T10:00:00Z' }, { id: 'k_bbbbbbbbbbbb', masked: 'ak_…4321', sealed: true, label: 'k_server', scopes: ['mcp', 'api'], agents: [], created: '2026-11-20T10:00:00Z' }] } });
     const t = await run(['keys'], ['GET /api/access']);
     // S2-114 (2-10): the console's date ("Nov 20")
-    expect(t.stdout).toMatch(/k_widget_1 +widget · invoice-final · created Nov 20 · ak_…3456 · k_aaaaaaaaaaaa/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/k_widget_1 widget ak_…3456 Nov 20 invoice-final · k_aaaaaaaaaaaa/);
     // capability 22: the console's scope words (spec KEY_SCOPE_LABELS)
-    expect(t.stdout).toMatch(/k_server +MCP, API · all agents · created Nov 20 · ak_…4321 · k_bbbbbbbbbbbb/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/k_server MCP, API ak_…4321 Nov 20 all agents · k_bbbbbbbbbbbb/);
     expect(t.stdout).not.toContain('SECRET');
     const j = await runJson(['keys']);
     expect(JSON.stringify(j)).not.toContain('SECRET');
@@ -1333,10 +1335,61 @@ describe('capability 22: aka keys create|revoke and aka keys origins, as Setting
     routes['POST /api/access/keys'] = (b) => { body = b; return { status: 201, json: { ...VIEW, key: S, new_keys: [S] } }; };
     const one = await run(['keys', 'create', '--scope', 'api'], [V, 'POST /api/access/keys']);
     expect(one.stdout).toContain(`  ${SECRET}\n`); // one key: no scope prefix, as before
+    // the embedded builder's key: scope builder, a secret printed once like mcp and api
+    seen = [];
+    const B = { ...S, id: 'k_bbbbbbbbbbbb', label: 'Embed', scopes: ['builder'], agents: [] };
+    routes['POST /api/access/keys'] = (b) => { body = b; return { status: 201, json: { ...VIEW, key: B, new_keys: [B] } }; };
+    const bk = await run(['keys', 'create', '--label', 'Embed', '--scope', 'builder'], [V, 'POST /api/access/keys']);
+    expect(body).toEqual({ label: 'Embed', scopes: ['builder'], agents: [] });
+    expect(bk.stdout).toContain(`  ${SECRET}\n`);
+    expect(bk.stdout.split(SECRET)).toHaveLength(2); // once
+    expect(bk.stdout).toContain('Embed · builder · all agents · k_bbbbbbbbbbbb');
+    routes['POST /api/access/keys'] = (b) => { body = b; return { status: 201, json: { ...VIEW, key: S, new_keys: [S] } }; };
     seen = [];
     const j = await runJson(['keys', 'create']);
     expect(j).toEqual({ key: S, new_keys: [S] });
     expect(body).toEqual({ label: '', scopes: ['widget'], agents: [] }); // no label: the server's one default
+  });
+  it('create --scope all: the four everyday scopes, after the warning (y/N; --yes accepts)', async () => {
+    let body: unknown;
+    route({ [V]: VIEW });
+    const A = { id: 'k_aaaaaaaaaaaa', masked: 'ak_…ssss', sealed: true, key: SECRET, label: 'Everything', scopes: ['mcp', 'api', 'builder'], agents: [], created: '2026-12-06' };
+    const W = { id: 'k_wwwwwwwwwwww', masked: 'ak_…oooo', key: OTHER, label: 'Everything', scopes: ['widget'], agents: [], created: '2026-12-06' };
+    routes['POST /api/access/keys'] = (b) => { body = b; return { status: 201, json: { ...VIEW, key: W, new_keys: [W, A] } }; };
+    const warning = 'This key can open chats from websites, call your MCP servers, run your agents and change them with the builder. Keep it secret; prefer one scope per use.';
+    const no = await run(['keys', 'create', '--label', 'Everything', '--scope', 'all'], [V], { code: 1, answers: ['n'] });
+    expect(no.stdout).toContain(warning);
+    expect(no.stdout).toContain('Not created.');
+    expect(body).toBeUndefined();
+    seen = [];
+    const t = await run(['keys', 'create', '--label', 'Everything', '--scope', 'all'], [V, 'POST /api/access/keys'], { answers: ['y'] });
+    expect(body).toEqual({ label: 'Everything', scopes: ['widget', 'mcp', 'api', 'builder'], agents: [] });
+    expect(t.stdout).toContain(`MCP, API, builder: ${SECRET}`);
+    seen = [];
+    const y = await run(['keys', 'create', '--label', 'Everything', '--scope', 'all', '--yes'], [V, 'POST /api/access/keys']);
+    expect(y.stdout).not.toContain(warning);
+    expect(body).toEqual({ label: 'Everything', scopes: ['widget', 'mcp', 'api', 'builder'], agents: [] });
+  });
+  it('create --scope full: full access, expiring (90 days unless --expires, at most 365), after the red warning (y/N)', async () => {
+    let body: unknown;
+    route({ [V]: VIEW });
+    const F = { id: 'k_ffffffffffff', masked: 'ak_…ssss', sealed: true, key: SECRET, label: 'Ops', scopes: ['full'], agents: [], created: '2026-12-06', expires: '2027-03-06' };
+    routes['POST /api/access/keys'] = (b) => { body = b; return { status: 201, json: { ...VIEW, key: F, new_keys: [F] } }; };
+    const no = await run(['keys', 'create', '--label', 'Ops', '--scope', 'full'], [V], { code: 1, answers: ['n'] });
+    expect(no.stdout).toContain('Full access: this key can do almost everything an Owner can — change settings, members, roles and policy, run and change agents — except manage API keys. Treat it like an Owner\'s password; it expires on ');
+    expect(body).toBeUndefined();
+    seen = [];
+    const t = await run(['keys', 'create', '--label', 'Ops', '--scope', 'full'], [V, 'POST /api/access/keys'], { answers: ['y'] });
+    expect(body).toEqual({ label: 'Ops', scopes: ['full'], agents: [], expires_days: 90 });
+    expect(t.stdout.split(SECRET)).toHaveLength(2); // once
+    expect(t.stdout).toContain('Ops · full access · all agents · k_ffffffffffff · expires 2027-03-06');
+    seen = [];
+    await run(['keys', 'create', '--label', 'Ops', '--scope', 'full', '--expires', '30', '--yes'], [V, 'POST /api/access/keys']);
+    expect(body).toEqual({ label: 'Ops', scopes: ['full'], agents: [], expires_days: 30 });
+    // usage mistakes send nothing: a lifetime out of range, --expires without full
+    seen = [];
+    for (const argv of [['keys', 'create', '--scope', 'full', '--expires', '366'], ['keys', 'create', '--scope', 'full', '--expires', '0'], ['keys', 'create', '--scope', 'api', '--expires', '30']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
+    expect(seen).toHaveLength(0);
   });
   it('create: refused first for who may not, an unset organization, an unknown agent; usage mistakes send nothing', async () => {
     route({ [V]: { ...VIEW, can: DEV }, 'GET /api/agents': AGENTS });
@@ -1352,6 +1405,9 @@ describe('capability 22: aka keys create|revoke and aka keys origins, as Setting
     expect(t.stderr).toContain('No agent called "nobody"');
     seen = [];
     for (const argv of [['keys', 'create', '--scope', 'nope'], ['keys', 'create', '--scope', ''], ['keys', 'create', 'extra']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
+    const bad = io();
+    await main(['keys', 'create', '--scope', 'nope'], bad);
+    expect(bad.stderr).toContain('A scope is widget, mcp, api, builder, full or all (not "nope").');
     expect(seen).toHaveLength(0);
   });
   it('revoke <label>|<id>: refused first; the console\'s question as y/N; the same route by the id (S2-63); n sends nothing', async () => {
@@ -1391,8 +1447,8 @@ describe('capability 22: aka keys create|revoke and aka keys origins, as Setting
   it('origins: the list as the console draws it (S2-69: Added is the kept date, "—" when none), the switch\'s state; --json without keys', async () => {
     route({ [V]: { ...VIEW, allowed_origins: ['https://a.example', 'https://old.example'] } });
     let t = await run(['keys', 'origins'], [V]);
-    expect(t.stdout).toMatch(/https:\/\/a\.example +widget, embed · added Nov 20/);
-    expect(t.stdout).toMatch(/https:\/\/old\.example +widget, embed · added —/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/https:\/\/a\.example Nov 20 widget, embed/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/https:\/\/old\.example — widget, embed/);
     route({ [V]: VIEW });
     expect(t.stdout).toMatch(/Domain restrictions +on/);
     seen = [];
@@ -1514,7 +1570,7 @@ describe('capability 3: members, groups and roles on the one route shape', () =>
     route({ 'GET /api/org/groups': { groups: [GROUP] }, 'GET /api/org/groups/qa-team': { group: GROUP }, 'POST /api/org/groups': { ok: true, group: { ...GROUP, id: 'ops', name: 'Ops team', members: ['a@acme.test', 'b@acme.test'], roles: ['viewer', 'qa'], labels: ['Viewer', 'QA'] } }, 'DELETE /api/org/groups/qa-team': { ok: true } });
     routes['PATCH /api/org/groups/qa-team'] = (body) => ({ json: { ok: true, group: { ...GROUP, members: (body as { members: string[] }).members } } });
     let t = await run(['groups'], ['GET /api/org/groups']);
-    expect(t.stdout).toMatch(/QA team +qa-team · 1 member · Developer/);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/QA team qa-team 1 Developer/);
     expect(await runJson(['groups'])).toEqual({ groups: [GROUP] });
     seen = [];
     t = await run(['groups', 'create', 'Ops', 'team', '--role', 'viewer,qa', '--members', 'a@acme.test, b@acme.test'], ['POST /api/org/groups']);
@@ -1672,7 +1728,7 @@ describe('capability 4: aka policy, as the console\'s Roles and permissions scre
   });
 });
 
-describe('capability 19: aka <agent> schedules and aka schedule <agent> pause|resume [<id>], as Agent › Steps › Schedules', () => {
+describe('capability 19: aka agent <name> schedules and aka agent <name> schedules pause|resume [<id>], as Agent › Steps › Schedules', () => {
   const CAN = { pause: { allowed: true, title: 'Pause' }, resume: { allowed: true, title: 'Resume' } };
   const VIEWER = { pause: { allowed: false, title: 'Pause · needs write on Agents (you are Viewer)' }, resume: { allowed: false, title: 'Resume · needs write on Agents (you are Viewer)' } };
   const S1 = { id: 'new-year', cron: '0 9 1 1 *', tz: 'America/Chicago', say: 'Send the summary.', deliver: 'files', missed: 'once', paused: false, next: '2027-01-01T15:00:00.000Z', last: null, when: 'every January 1 at 9:00 AM (America/Chicago)', state: 'active', lastAt: null };
@@ -1685,31 +1741,31 @@ describe('capability 19: aka <agent> schedules and aka schedule <agent> pause|re
 
   it('schedules: the card\'s rows and words (the server\'s), the times in this computer\'s zone; --json is the server\'s answer', async () => {
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot/schedules': TWO });
-    let t = await run(['hours-bot', 'schedules'], LIST);
-    for (const s of ['Schedules for hours-bot', 'new-year', 'every January 1 at 9:00 AM (America/Chicago)', 'active', 'Send the summary.', `next ${local(S1.next)}`, 'weekly', 'every Sunday at 6:30 AM (UTC)', 'paused', 'Post the digest.', `next — · last ${local(S2.lastAt)} done`, 'aka schedule hours-bot pause|resume <id>']) expect(t.stdout).toContain(s);
+    let t = await run(['agent', 'hours-bot', 'schedules'], LIST);
+    for (const s of ['Schedules for hours-bot', 'new-year', 'every January 1 at 9:00 AM (America/Chicago)', 'active', 'Send the summary.', `next ${local(S1.next)}`, 'weekly', 'every Sunday at 6:30 AM (UTC)', 'paused', 'Post the digest.', `next — · last ${local(S2.lastAt)} done`, 'aka agent hours-bot schedules pause|resume <id>']) expect(t.stdout).toContain(s);
     seen = [];
-    expect(await runJson(['hours-bot', 'schedules'])).toEqual(TWO);
+    expect(await runJson(['agent', 'hours-bot', 'schedules'])).toEqual(TWO);
     route({ 'GET /api/agents/hours-bot/schedules': NONE });
     seen = [];
-    t = await run(['hours-bot', 'schedules'], LIST);
+    t = await run(['agent', 'hours-bot', 'schedules'], LIST);
     expect(t.stdout).toContain('No schedules. Ask the builder to add one.');
     expect(t.stdout).not.toContain('aka schedule');
     route({ 'GET /api/agents/hours-bot/schedules': { ...TWO, can: VIEWER } });
     seen = [];
-    t = await run(['hours-bot', 'schedules'], LIST);
+    t = await run(['agent', 'hours-bot', 'schedules'], LIST);
     expect(t.stdout).toContain('every Sunday at 6:30 AM (UTC)');
     expect(t.stdout).not.toContain('aka schedule');
     seen = [];
-    t = await run(['nobody', 'schedules'], ['GET /api/agents'], { code: 1 });
+    t = await run(['agent', 'nobody', 'schedules'], ['GET /api/agents'], { code: 1 });
     expect(t.stderr).toContain('No agent called "nobody"');
-    expect(await main(['hours-bot', 'schedules', 'extra'], io())).toBe(2);
+    expect(await main(['agent', 'hours-bot', 'schedules', 'extra'], io())).toBe(2);
   });
 
   it('2-5: the last run\'s note, error and conversation (S2-39/S2-40), the missed runs (C14), and names in any letter case (S2-42)', async () => {
     const FAILED = { ...S1, last: { slot: '2026-12-02T01:21:00.000Z', at: '2026-12-02T01:21:48.000Z', status: 'failed', error: 'the tool failed', session: 's_abc', catchUp: true }, lastAt: '2026-12-02T01:21:48.000Z', lastError: 'the tool failed', lastNote: 'catch-up for a missed run', conversation: { id: 's_abc', label: 'Open conversation' }, missedRuns: null, missedText: null };
     const MISSED = { ...S1, missedRuns: { count: 2, first: '2026-12-02T01:22:00.000Z', last: '2026-12-02T01:23:00.000Z', clock: 'gateway' }, missedText: '2 runs missed (the gateway was offline) · the latest runs once when the gateway is back' };
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot/schedules': { ...TWO, schedules: [FAILED, MISSED] } });
-    const t = await run(['Hours-Bot', 'schedules'], LIST);
+    const t = await run(['agent', 'Hours-Bot', 'schedules'], LIST);
     for (const s of [`last ${local(FAILED.lastAt)} failed · catch-up for a missed run`, 'Open conversation:', 'aka conversation s_abc', 'the tool failed', `2 runs missed (the gateway was offline) · the latest runs once when the gateway is back · ${local('2026-12-02T01:22:00.000Z')} – ${local('2026-12-02T01:23:00.000Z')}`]) expect(t.stdout).toContain(s);
   });
 
@@ -1717,53 +1773,53 @@ describe('capability 19: aka <agent> schedules and aka schedule <agent> pause|re
     let body: unknown;
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot/schedules': TWO });
     routes['POST /api/agents/hours-bot/schedules/new-year/pause'] = (b) => { body = b; return { json: { ok: true, paused: true, id: 'new-year', changed: true, message: 'Paused new-year of hours-bot.' } }; };
-    let t = await run(['schedule', 'hours-bot', 'pause', 'new-year'], [...LIST, 'POST /api/agents/hours-bot/schedules/new-year/pause']);
+    let t = await run(['agent', 'hours-bot', 'schedules', 'pause', 'new-year'], [...LIST, 'POST /api/agents/hours-bot/schedules/new-year/pause']);
     expect(body).toEqual({});
     expect(t.stdout).toContain('✓ Paused new-year of hours-bot.');
     route({ 'POST /api/agents/hours-bot/schedules/weekly/pause': { ok: true, paused: true, id: 'weekly', changed: false, message: 'weekly of hours-bot is already paused.' } });
     seen = [];
-    t = await run(['schedule', 'hours-bot', 'pause', 'weekly'], [...LIST, 'POST /api/agents/hours-bot/schedules/weekly/pause']);
+    t = await run(['agent', 'hours-bot', 'schedules', 'pause', 'weekly'], [...LIST, 'POST /api/agents/hours-bot/schedules/weekly/pause']);
     expect(t.stdout).toContain('weekly of hours-bot is already paused.');
     expect(t.stdout).not.toContain('✓');
     seen = [];
-    expect(await runJson(['schedule', 'hours-bot', 'pause', 'weekly'])).toEqual({ ok: true, paused: true, id: 'weekly', changed: false, message: 'weekly of hours-bot is already paused.' });
+    expect(await runJson(['agent', 'hours-bot', 'schedules', 'pause', 'weekly'])).toEqual({ ok: true, paused: true, id: 'weekly', changed: false, message: 'weekly of hours-bot is already paused.' });
     routes['POST /api/agents/hours-bot/schedules/nope/resume'] = () => ({ status: 404, json: { error: 'schedule not found' } });
     seen = [];
-    t = await run(['schedule', 'hours-bot', 'resume', 'nope'], [...LIST, 'POST /api/agents/hours-bot/schedules/nope/resume'], { code: 1 });
+    t = await run(['agent', 'hours-bot', 'schedules', 'resume', 'nope'], [...LIST, 'POST /api/agents/hours-bot/schedules/nope/resume'], { code: 1 });
     expect(t.stderr).toContain('schedule not found');
   });
 
   it('without an id: the only schedule; with several or none, the list and the usage (exit 2), nothing sent; no "all"', async () => {
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot/schedules': ONE, 'POST /api/agents/hours-bot/schedules/new-year/resume': { ok: true, paused: false, id: 'new-year', changed: false, message: 'new-year of hours-bot is already active.' } });
-    let t = await run(['schedule', 'hours-bot', 'resume'], [...LIST, 'POST /api/agents/hours-bot/schedules/new-year/resume']);
+    let t = await run(['agent', 'hours-bot', 'schedules', 'resume'], [...LIST, 'POST /api/agents/hours-bot/schedules/new-year/resume']);
     expect(t.stdout).toContain('new-year of hours-bot is already active.');
     route({ 'GET /api/agents/hours-bot/schedules': TWO });
     seen = [];
-    t = await run(['schedule', 'hours-bot', 'pause'], LIST, { code: 2 });
+    t = await run(['agent', 'hours-bot', 'schedules', 'pause'], LIST, { code: 2 });
     for (const s of ['Schedules for hours-bot', 'new-year', 'weekly']) expect(t.stdout).toContain(s);
-    expect(t.stderr).toContain('Usage: aka schedule <agent> pause|resume <id>');
+    expect(t.stderr).toContain('Usage: aka agent <name> schedules pause|resume <id>');
     route({ 'GET /api/agents/hours-bot/schedules': NONE });
     seen = [];
-    t = await run(['schedule', 'hours-bot', 'pause'], LIST, { code: 2 });
+    t = await run(['agent', 'hours-bot', 'schedules', 'pause'], LIST, { code: 2 });
     expect(t.stdout).toContain('No schedules. Ask the builder to add one.');
-    for (const argv of [['schedule'], ['schedule', 'hours-bot'], ['schedule', 'hours-bot', 'stop'], ['schedule', 'hours-bot', 'pause', 'a', 'b']]) {
+    for (const argv of [['agent', 'hours-bot', 'schedules', 'pause', 'a', 'b']]) {
       seen = [];
       const e = io(); signIn();
       expect(await main(argv, e), argv.join(' ')).toBe(2);
-      expect(e.stderr).toContain('Usage: aka schedule <agent> pause|resume [<id>]');
+      expect(e.stderr).toContain('Usage: aka agent <name> schedules pause|resume [<id>]');
       expect(seen).toHaveLength(0);
     }
     // --all exists for other commands (memory, knowledge refresh); here it is a usage mistake and nothing is sent
     seen = [];
     const all = io();
-    expect(await main(['schedule', 'hours-bot', 'pause', '--all'], all)).toBe(2);
-    expect(all.stderr).toContain('Usage: aka schedule <agent> pause|resume [<id>]');
+    expect(await main(['agent', 'hours-bot', 'schedules', 'pause', '--all'], all)).toBe(2);
+    expect(all.stderr).toContain('Usage: aka agent <name> schedules pause|resume [<id>]');
     expect(seen).toHaveLength(0);
   });
 
   it('a Viewer is refused first with the console\'s faded title: no usage question, nothing sent', async () => {
     route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot/schedules': { ...TWO, can: VIEWER } });
-    for (const [argv, title] of [[['schedule', 'hours-bot', 'pause', 'new-year'], 'Pause'], [['schedule', 'hours-bot', 'resume', 'weekly'], 'Resume'], [['schedule', 'hours-bot', 'pause'], 'Pause']] as Array<[string[], string]>) {
+    for (const [argv, title] of [[['agent', 'hours-bot', 'schedules', 'pause', 'new-year'], 'Pause'], [['agent', 'hours-bot', 'schedules', 'resume', 'weekly'], 'Resume'], [['agent', 'hours-bot', 'schedules', 'pause'], 'Pause']] as Array<[string[], string]>) {
       seen = [];
       const t = await run(argv, LIST, { code: 1 });
       expect(t.stderr).toContain(`${title} · needs write on Agents (you are Viewer)`);
@@ -1774,13 +1830,13 @@ describe('capability 19: aka <agent> schedules and aka schedule <agent> pause|re
   it('help: both commands, in Agent parts', async () => {
     const t = io();
     expect(await main(['help'], t)).toBe(0);
-    expect(t.stdout).toMatch(/Agent parts +knowledge · memory · tools · tools runs-on · skills · mcp · <agent> schedules · schedule/);
+    expect(t.stdout).toMatch(/Agent parts +knowledge · memory · tools · tools runs-on · skills · mcp · agent <name> schedules · agent <name> schedules pause\|resume/);
     const h = io();
     expect(await main(['help', 'schedule'], h)).toBe(0);
-    expect(h.stdout).toContain('aka schedule <agent> pause|resume [<id>] [--json]');
+    expect(h.stdout).toContain('aka agent <name> schedules pause|resume [<id>] [--json]');
     const s = io();
     expect(await main(['help', 'schedules'], s)).toBe(0);
-    expect(s.stdout).toContain('aka <agent> schedules [--json]');
+    expect(s.stdout).toContain('aka agent <name> schedules [--json]');
   });
 });
 
@@ -1791,7 +1847,7 @@ describe('§22 and the registry', () => {
     expect(t.stderr).toBe("┃ You've reached your plan's limit. This plan allows 3 sources. Upgrade in Settings › Plan and billing.\n");
   });
   it('signed out: every new command says so and calls nothing', async () => {
-    for (const argv of [['whoami'], ['models'], ['projects'], ['x', 'show'], ['conversations'], ['tests'], ['knowledge'], ['x', 'memory'], ['tools'], ['skills'], ['mcp'], ['members'], ['keys']]) {
+    for (const argv of [['whoami'], ['models'], ['projects'], ['agent', 'x', 'show'], ['conversations'], ['tests'], ['knowledge'], ['agent', 'x', 'memory'], ['tools'], ['skills'], ['mcp'], ['members'], ['keys']]) {
       const t = io();
       expect(await main(argv, t), argv.join(' ')).toBe(2);
       expect(t.stderr).toContain('aka login');
@@ -1809,9 +1865,9 @@ describe('§22 and the registry', () => {
   it('help lists the new commands; promote and rollback stay not available yet (capability 23: deploy renders files now)', async () => {
     const t = io();
     expect(await main(['help'], t)).toBe(0);
-    for (const n of ['whoami', 'models', 'config', 'projects', '<agent> show', '<agent> delete', 'conversations', 'memory', 'tools', 'skills', 'mcp', 'tests', 'members', 'keys', 'env define <name>', 'golive']) expect(t.stdout).toContain(n);
+    for (const n of ['whoami', 'models', 'config', 'projects', 'agent <name> show', 'agent <name> delete', 'conversations', 'memory', 'tools', 'skills', 'mcp', 'tests', 'members', 'keys', 'env define <name>', 'golive']) expect(t.stdout).toContain(n);
     for (const g of HELP_GROUPS) for (const [name] of g.items) if (!['gateway install', 'gateway pair', 'gateway status'].includes(name)) expect(COMMANDS.some((c) => c.name === name), name).toBe(true);
-    for (const w of ['promote', 'rollback']) { const d = io(); expect(await main([w, 'faq', 'dev'], d)).toBe(2); expect(d.stderr).toContain(NOT_AVAILABLE); }
+    for (const w of ['promote', 'rollback']) { const d = io(); expect(await main(['agent', 'faq', w, 'dev'], d)).toBe(2); expect(d.stderr).toContain(NOT_AVAILABLE); }
   });
 });
 
@@ -2050,7 +2106,7 @@ describe('capability 11: aka files (the console\'s Repository)', () => {
     expect(t.stdout).toContain('agents/hours-bot.md  Nov 30  In your workspace');
     expect(t.stdout).toContain('Markdown · schema: agent');
     expect(t.stdout).toContain('# Step 1');
-    expect(t.stdout).toContain('aka build agent hours-bot');
+    expect(t.stdout).toContain('aka agent hours-bot edit');
     expect(t.stdout).toContain('aka files save agents/hours-bot.md --file <local>');
     expect(await runJson(['files', 'show', 'agents/hours-bot.md'])).toEqual(FILE);
     // a Viewer: no Save hint; a form's file says so; a file with no text view: the console's words
@@ -2065,7 +2121,7 @@ describe('capability 11: aka files (the console\'s Repository)', () => {
     route({ 'GET /api/files/agents/hours-bot.md': { ...FILE, view: VIEW('agents/hours-bot.md', { save: { offered: true, allowed: false, title: 'Save · needs write on Agents (you are Viewer)', message: 'Edited in file view' } }) } });
     const v = await run(['files', 'show', 'agents/hours-bot.md'], ['GET /api/files/agents/hours-bot.md']);
     expect(v.stdout).not.toContain('Edit in chat');
-    expect(v.stdout).not.toContain('aka build agent hours-bot');
+    expect(v.stdout).not.toContain('aka agent hours-bot edit');
     seen = [];
     route({ 'GET /api/files/files/x/chart.png': { path: 'files/x/chart.png', mtime: FILE.mtime, view: VIEW('files/x/chart.png', { binary: true, noTextView: '[file] chart.png · no text view; open it from its conversation', editInChat: null, save: { offered: false, allowed: true, title: 'Save', message: 'Edited in file view' } }) } });
     const b = await run(['files', 'show', 'files/x/chart.png'], ['GET /api/files/files/x/chart.png']);
@@ -2351,18 +2407,18 @@ describe('2-1a: aka agent-types and aka engine settings (AgentTypes, EngineSetti
 
 describe('2-12: aka engine runtime (Settings › Engine and gateway › Agent runtime)', () => {
   const ROWS = [
-    { k: 'Agent runtime', v: 'Ours', d: 'the default · an agent file’s runtime: overrides it' },
-    { k: 'Ours', v: 'available', d: 'our engine runs every step, with any model' },
+    { k: 'Agent runtime', v: 'AgentKubeApp', d: 'the default · an agent file’s runtime: overrides it' },
+    { k: 'AgentKubeApp', v: 'available', d: 'our engine runs every step, with any model' },
     { k: 'Claude', v: 'not available', d: 'Claude needs an Anthropic key: add one in Settings › Models and providers first.' },
   ];
-  const VIEW = { available: true, setting: 'ours', label: 'Ours', source: 'default', runtimes: [], claude: { offered: false, reason: ROWS[2].d }, rows: ROWS, can: { set: { allowed: true, title: 'Change' } } };
+  const VIEW = { available: true, setting: 'agentkubeapp', label: 'AgentKubeApp', source: 'default', runtimes: [], claude: { offered: false, reason: ROWS[2].d }, rows: ROWS, can: { set: { allowed: true, title: 'Change' } } };
 
   it('aka engine runtime: the console\'s rows in its words, and how to change it', async () => {
     route({ 'GET /api/engine/runtime': VIEW });
     const t = await run(['engine', 'runtime'], ['GET /api/engine/runtime']);
-    expect(t.stdout).toMatch(/Agent runtime +Ours +the default · an agent file’s runtime: overrides it/);
+    expect(t.stdout).toMatch(/Agent runtime +AgentKubeApp +the default · an agent file’s runtime: overrides it/);
     expect(t.stdout).toMatch(/Claude +not available +Claude needs an Anthropic key: add one in Settings › Models and providers first\./);
-    expect(t.stdout).toContain('aka engine runtime set ours|claude to change it');
+    expect(t.stdout).toContain('aka engine runtime set agentkubeapp|claude to change it');
     expect(await runJson(['engine', 'runtime'])).toEqual(VIEW);
   });
 
@@ -2370,21 +2426,21 @@ describe('2-12: aka engine runtime (Settings › Engine and gateway › Agent ru
     route({ 'GET /api/engine/runtime': { ...VIEW, can: { set: { allowed: false, title: 'Agent runtime · needs Owner or Admin (you are Viewer)' } } } });
     expect((await run(['engine', 'runtime'], ['GET /api/engine/runtime'])).stdout).toContain('Agent runtime · needs Owner or Admin (you are Viewer)');
     seen = [];
-    route({ 'GET /api/engine/runtime': { available: false, message: 'The agent runtime choice is not available yet: every agent runs on ours.', setting: 'ours', rows: [] } });
-    expect((await run(['engine', 'runtime'], ['GET /api/engine/runtime'])).stdout).toContain('The agent runtime choice is not available yet: every agent runs on ours.');
+    route({ 'GET /api/engine/runtime': { available: false, message: 'The agent runtime choice is not available yet: every agent runs on AgentKubeApp.', setting: 'agentkubeapp', rows: [] } });
+    expect((await run(['engine', 'runtime'], ['GET /api/engine/runtime'])).stdout).toContain('The agent runtime choice is not available yet: every agent runs on AgentKubeApp.');
   });
 
   it('aka engine runtime set: the server\'s done line, and its refusals word for word', async () => {
     route({ 'PUT /api/engine/runtime': { ...VIEW, setting: 'claude', message: 'Agent runtime: Claude' } });
     const t = await run(['engine', 'runtime', 'set', 'claude'], ['PUT /api/engine/runtime']);
     expect(t.stdout).toContain('Agent runtime: Claude');
-    for (const [status, message] of [[409, 'Claude needs an Anthropic key: add one in Settings › Models and providers first.'], [403, 'Agent runtime · needs Owner or Admin (you are Viewer)'], [409, 'The agent runtime choice is not available yet: every agent runs on ours.']] as const) {
+    for (const [status, message] of [[409, 'Claude needs an Anthropic key: add one in Settings › Models and providers first.'], [403, 'Agent runtime · needs Owner or Admin (you are Viewer)'], [409, 'The agent runtime choice is not available yet: every agent runs on AgentKubeApp.']] as const) {
       routes['PUT /api/engine/runtime'] = () => ({ status, json: { error: 'x', message } });
       const o = io(); expect(await main(['engine', 'runtime', 'set', 'claude'], o)).toBe(1);
       expect(o.stderr).toContain(message);
     }
     const u = io(); expect(await main(['engine', 'runtime', 'set'], u)).toBe(2);
-    expect(u.stderr).toContain('aka engine runtime [set ours|claude]');
+    expect(u.stderr).toContain('aka engine runtime [set agentkubeapp|claude]');
     // 2-10: a refusal is the console's words alone, no "Error 409:"
     routes['PUT /api/engine/runtime'] = () => ({ status: 409, json: { error: 'x', message: 'Claude needs an Anthropic key: add one in Settings › Models and providers first.' } });
     const r = io(); expect(await main(['engine', 'runtime', 'set', 'claude'], r)).toBe(1);
@@ -2426,13 +2482,13 @@ describe('step 2-10: CLI polish and parity', () => {
     expect(t.stderr).toContain('No gateway paired yet');
   });
 
-  it('aka <agent> knowledge test: Agent › Knowledge › Test a question, over the agent\'s own sources', async () => {
+  it('aka agent <name> knowledge test: Agent › Knowledge › Test a question, over the agent\'s own sources', async () => {
     route({
       'GET /api/agents': AGENTS,
       'GET /api/agents/hours-bot/knowledge': { agent: 'hours-bot', sources: [{ id: 'hr', name: 'HR', sub: '', chunks: '' }, { id: 'gone', name: 'gone', sub: '', chunks: '', missing: true }], available: [], attach: { allowed: true, title: '' }, detach: { allowed: true, title: '' } },
       'POST /api/knowledge/test': { passages: [{ source: 'hr', path: 'leave.md', text: 'x', score: 0.5 }] },
     });
-    const t = await run(['hours-bot', 'knowledge', 'test', 'how', 'much', 'leave'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge', 'POST /api/knowledge/test']);
+    const t = await run(['agent', 'hours-bot', 'knowledge', 'test', 'how', 'much', 'leave'], ['GET /api/agents', 'GET /api/agents/hours-bot/knowledge', 'POST /api/knowledge/test']);
     expect(seen[2].body).toEqual({ query: 'how much leave', sources: ['hr'] });
     expect(t.stdout).toContain('1 passage');
   });

@@ -10,6 +10,7 @@
 // The groups, each file's view, who may save, the commit message and every refusal are the server's
 // (GET /api/folder?view=org, GET /api/files/<path>?view=1, GET /api/files/<path>?preview=1, PUT /api/files/<path>); nothing
 // is worked out here.
+import { form } from '../grammar.js';
 import { readFileSync } from 'node:fs';
 import { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, type RepoFile, type RepoFolder } from '@agentkubeapp/core';
 import { client, json, type Ctx } from './context.js';
@@ -76,7 +77,7 @@ async function show(ctx: Ctx, path: string): Promise<number> {
   if (v?.binary || typeof f.content !== 'string') hints.push(`  ${ui.grey('View it:')} ${ui.blue(`aka files view ${f.path}`)}`);
   // S2-93: Edit in chat changes the agent file (the same write as Save), so it is offered only to who may save it, as the
   // console fades it for the others
-  if (v?.editInChat && v.save.allowed) hints.push(`  ${ui.grey('Edit in chat:')} ${ui.blue(`aka build agent ${v.editInChat.agent}`)}`);
+  if (v?.editInChat && v.save.allowed) hints.push(`  ${ui.grey('Edit in chat:')} ${ui.blue(form.editAgent(v.editInChat.agent))}`);
   if (v?.save.offered && v.save.allowed) hints.push(`  ${ui.grey('Change it:')} ${ui.blue(`aka files save ${f.path} --file <local>`)}`);
   if (hints.length) out += `\n${hints.join('\n')}\n`;
   io.out(out);

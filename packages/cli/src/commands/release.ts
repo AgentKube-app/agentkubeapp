@@ -5,6 +5,10 @@
 // deploy files and saves them, and prints the command; it never starts, stops or changes anything (promote and rollback stay
 // "not available yet"). Who may Define or Deploy is the server's (the view's `can`): someone who may not is refused with the
 // console's faded title before anything is sent. Database URLs are never sent (they would sit in a query string).
+import { table } from '../ui/layout.js';
+import { jsonText } from '../ui/json.js';
+import { usageOf } from '../commands.js';
+import { form } from '../grammar.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -16,10 +20,10 @@ import {
 } from '@agentkubeapp/core';
 import { client, fields, json, noAgent, rows, type Ctx } from './context.js';
 
-const ENV_USAGE = 'Usage: aka env [<name>] [--json] | aka env define <name> [--target <target>] [--json]';
-const DEFINE_USAGE = 'Usage: aka env define <name> [--target <target>] [--json]';
-const DEPLOY_USAGE = 'Usage: aka deploy <agent>|all <env> [--target <target>] [--out <folder>] [--json]';
-const GOLIVE_USAGE = 'Usage: aka golive [<agent>] [--env <name>] [--json]';
+const ENV_USAGE = usageOf('env', 'env define');
+const DEFINE_USAGE = usageOf('env define');
+const DEPLOY_USAGE = usageOf('deploy');
+const GOLIVE_USAGE = usageOf('golive');
 
 /** A read the person may not make: the server's labelled refusal as it is ("Deploy · needs read on Deploy (you are …)"),
  *  as `aka models` and `aka keys` print theirs (exit 1). */
@@ -48,7 +52,7 @@ export async function env(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
   if (!v.defined) {
     // the console's line under 4 · Environments when the definitions cannot be read
-    if (ctx.flags.json) { io.out(`${JSON.stringify({ error: v.definedError ?? '' })}\n`); return 1; }
+    if (ctx.flags.json) { io.out(jsonText({ error: v.definedError ?? '' }, io)); return 1; }
     io.err(`${ui.fail(environmentsErrorText(v.definedError ?? 'they could not be read here'))}\n`);
     return 1;
   }
@@ -73,7 +77,7 @@ export async function env(ctx: Ctx): Promise<number> {
   if (json(ctx, { environments: v.defined.environments })) return 0;
   // S2-119 (2-10): the CLI's own line ("Define one with aka env define …"), not the console's "Define one below"
   if (!v.rows.length) { io.out(`  ${ui.grey(NO_ENVIRONMENTS_YET_CLI)}\n`); return 0; }
-  io.out(rows(ui, v.rows.map((r): [string, string] => [r.name, `${r.where.padEnd(Math.max(...v.rows.map((x) => x.where.length)) + 2)}${r.version.padEnd(8)}${connWord(ctx, r)}`])));
+  io.out(`${table(ui, [{ head: 'ENVIRONMENT', style: ui.white }, { head: 'WHERE IT RUNS' }, { head: 'VERSION', style: ui.grey }, { head: 'CONNECTION' }], v.rows.map((r) => [r.name, r.where, r.version, connWord(ctx, r)])).join('\n')}\n`);
   return 0;
 }
 
@@ -175,7 +179,7 @@ export async function golive(ctx: Ctx): Promise<number> {
   // step 2 (S2-73): the selected environment's switches (else this runtime's own), as the console's cards show them
   const sw = goLiveSwitchesFor(v, envSel?.name);
   if (json(ctx, { agent: a ?? null, file, environment: envSel?.name ?? null, environmentSnippet: envSnippet, switches: sw, schedules: (schedules ?? []).map((s) => scheduleLine(s)) })) return 0;
-  if (!a) { io.out(`  ${ui.grey('No agents yet. Build one: aka build <agentname>')}\n`); return 0; }
+  if (!a) { io.out(`  ${ui.grey(`No agents yet. Build one: ${form.newAgent()}`)}\n`); return 0; }
   const dot = a.state === 'Live' ? ui.green('●') : a.state === 'Unreachable' ? ui.amber('●') : ui.grey('○');
   const indent = (s: string) => s.split('\n').map((l) => `    ${l}`).join('\n');
   io.out(`  ${ui.white(`Go live · ${a.agent}`)} ${ui.grey(`· ${file}`)}\n\n`);

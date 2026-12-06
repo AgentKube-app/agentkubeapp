@@ -18,6 +18,8 @@
     "aka": "./dist/bin.js"
   },
   "files": [
+    "LICENSE",
+    "NOTICE",
     "dist",
     "!dist/**/*.map"
   ],

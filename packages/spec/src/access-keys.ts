@@ -3,12 +3,55 @@
 // browser's (harness Access.tsx); the server applies them now, with the same words. Key security (step 2, S2-63): the server
 // keeps secret keys sealed, lists every key masked with its id, and revokes by id.
 
-export type AccessKeyScope = 'widget' | 'mcp' | 'api';
+/** `builder`: the embedded builder's key (`<agent-builder key="…">`): the builder chat and what the element reads to show it,
+ *  nothing else. A secret key, shown once, like `mcp` and `api`; an `api` key never reaches the builder.
+ *  `full`: full access, everything an Owner can do through /api/* except managing API keys (create, revoke, origins, the
+ *  keys list). Only an Owner makes one, it always expires (FULL_KEY_DAYS_DEFAULT, at most FULL_KEY_DAYS_MAX), and it acts
+ *  with the Owner role. */
+export type AccessKeyScope = 'widget' | 'mcp' | 'api' | 'builder' | 'full';
 /** The scopes a key may have, in the console's pill order. */
-export const KEY_SCOPES: readonly AccessKeyScope[] = ['widget', 'mcp', 'api'];
+export const KEY_SCOPES: readonly AccessKeyScope[] = ['widget', 'mcp', 'api', 'builder', 'full'];
 /** The scope pills' words. */
-export const KEY_SCOPE_LABELS: Record<AccessKeyScope, string> = { widget: 'widget', mcp: 'MCP', api: 'API' };
-export const isKeyScope = (s: unknown): s is AccessKeyScope => s === 'widget' || s === 'mcp' || s === 'api';
+export const KEY_SCOPE_LABELS: Record<AccessKeyScope, string> = { widget: 'widget', mcp: 'MCP', api: 'API', builder: 'builder', full: 'full access' };
+export const isKeyScope = (s: unknown): s is AccessKeyScope => s === 'widget' || s === 'mcp' || s === 'api' || s === 'builder' || s === 'full';
+/** The words a wrong scope is refused with: "widget, mcp, api, builder, full or all" (`all`: the four everyday scopes). */
+export const KEY_SCOPES_TEXT = `${KEY_SCOPES.join(', ')} or all`;
+
+/** "All scopes" (`aka keys create --scope all`): a convenience, not a new power. The four everyday scopes; never `full`. */
+export const ALL_SCOPES: readonly AccessKeyScope[] = ['widget', 'mcp', 'api', 'builder'];
+/** The word that asks for ALL_SCOPES. */
+export const ALL_SCOPES_WORD = 'all';
+/** Asked before an all-scopes key is made (the CLI's y/N; the console's amber warning). */
+export const ALL_SCOPES_WARNING = 'This key can open chats from websites, call your MCP servers, run your agents and change them with the builder. Keep it secret; prefer one scope per use.';
+/** Scopes as typed, `all` expanded to ALL_SCOPES (in order, each once). */
+export function expandKeyScopes(scopes: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const s of scopes) for (const x of s === ALL_SCOPES_WORD ? ALL_SCOPES : [s]) if (!out.includes(x)) out.push(x);
+  return out;
+}
+
+/** A full-access key's lifetime in days: 90 unless asked, at most 365. */
+export const FULL_KEY_DAYS_DEFAULT = 90;
+export const FULL_KEY_DAYS_MAX = 365;
+export const FULL_KEY_DAYS_ERROR = `A full-access key expires after 1 to ${FULL_KEY_DAYS_MAX} days (${FULL_KEY_DAYS_DEFAULT} unless you say).`;
+/** The days a full key is asked for (absent: the default), or the refusal's words. */
+export function fullKeyDays(v: unknown): { days: number; error?: undefined } | { days: null; error: string } {
+  if (v === undefined || v === null || v === '') return { days: FULL_KEY_DAYS_DEFAULT };
+  const n = typeof v === 'number' ? v : Number(String(v).trim());
+  return Number.isInteger(n) && n >= 1 && n <= FULL_KEY_DAYS_MAX ? { days: n } : { days: null, error: FULL_KEY_DAYS_ERROR };
+}
+/** Asked before a full-access key is made (the CLI's y/N; the console's red warning); `<date>` is its expiry. */
+export const FULL_KEY_WARNING = 'Full access: this key can do almost everything an Owner can — change settings, members, roles and policy, run and change agents — except manage API keys. Treat it like an Owner\'s password; it expires on <date>.';
+export const fullKeyWarning = (date: string) => FULL_KEY_WARNING.replace('<date>', date);
+/** A full key's expiry: `days` after `from`, as YYYY-MM-DD (it stops working at the start of that day, UTC). */
+export const fullKeyExpiry = (days: number, from = new Date()) => new Date(from.getTime() + days * 86_400_000).toISOString().slice(0, 10);
+/** Whether a key with this expiry (YYYY-MM-DD) has expired at `now`. */
+export const keyExpired = (expires: string | undefined, now = new Date()) => !!expires && now.toISOString().slice(0, 10) >= expires;
+/** The server's refusals for full keys. */
+export const FULL_KEY_OWNER_ONLY = 'Only an Owner can create a full-access key.';
+export const FULL_KEY_NO_AGENTS = 'A full-access key is for every agent; leave its agents empty.';
+export const FULL_KEY_ONLY = 'A full-access key has the full scope only; make other keys for the other scopes.';
+export const keyExpiredText = (date: string) => `This API key expired on ${date}. Make a new one under Settings › API keys.`;
 
 /** The one default label of a key created without one (the console showed "Key", the server wrote "key"). */
 export const DEFAULT_KEY_LABEL = 'Key';
@@ -59,6 +102,10 @@ export const ORIGIN_ADD_OR_REMOVE = 'Name an origin to add or remove: { add } or
 /** The Used by column (fixed). */
 export const ORIGIN_USED_BY = 'widget, embed';
 export const NO_ORIGINS_YET = 'No domains yet: any site can embed once it has a key, and without keys anyone can.';
+/** The embedded builder's snippet carries a builder key (`<agent-builder key="…">`): this placeholder until the person
+ *  pastes one, and the line under the snippet that says where to make it. */
+export const BUILDER_KEY_PLACEHOLDER = 'YOUR_BUILDER_KEY';
+export const BUILDER_KEY_NOTE = `Replace ${BUILDER_KEY_PLACEHOLDER} with a builder key: Settings › API keys › Create key, scope builder. It sits in your page, so put the builder only where the people you mean can open it.`;
 export const NO_KEYS_YET = 'No keys yet. Without a key or a domain restriction, anyone who finds the snippet can open sessions.';
 
 /** The enforce switch: the console's warning while it is off, which is what turning it off exposes. */

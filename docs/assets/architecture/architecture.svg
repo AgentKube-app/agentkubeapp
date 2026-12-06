@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="624" viewBox="0 0 1000 624" role="img" aria-labelledby="title desc">
+  <title id="title">AgentKubeApp architecture</title>
+  <desc id="desc">Browser (console, site widget, hosted chat page) calls the AgentKube.app cloud: Platform API, turn engine, model router and accounts. The model router calls model providers with your keys. Your gateway (tool runner, MCP servers, sandbox per conversation, files, secrets scan, web reading, packages, schedules, previews, /data volume) opens one outbound HTTPS connection to the cloud and reaches your systems only on the hosts a tool lists. The cloud reads and commits agent files in your repository.</desc>
+  <style>
+    .sans { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; }
+    .ink { fill: #182331; }
+    .muted { fill: #63707b; }
+    .accent { fill: #163383; }
+    .shared-ink { fill: #172c66; }
+    .panel { fill: #ffffff; stroke: #dfe0e4; stroke-width: 1; }
+    .node { fill: #f7f7f8; stroke: #dfe0e4; stroke-width: 1; }
+    .tile { fill: #ffffff; stroke: #c9d0e4; stroke-width: 1; }
+    .shared { fill: #e9ecf5; stroke: #8f9ec7; stroke-width: 1; }
+    .tag { font-size: 12px; letter-spacing: 0.09em; }
+    .title { font-size: 12px; font-weight: 600; }
+    .sub { font-size: 11px; }
+    .small { font-size: 10.5px; }
+    .tsub { font-size: 10px; }
+    .flow { fill: none; stroke: #163383; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .flow-dash { fill: none; stroke: #63707b; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 4 4; }
+  </style>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0 H0 V40" fill="none" stroke="#243a48" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+    <marker id="head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M1.5 1.5 L8 5 L1.5 8.5" fill="none" stroke="#163383" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="head-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M1.5 1.5 L8 5 L1.5 8.5" fill="none" stroke="#63707b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <!-- page -->
+  <rect x="0.5" y="0.5" width="999" height="623" rx="8" fill="#fafaf8" stroke="#dfe0e4"/>
+  <rect x="1" y="1" width="998" height="622" rx="8" fill="url(#grid)"/>
+
+  <!-- header -->
+  <circle cx="38" cy="44" r="8" fill="#3050a7" fill-opacity="0.09"/>
+  <circle cx="38" cy="44" r="4" fill="#3050a7"/>
+  <text x="54" y="48" class="mono tag accent" font-weight="600">AGENTKUBEAPP ARCHITECTURE</text>
+  <text x="32" y="82" class="sans ink" font-size="22" font-weight="700" letter-spacing="-0.4">The cloud decides. Your gateway does the work, next to your data.</text>
+
+  <!-- browser -->
+  <rect x="32" y="110" width="180" height="216" rx="8" class="panel"/>
+  <text x="48" y="134" class="mono tag muted">BROWSER</text>
+  <rect x="48" y="148" width="148" height="46" rx="5" class="node"/>
+  <text x="122" y="168" text-anchor="middle" class="mono title ink">Console</text>
+  <text x="122" y="184" text-anchor="middle" class="sans sub muted">build, try, run agents</text>
+  <rect x="48" y="206" width="148" height="46" rx="5" class="node"/>
+  <text x="122" y="226" text-anchor="middle" class="mono title ink">Site widget</text>
+  <text x="122" y="242" text-anchor="middle" class="sans sub muted">w.js on your site</text>
+  <rect x="48" y="264" width="148" height="46" rx="5" class="node"/>
+  <text x="122" y="284" text-anchor="middle" class="mono title ink">Hosted chat page</text>
+  <text x="122" y="300" text-anchor="middle" class="sans sub muted">/chat/&lt;agent&gt;</text>
+
+  <!-- repository -->
+  <rect x="32" y="360" width="180" height="116" rx="8" class="panel"/>
+  <text x="48" y="384" class="mono tag muted">YOUR REPOSITORY</text>
+  <text x="48" y="408" class="mono sub ink">agents/ skills/ tools/</text>
+  <text x="48" y="425" class="mono sub ink">.mcp.json  *.yaml</text>
+  <text x="48" y="442" class="mono sub ink">.agentkubeapp/</text>
+  <text x="48" y="462" class="sans small muted">GitHub or a folder</text>
+
+  <!-- cloud -->
+  <rect x="264" y="110" width="280" height="322" rx="8" class="panel"/>
+  <text x="280" y="134" class="mono tag muted">AGENTKUBE.APP · THE BRAIN</text>
+  <rect x="282" y="148" width="244" height="44" rx="5" class="node"/>
+  <text x="404" y="166" text-anchor="middle" class="mono title ink">Accounts</text>
+  <text x="404" y="182" text-anchor="middle" class="sans sub muted">organizations, members, licences</text>
+  <rect x="282" y="212" width="244" height="48" rx="5" class="node"/>
+  <text x="404" y="232" text-anchor="middle" class="mono title ink">Platform API</text>
+  <text x="404" y="248" text-anchor="middle" class="sans sub muted">/v1, public OpenAPI contract</text>
+  <rect x="282" y="284" width="244" height="56" rx="6" class="shared"/>
+  <text x="404" y="307" text-anchor="middle" class="mono shared-ink" font-size="13" font-weight="600">Turn engine</text>
+  <text x="404" y="325" text-anchor="middle" class="sans sub shared-ink">runs each turn, builds agents</text>
+  <rect x="282" y="364" width="244" height="48" rx="5" class="node"/>
+  <text x="404" y="384" text-anchor="middle" class="mono title ink">Model router</text>
+  <text x="404" y="400" text-anchor="middle" class="sans sub muted">adapters, caching per provider</text>
+  <path d="M404 262 V282" class="flow" marker-end="url(#head)"/>
+  <path d="M404 342 V362" class="flow" marker-end="url(#head)"/>
+
+  <!-- model providers -->
+  <path d="M404 414 V466" class="flow" marker-end="url(#head)"/>
+  <text x="414" y="444" class="mono small muted">your keys</text>
+  <rect x="282" y="468" width="244" height="48" rx="5" class="node"/>
+  <text x="404" y="488" text-anchor="middle" class="mono title ink">Model providers</text>
+  <text x="404" y="504" text-anchor="middle" class="sans sub muted">Anthropic, OpenAI, Gemini, Bedrock, …</text>
+
+  <!-- browser to API -->
+  <path d="M214 236 H280" class="flow" marker-end="url(#head)"/>
+  <text x="247" y="228" text-anchor="middle" class="mono small accent">HTTPS</text>
+
+  <!-- cloud to repository -->
+  <path d="M280 326 H240 V414 H214" class="flow-dash" marker-end="url(#head-muted)"/>
+
+  <!-- your side -->
+  <rect x="636" y="110" width="332" height="438" rx="8" class="panel"/>
+  <text x="652" y="134" class="mono tag muted">YOUR SIDE · THE HANDS</text>
+  <rect x="650" y="148" width="304" height="282" rx="6" class="shared"/>
+  <text x="802" y="172" text-anchor="middle" class="sans shared-ink" font-size="15" font-weight="700">Gateway</text>
+  <text x="802" y="188" text-anchor="middle" class="mono small shared-ink">agentkubeapp/gateway · standard, dev, slim</text>
+
+  <rect x="662" y="196" width="88" height="50" rx="5" class="tile"/>
+  <text x="706" y="217" text-anchor="middle" class="mono small ink" font-weight="600">Tool runner</text>
+  <text x="706" y="233" text-anchor="middle" class="sans tsub muted">TOOL.md tools</text>
+  <rect x="758" y="196" width="88" height="50" rx="5" class="tile"/>
+  <text x="802" y="217" text-anchor="middle" class="mono small ink" font-weight="600">MCP servers</text>
+  <text x="802" y="233" text-anchor="middle" class="sans tsub muted">from .mcp.json</text>
+  <rect x="854" y="196" width="88" height="50" rx="5" class="tile"/>
+  <text x="898" y="217" text-anchor="middle" class="mono small ink" font-weight="600">Sandbox</text>
+  <text x="898" y="233" text-anchor="middle" class="sans tsub muted">per conversation</text>
+
+  <rect x="662" y="254" width="88" height="50" rx="5" class="tile"/>
+  <text x="706" y="275" text-anchor="middle" class="mono small ink" font-weight="600">Files</text>
+  <text x="706" y="291" text-anchor="middle" class="sans tsub muted">uploads, outputs</text>
+  <rect x="758" y="254" width="88" height="50" rx="5" class="tile"/>
+  <text x="802" y="275" text-anchor="middle" class="mono small ink" font-weight="600">Secrets scan</text>
+  <text x="802" y="291" text-anchor="middle" class="sans tsub muted">names, not values</text>
+  <rect x="854" y="254" width="88" height="50" rx="5" class="tile"/>
+  <text x="898" y="275" text-anchor="middle" class="mono small ink" font-weight="600">Web reading</text>
+  <text x="898" y="291" text-anchor="middle" class="sans tsub muted">public pages</text>
+
+  <rect x="662" y="312" width="88" height="50" rx="5" class="tile"/>
+  <text x="706" y="333" text-anchor="middle" class="mono small ink" font-weight="600">Packages</text>
+  <text x="706" y="349" text-anchor="middle" class="sans tsub muted">security check</text>
+  <rect x="758" y="312" width="88" height="50" rx="5" class="tile"/>
+  <text x="802" y="333" text-anchor="middle" class="mono small ink" font-weight="600">Schedules</text>
+  <text x="802" y="349" text-anchor="middle" class="sans tsub muted">fires due runs</text>
+  <rect x="854" y="312" width="88" height="50" rx="5" class="tile"/>
+  <text x="898" y="333" text-anchor="middle" class="mono small ink" font-weight="600">Previews</text>
+  <text x="898" y="349" text-anchor="middle" class="sans tsub muted">files and apps</text>
+
+  <rect x="662" y="374" width="280" height="44" rx="5" class="tile"/>
+  <text x="802" y="393" text-anchor="middle" class="mono small ink" font-weight="600">/data volume</text>
+  <text x="802" y="409" text-anchor="middle" class="sans small muted">identity, sessions/, work/, tools/, .env</text>
+
+  <!-- gateway to your systems -->
+  <path d="M802 432 V478" class="flow" marker-end="url(#head)"/>
+  <text x="812" y="459" class="mono small muted">hosts a tool lists</text>
+  <rect x="650" y="480" width="304" height="48" rx="5" class="node"/>
+  <text x="802" y="500" text-anchor="middle" class="mono title ink">Your systems</text>
+  <text x="802" y="516" text-anchor="middle" class="sans sub muted">APIs and databases</text>
+
+  <!-- the one outbound connection -->
+  <path d="M648 312 H528" class="flow" marker-end="url(#head)"/>
+  <text x="590" y="291" text-anchor="middle" class="mono small accent">dials out</text>
+  <text x="590" y="304" text-anchor="middle" class="mono small accent">HTTPS</text>
+  <text x="590" y="329" text-anchor="middle" class="mono small muted">no inbound</text>
+  <text x="590" y="342" text-anchor="middle" class="mono small muted">port</text>
+
+  <!-- footer -->
+  <text x="32" y="580" class="mono small muted">Arrows start at the side that opens the connection. The gateway's one link carries work in and results back.</text>
+  <text x="32" y="598" class="mono small muted">Without a gateway (Free, Developer), tools run on AgentKube.app.</text>
+</svg>

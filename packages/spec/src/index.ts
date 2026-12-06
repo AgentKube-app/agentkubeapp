@@ -2,7 +2,8 @@ export * from './types.js';
 export { parseAgent, validate, parseTarget, parseDo, parseSequence, splitFrontmatter, parseRule, ruleSentence } from './parse.js';
 export { serializeAgent, stepToMarkdown, targetToString, doToString, sequenceToString } from './serialize.js';
 export { parseSkill, parseProviders, resolveModel } from './skill.js';
-export { PRODUCT_NAME } from './brand.js';
+export { PRODUCT_NAME, PRODUCT_TAGLINE } from './brand.js';
+export { CLI_FORM } from './cli-forms.js';
 export { SECRET_NAME, secretRefs } from './secrets.js';
 export {
   checkSchedules, everySeconds, parseCron, nextCron, nextSlot, slotsBetween, slotText, isTimeZone,
@@ -30,7 +31,9 @@ export {
   type ModelRole, type Vendor, type CardState, type LiveCheck, type ProviderSettingField, type ProviderSettingsSchema,
 } from './provider-settings.js';
 export {
-  KEY_SCOPES, KEY_SCOPE_LABELS, isKeyScope, DEFAULT_KEY_LABEL, keyLabelOf, keyAgents, NO_ORG_FOR_KEY, NO_ORG_FOR_KEY_ERROR, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE,
+  KEY_SCOPES, KEY_SCOPES_TEXT, KEY_SCOPE_LABELS, isKeyScope, ALL_SCOPES, ALL_SCOPES_WORD, BUILDER_KEY_PLACEHOLDER, BUILDER_KEY_NOTE, ALL_SCOPES_WARNING, expandKeyScopes,
+  FULL_KEY_DAYS_DEFAULT, FULL_KEY_DAYS_MAX, FULL_KEY_DAYS_ERROR, fullKeyDays, FULL_KEY_WARNING, fullKeyWarning, fullKeyExpiry, keyExpired, FULL_KEY_OWNER_ONLY,
+  FULL_KEY_NO_AGENTS, FULL_KEY_ONLY, keyExpiredText, DEFAULT_KEY_LABEL, keyLabelOf, keyAgents, NO_ORG_FOR_KEY, NO_ORG_FOR_KEY_ERROR, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE,
   revokeKeyQuestion, revokedKeyText, NO_SUCH_KEY, normalizeOrigin, isEmptyOrigin, ORIGIN_PATTERN, notAnOriginText, originAlreadyAllowedText, originNotListedText,
   addedOriginText, removedOriginText, ORIGIN_ADD_OR_REMOVE, ORIGIN_USED_BY, NO_ORIGINS_YET, NO_KEYS_YET, ENFORCE_OFF_WARNING, ENFORCE_OFF_EXPOSES, enforceStatusText,
   type AccessKeyScope,
@@ -38,8 +41,10 @@ export {
 export {
   GALLERY_SCOPE_LABELS, isGalleryScope, GALLERY_CATEGORIES, GALLERY_CATEGORY_LABELS, isGalleryCategory, type GalleryCategory, GALLERY_NO_CATALOG, GALLERY_NO_TEMPLATES, GALLERY_NO_TOOL_TEMPLATES, GALLERY_CHECK_OK, galleryCheckFailText, galleryCheckLine, galleryPublisherText,
   GALLERY_NAME_STATE_TEXT, GALLERY_CREATE_NOTE, galleryCreateTitle, galleryUseTitle, galleryBindsText, GALLERY_NOT_HERE, GALLERY_SECRET_NOT_CHECKED, GALLERY_TEAMS_NOTE,
+  galleryReadmePath, GALLERY_README_LABEL, GALLERY_README_MAX, GALLERY_README_REQUIRED, galleryReadmeTooLong, galleryReadmeSource, GALLERY_TEAMS_NEVER_SENT, galleryHandoffsText, GALLERY_HANDOFFS_STANDARD, GALLERY_BEFORE_USE, galleryHandoffCount,
   galleryScopeNote, galleryPublishButton, galleryPublishedText, galleryPublishQuestion, GALLERY_NEVER_SENT, GALLERY_NEEDS_HOSTED, galleryTitleOf, galleryScanMessage, galleryDescriptionOf, GALLERY_DESCRIPTION_MAX,
-  galleryReplacesText, GALLERY_UNPUBLISH, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_REFUSED, GALLERY_UNPUBLISH_GLOBAL,
+  galleryReplacesText, GALLERY_UNPUBLISH, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_REFUSED, GALLERY_UNPUBLISH_GLOBAL, galleryMayUnpublish,
+  isGalleryVerification, GALLERY_VERIFIED_BADGE, GALLERY_UNVERIFIED_BADGE, GALLERY_UNVERIFIED_WARNING, GALLERY_UNVERIFIED_ACCEPT, GALLERY_UNVERIFIED_NOT_ACCEPTED, type GalleryBadge, type GalleryVerifiedBy, GALLERY_BADGES, isGalleryBadge, GALLERY_BADGE_AGENTKUBEAPP, galleryOrgBadge, galleryBadgeText, galleryBadgeMark, galleryBadgeOf, GALLERY_PUBLISHED_BY, type GalleryVerification,
   type GalleryScope, type GalleryCheckLike, type GalleryNameState, type GalleryReplaces,
 } from './gallery.js';
 export { SHARED_STEPS_DIR, isMemoryPath, memoryOwner, containsMemoryFolder, instructionsFilePath, memorySettings, type InstructionsPath, type MemorySettings } from './memory-paths.js';

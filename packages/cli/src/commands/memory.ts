@@ -1,5 +1,7 @@
-// `aka <agent> memory`, `… memory accept|dismiss <id>`, `… memory accept|dismiss --all` (§17), and `aka memory` (Settings ›
+// `aka agent <name> memory`, `… memory accept|dismiss <id>`, `… memory accept|dismiss --all` (§17), and `aka memory` (Settings ›
 // Memory: every agent's pending proposals and facts) with `aka memory accept|dismiss --all` (Accept all / Dismiss all).
+import { usageOf } from '../commands.js';
+import { form } from '../grammar.js';
 import { agentMemory, decideMemoryProposals, memoryOverview, memoryProposal, type MemoryDecideAll } from '@agentkubeapp/core';
 import { client, json, oneLine, plural, str, type Ctx } from './context.js';
 
@@ -18,19 +20,19 @@ export async function memory(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
   if (action === 'accept' || action === 'dismiss') {
     if (ctx.flags.all) {
-      if (id) throw ctx.usage(`Usage: aka <agent> memory ${action} --all`);
+      if (id) throw ctx.usage(`Usage: ${form.agent('<name>', 'memory', action, '--all')}`);
       // this agent's open proposals, through the server's bulk action (each passes the gate its own route has)
       const c = client(ctx);
       const open = (await agentMemory(c, agent)).proposed ?? [];
       return printAll(ctx, await decideMemoryProposals(c, action, open.map((p) => ({ agent, id: p.id }))));
     }
-    if (!id || extra.length) throw ctx.usage(`Usage: aka <agent> memory ${action} <id>`);
+    if (!id || extra.length) throw ctx.usage(`Usage: ${form.agent('<name>', 'memory', action, '<id>')}`);
     const r = await memoryProposal(client(ctx), agent, id, action);
     if (json(ctx, r)) return 0;
     io.out(`  ${ui.ok(action === 'accept' ? `Remembered. ${agent} will use it from the next conversation.` : `Dismissed ${id}.`)}\n`);
     return 0;
   }
-  if (action) throw ctx.usage('Usage: aka <agent> memory [accept|dismiss <id> | accept|dismiss --all]');
+  if (action) throw ctx.usage(usageOf('memory'));
   const m = await agentMemory(client(ctx), agent);
   if (json(ctx, m)) return 0;
   const facts = m.files ?? [];
@@ -41,7 +43,7 @@ export async function memory(ctx: Ctx): Promise<number> {
   if (proposed.length) {
     io.out(`\n  ${ui.needs(`${plural(proposed.length, 'proposal')} waiting`)}\n`);
     for (const p of proposed) io.out(`    ${p.id}  "${oneLine(p.text, 80)}"${p.session ? `  ${ui.grey(`· from conversation ${str(p.session)}`)}` : ''}\n`);
-    io.out(`\n  ${ui.grey(`aka ${agent} memory accept <id> · aka ${agent} memory dismiss <id> · … --all`)}\n`);
+    io.out(`\n  ${ui.grey(`${form.agent(agent, 'memory', 'accept', '<id>')} · ${form.agent(agent, 'memory', 'dismiss', '<id>')} · … --all`)}\n`);
   }
   return 0;
 }
@@ -52,7 +54,7 @@ export async function memoryAll(ctx: Ctx): Promise<number> {
   const [, action, ...extra] = ctx.words;
   const usage = 'Usage: aka memory [accept --all | dismiss --all]';
   if (action === 'accept' || action === 'dismiss') {
-    if (!ctx.flags.all || extra.length) throw ctx.usage(`${usage} (one proposal: aka <agent> memory ${action} <id>)`);
+    if (!ctx.flags.all || extra.length) throw ctx.usage(`${usage} (one proposal: ${form.agent('<name>', 'memory', action, '<id>')})`);
     return printAll(ctx, await decideMemoryProposals(client(ctx), action));
   }
   if (action) throw ctx.usage(usage);
@@ -64,7 +66,7 @@ export async function memoryAll(ctx: Ctx): Promise<number> {
   io.out(`  ${ui.white('Pending proposals')}  ${ui.grey(`(${r.pending.length})`)}\n`);
   if (!r.pending.length) io.out(`    ${ui.grey(r.nothingWaiting ?? 'Nothing waiting.')}\n`);
   for (const p of r.pending) io.out(`    ${p.agent}${p.project ? ui.grey(` [${p.project}]`) : ''}  ${p.id}  "${oneLine(p.text, 80)}"  ${ui.grey(`· ${p.src}`)}\n`);
-  if (r.pending.length) io.out(`    ${ui.grey('aka <agent> memory accept|dismiss <id> · aka memory accept|dismiss --all')}\n`);
+  if (r.pending.length) io.out(`    ${ui.grey(`${form.agent('<name>', 'memory', 'accept|dismiss', '<id>')} · aka memory accept|dismiss --all`)}\n`);
   for (const a of r.agents.filter((x) => (x.memory?.files ?? []).length > 0)) {
     io.out(`\n  ${ui.white(a.agent)}${a.project ? ui.grey(` [${a.project}]`) : ''}  ${ui.grey(a.factsText ?? '')}\n`);
     for (const f of a.memory!.files ?? []) io.out(`    • ${oneLine(f.title || f.body, 100)}${f.type ? ui.grey(`  ${f.type}`) : ''}${f.learned ? ui.grey(`  ${str(f.learned).slice(0, 10)}`) : ''}\n`);

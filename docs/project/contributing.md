@@ -24,8 +24,8 @@ Bug reports, fixes, docs and new tools are welcome. The full guide is [`CONTRIBU
 
 ## Rules the build enforces
 
-- **Boundary check** (`npm run boundary`): nothing here imports AgentKubeApp's private packages. An engine plugs in
-  through `@agentkubeapp/engine-api`.
+- **Boundary check** (`npm run boundary`): nothing here imports AgentKubeApp's private packages; every `@agentkubeapp/*`
+  import is one of this repository's packages.
 - **No secrets**: no `.env`, licences, keys, tokens or `.agentkubeapp/` state in commits.
 - **Synthetic data only** in examples and tests.
 - **Images never run as root.**

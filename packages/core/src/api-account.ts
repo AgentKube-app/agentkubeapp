@@ -54,7 +54,8 @@ export const accessView = (c: Client) => c.request<{ keys?: ApiKeyInfo[]; [k: st
 
 // ---- capability 22: Settings › API keys and Domain restrictions (the same routes as the console) ----
 export {
-  KEY_SCOPES, KEY_SCOPE_LABELS, isKeyScope, DEFAULT_KEY_LABEL, keyAgents, NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText,
+  KEY_SCOPES, KEY_SCOPES_TEXT, KEY_SCOPE_LABELS, isKeyScope, ALL_SCOPES, ALL_SCOPES_WARNING, expandKeyScopes, FULL_KEY_DAYS_DEFAULT, FULL_KEY_DAYS_MAX,
+  fullKeyDays, FULL_KEY_WARNING, fullKeyWarning, fullKeyExpiry, DEFAULT_KEY_LABEL, keyAgents, NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText,
   normalizeOrigin, isEmptyOrigin, addedOriginText, removedOriginText, ORIGIN_USED_BY, NO_ORIGINS_YET, ENFORCE_OFF_WARNING, ENFORCE_OFF_EXPOSES, enforceStatusText,
 } from '@agentkubeapp/spec';
 export interface KeysAllowed { allowed: boolean; title: string }
@@ -67,7 +68,7 @@ export interface AccessKeysView {
 /** GET /api/access?view=1: the view plus who may use each control. */
 export const accessKeysView = (c: Client) => c.request<AccessKeysView>('GET', '/api/access?view=1');
 /** POST /api/access/keys: Create key (the answer carries the new key's value, once). */
-export const createAccessKey = (c: Client, body: { label?: string; scopes: string[]; agents: string[] }) => c.request<AccessKeysView & { key: ApiKeyInfo; new_keys?: ApiKeyInfo[] }>('POST', '/api/access/keys', body);
+export const createAccessKey = (c: Client, body: { label?: string; scopes: string[]; agents: string[]; expires_days?: number }) => c.request<AccessKeysView & { key: ApiKeyInfo; new_keys?: ApiKeyInfo[] }>('POST', '/api/access/keys', body);
 /** DELETE /api/access/keys/<key>: Revoke (by the key's value, as the console). */
 export const revokeAccessKey = (c: Client, id: string) => c.request<AccessKeysView>('DELETE', `/api/access/keys/${encodeURIComponent(id)}`);
 /** POST /api/access/origins {add} / {remove}: the server normalises the origin and refuses a duplicate. */

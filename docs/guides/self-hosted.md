@@ -2,6 +2,10 @@
 
 About 5 minutes to read. How a self-hosted runtime is activated, licensed and kept the same across reinstalls.
 
+> **Note**
+> The runtime image is private and not publicly available today. AgentKube.app provides it to Enterprise customers by
+> agreement. The gateway (`agentkubeapp/gateway`) is public: see [Connect your gateway](connect-gateway.md).
+
 **On this page**
 
 - [What you need](#what-you-need)
@@ -15,7 +19,7 @@ About 5 minutes to read. How a self-hosted runtime is activated, licensed and ke
 
 ## What you need
 
-- An Enterprise agreement and credentials for AgentKube.app's private registry.
+- An Enterprise agreement with AgentKube.app, which provides the runtime image.
 - Docker, Podman, Kubernetes or OpenShift.
 - A repository for your agent folder, and a key vault or a mounted secret folder.
 - Outbound HTTPS to `agentkube.app` and to your model providers (not needed when air-gapped).
@@ -32,10 +36,9 @@ you. See [Deploy](deploy.md).
 A new runtime is **locked** (everyone read-only) until an Owner activates it.
 
 1. Open the runtime's console and sign in as an Owner of your organization.
-2. In **Settings**, select **Connect to AgentKubeApp**.
-3. The runtime registers a one-time activation code with AgentKube.app and sends you there to sign in.
-4. Check the **organization**, the **runtime id** and the **key fingerprint**, then confirm.
-5. You return to the console. The runtime has its licence and unlocks.
+2. With no licence yet, the runtime registers a one-time activation code with AgentKube.app and sends you there.
+3. Check the **organization**, the **runtime id** and the **key fingerprint**, then confirm.
+4. You return to the console. The runtime has its licence and unlocks.
 
 Activation codes expire, and the first runtime to register a code owns it. Activation is rate-limited.
 
@@ -64,11 +67,11 @@ use an offline licence as a fallback.
 
 | What you see | What to do |
 |---|---|
-| `activation needed: AgentKubeApp has not registered this runtime` | An Owner activates it as above. |
+| `activation needed: AgentKubeApp has not registered this runtime (<id>)` | An Owner activates it as above. |
 | `no control plane configured (AGENTKUBEAPP_CONTROL_URL)` | The runtime has no AgentKube.app address. Use the compose file from **Deploy**, or use an offline licence. |
 | `no writable secret store for the new runtime key` | Set `AGENTKUBEAPP_RUNTIME_PRIVATE_KEY` from your vault, or mount a writable folder at `AGENTKUBEAPP_SECRETS_DIR`. |
 | `AGENTKUBEAPP_SECRETS_DIR ... is inside the agent folder` | Mount the secrets somewhere else. |
-| `license.state` is `expired` or `bad signature` in `/api/health` | Reconnect from **Settings**, or ask for a new offline licence. |
+| `license.state` is `expired` or `bad signature` in `/api/health` | The runtime fetches the current licence from AgentKube.app on its own; check outbound HTTPS, sign in again as an Owner, or ask for a new offline licence. |
 
 ## Related
 

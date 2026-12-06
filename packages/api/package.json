@@ -24,6 +24,8 @@
     "./openapi.yaml": "./openapi.yaml"
   },
   "files": [
+    "LICENSE",
+    "NOTICE",
     "dist",
     "openapi.yaml",
     "!dist/**/*.map",
@@ -43,5 +45,8 @@
     "@types/node": "^20.14.0",
     "typescript": "^5.5.0",
     "vitest": "^2.0.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

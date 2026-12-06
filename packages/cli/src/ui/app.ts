@@ -36,7 +36,7 @@ export interface AppOptions {
   run: (words: string[], io: AppIo) => Promise<number>;
   /** True for the commands after which the header is read again (sign-in, a new agent…). */
   refreshAfter?: (words: string[]) => boolean;
-  /** A command to run as soon as the app opens (`aka <agent> chat` from the shell); `leave` closes the app after it. */
+  /** A command to run as soon as the app opens (`aka agent <name> chat` from the shell); `leave` closes the app after it. */
   start?: { words: string[]; leave: boolean };
 }
 
@@ -181,8 +181,9 @@ export function runApp(o: AppOptions): Promise<number> {
     write(`${ui.blue(SYM.prompt)} ${wrapLine(line, size().cols, 2)}\n`);
     const t = line.trim();
     if (t === '/exit') { leave(0); return; }
-    let words = t === '/help' ? ['help'] : splitLine(t);
-    if (t.startsWith('/') && t !== '/help') { write(`${ui.fail(`Unknown: ${t}.`)} ${ui.grey('Type /help, or /exit to leave.')}\n\n`); return; }
+    // every command works with or without a leading `/` (`/agents` is `agents`); `/` alone lists them, as `/help` does.
+    // An unknown word is answered by the command line itself ("Unknown command …"), the same as in the shell.
+    let words = t === '/' || t === '/help' ? ['help'] : splitLine(t.startsWith('/') ? t.slice(1) : t);
     if (words[0] === 'aka' || words[0] === 'agentkubeapp') words = words.slice(1);
     if (!words.length) return;
     running = true;

@@ -1,4 +1,6 @@
 // `aka projects` (§6.2) and `aka project <name>` (capability 5: a readable summary; `--json` the raw object).
+import { nextLine, table, titleLine } from '../ui/layout.js';
+import { form } from '../grammar.js';
 import type { Ui } from '../ui/index.js';
 import { fields, json, plural, rows, str, when, type Ctx } from './context.js';
 
@@ -28,11 +30,10 @@ export async function projects(ctx: Ctx): Promise<number> {
   const r = await ctx.sdk().projects();
   if (json(ctx, r)) return 0;
   const { ui } = ctx;
-  if (!r.projects.length) { ctx.io.out(`  No projects yet. ${ui.grey('aka new project <name>')}\n`); return 0; }
-  ctx.io.out(rows(ui, r.projects.map((p): [string, string] => {
-    const agents = Array.isArray(p.agents) ? plural(p.agents.length, 'agent') : '';
-    const meta = [agents, str(p.type), ownRepo(p) ? `repo ${ownRepo(p)}` : '', p.slug === r.default || p.default === true ? 'default' : ''].filter(Boolean);
-    return [str(p.slug ?? p.name), ui.grey(meta.join(' · '))];
-  })));
+  if (!r.projects.length) { ctx.io.out(`  No projects yet. ${ui.grey(form.newProject())}\n`); return 0; }
+  // a table under headings
+  ctx.io.out(`${titleLine(ui, 'Projects', r.projects.length)}\n\n${table(ui, [{ head: 'PROJECT', style: ui.white }, { head: 'AGENTS', style: ui.grey }, { head: 'TYPE', style: ui.grey }, { head: 'WHERE FILES ARE KEPT' }],
+    r.projects.map((p) => [`${str(p.slug ?? p.name)}${p.slug === r.default || p.default === true ? ' (default)' : ''}`, Array.isArray(p.agents) ? String(p.agents.length) : '', str(p.type), ownRepo(p) ? `repo ${ownRepo(p)}` : 'your workspace'])).join('\n')}\n`);
+  ctx.io.out(`\n${nextLine(ui, ['Open one', 'aka project <name>'], ['New', form.newProject()])}\n`);
   return 0;
 }

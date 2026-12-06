@@ -21,7 +21,11 @@ export function wrapPrinted(line: string, cols: number): string {
   if (!(cols > 0) || width(line) <= cols || OTHER_CONTROL.test(line)) return line;
   const plain = line.replace(SGR, '');
   const lead = /^( *)((?:[✗✓┃•◆↳›!]|\d+\.) )?/.exec(plain)!;
-  const hang = ' '.repeat(Math.min(lead[0].length, 12));
+  // "label   value" lines (fields, help groups, agent types): the next part goes under the value, not back to the edge.
+  // The value column is the end of the last run of 2+ spaces that starts within the first 40 columns.
+  let valueAt = 0;
+  for (const m of plain.matchAll(/\S( {2,})(?=\S)/g)) { if (m.index! + 1 <= 40) valueAt = m.index! + 1 + m[1].length; }
+  const hang = ' '.repeat(valueAt && valueAt <= cols - 20 ? valueAt : Math.min(lead[0].length, 40));
   const words = line.split(/(?<= )/);
   const out: string[] = [];
   let cur = '';

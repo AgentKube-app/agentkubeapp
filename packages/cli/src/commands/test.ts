@@ -1,12 +1,14 @@
-// `aka test <agent> [<case>] [--yes] [--json]` (step 2, S2-90): run a test case on an agent for real, the console's Tests ›
+// `aka agent <name> test [<case>] [--yes] [--json]` (step 2, S2-90): run a test case on an agent for real, the console's Tests ›
 // a case › Re-run. The server's estimate first (its words, the same as the console's confirm), then y/N (--yes answers y);
 // nothing is spent before yes. Then the run's progress, and each case's verdict when it ends (`aka tests <case> <run>`
 // shows the run). With several cases for the agent and none named, the cases are listed: name one (the console re-runs one
 // case at a time).
+import { usageOf } from '../commands.js';
+import { form } from '../grammar.js';
 import { ApiError, startTestRun, testJob, testRunEstimate, type TestJobInfo } from '@agentkubeapp/core';
 import { client, json, type Ctx } from './context.js';
 
-const USAGE = 'Usage: aka test <agent> [<case>] [--yes] [--json]';
+const USAGE = usageOf('test');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function test(ctx: Ctx): Promise<number> {
@@ -18,7 +20,7 @@ export async function test(ctx: Ctx): Promise<number> {
   const est = await testRunEstimate(c, agent, name).catch((e: unknown) => { throw plain(e); });
   if (!name && est.cases.length > 1) {
     if (json(ctx, { agent, cases: est.cases, needCase: true })) return 2;
-    io.out(`  ${agent} has ${est.cases.length} test cases: ${est.cases.join(', ')}.\n  Name one: ${ui.white(`aka test ${agent} <case>`)}\n`);
+    io.out(`  ${agent} has ${est.cases.length} test cases: ${est.cases.join(', ')}.\n  Name one: ${ui.white(form.agent(agent, 'test', '<case>'))}\n`);
     return 2;
   }
   const one = name ?? est.cases[0];

@@ -1,13 +1,14 @@
 # Configuration
 
-Settings files in the agent folder, and environment variables for the runtime and the gateway.
+Settings files in the agent folder, and environment variables for the `aka` CLI, the gateway and the enterprise runtime.
 
 **On this page**
 
 - [Settings files](#settings-files)
 - [runtime.yaml](#runtimeyaml)
+- [CLI environment](#cli-environment)
+- [Gateway environment](#gateway-environment)
 - [Runtime environment](#runtime-environment)
-- [Connector environment](#connector-environment)
 - [Related](#related)
 
 ## Settings files
@@ -30,7 +31,7 @@ org:
 access:
   allowed_origins: [https://northwind.health, https://*.northwind.health]
   enforce_origins: true
-  keys: []                     # API keys: widget, mcp or api scope
+  keys: []                     # API keys: widget, mcp, api, builder or full scope (full: with expires)
 orchestration:
   max_workers_at_once: 4
   max_workers_per_conversation: 20
@@ -48,15 +49,30 @@ features:
 
 The values shown for `orchestration`, `telemetry`, `files` and `memory.keep_daily_days` are the defaults. Digests are written only for agents with `builder.memoryDaily: true` (see the agent file reference, "Memory").
 
-## Runtime environment
-
-For the self-hosted runtime image. The gateway ignores these.
+## CLI environment
 
 | Variable | Meaning |
 |---|---|
-| `PORT` | HTTP port, `4000` in the image |
-| `AGENTKUBEAPP_FOLDER` | The agent folder, `/data` in the image |
-| `AGENTKUBEAPP_DATA_DIR` | The runtime's own state, `/var/lib/agentkubeapp` in the image |
+| `AGENTKUBEAPP_HOME` | The CLI's folder (token, key pair, `config.json`), `~/.agentkubeapp` when unset |
+| `AGENTKUBEAPP_BASE` | The API base, `https://agentkube.app/console` when unset; `--base <url>` sets it for one command |
+| `NO_COLOR` | No colour; `aka config colour off` does the same |
+
+`aka config` shows the local settings; `aka config project <slug>` sets the current project.
+
+## Gateway environment
+
+See [Container types](../concepts/container-types.md#ports-env-and-volumes): `AGENTKUBEAPP_PAIR`, `AGENTKUBEAPP_URL`,
+`AGENTKUBEAPP_SANDBOX`, `AGENTKUBEAPP_FILES_KEEP_DAYS`, `AGENTKUBEAPP_NPM_REGISTRY`, `AGENTKUBEAPP_PIP_INDEX`.
+
+## Runtime environment
+
+For the enterprise runtime when self-hosted (not part of this repository). The gateway ignores these.
+
+| Variable | Meaning |
+|---|---|
+| `PORT` | HTTP port, `4000` by default |
+| `AGENTKUBEAPP_FOLDER` | The agent folder |
+| `AGENTKUBEAPP_DATA_DIR` | The runtime's own state |
 | `AGENTKUBEAPP_SECRETS_DIR` | A mounted folder holding `runtime-private-key` and `session-secret` |
 | `AGENTKUBEAPP_RUNTIME_PRIVATE_KEY`, `AGENTKUBEAPP_SESSION_SECRET` | The same two secrets, from your vault |
 | `AGENTKUBEAPP_CONTROL_URL` | The AgentKube.app address for sign-in, activation and check-in |
@@ -71,11 +87,6 @@ For the self-hosted runtime image. The gateway ignores these.
 A `.env` in the agent folder never sets the trust settings above: the control URL, `AGENTKUBEAPP_AUTH`, the data and
 secrets folders, the two secrets, and `AGENTKUBEAPP_LICENSE_REQUIRED`. They come only from the container's environment
 or your vault.
-
-## Connector environment
-
-See [Container types](../concepts/container-types.md#ports-env-and-volumes): `AGENTKUBEAPP_PAIR`, `AGENTKUBEAPP_URL`,
-`AGENTKUBEAPP_SANDBOX`, `AGENTKUBEAPP_FILES_KEEP_DAYS`, `AGENTKUBEAPP_NPM_REGISTRY`, `AGENTKUBEAPP_PIP_INDEX`.
 
 ## Related
 

@@ -184,7 +184,8 @@ export const BEDROCK_NOTICE = 'Credentials: AWS_ACCESS_KEY_ID and AWS_SECRET_ACC
 
 /** A vendor plug's settings schema, from its shipped registry entry. */
 export function providerSettingsSchema(e: { id: string; name: string; protocol: string; base_url?: string; api_key_env?: string; region?: string; note?: string }): ProviderSettingsSchema {
-  const note = e.note?.split('\n')[0] ?? '';
+  // the whole note, on one line (not only its first line): the console's Add a provider and `aka models registry` show all of it
+  const note = (e.note ?? '').replace(/\s+/g, ' ').trim();
   const base: ProviderSettingField = { key: 'base_url', label: 'Base URL', type: 'url', required: false, ...(e.base_url ? { default: e.base_url } : {}), form: false };
   const region: ProviderSettingField[] = e.region !== undefined || e.protocol === 'bedrock-converse' ? [{ key: 'region', label: 'Region', type: 'text', required: false, ...(e.region ? { default: e.region } : {}), form: false }] : [];
   if (e.protocol === 'bedrock-converse') return { id: e.id, name: e.name, protocol: e.protocol, note, fields: [base, ...region], notice: BEDROCK_NOTICE, addable: false };

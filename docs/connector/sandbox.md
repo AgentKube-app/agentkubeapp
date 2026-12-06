@@ -1,7 +1,8 @@
 # The conversation sandbox: isolation modes and how to run the gateway sealed
 
-Every conversation's tool runs happen in a sandbox of their own inside the gateway container (`agentkubeapp/gateway`).
-The Connector page shows which mode the gateway is in (`meta.hello` reports `isolation: "sealed"` or `"weak"`).
+Every conversation's tool runs happen in a sandbox of their own inside the gateway container (`agentkubeapp/gateway`,
+the standard and dev tags; the slim tag has no sandbox). **Settings** › **Engine and gateway** shows which mode each
+gateway is in: **Sealed**, or **Weaker isolation: this host does not allow sandboxes**. `aka gateway status` shows it too.
 
 | Mode | When | What a tool run gets |
 |---|---|---|
@@ -22,7 +23,9 @@ allows only inside such a namespace). It does **not** turn the filter off: `--se
 also work, but it removes Docker's whole system-call filter for everything in the gateway. What is in the profile and
 which Docker version it follows: `containers/gateway/seccomp/README.md`.
 
-The profile is inside the image. Save it once next to your run command:
+The **Docker command** and **Podman command** from **Pair a gateway** already save the profile and use it (the standard
+tag always; the dev tag when **Seccomp sandbox** is ticked), and so does `aka gateway install`. To add it by hand: the
+profile is inside the image. Save it once next to your run command:
 
 ```bash
 docker run --rm --entrypoint cat agentkubeapp/gateway /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json
@@ -51,7 +54,7 @@ volumes:
   agentkubeapp-gateway:
 ```
 
-Then `docker compose up -d --force-recreate connector`. Our own test stacks do the same.
+Then `docker compose up -d --force-recreate gateway`.
 
 ### Podman (rootless or not)
 
@@ -86,7 +89,7 @@ spec:
           type: Localhost
           localhostProfile: agentkube-seccomp.json   # relative to the kubelet's seccomp folder
       containers:
-        - name: connector
+        - name: gateway
           image: agentkubeapp/gateway
           securityContext: { allowPrivilegeEscalation: true }   # akc-drop switches to the tools user (file capabilities)
           volumeMounts: [{ name: data, mountPath: /data }]
@@ -100,7 +103,7 @@ the setuid/setgid file capabilities, and nothing else. The pod still runs as use
 
 ### Checking it
 
-The Connector page shows **Sealed**. The gateway's log says `sandbox: sealed (bubblewrap, tools user)`; weak mode
+**Settings** › **Engine and gateway** shows **Sealed**. The gateway's log says `sandbox: sealed (bubblewrap, tools user)`; weak mode
 says `sandbox: weak (a user of its own for each conversation, no namespaces)`, with the reason bubblewrap could not
 start just before it. If the profile is in place and the gateway is still weak, the host blocks unprivileged user
 namespaces: for example `user.max_user_namespaces=0`, or Ubuntu's AppArmor setting
@@ -122,7 +125,7 @@ conversation.
 
 ## Limits of one tool call (memory, video)
 
-Each call runs with these limits (the Connector page's sandbox settings change the first two):
+Each call runs with these limits (the gateway's sandbox settings change the first two):
 
 - **Memory: `callMemoryMb`, default 1024 MB.** This is the resident memory of the call's whole process tree, checked
   every 0.4 s; a call over it is stopped with "the tool used more than … MB of memory".
@@ -130,7 +133,7 @@ Each call runs with these limits (the Connector page's sandbox settings change t
 - **Data size (address space reserved): 4 × the memory limit, at least 4 GB, at most 32 GB** (`prlimit --data`). It is
   only a backstop against a runaway allocation. It used to equal the memory limit, which counts reserved address space,
   not memory in use: x264 encoding 1080×1920 with its default threads reserves well over 1 GB while using about 700 MB,
-  and every short video failed with `x264 [error]: malloc … failed` (Initial demos, sv-21).
+  and short videos failed with `x264 [error]: malloc … failed`.
   The caveat: the resident check runs every 0.4 s, so a call that allocates very fast can go past `callMemoryMb` for up
   to that long before it is stopped, as far as the data-size limit (4 × the memory limit) allows. Size the gateway's own
   memory (and `budgetPct`) with that burst in mind.
@@ -139,7 +142,7 @@ Each call runs with these limits (the Connector page's sandbox settings change t
 Video tools: a 15-second 1080×1920 captioned slideshow (5 slides, 3 s each) encodes within the default limits with
 x264's defaults (about 700 MB resident on a 10-core host; more cores mean more threads and more memory). For headroom,
 encode with `-preset veryfast -threads 2 -tune stillimage` (about 240 MB, the same 9 s). Checked live in the image as
-`--user 12345:0`: `sh containers/gateway/checks/video.sh` (before and after the data-size change).
+`--user 12345:0`: `sh containers/gateway/checks/video.sh`.
 
 ## State that outlives a conversation
 
@@ -161,7 +164,7 @@ each run (under the work folder's `.tmp/`, removed after the run), so a tool cal
 A gateway started as an arbitrary user id that is not in the group `tools` (for example `docker run --user 12345:0`)
 cannot hand a conversation's folder to the tools user, so it cannot run tools as a separate user. By default every tool
 run is then refused with a message that says so (`tools cannot run: this gateway runs as user id …`). Run the image's own
-user (the default; the akv3 compose does), or opt in with **`AGENTKUBEAPP_SANDBOX_SAME_UID=1`**: tools then run as the
+user (the default), or opt in with **`AGENTKUBEAPP_SANDBOX_SAME_UID=1`**: tools then run as the
 gateway's own user (weak, logged as `this user is not in the group tools`), which means **a tool can read everything that
 user can, including the gateway's keys and secrets under `/data`**. Use it only where every tool is trusted.
 
@@ -174,10 +177,10 @@ on the host. Both need the host's owner to install the runtime, and many managed
   bug reachable from a tool is far less likely to reach the host. Install `runsc`, register it with Docker, then
   `docker run --runtime=runsc ... agentkubeapp/gateway`. On Kubernetes, a `RuntimeClass` (GKE Sandbox:
   `runtimeClassName: gvisor`). gVisor applies its own system-call filtering, so the seccomp profile above is not needed;
-  check which mode the Connector page shows, and expect some I/O-heavy tools (builds, Chromium) to be slower.
+  check which mode **Settings** › **Engine and gateway** shows, and expect some I/O-heavy tools (builds, Chromium) to be slower.
 - **sysbox (`sysbox-runc`)**: the container gets its own user namespace, its root mapped to an unprivileged host user,
   so even an escape from the container lands as nobody on the host. `docker run --runtime=sysbox-runc ...
-  agentkubeapp/gateway`; on Kubernetes, sysbox's `RuntimeClass`. Check the Connector page shows Sealed.
+  agentkubeapp/gateway`; on Kubernetes, sysbox's `RuntimeClass`. Check that **Settings** › **Engine and gateway** shows Sealed.
 
 Either way the gateway's own rules stay the same: it runs as user 1001, writes only `/data`, and each conversation still
 gets its sandbox inside.
