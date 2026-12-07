@@ -4,23 +4,24 @@
 #   curl -fsSL https://agentkube.app/install.sh | sh
 #
 # 1. Node.js: checks for Node.js 20 or later. It never installs Node.js.
-# 2. AgentKubeApp CLI: downloads this repository as a tarball into ~/.agentkubeapp/src and runs scripts/install-cli.sh
-#    from it, which builds the CLI and links it into a user-owned npm prefix ($NPM_PREFIX, else ~/.npm-global).
+# 2. AgentKubeApp CLI: installs the published npm package `agentkubeapp` (the latest release, or $AKA_VERSION) into a
+#    user-owned npm prefix ($NPM_PREFIX, else ~/.npm-global). The same files as on npm, with provenance; no build.
 # 3. Ready: adds the prefix's bin folder to your shell profile, once.
 #
-# Safe to run again: it replaces ~/.agentkubeapp/src with the latest copy and rebuilds in place.
-# Environment: AKA_REPO_TARBALL (the tarball's address, for testing), NPM_PREFIX, NO_COLOR.
+# Safe to run again: it updates aka to the latest release (or to $AKA_VERSION). An older install that was built from
+# source (~/.agentkubeapp/src) is replaced.
+# Environment: AKA_VERSION (a version such as 0.1.0, or a tag; default latest), NPM_PREFIX, NO_COLOR. npm's own
+# settings apply too, such as NPM_CONFIG_REGISTRY.
+# To build from source instead, clone the repository and run scripts/install-cli.sh.
 # The whole script is one function called on the last line, so a partly downloaded copy never runs.
 set -eu
-
-AKA_DEFAULT_TARBALL='https://codeload.github.com/AgentKube-app/agentkubeapp/tar.gz/refs/heads/main'
 
 aka_install() {
   home=${HOME:?HOME is not set}
   base="$home/.agentkubeapp"
   src="$base/src"
   log="$base/install.log"
-  tarball=${AKA_REPO_TARBALL:-$AKA_DEFAULT_TARBALL}
+  want=${AKA_VERSION:-latest}
   prefix=${NPM_PREFIX:-"$home/.npm-global"}
   bin="$prefix/bin"
 
@@ -80,30 +81,24 @@ aka_install() {
 
   # ---- [2/3] AgentKubeApp CLI -----------------------------------------------------------------------------------------
   step 2/3 'AgentKubeApp CLI'
+  case "$want" in ''|-*|*[!A-Za-z0-9.+-]*) fail "AKA_VERSION is not a version or tag: $want" ;; esac
   mkdir -p "$base" || fail "Cannot create $(tilde "$base")."
-  tmp=$(mktemp -d "$base/download.XXXXXX") || fail "Cannot create a folder in $(tilde "$base")."
-  trap 'rm -rf "$tmp"' EXIT
-  trap 'rm -rf "$tmp"; exit 1' INT TERM
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "$tarball" -o "$tmp/src.tar.gz" </dev/null || fail "The download failed: $tarball"
-  elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$tmp/src.tar.gz" "$tarball" </dev/null || fail "The download failed: $tarball"
-  else
-    fail 'curl or wget is needed to download the CLI.'
+  mkdir -p "$prefix" || fail "Cannot create $(tilde "$prefix"). Set NPM_PREFIX to a folder you own."
+  [ -w "$prefix" ] || fail "$(tilde "$prefix") is not writable. Set NPM_PREFIX to a folder you own."
+  pkg="$prefix/lib/node_modules/agentkubeapp"
+  # An older install built from source is a link into ~/.agentkubeapp/src: remove the link and that copy first.
+  if [ -L "$pkg" ]; then
+    rm -f "$pkg" "$bin/aka" "$bin/agentkubeapp" || fail "Cannot remove the previous install in $(tilde "$prefix")."
   fi
-  mkdir "$tmp/src"
-  tar -xzf "$tmp/src.tar.gz" -C "$tmp/src" --strip-components=1 </dev/null || fail "The download is not a readable tarball: $tarball"
-  [ -f "$tmp/src/scripts/install-cli.sh" ] || fail "The download has no scripts/install-cli.sh: $tarball"
-  # Replace the previous copy only once the new one is complete.
   rm -rf "$src" || fail "Cannot remove the previous copy in $(tilde "$src")."
-  mv "$tmp/src" "$src" || fail "Cannot move the new copy to $(tilde "$src")."
-  # The build's own output goes to the log; stdin is /dev/null so nothing reads the rest of this script from the pipe.
-  if ! NPM_PREFIX="$prefix" sh "$src/scripts/install-cli.sh" >"$log" 2>&1 </dev/null; then
+  # npm's output goes to the log; stdin is /dev/null so nothing reads the rest of this script from the pipe. The prefix
+  # is given for this one command only (in its environment), so no npm config, user or global, is changed.
+  if ! NPM_CONFIG_PREFIX="$prefix" npm install --global --no-fund --no-audit --no-update-notifier "agentkubeapp@$want" >"$log" 2>&1 </dev/null; then
     tail -n 20 "$log" >&2 || true
-    fail "The build failed. The full log is in $(tilde "$log")."
+    fail "Installing agentkubeapp@$want from npm failed. The full log is in $(tilde "$log")."
   fi
-  [ -x "$bin/aka" ] || fail "aka was not linked into $(tilde "$bin"). The full log is in $(tilde "$log")."
-  ver=$(node -p "require(process.argv[1]).version" "$src/packages/cli/package.json" 2>/dev/null </dev/null) || ver=''
+  [ -x "$bin/aka" ] || fail "aka was not installed into $(tilde "$bin"). The full log is in $(tilde "$log")."
+  ver=$(node -p "require(process.argv[1]).version" "$pkg/package.json" 2>/dev/null </dev/null) || ver=''
   ok "Installed aka${ver:+ $ver} in $(tilde "$bin")"
 
   # ---- [3/3] Ready ----------------------------------------------------------------------------------------------------
