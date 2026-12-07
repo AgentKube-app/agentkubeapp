@@ -1,16 +1,37 @@
+# Checks on every push to a sync branch (sync/**), on every pull request into main, and on main itself.
+#   build-test         install, boundary, build, every package's tests, one version everywhere       blocks
+#   images             build each image (gateway standard + dev, slim, cli), start it, then scan it    build blocks; scan reports
+#   audit              npm audit: what users install (runtime) and the dev/test tools                  reports
+#   dependency-review  on pull requests: new dependencies with known vulnerabilities or bad licences   reports
+#   codeql             static analysis of the JavaScript/TypeScript; findings go to the Security tab   reports
+#   report             one table of what passed, on the run's summary page
+# Report mode: the vulnerability checks show their findings and do not stop a merge. To make them block fixable HIGH
+# and CRITICAL findings, set BLOCK_ON_FINDINGS to 'true' below (one line), and add those jobs to the branch rules.
+# Third-party actions are pinned to full commit SHAs; the comment beside each is the release it points at.
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, 'sync/**']
   pull_request:
+    branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BLOCK_ON_FINDINGS: 'false'
+  # Trivy, pinned by digest (0.77.0); run as a container, not a third-party action.
+  TRIVY: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -19,8 +40,174 @@ jobs:
       - run: npm run test:boundary
       - run: npm run build
       - run: npm test
-  connector-image:
+      - name: One version everywhere
+        run: node scripts/version.mjs --check "$(node -p 'require("./packages/cli/package.json").version')"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Build and tests"
+            echo "Version: \`$(node -p 'require("./packages/cli/package.json").version')\` · result: **${{ job.status }}**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [gateway, slim, cli]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build (amd64)
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          case "$IMAGE" in
+            gateway)
+              docker build -f containers/gateway/Containerfile -t agentkubeapp/gateway:ci .
+              docker build -f containers/gateway/Containerfile.dev --build-arg BASE=agentkubeapp/gateway:ci -t agentkubeapp/gateway:ci-dev .
+              echo "TAGS=agentkubeapp/gateway:ci agentkubeapp/gateway:ci-dev" >> "$GITHUB_ENV" ;;
+            slim)
+              docker build -f containers/gateway/Containerfile.slim -t agentkubeapp/gateway:ci-slim .
+              echo "TAGS=agentkubeapp/gateway:ci-slim" >> "$GITHUB_ENV" ;;
+            cli)
+              docker build -f containers/cli/Containerfile -t agentkubeapp/cli:ci .
+              echo "TAGS=agentkubeapp/cli:ci" >> "$GITHUB_ENV" ;;
+          esac
+      - name: Starts, and not as root
+        run: |
+          for img in $TAGS; do
+            case "$img" in
+              agentkubeapp/cli:*) out=$(docker run --rm "$img" --version) ;;
+              *) out=$(docker run --rm "$img" sh -c 'node --check /app/connector.mjs && echo "user $(id -u)"') ;;
+            esac
+            echo "$img: $out"
+            case "$img:$out" in agentkubeapp/cli:*) ;; *"user 1001") ;; *) echo "::error::$img does not run as user 1001"; exit 1 ;; esac
+          done
+      - name: Vulnerability scan (Trivy)
+        run: |
+          fail=0
+          {
+            echo "### Image scan: ${{ matrix.image }}"
+            echo "| Image | Critical | High | of which fixable | Medium |"
+            echo "|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for img in $TAGS; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$RUNNER_TEMP:/out" "$TRIVY" image \
+              --quiet --scanners vuln --format json --output /out/scan.json "$img"
+            j="$RUNNER_TEMP/scan.json"
+            n() { jq "[.Results[]?.Vulnerabilities[]? | select($1)] | length" "$j"; }
+            crit=$(n '.Severity=="CRITICAL"'); high=$(n '.Severity=="HIGH"'); med=$(n '.Severity=="MEDIUM"')
+            fix=$(n '(.Severity=="HIGH" or .Severity=="CRITICAL") and (.FixedVersion // "") != ""')
+            echo "| \`$img\` | $crit | $high | $fix | $med |" >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "<details><summary>$img: fixable HIGH and CRITICAL, by package</summary>"
+              echo
+              echo '| Count | Package | Installed | Fixed in |'
+              echo '|---|---|---|---|'
+              jq -r '[.Results[]?.Vulnerabilities[]? | select((.Severity=="HIGH" or .Severity=="CRITICAL") and (.FixedVersion // "") != "")
+                      | [.PkgName, .InstalledVersion, .FixedVersion]] | group_by(.) | map("| \(length) | \(.[0][0]) | \(.[0][1]) | \(.[0][2]) |") | .[]' "$j"
+              echo
+              echo "</details>"
+            } >> "$GITHUB_STEP_SUMMARY"
+            [ "$fix" -eq 0 ] || fail=1
+          done
+          if [ "$fail" = 1 ]; then
+            if [ "$BLOCK_ON_FINDINGS" = "true" ]; then echo "::error::fixable HIGH or CRITICAL vulnerabilities in the image"; exit 1; fi
+            echo "::warning::fixable HIGH or CRITICAL vulnerabilities in the image (report mode: not blocking)"
+          fi
+
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: npm audit
+        run: |
+          npm audit --omit=dev --json > "$RUNNER_TEMP/runtime.json" || true
+          npm audit --json > "$RUNNER_TEMP/all.json" || true
+          row() { jq -r --arg w "$2" '.metadata.vulnerabilities as $v | "| \($w) | \($v.critical // 0) | \($v.high // 0) | \($v.moderate // 0) | \($v.low // 0) |"' "$1"; }
+          {
+            echo "### npm audit"
+            echo "| Dependencies | Critical | High | Moderate | Low |"
+            echo "|---|---|---|---|---|"
+            row "$RUNNER_TEMP/runtime.json" "runtime (what users install)"
+            row "$RUNNER_TEMP/all.json" "all, with dev and test tools"
+            echo
+            echo "<details><summary>Packages with findings (all)</summary>"
+            echo
+            jq -r '.vulnerabilities | to_entries[] | "- `\(.key)` \(.value.severity)\(if .value.fixAvailable then ", fix available" else "" end)"' "$RUNNER_TEMP/all.json"
+            echo
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+          bad=$(jq '(.metadata.vulnerabilities.high // 0) + (.metadata.vulnerabilities.critical // 0)' "$RUNNER_TEMP/runtime.json")
+          if [ "$bad" -gt 0 ]; then
+            if [ "$BLOCK_ON_FINDINGS" = "true" ]; then echo "::error::HIGH or CRITICAL vulnerabilities in runtime dependencies"; exit 1; fi
+            echo "::warning::HIGH or CRITICAL vulnerabilities in runtime dependencies (report mode: not blocking)"
+          fi
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          warn-only: ${{ env.BLOCK_ON_FINDINGS != 'true' }}
+          comment-summary-in-pr: always
+          show-patched-versions: true
+
+  codeql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: javascript-typescript
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+
+  report:
+    if: always()
+    needs: [build-test, images, audit, dependency-review, codeql]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: docker build -f containers/gateway/Containerfile.slim -t agentkubeapp/gateway:ci-slim .
+      - name: Overview
+        env:
+          R_BUILD: ${{ needs.build-test.result }}
+          R_IMAGES: ${{ needs.images.result }}
+          R_AUDIT: ${{ needs.audit.result }}
+          R_DEPS: ${{ needs.dependency-review.result }}
+          R_CODEQL: ${{ needs.codeql.result }}
+        run: |
+          mode=$([ "$BLOCK_ON_FINDINGS" = "true" ] && echo "blocking" || echo "report only")
+          {
+            echo "## Check report for \`${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}\` at \`${GITHUB_SHA::7}\`"
+            echo "| Check | Result | Blocks a merge |"
+            echo "|---|---|---|"
+            echo "| Build and tests | $R_BUILD | yes |"
+            echo "| Images build and start | $R_IMAGES | yes |"
+            echo "| Image vulnerability scan | see the image tables below | $mode |"
+            echo "| npm audit | $R_AUDIT | $mode |"
+            echo "| Dependency review (pull requests) | $R_DEPS | $mode |"
+            echo "| CodeQL (Security tab) | $R_CODEQL | report only |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$R_BUILD" = success ] && [ "$R_IMAGES" = success ]

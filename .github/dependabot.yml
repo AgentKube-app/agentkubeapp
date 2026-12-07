@@ -1,0 +1,30 @@
+# Dependabot opens pull requests for updates; each one runs the full ci checks before it can be merged.
+# Weekly, grouped, so it is a few pull requests a week, not one per package.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      runtime:
+        dependency-type: production
+      dev-tools:
+        dependency-type: development
+  - package-ecosystem: docker
+    directories:
+      - /containers/gateway
+      - /containers/cli
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ['*']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

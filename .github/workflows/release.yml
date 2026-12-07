@@ -1,14 +1,25 @@
-# The release: one version for the four npm packages and the Docker Hub images, started by hand from the Actions tab.
-#   gate     the commit is on main, CI passed on it, and every package says the version asked for
-#   npm      @agentkubeapp/spec, @agentkubeapp/api, @agentkubeapp/core, then agentkubeapp (the CLI), with provenance,
-#            through npm trusted publishing (no npm token); a version already on npm is skipped, so a re-run is safe
+# The release: one version for the four npm packages and the Docker Hub images.
+# It starts on its own when CI passes on main and the version in package.json is not on npm yet (a merged pull request
+# that changed the version); any other CI run on main ends at the gate with "nothing to release". It can also be started
+# by hand from the Actions tab (Run workflow, with the version).
+#   gate     the commit is on main, CI passed on it, every package says the version, and that version is new
+#   npm      @agentkubeapp/spec, @agentkubeapp/api, @agentkubeapp/core, then agentkubeapp (the CLI), with provenance;
+#            through npm trusted publishing (no npm token), or, for the very first release only, with the short-lived
+#            NPM_TOKEN secret of the `release` environment (delete it once trusted publishing is set on the packages);
+#            a version already on npm is skipped, so a re-run is safe
 #   gateway  agentkubeapp/gateway: <v> and latest (standard), <v>-dev and dev, <v>-slim and slim; amd64 and arm64
 #   cli      agentkubeapp/cli: <v> and latest; amd64 and arm64 (after npm, in case the image installs the CLI from npm)
-#   verify   the registries answer with <v>, a clean global install runs, and every image starts
-# The publishing jobs run in the `release` environment, whose required reviewer is set in the repository's settings.
+#   verify   the registries answer with <v>, a clean global install runs, every image starts, and a vulnerability
+#            report of the published images (report mode: it does not fail the run)
+# The publishing jobs run in the `release` environment, whose required reviewer is set in the repository's settings:
+# nothing is published until the reviewer approves.
 # Third-party actions are pinned to full commit SHAs; the comment beside each is the release it points at.
 name: release
 on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -22,25 +33,49 @@ concurrency:
   cancel-in-progress: false
 jobs:
   gate:
+    # Started by CI: only a successful run on a push to main (not a pull request, not a sync branch).
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
     outputs:
+      release: ${{ steps.new.outputs.release }}
+      sha: ${{ steps.sha.outputs.sha }}
       version: ${{ steps.version.outputs.version }}
       floating: ${{ steps.version.outputs.floating }}
       npm-tag: ${{ steps.version.outputs.npm-tag }}
     steps:
-      - id: version
-        name: The version is x.y.z and the run is on main
+      - id: sha
+        name: The commit to release
         env:
-          VERSION: ${{ inputs.version }}
+          EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          SHA: ${{ github.sha }}
         run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            if [ "$REF" != "refs/heads/main" ]; then echo "::error::releases run from main, not $REF"; exit 1; fi
+            echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.sha.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - id: version
+        name: The version is x.y.z
+        env:
+          ASKED: ${{ inputs.version }}
+        run: |
+          VERSION=${ASKED:-$(node -p 'require("./packages/cli/package.json").version')}
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
             echo "::error::'$VERSION' is not x.y.z or x.y.z-pre"; exit 1
           fi
-          if [ "$REF" != "refs/heads/main" ]; then echo "::error::releases run from main, not $REF"; exit 1; fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           # A pre-release (x.y.z-rc.1) moves no floating tag: not latest/dev/slim on Docker Hub, `next` on npm.
           case "$VERSION" in
@@ -50,19 +85,28 @@ jobs:
       - name: CI passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ steps.sha.outputs.sha }}
         run: |
           ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&status=success&per_page=1" --jq '.total_count')
           if [ "${ok:-0}" -lt 1 ]; then
             echo "::error::no successful ci run on $SHA; wait for CI to pass on main, then run the release again"; exit 1
           fi
           echo "ci passed on $SHA"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
+      - id: new
+        name: The version is not released yet
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ steps.sha.outputs.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          have=$(npm view "agentkubeapp@$VERSION" version 2>/dev/null || true)
+          if [ "$have" = "$VERSION" ] && [ "$EVENT" != workflow_dispatch ]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing to release: $VERSION is already on npm. Change the version in a pull request to release." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "Releasing $VERSION from ${SHA::7}; waiting for the release environment's approval." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Every package says the version
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -79,6 +123,7 @@ jobs:
 
   npm:
     needs: gate
+    if: needs.gate.outputs.release == 'true'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -87,6 +132,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -101,6 +147,8 @@ jobs:
           VERSION: ${{ needs.gate.outputs.version }}
           NPM_TAG: ${{ needs.gate.outputs.npm-tag }}
           NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+          # Empty once the secret is deleted: npm then publishes through trusted publishing (OIDC) alone.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for name in @agentkubeapp/spec @agentkubeapp/api @agentkubeapp/core agentkubeapp; do
             have=$(npm view "$name@$VERSION" version 2>/dev/null || true)
@@ -111,6 +159,7 @@ jobs:
 
   gateway:
     needs: gate
+    if: needs.gate.outputs.release == 'true'
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 240
@@ -122,6 +171,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -147,7 +197,7 @@ jobs:
           labels: |
             org.opencontainers.image.title=agentkubeapp/gateway
             org.opencontainers.image.version=${{ env.VERSION }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
       - name: Dev
@@ -168,7 +218,7 @@ jobs:
           labels: |
             org.opencontainers.image.title=agentkubeapp/gateway (dev)
             org.opencontainers.image.version=${{ env.VERSION }}-dev
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
       - name: Slim
@@ -188,7 +238,7 @@ jobs:
           labels: |
             org.opencontainers.image.title=agentkubeapp/gateway (slim)
             org.opencontainers.image.version=${{ env.VERSION }}-slim
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
 
@@ -205,6 +255,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -230,7 +281,7 @@ jobs:
           labels: |
             org.opencontainers.image.title=agentkubeapp/cli
             org.opencontainers.image.version=${{ env.VERSION }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
 
@@ -280,3 +331,20 @@ jobs:
             case "$out" in *"$VERSION"*) echo "ok   $img $platform: $out" ;; *) echo "FAIL $img $platform: $out"; fail=1 ;; esac
           done
           exit $fail
+      - name: Vulnerability report of the published images (report mode)
+        if: always()
+        env:
+          TRIVY: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 # 0.77.0
+        run: |
+          {
+            echo "### Published images: vulnerabilities (amd64)"
+            echo "| Image | Critical | High | of which fixable | Medium |"
+            echo "|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for img in "agentkubeapp/gateway:$VERSION" "agentkubeapp/gateway:$VERSION-dev" "agentkubeapp/gateway:$VERSION-slim" "agentkubeapp/cli:$VERSION"; do
+            docker run --rm -v "$RUNNER_TEMP:/out" "$TRIVY" image --quiet --scanners vuln --platform linux/amd64 \
+              --format json --output /out/scan.json "$img" || { echo "| \`$img\` | scan failed | | | |" >> "$GITHUB_STEP_SUMMARY"; continue; }
+            j="$RUNNER_TEMP/scan.json"
+            n() { jq "[.Results[]?.Vulnerabilities[]? | select($1)] | length" "$j"; }
+            echo "| \`$img\` | $(n '.Severity=="CRITICAL"') | $(n '.Severity=="HIGH"') | $(n '(.Severity=="HIGH" or .Severity=="CRITICAL") and (.FixedVersion // "") != ""') | $(n '.Severity=="MEDIUM"') |" >> "$GITHUB_STEP_SUMMARY"
+          done
