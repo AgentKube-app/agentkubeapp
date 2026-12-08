@@ -7,9 +7,12 @@
 #            through npm trusted publishing (no npm token), or, for the very first release only, with the short-lived
 #            NPM_TOKEN secret of the `release` environment (delete it once trusted publishing is set on the packages);
 #            a version already on npm is skipped, so a re-run is safe
-#   gateway  agentkubeapp/gateway: <v> and latest (standard), <v>-dev and dev, <v>-slim and slim; amd64 and arm64
-#   cli      agentkubeapp/cli: <v> and latest; amd64 and arm64 (after npm, in case the image installs the CLI from npm)
-#   verify   the registries answer with <v>, a clean global install runs, every image starts, and a vulnerability
+#   gateway  agentkubeapp/gateway: <v> and latest (standard), <v>-dev and dev, <v>-slim and slim; amd64 and arm64;
+#            the same build also to ghcr.io/agentkube-app/gateway (GitHub Container Registry), so both have one digest
+#   cli      agentkubeapp/cli and ghcr.io/agentkube-app/cli: <v> and latest; amd64 and arm64 (after npm)
+#   github-release  the v<v> release page and tag on the released commit, with the four npm tarballs as npm serves them
+#   verify   the registries answer with <v>, a clean global install runs, every image starts, Docker Hub and ghcr.io
+#            hold the same digest, the release has its tag and tarballs, and a vulnerability
 #            report of the published images (report mode: it does not fail the run)
 # The publishing jobs run in the `release` environment, whose required reviewer is set in the repository's settings:
 # nothing is published until the reviewer approves.
@@ -165,9 +168,11 @@ jobs:
     timeout-minutes: 240
     permissions:
       contents: read
+      packages: write
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       REPO: agentkubeapp/gateway
+      GHCR: ghcr.io/agentkube-app/gateway
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -179,6 +184,12 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # GitHub Container Registry: the same build, pushed with the workflow's own token (no secret to keep).
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       # The standard image first: the dev image is built on top of it (BASE).
       - name: Standard (latest)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -193,7 +204,9 @@ jobs:
           provenance: mode=max
           tags: |
             ${{ env.REPO }}:${{ env.VERSION }}
+            ${{ env.GHCR }}:${{ env.VERSION }}
             ${{ needs.gate.outputs.floating == 'true' && format('{0}:latest', env.REPO) || '' }}
+            ${{ needs.gate.outputs.floating == 'true' && format('{0}:latest', env.GHCR) || '' }}
           labels: |
             org.opencontainers.image.title=agentkubeapp/gateway
             org.opencontainers.image.version=${{ env.VERSION }}
@@ -214,7 +227,9 @@ jobs:
           provenance: mode=max
           tags: |
             ${{ env.REPO }}:${{ env.VERSION }}-dev
+            ${{ env.GHCR }}:${{ env.VERSION }}-dev
             ${{ needs.gate.outputs.floating == 'true' && format('{0}:dev', env.REPO) || '' }}
+            ${{ needs.gate.outputs.floating == 'true' && format('{0}:dev', env.GHCR) || '' }}
           labels: |
             org.opencontainers.image.title=agentkubeapp/gateway (dev)
             org.opencontainers.image.version=${{ env.VERSION }}-dev
@@ -234,7 +249,9 @@ jobs:
           provenance: mode=max
           tags: |
             ${{ env.REPO }}:${{ env.VERSION }}-slim
+            ${{ env.GHCR }}:${{ env.VERSION }}-slim
             ${{ needs.gate.outputs.floating == 'true' && format('{0}:slim', env.REPO) || '' }}
+            ${{ needs.gate.outputs.floating == 'true' && format('{0}:slim', env.GHCR) || '' }}
           labels: |
             org.opencontainers.image.title=agentkubeapp/gateway (slim)
             org.opencontainers.image.version=${{ env.VERSION }}-slim
@@ -249,9 +266,11 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      packages: write
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       REPO: agentkubeapp/cli
+      GHCR: ghcr.io/agentkube-app/cli
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -263,6 +282,12 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # GitHub Container Registry: the same build, pushed with the workflow's own token (no secret to keep).
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: CLI (latest)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -277,7 +302,9 @@ jobs:
           provenance: mode=max
           tags: |
             ${{ env.REPO }}:${{ env.VERSION }}
+            ${{ env.GHCR }}:${{ env.VERSION }}
             ${{ needs.gate.outputs.floating == 'true' && format('{0}:latest', env.REPO) || '' }}
+            ${{ needs.gate.outputs.floating == 'true' && format('{0}:latest', env.GHCR) || '' }}
           labels: |
             org.opencontainers.image.title=agentkubeapp/cli
             org.opencontainers.image.version=${{ env.VERSION }}
@@ -285,8 +312,60 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
 
-  verify:
+  github-release:
+    # The release page on GitHub, with its tag (v<version>) on the released commit: notes, the four npm tarballs exactly
+    # as npm serves them, and where to get each part. Runs after everything is published; a re-run replaces the files.
     needs: [gate, npm, gateway, cli]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      SHA: ${{ needs.gate.outputs.sha }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: The npm tarballs, as published
+        run: |
+          mkdir -p "$RUNNER_TEMP/assets" && cd "$RUNNER_TEMP/assets"
+          for name in @agentkubeapp/spec @agentkubeapp/api @agentkubeapp/core agentkubeapp; do
+            npm pack --silent "$name@$VERSION" >/dev/null
+          done
+          ls -l
+      - name: Create or update the release
+        env:
+          FLOATING: ${{ needs.gate.outputs.floating }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            echo "AgentKube.app open core $VERSION."
+            echo
+            echo "**npm**"
+            echo "- \`npm i -g agentkubeapp@$VERSION\` (the \`aka\` CLI)"
+            echo "- \`@agentkubeapp/spec@$VERSION\`, \`@agentkubeapp/api@$VERSION\`, \`@agentkubeapp/core@$VERSION\`"
+            echo
+            echo "**Gateway image** (Docker Hub or GitHub Container Registry, the same image)"
+            echo "- \`agentkubeapp/gateway:$VERSION\` · \`ghcr.io/agentkube-app/gateway:$VERSION\` (standard)"
+            echo "- \`agentkubeapp/gateway:$VERSION-dev\` · \`ghcr.io/agentkube-app/gateway:$VERSION-dev\` (standard + app development)"
+            echo "- \`agentkubeapp/gateway:$VERSION-slim\` · \`ghcr.io/agentkube-app/gateway:$VERSION-slim\`"
+            echo
+            echo "**CLI image**"
+            echo "- \`agentkubeapp/cli:$VERSION\` · \`ghcr.io/agentkube-app/cli:$VERSION\`"
+            echo
+            echo "The npm packages carry provenance; the images carry an SBOM and provenance. The attached \`.tgz\` files are the npm packages exactly as npm serves them."
+          } > "$notes"
+          pre=$([ "$FLOATING" = true ] || echo --prerelease)
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release edit "v$VERSION" --notes-file "$notes"
+            gh release upload "v$VERSION" "$RUNNER_TEMP"/assets/*.tgz --clobber
+          else
+            # shellcheck disable=SC2086
+            gh release create "v$VERSION" "$RUNNER_TEMP"/assets/*.tgz --target "$SHA" --title "$VERSION" --notes-file "$notes" $pre
+          fi
+
+  verify:
+    needs: [gate, npm, gateway, cli, github-release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -331,6 +410,27 @@ jobs:
             case "$out" in *"$VERSION"*) echo "ok   $img $platform: $out" ;; *) echo "FAIL $img $platform: $out"; fail=1 ;; esac
           done
           exit $fail
+      - name: GitHub Container Registry has the same images as Docker Hub
+        run: |
+          fail=0
+          for pair in "gateway:$VERSION" "gateway:$VERSION-dev" "gateway:$VERSION-slim" "cli:$VERSION"; do
+            hub=$(docker buildx imagetools inspect "agentkubeapp/$pair" --format '{{json .Manifest.Digest}}' 2>/dev/null || echo none)
+            gh_=$(docker buildx imagetools inspect "ghcr.io/agentkube-app/$pair" --format '{{json .Manifest.Digest}}' 2>/dev/null || echo none)
+            if [ "$hub" != none ] && [ "$hub" = "$gh_" ]; then echo "ok   $pair $hub"
+            else echo "FAIL $pair: Docker Hub $hub, ghcr.io $gh_ (a private ghcr package can't be read: set it public)"; fail=1; fi
+          done
+          exit $fail
+      - name: The GitHub Release has the tag on the released commit and the four packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          tagged=$(gh api "repos/$GH_REPO/commits/v$VERSION" --jq .sha)
+          [ "$tagged" = "$SHA" ] || { echo "::error::v$VERSION points at $tagged, not $SHA"; exit 1; }
+          n=$(gh release view "v$VERSION" --json assets --jq '[.assets[].name | select(endswith(".tgz"))] | length')
+          [ "$n" -eq 4 ] || { echo "::error::the release has $n npm tarballs, expected 4"; exit 1; }
+          echo "v$VERSION on $SHA with $n npm tarballs"
       - name: Vulnerability report of the published images (report mode)
         if: always()
         env:
