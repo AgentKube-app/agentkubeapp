@@ -57,10 +57,11 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get inst
  && fc-cache -f \
  && rm -rf /var/lib/apt/lists/*
 # Chromium: Google's headless shell at the version Playwright pins, current with Chrome's security fixes (Debian's own
-# Chromium lags them; ), with only the system libraries it needs. On PATH as `chromium`.
+# Chromium lags them; ), with only the system libraries it needs. On PATH as `chromium`. Playwright's folder is
+# chrome-headless-shell-linux64 on amd64 and chrome-headless-shell-linux-arm64 on arm64, so the pattern matches both.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN npx -y playwright@1.65.1 install --with-deps --only-shell chromium \
- && ln -s "$(ls -d /opt/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux-*/chrome-headless-shell | head -1)" /usr/local/bin/chromium \
+ && ln -s "$(ls -d /opt/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell | head -1)" /usr/local/bin/chromium \
  && chromium --version \
  && apt-get purge -y xvfb xserver-common && apt-get autoremove -y \
  && rm -rf /opt/ms-playwright/ffmpeg-* /var/lib/apt/lists/* /root/.npm /tmp/*
