@@ -3,13 +3,52 @@
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-getting%20started-informational.svg)](docs/start/getting-started.md)
 
-AgentKubeApp builds agents from a conversation and keeps them as markdown files in a repository you own. You bring the
-model, the infrastructure, the data and the actions. This repository is the open-source part, under the Apache License
-2.0: the agent file format, the `aka` command line and its SDK, the model adapters, the tool runner, and the gateway that
-runs your agents' tools next to your data.
+**[Real-world use cases](docs/overview/use-cases.md)** · **[Two ways to integrate](docs/overview/two-ways-to-integrate.md)** · **[Why it's different](docs/overview/why-different.md)**<br>
+**[Get started](docs/start/getting-started.md)** · **[Documentation](docs/README.md)** · **[Architecture](docs/concepts/architecture.md)** · **[agentkube.app](https://agentkube.app)**
 
-**[Get started](docs/start/getting-started.md)** · **[Documentation](docs/README.md)** ·
-**[Architecture](docs/concepts/architecture.md)** · **[agentkube.app](https://agentkube.app)**
+## Make any application agentic.
+
+Don't just integrate AI agents into your application. Give your users the ability to build their own.
+
+AgentKube provides an embeddable agent-building experience and reusable agent infrastructure that can be integrated
+directly into new or existing applications.
+
+Through embeddable widgets and APIs, your users can create, configure, test, deploy and interact with agents without
+leaving your application.
+
+You own the application experience. AgentKube powers the agent infrastructure.
+
+<p align="center">
+  <img src="docs/assets/positioning/embedded-apps.svg" width="100%" alt="Three applications (an organization portal, a consumer mobile app and your application), each with an embedded AgentKube agent builder, connected through the AgentKube integration layer (embeddable widgets, Runtime API) to the same AgentKube infrastructure and an execution gateway on your own APIs, systems and credentials">
+</p>
+
+<p align="center"><strong>Your application. Your users. Their agents.</strong><br>
+Users build and interact with agents without leaving the application they already use.</p>
+
+### What you get
+
+- Embeddable agent-building capabilities within your application.
+- APIs to build custom agent experiences.
+- Reusable agent harness, tools, skills and MCP integrations.
+- Model flexibility with your own model keys.
+- Agent testing, deployment and monitoring.
+- Execution gateways within your own infrastructure.
+- Human approvals for sensitive operations.
+- Version-controlled agent definitions.
+
+Build the capabilities that make your application unique. Let AgentKube provide the agent infrastructure.
+
+**Your application. Your users. Their agents. Powered by AgentKube.**
+
+**[Real-world use cases](docs/overview/use-cases.md)** · **[Two ways to integrate](docs/overview/two-ways-to-integrate.md)** · **[Why it's different](docs/overview/why-different.md)**
+
+## This repository
+
+This repository is the open-source part of AgentKube.app, under the Apache License 2.0: the agent file format, the
+`aka` command line and its SDK, the model adapters, the tool runner, and the gateway that runs your agents' tools next to
+your data.
+
+**[Get started](docs/start/getting-started.md)** · **[Documentation](docs/README.md)** · **[Architecture](docs/concepts/architecture.md)** · **[agentkube.app](https://agentkube.app)**
 
 ## Quick start
 
@@ -18,9 +57,12 @@ Build and run agents from your terminal (Node.js 20 or later):
 ```bash
 curl -fsSL https://agentkube.app/install.sh | sh
 aka signup
-aka agent new my-agent "What the agent should do"
-aka agent my-agent chat
+aka agent new events-desk "Helps staff plan events: asks for the title, date, time and place, flags clashes with events already on the calendar, suggests free times, and sends the draft to a coordinator for approval"
+aka agent events-desk chat
 ```
+
+The builder asks its questions in the chat (such as where your calendar lives), plays back its plan, and creates the
+agent only after you approve.
 
 ![The aka CLI: the AgentKube.app header and a chat with an agent](docs/assets/cli/chat.png)
 
