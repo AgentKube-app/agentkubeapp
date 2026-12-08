@@ -1,0 +1,71 @@
+# Weekly check of what users already have: the published images on Docker Hub and the published npm packages.
+# New vulnerabilities are found after a release, so this scans what is out there, not the code in the repository.
+# When something fixable at HIGH or CRITICAL turns up, it opens (or updates) one issue, "Security: published
+# releases"; when everything is clean again, it closes that issue. Before the first release there is nothing to scan
+# and it says so. Can also be started by hand from the Actions tab.
+name: security
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  published:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    env:
+      # Trivy, pinned by digest (0.77.0); run as a container, not a third-party action.
+      TRIVY: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+      TITLE: 'Security: published releases'
+    steps:
+      - name: Scan the published images and packages
+        run: |
+          report="$RUNNER_TEMP/report.md"; found=0; scanned=0
+          {
+            echo "Weekly scan of what is published, $(date -u +%Y-%m-%d)."
+            echo
+            echo "| Published | Critical | High | of which fixable |"
+            echo "|---|---|---|---|"
+          } > "$report"
+          for img in agentkubeapp/gateway:latest agentkubeapp/gateway:dev agentkubeapp/gateway:slim agentkubeapp/cli:latest; do
+            if ! docker manifest inspect "$img" >/dev/null 2>&1; then echo "| \`$img\` | not published yet | | |" >> "$report"; continue; fi
+            docker run --rm -v "$RUNNER_TEMP:/out" "$TRIVY" image --quiet --scanners vuln --platform linux/amd64 \
+              --format json --output /out/scan.json "$img"
+            j="$RUNNER_TEMP/scan.json"; scanned=1
+            n() { jq "[.Results[]?.Vulnerabilities[]? | select($1)] | length" "$j"; }
+            fix=$(n '(.Severity=="HIGH" or .Severity=="CRITICAL") and (.FixedVersion // "") != ""')
+            echo "| \`$img\` | $(n '.Severity=="CRITICAL"') | $(n '.Severity=="HIGH"') | $fix |" >> "$report"
+            [ "$fix" -eq 0 ] || found=1
+          done
+          # The CLI as users install it (npm i -g agentkubeapp): its runtime dependency tree.
+          v=$(npm view agentkubeapp@latest version 2>/dev/null || true)
+          if [ -z "$v" ]; then
+            echo "| \`agentkubeapp\` (npm) | not published yet | | |" >> "$report"
+          else
+            d=$(mktemp -d) && cd "$d"
+            npm init -y >/dev/null && npm i --ignore-scripts --no-fund --no-audit "agentkubeapp@$v" >/dev/null
+            npm audit --omit=dev --json > "$RUNNER_TEMP/npm.json" || true
+            c=$(jq '.metadata.vulnerabilities.critical // 0' "$RUNNER_TEMP/npm.json"); h=$(jq '.metadata.vulnerabilities.high // 0' "$RUNNER_TEMP/npm.json")
+            echo "| \`agentkubeapp@$v\` (npm) | $c | $h | $((c + h)) |" >> "$report"
+            scanned=1; [ $((c + h)) -eq 0 ] || found=1
+          fi
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          { echo "FOUND=$found"; echo "SCANNED=$scanned"; echo "REPORT=$report"; } >> "$GITHUB_ENV"
+      - name: Open, update or close the issue
+        if: env.SCANNED == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          num=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title --jq ".[] | select(.title == \"$TITLE\") | .number" | head -1)
+          if [ "$FOUND" = 1 ]; then
+            printf '\n%s\n' "Fix: rebuild the images (a new patch version picks up the updated packages) or update the dependency, then release." >> "$REPORT"
+            if [ -n "$num" ]; then gh issue edit "$num" --body-file "$REPORT"; echo "updated #$num"
+            else gh issue create --title "$TITLE" --body-file "$REPORT"; fi
+          elif [ -n "$num" ]; then
+            gh issue close "$num" --comment "The weekly scan is clean again: nothing fixable at HIGH or CRITICAL."
+          fi
