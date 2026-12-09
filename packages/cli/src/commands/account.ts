@@ -2,12 +2,18 @@
 // Organization and members (capability 3): every command calls the one route shape (`/api/org/…`, the same on hosted and
 // self-hosted) or the roles table, as the console's Settings › Teams and groups and Project team do. The roles, labels,
 // merged assignments and refusals are the server's; nothing about roles is worked out here.
+import { readFileSync } from 'node:fs';
 import { table } from '../ui/layout.js';
+import { INVITE_LIST_HELP, inviteMembers, parseInviteList } from '@agentkubeapp/core';
 import { accessView, createGroup, deleteGroup, inviteMember, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type OrgMember, type RolesTableView } from '@agentkubeapp/core';
 import {
   ApiError, accessKeysView, addAccessOrigin, createAccessKey, removeAccessOrigin, revokeAccessKey, setEnforceOrigins, isKeyScope, isEmptyOrigin, KEY_SCOPE_LABELS, KEY_SCOPES_TEXT, ALL_SCOPES_WARNING, expandKeyScopes, fullKeyDays, fullKeyExpiry, fullKeyWarning,
   NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText, addedOriginText, removedOriginText, ORIGIN_USED_BY, NO_ORIGINS_YET,
   ENFORCE_OFF_WARNING, ENFORCE_OFF_EXPOSES, enforceStatusText, type KeysAllowed,
+  createWidgetToken, widgetTokenEmail, widgetTokenMinutes,
+  setEmbedBuilder, embedStatusText, EMBED_NO_ORIGINS,
+  rotateEmbedKey, builderEmbedSnippet, BUILDER_PK_NOTE, EMBED_ON_EXPOSES_PK, EMBED_ROTATE_QUESTION, EMBED_ROTATED, EMBED_ROTATE_OWNER_ONLY, EMBED_NO_KEY, TOKEN_AUDIENCES, TOKEN_AUDIENCE_ERROR,
+  setKeyBuilderSignin, keyBuilderSigninText,
 } from '@agentkubeapp/core';
 import { client, fields, json, noAgent, plural, rows, str, when, type Ctx } from './context.js';
 import { padEnd } from '../ui/index.js';
@@ -24,7 +30,10 @@ export async function whoami(ctx: Ctx): Promise<number> {
   return 0;
 }
 
-const MEMBERS_USAGE = 'Usage: aka members [invite <email> --role <role> | remove <email> [--yes] | role <email> <role>[,<role>…]]';
+const MEMBERS_USAGE = 'Usage: aka members [invite <email> --role <role> | invite --file <list.csv> [--role <default>] | remove <email> [--yes] | role <email> <role>[,<role>…]]';
+/** Whether the invitation email went (an older server does not say). */
+const emailNote = (ui: Ctx['ui'], emailed: boolean | undefined) => (emailed === undefined ? '' : ui.grey(emailed ? ' · invitation emailed' : ' · no email sent (email is not set up): tell them to sign in'));
+const INVITE_FILE_USAGE = 'Usage: aka members invite --file <list.csv> [--role <default role>]';
 /** A comma-separated list (`--members a,b`, `qa,viewer`), as typed. */
 const list = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 /** "No …" for a person who is neither a member nor invited (exit 1). */
@@ -33,11 +42,25 @@ const notListed = (ctx: Ctx, email: string) => new Error(`${email} is not a memb
 export async function members(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
   const [, sub, email, ...extra] = ctx.words;
+  if (sub === 'invite' && ctx.flags.file !== undefined) {
+    // a list (CSV, or cells pasted from Excel into a text file); --role is the default for a line without one
+    if (email || extra.length) throw ctx.usage(INVITE_FILE_USAGE);
+    let text: string;
+    try { text = readFileSync(ctx.flags.file, 'utf8'); } catch { throw ctx.usage(`Cannot read ${ctx.flags.file}`); }
+    const list = parseInviteList(text, ctx.flags.role);
+    for (const p of list.problems) io.err(`  ${ui.fail(`Line ${p.line}: ${p.message}`)}\n`);
+    if (!list.rows.length) { io.err(`  ${ui.fail('Nobody to invite.')} ${ui.grey(INVITE_LIST_HELP)}\n`); return 1; }
+    const done = await inviteMembers(client(ctx), list.rows);
+    for (const d of done) io.out(d.ok ? `  ${ui.ok(`Invited ${d.email} as ${d.role}`)}${emailNote(ui, d.emailed)}\n` : `  ${ui.fail(`${d.email}: ${d.error}`)}\n`);
+    const failed = done.filter((d) => !d.ok).length + list.problems.length;
+    io.out(`  ${ui.grey(`${done.filter((d) => d.ok).length} invited${failed ? `, ${failed} not` : ''}`)}\n`);
+    return failed ? 1 : 0;
+  }
   if (sub === 'invite') {
     const role = ctx.flags.role?.trim();
     if (!email || !role || extra.length) throw ctx.usage('Usage: aka members invite <email> --role <role>');
-    await inviteMember(client(ctx), email, role);
-    io.out(`  ${ui.ok(`Invited ${email} as ${role}`)}\n`);
+    const a = await inviteMember(client(ctx), email, role);
+    io.out(`  ${ui.ok(`Invited ${email} as ${role}`)}${emailNote(ui, a?.emailed)}\n`);
     return 0;
   }
   if (sub === 'remove') {
@@ -178,8 +201,10 @@ export function matrixText(ui: Ctx['ui'], t: RolesTableView): string {
 
 /** S2-63: a key as the list prints it: the server's masked form (`ak_…abcd`) and its id, never a value (not even a widget
  *  key's, which only the console's Go live snippet shows). */
-const listed = (k: { id?: unknown; masked?: unknown; label?: unknown; scopes?: string[]; agents?: string[]; created?: unknown }) =>
-  ({ id: str(k.id), masked: str(k.masked) || 'ak_…', label: str(k.label), scopes: k.scopes ?? [], agents: k.agents ?? [], ...(k.created ? { created: str(k.created) } : {}) });
+const listed = (k: { id?: unknown; masked?: unknown; label?: unknown; scopes?: string[]; agents?: string[]; created?: unknown; builder_signin?: unknown }) =>
+  ({ id: str(k.id), masked: str(k.masked) || 'ak_…', label: str(k.label), scopes: k.scopes ?? [], agents: k.agents ?? [], ...(k.created ? { created: str(k.created) } : {}),
+    // N1: the key may sign people in to the builder
+    ...(k.builder_signin === true ? { builder_signin: true } : {}) });
 /** A date as the console's Settings draws it ("Dec 1"; a date-only value is read in UTC). */
 const day = (iso: string | undefined) => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '—'; };
 
@@ -188,6 +213,9 @@ export async function keys(ctx: Ctx): Promise<number> {
   if (sub === 'create') return await keysCreate(ctx);
   if (sub === 'revoke') return await keysRevoke(ctx);
   if (sub === 'origins') return await keysOrigins(ctx);
+  if (sub === 'token') return await keysToken(ctx);
+  if (sub === 'embed') return await keysEmbed(ctx);
+  if (sub === 'builder-signin') return await keysBuilderSignin(ctx);
   if (ctx.words.length > 1) throw ctx.usage('Usage: aka keys');
   const r = await readAccess(() => accessView(client(ctx)));
   const list = (r.keys ?? []).map(listed);
@@ -196,7 +224,7 @@ export async function keys(ctx: Ctx): Promise<number> {
   if (!list.length) { ctx.io.out(`  No API keys. ${ctx.ui.grey('Create one in Settings › API keys.')}\n`); return 0; }
   const { ui } = ctx;
   ctx.io.out(`${table(ui, [{ head: 'KEY', style: ui.white }, { head: 'SCOPE' }, { head: 'VALUE', style: ui.grey }, { head: 'CREATED', style: ui.grey }, { head: 'AGENTS · ID' }],
-    list.map((k) => [k.label || k.id, scopeWords(k.scopes), k.masked ?? '', k.created ? day(k.created) : '', [k.agents.join(', ') || 'all agents', k.id].join(' · ')])).join('\n')}\n`);
+    list.map((k) => [k.label || k.id, scopeWords(k.scopes), k.masked ?? '', k.created ? day(k.created) : '', [k.agents.join(', ') || 'all agents', k.id, ...(k.builder_signin ? ['builder sign-in'] : [])].join(' · ')])).join('\n')}\n`);
   return 0;
 }
 
@@ -204,7 +232,7 @@ export async function keys(ctx: Ctx): Promise<number> {
 // Who may use a control is the server's (`GET /api/access?view=1` says it with the console's faded title); a person who may
 // not is refused with it before anything is asked or sent. The rules and words are spec's (access-keys.ts), as the console's.
 // A new key's value is printed once, as the console shows it once; no other command prints a value.
-const CREATE_USAGE = 'Usage: aka keys create [--label <label>] [--scope widget,mcp,api,builder|all|full] [--expires <days>] [--agent <agent>,…] [--yes] [--json]';
+const CREATE_USAGE = 'Usage: aka keys create [--label <label>] [--scope widget,mcp,api,builder|all|full] [--expires <days>] [--agent <agent>,…] [--team <team>,…] [--yes] [--json]';
 const REVOKE_USAGE = 'Usage: aka keys revoke <label>|<id> [--yes]';
 const ORIGINS_USAGE = 'Usage: aka keys origins [add <origin> | remove <origin> | enforce on|off [--yes]] [--json]';
 
@@ -248,6 +276,9 @@ async function keysCreate(ctx: Ctx): Promise<number> {
   const bad = scopes.find((s) => !isKeyScope(s));
   if (bad || !scopes.length) throw ctx.usage(`A scope is ${KEY_SCOPES_TEXT}${bad ? ` (not "${bad}")` : ''}. ${CREATE_USAGE}`);
   const agents = list(ctx.flags.agent);
+  // G3: an api key's teams (the team members endpoint); the server checks the ids
+  const teams = list(ctx.flags.team);
+  if (teams.length && !scopes.includes('api')) throw ctx.usage(`--team is for an api key (--scope api). ${CREATE_USAGE}`);
   // full access: alone, for every agent, always expiring (90 days unless --expires)
   const full = scopes.includes('full');
   if (!full && ctx.flags.expires !== undefined) throw ctx.usage(`--expires is for a full-access key (--scope full). ${CREATE_USAGE}`);
@@ -271,7 +302,7 @@ async function keysCreate(ctx: Ctx): Promise<number> {
     if (!(await yes(ctx, 'Create this key?'))) { io.out(`  ${ui.grey('Not created.')}\n`); return 1; }
   }
   let r;
-  try { r = await createAccessKey(c, { label: (ctx.flags.label ?? '').trim(), scopes, agents, ...(full && days?.days ? { expires_days: days.days } : {}) }); } catch (e) { return keysFailed(ctx, e); }
+  try { r = await createAccessKey(c, { label: (ctx.flags.label ?? '').trim(), scopes, agents, ...(teams.length ? { teams } : {}), ...(full && days?.days ? { expires_days: days.days } : {}) }); } catch (e) { return keysFailed(ctx, e); }
   // S2-63: every key made, its value printed this once (two when a widget scope and a secret one were asked for)
   const made = r.new_keys?.length ? r.new_keys : [r.key];
   if (json(ctx, { key: r.key, new_keys: made })) return 0;
@@ -304,6 +335,66 @@ async function keysRevoke(ctx: Ctx): Promise<number> {
   try { await revokeAccessKey(c, str(found[0].id)); } catch (e) { return keysFailed(ctx, e); }
   if (json(ctx, { revoked: label, id: str(found[0].id) })) return 0;
   io.out(`  ${ui.ok(revokedKeyText(label))}\n`);
+  return 0;
+}
+
+/** N1: whether an api or full key may sign people in to the builder (`aka keys token <email> --audience builder` with that
+ *  key, POST /api/widget/tokens). Off by default; an Owner only (the server refuses anyone else with its words). The key by
+ *  its label or id, as revoke. */
+const BUILDER_SIGNIN_USAGE = 'Usage: aka keys builder-signin <label>|<id> on|off [--json]';
+async function keysBuilderSignin(ctx: Ctx): Promise<number> {
+  const { ui, io } = ctx;
+  const [, , which, op, ...extra] = ctx.words;
+  if (!which || (op !== 'on' && op !== 'off') || extra.length) throw ctx.usage(BUILDER_SIGNIN_USAGE);
+  const c = client(ctx);
+  const v = await keysView(c);
+  const byId = (v.keys ?? []).filter((k) => str(k.id) === which);
+  const found = byId.length ? byId : (v.keys ?? []).filter((k) => str(k.label) === which);
+  if (!found.length) { io.err(`${ui.fail(`No key labelled "${which}".`)} ${ui.grey('(aka keys)')}\n`); return 1; }
+  if (found.length > 1) { io.err(`${ui.fail(`${found.length} keys are labelled "${which}"; name the one you mean by its id: ${found.map((k) => `${str(k.id)} (${scopeWords(k.scopes)})`).join(', ')}.`)}\n`); return 1; }
+  const id = str(found[0].id);
+  const label = str(found[0].label) || id;
+  let r;
+  try { r = await setKeyBuilderSignin(c, id, op === 'on'); } catch (e) { return keysFailed(ctx, e); }
+  if (json(ctx, { id, label, builder_signin: r.key?.builder_signin === true })) return 0;
+  io.out(`  ${ui.ok(keyBuilderSigninText(label, op === 'on'))}\n`);
+  return 0;
+}
+
+/** G1: a widget token for one signed-in user (POST /api/widget/tokens, the route a customer's server calls with an api key).
+ *  The email and the minutes are checked here with spec's rules (the server checks them again); the token is printed once.
+ *  H3: signed in as a person, the server mints for your own email only (another user's answers 403 with the words), for
+ *  either audience (M6: --audience builder too). */
+const TOKEN_USAGE = 'Usage: aka keys token <email> [--agent <agent>,…] [--ttl <minutes>] [--audience widget|builder] [--json]';
+async function keysToken(ctx: Ctx): Promise<number> {
+  const { ui, io } = ctx;
+  const [, , email, ...extra] = ctx.words;
+  if (!email || extra.length) throw ctx.usage(TOKEN_USAGE);
+  if (!widgetTokenEmail(email)) throw ctx.usage(`"${email}" is not an email. ${TOKEN_USAGE}`);
+  const ttl = widgetTokenMinutes(ctx.flags.ttl);
+  if (ttl.minutes === null) throw ctx.usage(`${ttl.error} ${TOKEN_USAGE}`);
+  // M6: who the token is for (the support widget unless given; `builder`: the embedded builder, flow c)
+  const audience = ctx.flags.audience === undefined ? 'widget' : String(ctx.flags.audience).trim().toLowerCase();
+  if (!(TOKEN_AUDIENCES as readonly string[]).includes(audience)) throw ctx.usage(`${TOKEN_AUDIENCE_ERROR}. ${TOKEN_USAGE}`);
+  const agents = list(ctx.flags.agent);
+  if (audience === 'builder' && agents.length) throw ctx.usage(`A builder token opens the builder, not agents: leave out --agent. ${TOKEN_USAGE}`);
+  if (agents.length) {
+    const names = (await ctx.sdk().agents()).map((a) => String(a.name));
+    const unknown = agents.find((a) => !names.includes(a));
+    if (unknown) throw noAgent(ctx, unknown, names);
+  }
+  let r;
+  try { r = await createWidgetToken(client(ctx), { email, ...(agents.length ? { agents } : {}), ttl: ttl.minutes, ...(audience === 'builder' ? { audience: 'builder' as const } : {}) }); } catch (e) { return keysFailed(ctx, e); }
+  if (json(ctx, r)) return 0;
+  if (audience === 'builder') {
+    io.out(`  ${ui.white(`Builder token for ${r.email} · shown once`)}\n`);
+    io.out(`  ${r.token}\n`);
+    io.out(`  ${ui.grey(`Expires ${r.expires} (${r.ttl} min). Pass it to the embedded builder: token="…" or element.identify(token); it opens the builder only, as ${r.email} with their own role.`)}\n`);
+    return 0;
+  }
+  io.out(`  ${ui.white(`Widget token for ${r.email} · shown once`)}\n`);
+  io.out(`  ${r.token}\n`);
+  io.out(`  ${ui.grey(`Expires ${r.expires} (${r.ttl} min) · ${r.agents.length ? r.agents.join(', ') : 'all agents'}. Pass it to the widget: data-token="…" or AgentKube.identify(token).`)}\n`);
   return 0;
 }
 
@@ -354,4 +445,68 @@ async function keysOrigins(ctx: Ctx): Promise<number> {
     return 0;
   }
   throw ctx.usage(ORIGINS_USAGE);
+}
+
+// ---- G4: embedding the builder (<agent-builder>) on other sites: the organization's switch (PUT /api/access/embed), the
+// allowed origins it answers (aka keys origins …, the same list as the widget's) and the snippet ----
+const EMBED_USAGE = 'Usage: aka keys embed [on [--yes] | off | rotate [--yes] | snippet [--agent <agent>]] [--json]';
+async function keysEmbed(ctx: Ctx): Promise<number> {
+  const { ui, io } = ctx;
+  const [, , op, ...extra] = ctx.words;
+  if (extra.length || (op !== undefined && op !== 'on' && op !== 'off' && op !== 'snippet' && op !== 'rotate')) throw ctx.usage(EMBED_USAGE);
+  const c = client(ctx);
+  const v = await keysView(c);
+  const on = v.embed_builder === true;
+  const origins = (v.allowed_origins ?? []).filter((o) => o.trim() !== '*');
+  if (!op) {
+    if (json(ctx, { embed_builder: on, allowed_origins: origins, ...(v.embed_base ? { embed_base: v.embed_base } : {}), ...(v.embed_key ? { embed_key: v.embed_key } : {}) })) return 0;
+    // H2: the public key is safe to show (it works only from the allowed origins and does nothing by itself)
+    io.out(`${fields(ui, [['Embed the builder', on ? ui.green('on') : ui.grey('off')], ['Public key', v.embed_key || '—'], ['Allowed origins', origins.join(', ') || '—'], ...(v.embed_base ? [['Runtime', v.embed_base] as [string, string]] : [])])}`);
+    if (on && !origins.length) io.out(`  ${ui.needs(EMBED_NO_ORIGINS)}\n`);
+    io.out(`\n  ${ui.grey(on ? 'The snippet: aka keys embed snippet · a new public key: aka keys embed rotate' : 'Turn it on: aka keys embed on')}\n`);
+    return 0;
+  }
+  // H2: a new public key (an Owner only); the old one, and every builder token made with it, stop at once
+  if (op === 'rotate') {
+    if (!v.embed_key) { io.err(`${ui.fail(EMBED_NO_KEY)}\n`); return 1; }
+    if (!ctx.flags.yes) {
+      io.out(`  ${ui.needs(EMBED_ROTATE_QUESTION)}\n`);
+      if (!(await yes(ctx, 'Rotate the public key?'))) { io.out(`  ${ui.grey('Not rotated.')}\n`); return 1; }
+    }
+    let r;
+    try { r = await rotateEmbedKey(c); } catch (e) {
+      if (e instanceof ApiError && e.status === 403) { io.err(`${ui.fail(EMBED_ROTATE_OWNER_ONLY)}\n`); return 1; }
+      return keysFailed(ctx, e);
+    }
+    if (json(ctx, { rotated: true, embed_key: r.embed_key })) return 0;
+    io.out(`  ${ui.ok(EMBED_ROTATED)}\n${fields(ui, [['Public key', r.embed_key || '—']])}  ${ui.grey('Update your pages: aka keys embed snippet')}\n`);
+    return 0;
+  }
+  if (op === 'on' || op === 'off') {
+    if (keysRefused(ctx, v.can?.embed)) return 1;
+    const want = op === 'on';
+    if (want === on) { if (json(ctx, { embed_builder: on })) return 0; io.out(`  ${ui.grey(`${embedStatusText(on)} already.`)}\n`); return 0; }
+    if (want && !ctx.flags.yes) {
+      io.out(`  ${ui.needs(EMBED_ON_EXPOSES_PK)}\n`);
+      if (!(await yes(ctx, 'Embed the builder on your allowed origins?'))) { io.out(`  ${ui.grey('Not changed.')}\n`); return 1; }
+    }
+    let r;
+    try { r = await setEmbedBuilder(c, want); } catch (e) { return keysFailed(ctx, e); }
+    if (json(ctx, { embed_builder: r.embed_builder === true })) return 0;
+    io.out(`  ${ui.ok(embedStatusText(r.embed_builder === true))}\n`);
+    if (want && !origins.length) io.out(`  ${ui.needs(EMBED_NO_ORIGINS)}\n`);
+    return 0;
+  }
+  if (op === 'snippet') {
+    const agent = typeof ctx.flags.agent === 'string' ? ctx.flags.agent.trim() : '';
+    if (!v.embed_base) { io.err(`${ui.fail('This runtime does not say its address; set AGENTKUBEAPP_PUBLIC_URL (self-hosted) and try again.')}\n`); return 1; }
+    // H2: the public key, never an API key; each person signs in and acts with their own role
+    const snippet = builderEmbedSnippet(v.embed_base, { ...(v.embed_key ? { pk: v.embed_key } : {}), ...(agent ? { agent } : {}) });
+    if (json(ctx, { snippet, runtime: v.embed_base, embed_builder: on, ...(v.embed_key ? { pk: v.embed_key } : {}) })) return 0;
+    io.out(`${snippet}\n\n  ${ui.grey(BUILDER_PK_NOTE)}\n`);
+    if (!on) io.out(`  ${ui.needs('Embedding is off: aka keys embed on')}\n`);
+    else if (!v.embed_key) io.out(`  ${ui.needs(EMBED_NO_KEY)}\n`);
+    if (!origins.length) io.out(`  ${ui.needs(EMBED_NO_ORIGINS)}\n`);
+  }
+  return 0;
 }

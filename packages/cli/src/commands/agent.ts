@@ -6,7 +6,7 @@
 // Who may delete or remove, the dialog's words and the Committed line are the server's (GET /api/agents/:name, …/packages).
 import { usageOf } from '../commands.js';
 import { form } from '../grammar.js';
-import { agentDetail, agentPackages, agentSteps, deleteAgent, removeAgentPackages } from '@agentkubeapp/core';
+import { AGENT_ACCESS_LABELS, AGENT_ACCESS_MEANING, agentAccessText, agentDetail, agentPackages, agentSteps, deleteAgent, removeAgentPackages } from '@agentkubeapp/core';
 import { client, fields, json, lastChangeText, noAgent, plural, str, type Ctx } from './context.js';
 import { card } from './agent-config.js';
 import { heading, nextLine } from '../ui/layout.js';
@@ -55,7 +55,11 @@ export async function show(ctx: Ctx): Promise<number> {
   const line = committed(d.lastChange);
   // 2-12: the agent page's read-only Runtime line (the server sends it only while the agent runtime choice is switched on)
   const runtimeLine = (d as { runtime?: { line?: string } }).runtime?.line ?? '';
-  io.out(fields(ui, [['Guardrails', parts], ...(runtimeLine ? [['Runtime', runtimeLine] as [string, string]] : []), ['File', str(row.path) || `agents/${name}.md`], ...(line ? [['Committed', line] as [string, string]] : [])]));
+  // G9 + M7: Public, Signed-in, Members or Teams (with the teams), and what it means, as the server answers it (a runtime
+  // before M7 may say private: members)
+  const level = d.access === 'private' ? 'members' : d.access;
+  const access = level && AGENT_ACCESS_MEANING[level] ? `${level === 'teams' ? agentAccessText({ level, teams: d.accessTeams ?? [] }) : AGENT_ACCESS_LABELS[level]}${ui.grey(` · ${AGENT_ACCESS_MEANING[level]}`)}` : '';
+  io.out(fields(ui, [['Guardrails', parts], ...(access ? [['Access', access] as [string, string]] : []), ...(runtimeLine ? [['Runtime', runtimeLine] as [string, string]] : []), ['File', str(row.path) || `agents/${name}.md`], ...(line ? [['Committed', line] as [string, string]] : [])]));
   const errors = (d.diagnostics ?? []).filter((x) => x.level === 'error');
   if (errors.length) io.out(`  ${ui.fail(`${plural(errors.length, 'problem')}: ${errors.map((x) => x.message).join('; ')}`)}\n`);
   io.out(`\n${nextLine(ui, ['Change it', form.editAgent(name)], ['Try it', form.agent(name, 'chat')])}\n`);

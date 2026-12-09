@@ -30,6 +30,7 @@ self-hosted. JSON, with server-sent events for replies.
 | Providers | `GET /api/providers`, `POST /api/providers/test`, `POST /api/providers/{id}/key` |
 | Tools | `GET` and `POST /api/tools` |
 | Go live | `GET /w.js`, `GET /chat/{agent}` |
+| Webhooks | `GET` and `POST /api/webhooks`, `PATCH` and `DELETE /api/webhooks/{id}`, `/rotate`, `/test`, `GET /api/webhooks/deliveries`, `POST /api/webhooks/deliveries/{id}/redeliver` ([Webhooks](../guides/webhooks.md)) |
 | Health and version | `GET /api/health`, `GET /api/version` |
 | Deploy | `GET /api/deploy/targets`, `GET /api/deploy/{target}` |
 
@@ -53,7 +54,18 @@ and responses: [Platform API reference](platform-api.md).
   runtime's `/api/*` and by the hosted API at AgentKube.app (`https://agentkube.app/console/api/*`). On both a key may
   only run and chat with agents, read conversations, answer approvals and list or read agents (on the hosted API, in
   the organization it was made in); every other route, the builder included, answers `403`. A key limited to some agents
-  reaches only those. An unknown or revoked key answers `401`. See [SDK](sdk.md#sign-in).
+  reaches only those. An unknown or revoked key answers `401`. See [SDK](sdk.md#sign-in). A key made with teams
+  (`teams: [...]`, `aka keys create --scope api --team <id>,…`) may also read and set those hand-off teams' members
+  (`GET`, `PUT`, `PATCH /api/teams/<id>/members`); other teams answer `403`.
+- **Single sign-on**: an organization can sign its people in with its own OpenID Connect provider (Microsoft Entra ID or
+  any other): `aka sso set`, then `/signin/sso?org=<id>` in a browser or `aka login --sso <id>`. Settings:
+  `GET /api/org/sso` (Settings read); `PUT`, `DELETE /api/org/sso` and `POST /api/org/sso/test` (Owner only; the client
+  secret is write-only; the test at most 5 times a minute). The directory groups teams may take members from
+  (`members_from`): `GET /api/org/sso/groups`, `POST /api/org/sso/groups` `{ group }` and
+  `DELETE /api/org/sso/groups/<id>` (Owner); the sync refuses any other group. A session from an organization's single
+  sign-on is for that organization only, and an organization that requires single sign-on refuses other sessions on
+  every route (its Owners excepted). An existing member's account is linked to an SSO identity on first use only if it is
+  not an Owner's and belongs to no other organization; after that, only that identity.
 - **A `builder`-scope key** is the embedded builder's (`<agent-builder key="…">`): the same bearer, on hosted and
   self-hosted, reaching only the builder chat, what the element reads to show itself (agents, the folder, the runtime's
   state) and the builder's own Create and Apply of what it proposed. Everything else answers `403`; a builder key limited

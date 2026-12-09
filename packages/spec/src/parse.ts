@@ -1,6 +1,7 @@
 import YAML from 'yaml';
 import { checkSchedules } from './schedules.js';
 import { parseWait } from './wait.js';
+import { AGENT_ACCESS_INVALID, parseAgentAccess } from './agent-access.js';
 import type {
   AgentFile, Branch, Diagnostic, DoAction, Frontmatter, Guardrail, ParseResult,
   RunRow, Sequence, Step, StepMode, Target, ToolRule,
@@ -190,6 +191,17 @@ export function parseAgent(src: string): ParseResult {
     else {
       diagnostics.push({ level: 'warning', message: 'frontmatter "runtime" must be agentkubeapp or claude; using the organization\'s default', line: 2 });
       delete frontmatter.runtime;
+    }
+  }
+
+  // G9 + M7: who may talk to the agent (public, signed-in, members or private, { teams: [...] }). An unknown word is a
+  // warning and is dropped (the default applies); a teams form that names no team is an error (the agent does not run).
+  if (frontmatter.access !== undefined) {
+    const r = parseAgentAccess(frontmatter.access);
+    if (r.value !== undefined) frontmatter.access = r.value;
+    else {
+      diagnostics.push({ level: r.error ? 'error' : 'warning', message: r.error ?? r.warning ?? AGENT_ACCESS_INVALID, line: 2 });
+      delete frontmatter.access;
     }
   }
 

@@ -1,6 +1,11 @@
 // @agentkubeapp/core: the SDK on AgentKubeApp's token-authenticated API (open-source-cli.md §3). A thin client: all logic
 // (turns, steps, routing, the builder, prompts) runs on the API.
 export { ApiError, Client, parseFrame, SESSION_COOKIE, type ClientOptions, type StreamEvent, type SessionStore } from './client.js';
+// The Node entry signs with the CLI's key (node:crypto); the shared client (client.ts) has no Node imports of its own.
+import type { KeyObject } from 'node:crypto';
+import { setRequestSigner } from './client.js';
+import { signCliRequest as signWithKey } from './sign.js';
+setRequestSigner((o) => signWithKey({ ...o, privateKey: o.privateKey as KeyObject }));
 export { AgentKubeApp, type AppliedProposals, type BuilderBlock, type BuilderSessionInfo, type FileRef, type PendingApproval, type RunOptions, type TurnResult } from './api.js';
 export { browserSignIn, listenForCallback, newState, sameState, signinUrl, deviceLabel, callbackListenOf, callbackPortInUse, CALLBACK_PORT_ENV, CALLBACK_HOST_ENV, SIGNED_IN_PAGE, SIGNIN_TIMEOUT_MS, TIMEOUT_MESSAGE, type Callback, type CallbackListen, type TokenGrant } from './auth.js';
 export { DEFAULT_BASE, builderSessionKey, clearToken, configDir, configSessionStore, keyFile, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig, writeConfig, type CliConfig } from './config.js';
@@ -9,7 +14,7 @@ export { agentTypeOf, agentTypeOfFile } from './agent-type.js';
 export {
   gatewayPairing, gatewaySandbox, gatewayStatus, gatewaySecrets, gatewayDisconnect, gatewayPlacement, placeOf, type GatewayPlacement, type ToolPlace,
   gatewayPackages, gatewayPackageRemove, gatewayDependencies, gatewaySbom,
-  DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, installedAlertText,
+  DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, installedAlertText, installedAlertTextFor, gatewayNameText,
   heldRowText, heldWhat, type HeldAdvisory,
   type GatewayInstalled, type GatewayInstalledRow, type GatewayInstalledPackage,
   type GatewayPairImage, type GatewayPairing, type GatewaySandbox, type GatewayStatus, type GatewayTool, type GatewayView,
@@ -31,8 +36,23 @@ export {
   fullKeyDays, FULL_KEY_WARNING, fullKeyWarning, fullKeyExpiry, DEFAULT_KEY_LABEL, keyAgents, NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText,
   normalizeOrigin, isEmptyOrigin, addedOriginText, removedOriginText, ORIGIN_USED_BY, NO_ORIGINS_YET, ENFORCE_OFF_WARNING, ENFORCE_OFF_EXPOSES, enforceStatusText,
   type AccessKeysView, type KeysAllowed,
+  // G4: embedding the builder on other sites
+  setEmbedBuilder, embedStatusText, EMBED_ON_EXPOSES, EMBED_NO_ORIGINS, embedBuilderSnippet, BUILDER_KEY_NOTE,
+  // G4 (H2): the public key, its rotation, token audiences, trusted apps (SSO pass-through)
+  rotateEmbedKey, builderEmbedSnippet, BUILDER_PK_NOTE, BUILDER_PK_PLACEHOLDER, EMBED_ON_EXPOSES_PK, EMBED_ROTATE_QUESTION, EMBED_ROTATED, EMBED_ROTATE_OWNER_ONLY, EMBED_NO_KEY, isEmbedKey,
+  // N7: the allowed origins and embedding the builder are an Owner's
+  EMBED_SETTINGS_OWNER_ONLY,
+  TOKEN_AUDIENCES, TOKEN_AUDIENCE_ERROR, BUILDER_TOKEN_MINUTES, type TokenAudience,
+  trustedApps, addTrustedApp, removeTrustedApp, type TrustedApp, type TrustedAppsView,
+  TRUSTED_APP_PATTERN, TRUSTED_APP_ERROR, TRUSTED_APPS_OWNER_ONLY, trustedAppAddedText, trustedAppRemovedText, trustedAppAlreadyText, trustedAppNotListedText, NO_TRUSTED_APPS,
+  // N1: a key's "may sign people in to the builder" switch
+  setKeyBuilderSignin, KEY_BUILDER_SIGNIN_OFF, KEY_BUILDER_SIGNIN_PRIVILEGED, KEY_BUILDER_SIGNIN_OWNER_ONLY, KEY_BUILDER_SIGNIN_SCOPE, keyBuilderSigninText,
+  // G1: widget tokens
+  createWidgetToken, WIDGET_TOKEN_MINUTES_DEFAULT, WIDGET_TOKEN_MINUTES_MIN, WIDGET_TOKEN_MINUTES_MAX, widgetTokenMinutes, widgetTokenEmail, WIDGET_TOKEN_TTL_ERROR, WIDGET_TOKEN_EMAIL_ERROR,
+  WIDGET_TOKEN_OWN_EMAIL_ONLY, type WidgetToken, type WidgetTokenRequest,
 } from './api-account.js';
-export { accessView, createGroup, deleteGroup, inviteMember, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type ApiKeyInfo, type Me, type OrgGroup, type OrgInvite, type OrgMember, type OrgMembers, type RoleAssignment, type RolesTableView, type ViaGroup } from './api-account.js';
+export { INVITE_LIST_HELP, INVITE_LIST_MAX, parseInviteList, type InviteRow, type InviteListProblem } from '@agentkubeapp/spec';
+export { accessView, createGroup, deleteGroup, inviteMember, inviteMembers, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type ApiKeyInfo, type Me, type OrgGroup, type OrgInvite, type OrgMember, type OrgMembers, type RoleAssignment, type RolesTableView, type ViaGroup } from './api-account.js';
 export { projectRequirements, updateRequirements, type RequirementsView } from './api-requirements.js';
 export { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, type DiffLine, type RepoFile, type RepoFileWrite, type RepoFolder, type RepoGroupView, type RepoTreeNode } from './api-files.js';
 export { connectProjectRepo, disconnectProjectRepo, projectRepo, projectRepoChoices, type OrgGitHubLine, type ProjectRepoLine, type ProjectRepoMoved, type ProjectRepoStatus, type RepoChoice } from './api-repository.js';
@@ -43,11 +63,14 @@ export {
   type ProviderInfo, type ProvidersInfo, type ProviderTest, type ProvidersView, type ModelsAllowed, type RegistryEntryInfo, type ProviderWrite, type ModelRole, type CardState,
   type ProviderSettingsSchema, type ProviderSettingField,
 } from './api-models.js';
-export { agentDetail, deleteAgent, agentPackages, removeAgentPackages, type AgentDetail, type AgentTarget, type AgentLastChange, type AgentDeleteView, type AgentDeleted, type AgentToolPackages, type AgentPackagesView } from './api-agents.js';
+export { agentDetail, deleteAgent, agentPackages, removeAgentPackages, type AgentAccess, AGENT_ACCESS_DEFAULT, AGENT_ACCESS_LABELS, agentAccessOf, AGENT_ACCESS_VALUES, AGENT_ACCESS_MEANING, type AgentAccessRule, agentAccessRuleOf, agentAccessText, type AgentDetail, type AgentTarget, type AgentLastChange, type AgentDeleteView, type AgentDeleted, type AgentToolPackages, type AgentPackagesView } from './api-agents.js';
 export { agentSteps, saveAgentSteps, agentKnowledge, attachAgentKnowledge, detachAgentKnowledge, type AgentStepsView, type StepCard, type AgentConfigWrite, type KnowledgeRow, type AgentKnowledgeView } from './api-agent-config.js';
 export { conversation, conversations, conversationRows, deleteConversation, type ConversationSummary, type ConversationView, type ConversationRow, type ConversationPerson, type ConversationDerived, type ConversationFilters, type ConversationRowsView } from './api-conversations.js';
 export { conversationFileList, deleteUnsavedFiles, saveConversationFile, viewConversationFile, type ConversationFileEntry, type DeleteUnsavedView, type ViewAnswer } from './api-conversation-files.js';
 export { handoffTeams, saveHandoffTeam, removeHandoffTeam, type HandoffTeam, type HandoffTeamInput, type HandoffTeamsView, type HandoffTeamWrite, type TeamsDiagnostic } from './api-teams.js';
+export { teamMembers, setTeamMembers, changeTeamMembers, syncTeams, type TeamMembers, type TeamMembersWrite, type TeamSyncAnswer } from './api-teams.js';
+export { ssoSettings, setSso, removeSso, testSso, ssoGroups, addSsoGroup, removeSsoGroup, searchSsoGroups, type SsoGroupSearch, type SsoView, type SsoInput, type SsoTest, type SsoGroups } from './api-account.js';
+export { teamNotify, setTeamNotify, removeTeamNotify, channelState, connectChannel, disconnectChannel, type TeamNotifyView, type ChannelState } from './api-teams.js';
 export { COPY_KINDS, listCopies, copyIntoProject, copyChanges, takeOrgUpdate, keepMyCopy, type CopyKind, type CopyInfo, type CopyChanges, type CopyFileInfo, type CopyResolutions } from './api-copies.js';
 export {
   testCases, testCase, testRun, testRunEstimate, startTestRun, testJob, failedChecks, newestRun, testPasses, testVerdict, verdictText, TESTS_NOT_ON,
@@ -77,7 +100,8 @@ export {
   type DefinedEnvironments, type EnvironmentDefinition,
 } from './api-deploy.js';
 export {
-  galleryTemplates, gallerySnapshot, galleryCreate, gallerySubmit, galleryReplaces, galleryUnpublish,
+  galleryTemplates, gallerySnapshot, galleryCreate, gallerySubmit, galleryReplaces, galleryUnpublish, galleryHide, galleryShow, galleryPackage, galleryImport, type GalleryImportView,
+  GALLERY_HIDE, GALLERY_SHOW, GALLERY_HIDDEN_MARK, galleryHideQuestion, galleryShowQuestion, galleryHiddenText, galleryShownText, GALLERY_HIDE_REFUSED, GALLERY_HIDE_OWN,
   galleryReadmeOf, galleryHandoffsOf, galleryReadmePath, GALLERY_README_LABEL, GALLERY_README_MAX, GALLERY_README_REQUIRED, galleryReadmeTooLong, galleryReadmeSource, GALLERY_TEAMS_NEVER_SENT, galleryHandoffsText, GALLERY_HANDOFFS_STANDARD, GALLERY_BEFORE_USE, galleryHandoffCount,
   galleryReplacesText, GALLERY_UNPUBLISH, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_REFUSED, GALLERY_UNPUBLISH_GLOBAL, galleryMayUnpublish, type GalleryReplaces,
   isGalleryVerification, GALLERY_VERIFIED_BADGE, GALLERY_UNVERIFIED_BADGE, GALLERY_UNVERIFIED_WARNING, GALLERY_UNVERIFIED_ACCEPT, GALLERY_UNVERIFIED_NOT_ACCEPTED, type GalleryBadge, type GalleryVerifiedBy, GALLERY_BADGES, isGalleryBadge, GALLERY_BADGE_AGENTKUBEAPP, galleryOrgBadge, galleryBadgeText, galleryBadgeMark, galleryBadgeOf, GALLERY_PUBLISHED_BY, galleryBadgeOfTemplate, galleryIsUnverified, type GalleryVerification,
@@ -88,6 +112,12 @@ export {
 } from './api-gallery.js';
 export { cloudAccounts, type CloudAccountInfo } from './api-cloud-accounts.js';
 export { agentTypesList, agentTypeView, engineSettingsView, engineRuntimeView, setEngineRuntime, orchestrationCostLine, type AgentTypeRowInfo, type AgentTypeInfo, type AgentTypesInfo, type EngineSettingsInfo, type EngineRuntimeInfo } from './api-engine.js';
+export {
+  webhooks, addWebhook, updateWebhook, removeWebhook, rotateWebhookSecret, testWebhook, webhookDeliveries, webhookDelivery, redeliverWebhook,
+  verifyWebhook, signWebhook, WEBHOOK_EVENTS, WEBHOOK_EVENT_TEXT, WEBHOOK_HEADERS, WEBHOOK_PING, WEBHOOK_TOLERANCE_S,
+  type WebhooksView, type WebhookEndpointInfo, type WebhookEndpointInput, type WebhookSecretAnswer, type WebhookDeliveryInfo, type WebhookAttemptInfo,
+  type VerifyWebhookInput, type VerifyWebhookResult, type WebhookEvent, type WebhookEventType,
+} from './api-webhooks.js';
 export { mcpServers, reconnectMcp, skillList, testTool, toolList, toolsView, saveTool, skillsView, mcpView, addMcpServer, type McpServer, type SkillEntry, type ToolEntry, type ToolTest, type ToolsAllowed, type ToolForm, type McpServerInput } from './api-tools.js';
 
 import { AgentKubeApp } from './api.js';
@@ -97,3 +127,4 @@ export function fromConfig(o: { base?: string; project?: string; dir?: string } 
   const cfg = o.dir ? readConfig(o.dir) : readConfig();
   return new AgentKubeApp({ base: resolveBase({ flag: o.base, config: cfg }), token: cfg.token, privateKey: o.dir ? loadKey(o.dir) : loadKey(), project: o.project, session: o.dir ? configSessionStore(o.dir) : configSessionStore() });
 }
+export { setupSteps, providersWithSteps, ssoRedirectUri, SSO_SETUP_STEPS, SSO_PROVIDER_NAMES, type SetupStep, type SsoProviderId } from '@agentkubeapp/spec';

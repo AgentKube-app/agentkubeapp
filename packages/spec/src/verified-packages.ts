@@ -309,3 +309,32 @@ export function installedRowText(r: InstalledRowLike): Record<(typeof INSTALLED_
 export function installedAlertText(n: number): string {
   return `${n} package${n === 1 ? '' : 's'} installed on your gateway ${n === 1 ? 'has' : 'have'} a new security advisory. Review them in Settings › Engine and gateway › Installed (aka gateway packages).`;
 }
+
+/** A gateway's id, short: "gw_3f2a…" (the first 7 characters; whole when 8 or fewer). */
+export const shortGatewayId = (id: string): string => (id.length > 8 ? `${id.slice(0, 7)}…` : id);
+/** A gateway as the Installed rows, Monitor and `aka gateway packages` name it: "dev-gw (gw_3f2a…)"; the short id alone
+ *  when it has no label of its own. */
+export function gatewayNameText(g: { id: string; label?: string }): string {
+  const label = (g.label ?? '').trim();
+  return label && label !== g.id ? `${label} (${shortGatewayId(g.id)})` : shortGatewayId(g.id);
+}
+/** Where the Installed list lives now (the page's current name). */
+export const INSTALLED_PLACE = 'Settings › Execution & Gateway › Installed';
+/** The alert's first sentence, naming the gateway(s) the rows with a new advisory are on: "1 package installed on gateway
+ *  dev-gw (gw_3f2a…) has a new security advisory." / "3 packages installed on 2 gateways (dev-gw, prod-gw) have …". Rows
+ *  without a gateway say "your gateway", as installedAlertText. Empty when no row has a new advisory. */
+export function installedAlertHead(rows: ReadonlyArray<{ advisories?: ReadonlyArray<unknown>; gateway?: { id: string; label?: string } }>): string {
+  const hit = rows.filter((r) => (r.advisories?.length ?? 0) > 0);
+  const n = hit.length;
+  if (!n) return '';
+  const gws = [...new Map(hit.filter((r) => r.gateway?.id).map((r) => [r.gateway!.id, r.gateway!])).values()];
+  const on = !gws.length || hit.some((r) => !r.gateway?.id) ? 'your gateway'
+    : gws.length === 1 ? `gateway ${gatewayNameText(gws[0]!)}`
+    : `${gws.length} gateways (${gws.map((g) => (g.label ?? '').trim() || shortGatewayId(g.id)).join(', ')})`;
+  return `${n} package${n === 1 ? '' : 's'} installed on ${on} ${n === 1 ? 'has' : 'have'} a new security advisory.`;
+}
+/** The gateway-aware alert (`aka monitor`, `aka gateway packages`): the first sentence, then where to review them. */
+export function installedAlertTextFor(rows: Parameters<typeof installedAlertHead>[0]): string {
+  const head = installedAlertHead(rows);
+  return head ? `${head} Review them in ${INSTALLED_PLACE} (aka gateway packages).` : '';
+}

@@ -11,32 +11,51 @@
 //                                                                      for acceptance first (--yes never accepts it; only
 //                                                                      --accept-unverified does); after creating, the setup
 //                                                                      notes and the hand-offs to set up
+//   aka gallery download <template> [--out <file.zip>] [--json]
+//                                                                      Download package: the template as a zip (template.json,
+//                                                                      the signed template, and its files under files/), as the
+//                                                                      template page's Download package
+//   aka gallery import <file.zip> [--agent <n>] [--tool a=b,…] [--skill a=b,…] [--accept-unverified] [--yes] [--json]
+//                                                                      Import package: Create this agent from a downloaded
+//                                                                      package (the server refuses an unsigned or changed one,
+//                                                                      then the same dry run, names and y/N as create, with who
+//                                                                      published it); nothing is sent to the Gallery
+//   aka gallery hide <template> [--yes] [--json] / aka gallery show <template> [--yes] [--json]
+//                                                                      Hide from our Gallery (or show it again): a template
+//                                                                      that is not the organization's own, by its Owner or
+//                                                                      Admin, as the template page's button; the list marks
+//                                                                      hidden ones (only the Owner and Admin receive them)
 //   aka publish <agent> [--scope org|global] [--unverified] [--title …] [--description …] [--category …] [--sample …]
 //                       [--readme-file <path> | --readme "<text>"] [--yes] [--json]
 //                                                                      Publish to Gallery: what is sent, then a y/N that says
-//                                                                      who it reaches (--unverified: for everyone without
-//                                                                      AgentKubeApp's review, marked Unverified); no hand-off
+//                                                                      who it reaches (--unverified: for everyone after
+//                                                                      AgentKubeApp staff approve it, marked Unverified); no hand-off
 //                                                                      team is sent: the setup notes say what to set up
 // A person who may not act is refused with the server's own words before anything is asked (the dry run's and the
 // snapshot's refusals). The words are spec's (gallery.ts), as the console's.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { usageOf } from '../commands.js';
 import { form } from '../grammar.js';
 import {
-  ApiError, galleryCreate, gallerySnapshot, gallerySubmit, galleryTemplates, gatewaySecrets, galleryDescriptionOf, whoAmI,
+  ApiError, galleryCreate, galleryImport, galleryPackage, gallerySnapshot, gallerySubmit, galleryTemplates, gatewaySecrets, galleryDescriptionOf, whoAmI,
   GALLERY_CATEGORIES, GALLERY_CATEGORY_LABELS, GALLERY_CREATE_NOTE, GALLERY_NAME_STATE_TEXT, GALLERY_NEEDS_HOSTED, GALLERY_NEVER_SENT, GALLERY_NO_CATALOG, GALLERY_NO_TEMPLATES,
   GALLERY_NO_TOOL_TEMPLATES, GALLERY_NOT_HERE, GALLERY_SCOPE_LABELS, GALLERY_SECRET_NOT_CHECKED, galleryBindsText, galleryCheckFailText, galleryCheckLine,
   galleryCreateTitle, galleryPublishedText, galleryPublishQuestion, galleryScopeNote, galleryTitleOf, isGalleryCategory, isGalleryScope,
   galleryReplaces, galleryReplacesText, galleryUnpublish, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_GLOBAL, GALLERY_UNPUBLISH_REFUSED,
   galleryIsUnverified, galleryMayUnpublish, galleryReadmeOf, galleryHandoffsOf, galleryHandoffsText, galleryReadmeSource, GALLERY_BEFORE_USE, GALLERY_HANDOFFS_STANDARD, GALLERY_README_LABEL, GALLERY_TEAMS_NEVER_SENT, GALLERY_UNVERIFIED_ACCEPT, GALLERY_UNVERIFIED_BADGE, GALLERY_UNVERIFIED_WARNING, GALLERY_PUBLISHED_BY, galleryBadgeMark, galleryBadgeOfTemplate, galleryBadgeText, type GalleryVerification,
-  type Client, type GalleryNameState, type GalleryTemplate, type Me,
+  galleryHide, galleryShow, galleryHideQuestion, galleryShowQuestion, galleryHiddenText, galleryShownText, GALLERY_HIDDEN_MARK, GALLERY_HIDE_REFUSED, GALLERY_HIDE_OWN,
+  type Client, type GalleryCreateView, type GalleryNameState, type GalleryTemplate, type GalleryTemplateBody, type Me,
 } from '@agentkubeapp/core';
 import { client, fields, json, str, type Ctx } from './context.js';
 
-const GALLERY_USAGE = usageOf('gallery', 'gallery preview', 'gallery create', 'gallery unpublish');
+const GALLERY_USAGE = usageOf('gallery', 'gallery preview', 'gallery create', 'gallery download', 'gallery import', 'gallery unpublish', 'gallery hide', 'gallery show');
 const CREATE_USAGE = usageOf('gallery create');
+const DOWNLOAD_USAGE = usageOf('gallery download');
+const IMPORT_USAGE = usageOf('gallery import');
 const UNPUBLISH_USAGE = usageOf('gallery unpublish');
+const HIDE_USAGE = usageOf('gallery hide');
+const SHOW_USAGE = usageOf('gallery show');
 const PUBLISH_USAGE = usageOf('publish');
 
 /** The signed-in person's organization and whether they approve their organization's Gallery (Owner or Admin). */
@@ -103,6 +122,9 @@ export async function gallery(ctx: Ctx): Promise<number> {
   const [, sub, ...rest] = ctx.words;
   if (sub === 'create') return await galleryCreateCommand(ctx, rest);
   if (sub === 'unpublish') return await galleryUnpublishCommand(ctx, rest);
+  if (sub === 'hide' || sub === 'show') return await galleryHideCommand(ctx, rest, sub === 'hide');
+  if (sub === 'download') return await galleryDownloadCommand(ctx, rest);
+  if (sub === 'import') return await galleryImportCommand(ctx, rest);
   if (sub && rest.length) throw ctx.usage(GALLERY_USAGE);
   const kind = ctx.flags.kind ?? 'all';
   if (!['all', 'agents', 'tools'].includes(kind)) throw ctx.usage(`--kind is all, agents or tools. ${GALLERY_USAGE}`);
@@ -126,7 +148,7 @@ export async function gallery(ctx: Ctx): Promise<number> {
     const ok = t.check.ok;
     const b2 = badgeText(ctx, t);
     const badge = b2 ? `${b2} ${ui.grey('·')} ` : '';
-    io.out(`  ${ui.white(b.title)}  ${badge}${ui.grey([categoryLabel(b.category), b.publisher, t.id].join(' · '))}\n`);
+    io.out(`  ${ui.white(b.title)}  ${badge}${t.hidden === true ? `${ui.amber(GALLERY_HIDDEN_MARK)} ${ui.grey('·')} ` : ''}${ui.grey([categoryLabel(b.category), b.publisher, t.id].join(' · '))}\n`);
     io.out(`    ${b.description}\n`);
     if (b.tools.length) io.out(`    ${ui.grey(`tools: ${b.tools.join(', ')}`)}\n`);
     if (!ok) io.out(`    ${ui.red(galleryCheckFailText(t.check))}\n`);
@@ -170,41 +192,57 @@ async function preview(ctx: Ctx, c: Client, t: GalleryTemplate): Promise<number>
     const st = secrets?.[n];
     io.out(`    ${n}  ${st === 'set' ? ui.green('set') : st === 'missing' ? ui.red('missing') : secrets === null ? ui.grey('not checked') : ui.red('missing')}\n`);
   }
-  if (b.secrets.length) io.out(`    ${ui.grey('Open Keys and secrets: aka gateway secrets')}\n`);
+  if (b.secrets.length) io.out(`    ${ui.grey('Open Secrets & Credentials: aka gateway secrets')}\n`);
   io.out(`  ${ui.white('Files')}\n${b.files.map((f) => `    ${f.path}`).join('\n')}\n`);
   io.out(`\n  ${ui.grey(t.check.ok ? `Create it: aka gallery create ${t.id} · the files: aka gallery ${t.id} --json` : `the files: aka gallery ${t.id} --json`)}\n`);
   return 0;
+}
+
+/** --agent, --tool and --skill as the names Create sends; null when --tool or --skill is not `<from>=<to>,…`. */
+function namesOf(ctx: Ctx): Partial<GalleryCreateView['plan']> | null {
+  const tools = renames(ctx.flags.tool); const skills = renames(ctx.flags.skill);
+  if (!tools || !skills) return null;
+  return { ...(ctx.flags.agent ? { agent: ctx.flags.agent.trim().toLowerCase() } : {}), ...(Object.keys(tools).length ? { tools } : {}), ...(Object.keys(skills).length ? { skills } : {}) };
+}
+/** Create's route for one template (by id) or one package: the dry run, or Create with the acceptance. */
+type CreateRun = (dryRun: boolean, acceptUnverified: boolean) => Promise<GalleryCreateView>;
+/** The dry run's view: a name clash (409) answers with the same view. */
+async function dryRunOf(run: CreateRun): Promise<GalleryCreateView> {
+  try { return await run(true, false); } catch (e) {
+    if (e instanceof ApiError && e.status === 409 && e.body && typeof e.body === 'object' && 'state' in e.body) return e.body as GalleryCreateView;
+    throw e;
+  }
 }
 
 /** Create this agent: the server's dry run first, then the person's y/N, then the same all-or-nothing route. */
 async function galleryCreateCommand(ctx: Ctx, args: string[]): Promise<number> {
   const [name, ...extra] = args;
   if (!name || extra.length) throw ctx.usage(CREATE_USAGE);
-  const tools = renames(ctx.flags.tool); const skills = renames(ctx.flags.skill);
-  if (!tools || !skills) throw ctx.usage(`--tool and --skill take <from>=<to>,…. ${CREATE_USAGE}`);
-  const { ui, io } = ctx;
+  const names = namesOf(ctx);
+  if (!names) throw ctx.usage(`--tool and --skill take <from>=<to>,…. ${CREATE_USAGE}`);
   const c = client(ctx);
   const list = await templatesOf(ctx, c);
   if (!list) return 1;
   const t = findTemplate(ctx, list, name);
   if (typeof t === 'number') return t;
-  const b = t.template.body;
   // a template the server did not verify cannot be created (the console's Create this agent is disabled with this line)
-  if (!t.check.ok) { io.err(`${ui.fail(galleryCheckFailText(t.check))}\n`); return 1; }
-  const names = { ...(ctx.flags.agent ? { agent: ctx.flags.agent.trim().toLowerCase() } : {}), ...(Object.keys(tools).length ? { tools } : {}), ...(Object.keys(skills).length ? { skills } : {}) };
-  // the server's check, before anything is asked: roles on this project, the names, built-in tools that bind, secrets
+  if (!t.check.ok) { ctx.io.err(`${ctx.ui.fail(galleryCheckFailText(t.check))}\n`); return 1; }
+  return await createFlow(ctx, t.template.body, (dryRun, accept) => galleryCreate(c, t.id, names, dryRun, accept), galleryIsUnverified(t));
+}
+
+/** Create's steps after the template is known (create and import): the server's check, before anything is asked (roles on
+ *  this project, the names, built-in tools that bind, secrets), the unverified acceptance, the y/N, then Create. */
+async function createFlow(ctx: Ctx, b: GalleryTemplateBody, run: CreateRun, knownUnverified: boolean, o: { first?: GalleryCreateView; publisher?: string } = {}): Promise<number> {
+  const { ui, io } = ctx;
   let view;
-  try { view = await galleryCreate(c, t.id, names, true); } catch (e) {
-    if (e instanceof ApiError && e.status === 409 && e.body && typeof e.body === 'object' && 'state' in e.body) view = e.body as Awaited<ReturnType<typeof galleryCreate>>;
-    else return failed(ctx, e);
-  }
+  try { view = o.first ?? await dryRunOf(run); } catch (e) { return failed(ctx, e); }
   const secrets = b.secrets.length ? await secretStates(ctx) : null;
   const st = view.state;
   const nameRow = (label: string, value: string, s: string | undefined): [string, string] => {
     const text = s ? GALLERY_NAME_STATE_TEXT[s as GalleryNameState] : '';
     return [label, `${value}${text ? ` ${s === 'same' ? ui.grey(`· ${text}`) : ui.red(`· ${text}`)}` : ''}`];
   };
-  io.out(`  ${ui.white(galleryCreateTitle(b.title))}\n  ${ui.grey(GALLERY_CREATE_NOTE)}\n\n`);
+  io.out(`  ${ui.white(galleryCreateTitle(b.title))}\n${o.publisher !== undefined ? `  ${ui.grey(`${GALLERY_PUBLISHED_BY} ${o.publisher}`)}\n` : ''}  ${ui.grey(GALLERY_CREATE_NOTE)}\n\n`);
   io.out(fields(ui, [
     nameRow('Agent name', view.plan.agent, st.agent),
     ...Object.entries(view.plan.tools).map(([from, to]) => nameRow(`Tool ${from}`, to, st.tools[from])),
@@ -222,7 +260,7 @@ async function galleryCreateCommand(ctx: Ctx, args: string[]): Promise<number> {
   }
   io.out('\n');
   // an unverified template: its warning, then its own acceptance (--accept-unverified, or y/N); --yes alone never accepts it
-  const unverified = view.unverified === true || galleryIsUnverified(t);
+  const unverified = view.unverified === true || knownUnverified;
   if (unverified) {
     io.out(`  ${ui.amber(GALLERY_UNVERIFIED_WARNING)}\n\n`);
     if (!ctx.flags['accept-unverified']) {
@@ -232,7 +270,7 @@ async function galleryCreateCommand(ctx: Ctx, args: string[]): Promise<number> {
   }
   if (!ctx.flags.yes && !(await yes(ctx, `Create this agent (${view.plan.agent}) in project ${view.project}?`))) { io.out(`  ${ui.grey('Not created.')}\n`); return 1; }
   let done;
-  try { done = await galleryCreate(c, t.id, names, false, unverified); } catch (e) { return failed(ctx, e); }
+  try { done = await run(false, unverified); } catch (e) { return failed(ctx, e); }
   if (json(ctx, done)) return 0;
   io.out(`  ${ui.ok(`Created ${ui.white(str(done.agent))} in project ${done.project}`)}\n${(done.written ?? []).map((p) => `    ${ui.grey(p)}\n`).join('')}`);
   // template v2: the publisher's setup notes and the hand-offs the customer sets a team for (the server's, else the template's)
@@ -242,6 +280,48 @@ async function galleryCreateCommand(ctx: Ctx, args: string[]): Promise<number> {
   if (handoffs) io.out(`\n  ${ui.amber(galleryHandoffsText(handoffs))}\n  ${ui.grey(GALLERY_HANDOFFS_STANDARD)}\n`);
   io.out(`\n  Next: ${ui.blue(form.agent(str(done.agent), 'show'))}\n`);
   return 0;
+}
+
+/** Download package: the template as a zip (template.json, the signed template, and its files under files/), saved under
+ *  the server's file name (or --out); an existing file is never replaced. */
+async function galleryDownloadCommand(ctx: Ctx, args: string[]): Promise<number> {
+  const [name, ...extra] = args;
+  if (!name || extra.length) throw ctx.usage(DOWNLOAD_USAGE);
+  const { ui, io } = ctx;
+  const c = client(ctx);
+  const list = await templatesOf(ctx, c);
+  if (!list) return 1;
+  const t = findTemplate(ctx, list, name);
+  if (typeof t === 'number') return t;
+  const who = await whoIs(c);
+  let p;
+  try { p = await galleryPackage(c, who.org, t.id); } catch (e) { return failed(ctx, e); }
+  const file = path.resolve(ctx.io.cwd ?? process.cwd(), ctx.flags.out ?? p.filename);
+  const bytes = Buffer.from(p.package, 'base64');
+  try { writeFileSync(file, bytes, { flag: 'wx' }); } catch (e) {
+    io.err(`${ui.fail((e as NodeJS.ErrnoException).code === 'EEXIST' ? `${file} already exists; choose another name with --out` : `Cannot write ${file}`)}\n`);
+    return 1;
+  }
+  if (json(ctx, { id: t.id, file, bytes: bytes.length })) return 0;
+  io.out(`  ${ui.ok(`Saved ${ui.white(t.template.body.title)} as ${file}`)} ${ui.grey(`· ${bytes.length} bytes`)}\n  ${ui.grey('Import it in another workspace: aka gallery import <file.zip>')}\n`);
+  return 0;
+}
+
+/** Import package: Create this agent from a downloaded package; the server's refusal (unsigned or changed) as it is. */
+async function galleryImportCommand(ctx: Ctx, args: string[]): Promise<number> {
+  const [file, ...extra] = args;
+  if (!file || extra.length) throw ctx.usage(IMPORT_USAGE);
+  const names = namesOf(ctx);
+  if (!names) throw ctx.usage(`--tool and --skill take <from>=<to>,…. ${IMPORT_USAGE}`);
+  let pkg: string;
+  try { pkg = readFileSync(path.resolve(ctx.io.cwd ?? process.cwd(), file)).toString('base64'); } catch { throw ctx.usage(`Cannot read ${file}`); }
+  const c = client(ctx);
+  const run: CreateRun = (dryRun, accept) => galleryImport(c, pkg, names, dryRun, accept);
+  let first;
+  try { first = await dryRunOf(run); } catch (e) { return failed(ctx, e); }
+  const t = (first as Awaited<ReturnType<typeof galleryImport>>).template;
+  if (!t) { ctx.io.err(`${ctx.ui.fail('This is not a Gallery package.')}\n`); return 1; }
+  return await createFlow(ctx, t.body, run, t.body.scope === 'global' && t.body.unverified === true, { first, publisher: (first as Awaited<ReturnType<typeof galleryImport>>).publisher ?? t.body.publisher });
 }
 
 /** Step 2 (S2-82): Unpublish one of the organization's own templates, as the console's Preview: refused first for anyone
@@ -266,6 +346,30 @@ async function galleryUnpublishCommand(ctx: Ctx, args: string[]): Promise<number
   try { r = await galleryUnpublish(c, who.org, t.id); } catch (e) { return failed(ctx, e); }
   if (json(ctx, r)) return 0;
   io.out(`  ${ui.ok(galleryUnpublishedText(b.title))} ${ui.grey(`· ${t.id}`)}\n`);
+  return 0;
+}
+
+/** Hide from our Gallery (or show it again), as the console's template page: refused first for anyone but the Owner or
+ *  Admin and for the organization's own template (Unpublish is for those), then the console's confirm as y/N, then the
+ *  same route. */
+async function galleryHideCommand(ctx: Ctx, args: string[], hide: boolean): Promise<number> {
+  const [name, ...extra] = args;
+  if (!name || extra.length) throw ctx.usage(hide ? HIDE_USAGE : SHOW_USAGE);
+  const { ui, io } = ctx;
+  const c = client(ctx);
+  const list = await templatesOf(ctx, c);
+  if (!list) return 1;
+  const t = findTemplate(ctx, list, name);
+  if (typeof t === 'number') return t;
+  const b = t.template.body;
+  const who = await whoIs(c);
+  if (!who.approver) { io.err(`${ui.fail(GALLERY_HIDE_REFUSED)}\n`); return 1; }
+  if (t.mine === true || b.scope === 'org') { io.err(`${ui.fail(GALLERY_HIDE_OWN)}\n`); return 1; }
+  if (!ctx.flags.yes && !(await yes(ctx, hide ? galleryHideQuestion(b.title) : galleryShowQuestion(b.title)))) { io.out(`  ${ui.grey(hide ? 'Not hidden.' : 'Not shown.')}\n`); return 1; }
+  let r;
+  try { r = await (hide ? galleryHide(c, who.org, t.id) : galleryShow(c, who.org, t.id)); } catch (e) { return failed(ctx, e); }
+  if (json(ctx, r)) return 0;
+  io.out(`  ${ui.ok(hide ? galleryHiddenText(b.title) : galleryShownText(b.title))} ${ui.grey(`· ${t.id}`)}\n`);
   return 0;
 }
 

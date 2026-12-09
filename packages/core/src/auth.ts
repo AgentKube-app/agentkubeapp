@@ -79,8 +79,11 @@ export async function listenForCallback(state: string, timeoutMs = SIGNIN_TIMEOU
   return { port, code, close: () => { if (!done) { done = true; finish(); reject(new Error('cancelled')); } } };
 }
 
-export const signinUrl = (base: string, mode: 'signup' | 'signin', port: number, state: string) =>
-  `${base.replace(/\/+$/, '')}/${mode}?cli=${port}&state=${encodeURIComponent(state)}`;
+/** `sso`: G3, the organization whose single sign-on to use (`/signin/sso?org=…`); the same CLI hand-back afterwards. */
+export const signinUrl = (base: string, mode: 'signup' | 'signin', port: number, state: string, sso?: string) =>
+  sso
+    ? `${base.replace(/\/+$/, '')}/signin/sso?org=${encodeURIComponent(sso)}&cli=${port}&state=${encodeURIComponent(state)}`
+    : `${base.replace(/\/+$/, '')}/${mode}?cli=${port}&state=${encodeURIComponent(state)}`;
 export const deviceLabel = () => `${hostname()} (${platform()})`;
 
 export interface TokenGrant { token: string; org: string; email: string }
@@ -91,10 +94,12 @@ export async function browserSignIn(o: {
   device?: string; timeoutMs?: number; fetch?: typeof fetch; onUrl?: (url: string) => void;
   /** A fixed port and address for the listener (callbackListenOf); a random port on 127.0.0.1 when absent. */
   listen?: CallbackListen;
+  /** G3: sign in with this organization's single sign-on. */
+  sso?: string;
 }): Promise<TokenGrant> {
   const state = newState();
   const cb = await listenForCallback(state, o.timeoutMs, o.listen);
-  const url = signinUrl(o.base, o.mode, cb.port, state);
+  const url = signinUrl(o.base, o.mode, cb.port, state, o.sso);
   o.onUrl?.(url);
   try { await o.open(url); } catch { /* the URL is printed; the person opens it */ }
   const code = await cb.code;

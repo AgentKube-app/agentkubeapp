@@ -34,7 +34,18 @@ export interface RunContext {
   /** Extra environment for a command tool (the connector's AGENTKUBEAPP_SESSION_DIR and AGENTKUBEAPP_OUT_DIR); also read by ${VAR} in
    *  its command line. Absent = today's behaviour. */
   extraEnv?: Record<string, string>;
+  /** G8: one of the conversation's own files, for an http tool's `body_file`, at most `maxBytes`. Set only where the run
+   *  has a conversation and holds its files (the gateway: the customer-run connector); it refuses any other file (not the
+   *  conversation's, outside its folder, too large). Absent = a body_file tool is refused. */
+  conversationFile?: (name: string, maxBytes: number) => Promise<ConversationFile>;
 }
+
+/** A conversation file as `RunContext.conversationFile` answers it. */
+export interface ConversationFile { name: string; type: string; data: Uint8Array }
+
+/** G8: the largest file an http tool sends (the conversation's own file cap, 10 MB). */
+export const BODY_FILE_MAX_BYTES = 10 * 1024 * 1024;
+export const BODY_FILE_NEEDS_CONVERSATION = 'body_file sends a file of the conversation, so this tool runs only in a conversation, on the gateway that holds its files';
 
 /** What a run ended by `RunContext.signal` answers. */
 export const STOPPED = 'stopped';
@@ -103,8 +114,31 @@ export async function runTool(t: ToolFile, rawArgs: Record<string, unknown>, ctx
       const url = sub(t.http.url, args, ctx.env);
       const headers: Record<string, string> = {};
       for (const [k, v] of Object.entries(t.http.headers ?? {})) headers[k] = sub(v, args, ctx.env);
-      const body = t.http.body !== undefined && t.http.method !== 'GET' ? sub(t.http.body, args, ctx.env) : undefined;
-      if (body !== undefined && !Object.keys(headers).some((h) => h.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json';
+      const hasType = () => Object.keys(headers).some((h) => h.toLowerCase() === 'content-type');
+      let body: string | Uint8Array<ArrayBuffer> | FormData | undefined = t.http.body !== undefined && t.http.method !== 'GET' ? sub(t.http.body, args, ctx.env) : undefined;
+      if (body !== undefined && !hasType()) headers['content-type'] = 'application/json';
+      if (t.http.bodyFile) {
+        // G8: the body is one of the conversation's files, read through the run's own conversation (never any other)
+        const bf = t.http.bodyFile;
+        if (!ctx.conversationFile) return { ok: false, error: BODY_FILE_NEEDS_CONVERSATION };
+        const name = sub(bf.file, args, {}).trim();
+        if (!name) return { ok: false, error: 'body_file: no file name (pass the conversation file\'s name)' };
+        const file = await ctx.conversationFile(name, BODY_FILE_MAX_BYTES);
+        if (file.data.byteLength > BODY_FILE_MAX_BYTES) return { ok: false, error: `${file.name} is larger than ${BODY_FILE_MAX_BYTES / 1024 / 1024} MB` };
+        const bytes = new Uint8Array(file.data);
+        const type = file.type || 'application/octet-stream';
+        if (bf.as === 'multipart') {
+          // the boundary is fetch's: a content-type the tool set would break it
+          for (const k of Object.keys(headers)) if (k.toLowerCase() === 'content-type') delete headers[k];
+          const form = new FormData();
+          for (const [k, v] of Object.entries(bf.fields ?? {})) form.append(k, sub(v, args, ctx.env));
+          form.append(bf.field ?? 'file', new Blob([bytes], { type }), file.name.split('/').pop() || file.name);
+          body = form;
+        } else {
+          if (!hasType()) headers['content-type'] = type;
+          body = bytes;
+        }
+      }
       const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), ctx.timeoutMs ?? 30_000);
       const stop = () => ac.abort();
       ctx.signal?.addEventListener('abort', stop, { once: true });

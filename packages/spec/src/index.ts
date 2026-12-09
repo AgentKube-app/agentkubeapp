@@ -36,14 +36,40 @@ export {
   FULL_KEY_NO_AGENTS, FULL_KEY_ONLY, keyExpiredText, DEFAULT_KEY_LABEL, keyLabelOf, keyAgents, NO_ORG_FOR_KEY, NO_ORG_FOR_KEY_ERROR, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE,
   revokeKeyQuestion, revokedKeyText, NO_SUCH_KEY, normalizeOrigin, isEmptyOrigin, ORIGIN_PATTERN, notAnOriginText, originAlreadyAllowedText, originNotListedText,
   addedOriginText, removedOriginText, ORIGIN_ADD_OR_REMOVE, ORIGIN_USED_BY, NO_ORIGINS_YET, NO_KEYS_YET, ENFORCE_OFF_WARNING, ENFORCE_OFF_EXPOSES, enforceStatusText,
+  embedStatusText, EMBED_ON_EXPOSES, EMBED_NO_ORIGINS, embedBuilderSnippet, BUILDER_TOKEN_EXPIRED, BUILDER_TOKEN_OTHER_USER,
   type AccessKeyScope,
 } from './access-keys.js';
+export {
+  type TokenAudience, TOKEN_AUDIENCES, tokenAudience, TOKEN_AUDIENCE_ERROR, tokenWrongAudience, BUILDER_TOKEN_MINUTES, EMBED_KEY_PREFIX, EMBED_KEY_PATTERN, isEmbedKey,
+  BUILDER_PK_PLACEHOLDER, builderEmbedSnippet, BUILDER_PK_NOTE, EMBED_ON_EXPOSES_PK, EMBED_ROTATE_QUESTION, EMBED_ROTATED, EMBED_ROTATE_OWNER_ONLY, EMBED_NO_KEY, EMBED_SETTINGS_OWNER_ONLY, isBuilderExactOrigin,
+  BUILDER_KEY_REFUSED, BUILDER_PK_INVALID, BUILDER_ORIGIN_NOT_ALLOWED, BUILDER_SIGNIN_NEEDED, BUILDER_TOKEN_INVALID, BUILDER_TOKEN_FORBIDDEN, BUILDER_TOKEN_ENDED, BUILDER_EXCHANGE_LIMITED,
+  BUILDER_CHATS_LIMITED, BUILDER_EXCHANGE_BODY, BUILDER_PASSTHROUGH_UNAVAILABLE, BUILDER_EXCHANGE_LIMIT, BUILDER_CHAT_LIMIT, BUILDER_SIGNIN_MESSAGE, BUILDER_SIGNIN_STATE,
+  TRUSTED_APP_PATTERN, TRUSTED_APP_ERROR, TRUSTED_APPS_OWNER_ONLY, trustedAppAddedText, trustedAppRemovedText, trustedAppAlreadyText, trustedAppNotListedText, NO_TRUSTED_APPS,
+} from './embed-keys.js';
+export {
+  WIDGET_TOKEN_PREFIX, WIDGET_TOKEN_PATTERN, isWidgetToken, WIDGET_TOKEN_MINUTES_DEFAULT, WIDGET_TOKEN_MINUTES_MIN, WIDGET_TOKEN_MINUTES_MAX, WIDGET_TOKEN_TTL_ERROR,
+  widgetTokenMinutes, widgetTokenEmail, WIDGET_TOKEN_EMAIL_ERROR, WIDGET_TOKEN_AGENTS_ERROR, widgetTokenUnknownAgent, widgetTokenKeyAgent, WIDGET_TOKEN_INVALID,
+  WIDGET_TOKEN_EXPIRED, widgetTokenAgentRefused, WIDGET_TOKEN_OTHER_USER, WIDGET_TOKEN_FORBIDDEN, widgetTokenAsRefused,
+  WIDGET_TOKEN_OWN_EMAIL_ONLY, widgetTokenViaKey,
+  // N1: a key's "may sign people in to the builder" switch
+  KEY_BUILDER_SIGNIN_OFF, KEY_BUILDER_SIGNIN_PRIVILEGED, KEY_BUILDER_SIGNIN_NOT_MEMBER, KEY_BUILDER_SIGNIN_ROLES_UNKNOWN, KEY_BUILDER_SIGNIN_OWNER_ONLY, KEY_BUILDER_SIGNIN_SCOPE,
+  KEY_BUILDER_SIGNIN_BODY, keyBuilderSigninText,
+} from './widget-tokens.js';
+export {
+  type AgentAccess, AGENT_ACCESS_VALUES, AGENT_ACCESS_DEFAULT, agentAccessOf, AGENT_ACCESS_INVALID, AGENT_ACCESS_LABELS, type AgentAccessRefusal, agentAccessRefusal,
+  AGENT_PRIVATE_NEEDS_USER, AGENT_PRIVATE_EXPIRED,
+  // M7: four levels (public, signed-in, members, teams) and the caller the rule meets
+  AGENT_ACCESS_ALIASES, type AgentAccessValue, type AgentAccessRule, type AgentAccessCaller, parseAgentAccess, agentAccessRuleOf,
+  AGENT_ACCESS_TEAMS_INVALID, AGENT_ACCESS_MEANING, agentAccessText, AGENT_SIGNED_IN_NEEDS_USER, AGENT_MEMBERS_ONLY, AGENT_TEAMS_ONLY,
+  agentAccessUnverifiedChannel,
+} from './agent-access.js';
 export {
   GALLERY_SCOPE_LABELS, isGalleryScope, GALLERY_CATEGORIES, GALLERY_CATEGORY_LABELS, isGalleryCategory, type GalleryCategory, GALLERY_NO_CATALOG, GALLERY_NO_TEMPLATES, GALLERY_NO_TOOL_TEMPLATES, GALLERY_CHECK_OK, galleryCheckFailText, galleryCheckLine, galleryPublisherText,
   GALLERY_NAME_STATE_TEXT, GALLERY_CREATE_NOTE, galleryCreateTitle, galleryUseTitle, galleryBindsText, GALLERY_NOT_HERE, GALLERY_SECRET_NOT_CHECKED, GALLERY_TEAMS_NOTE,
   galleryReadmePath, GALLERY_README_LABEL, GALLERY_README_MAX, GALLERY_README_REQUIRED, galleryReadmeTooLong, galleryReadmeSource, GALLERY_TEAMS_NEVER_SENT, galleryHandoffsText, GALLERY_HANDOFFS_STANDARD, GALLERY_BEFORE_USE, galleryHandoffCount,
   galleryScopeNote, galleryPublishButton, galleryPublishedText, galleryPublishQuestion, GALLERY_NEVER_SENT, GALLERY_NEEDS_HOSTED, galleryTitleOf, galleryScanMessage, galleryDescriptionOf, GALLERY_DESCRIPTION_MAX,
   galleryReplacesText, GALLERY_UNPUBLISH, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_REFUSED, GALLERY_UNPUBLISH_GLOBAL, galleryMayUnpublish,
+  GALLERY_HIDE, GALLERY_SHOW, GALLERY_HIDDEN_MARK, galleryHideQuestion, galleryShowQuestion, galleryHiddenText, galleryShownText, GALLERY_HIDE_REFUSED, GALLERY_HIDE_OWN,
   isGalleryVerification, GALLERY_VERIFIED_BADGE, GALLERY_UNVERIFIED_BADGE, GALLERY_UNVERIFIED_WARNING, GALLERY_UNVERIFIED_ACCEPT, GALLERY_UNVERIFIED_NOT_ACCEPTED, type GalleryBadge, type GalleryVerifiedBy, GALLERY_BADGES, isGalleryBadge, GALLERY_BADGE_AGENTKUBEAPP, galleryOrgBadge, galleryBadgeText, galleryBadgeMark, galleryBadgeOf, GALLERY_PUBLISHED_BY, type GalleryVerification,
   type GalleryScope, type GalleryCheckLike, type GalleryNameState, type GalleryReplaces,
 } from './gallery.js';
@@ -77,7 +103,7 @@ export {
 export {
   ECOSYSTEMS, OSV_ECOSYSTEM, ECOSYSTEM_LABEL, DEPS_MODES, DEPS_MODE_LABEL, isDepsMode, packageKey, parseVerifiedFile, PACKAGES_YAML, withDepsMode, VERIFIED_PACKAGES_YAML,
   shippedVerified, verifiedLookup, INSTALLED_KINDS, INSTALLED_KIND_LABEL, INSTALLED_COLUMNS, INSTALLED_TITLE, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_NEEDS_UPDATE,
-  INSTALLED_REMOVE_NOTE, DEPS_SETTING_LABEL, depsInstalledLine, depsRefusedLine, DEPS_OFF_LINE, depsApprovalLine, depsApprovalTitle, checksText, whenHowText, sizeText, installedAlertText, installedRowText,
+  INSTALLED_REMOVE_NOTE, DEPS_SETTING_LABEL, depsInstalledLine, depsRefusedLine, DEPS_OFF_LINE, depsApprovalLine, depsApprovalTitle, checksText, whenHowText, sizeText, installedAlertText, installedAlertHead, installedAlertTextFor, gatewayNameText, shortGatewayId, INSTALLED_PLACE, installedRowText,
   INSTALLED_WAITING_HOW,
   type InstalledRowLike, type Ecosystem, type VerifiedSource, type VerifiedEntry, type DepsMode, type VerifiedFile, type InstalledKind,
   // packages refused for a security advisory, held for the organization's Owner (approved in the Inbox)
@@ -94,3 +120,9 @@ export {
 } from './app-preview.js';
 export { DOWNLOAD_ALL_ZIP, DOWNLOAD_ALL_ZIP_TITLE, conversationZipName, storedZip } from './files-zip.js';
 export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE } from './gateway-names.js';
+export {
+  WEBHOOK_EVENTS, WEBHOOK_EVENT_TEXT, WEBHOOK_PING, WEBHOOK_HEADERS, WEBHOOK_TOLERANCE_S, WEBHOOK_LIMITS, WEBHOOK_RETRY_DELAYS_MS, WEBHOOK_ROTATION_GRACE_MS,
+  isWebhookEvent, webhookSignedText, webhookSignatures, webhookUrlProblem, webhookEventsProblem, type WebhookEvent, type WebhookEventType,
+} from './webhooks.js';
+export { INVITE_LIST_MAX, INVITE_LIST_HELP, parseInviteList, type InviteRow, type InviteListProblem, type InviteList } from './invite-list.js';
+export { setupSteps, providersWithSteps, ssoRedirectUri, SSO_SETUP_STEPS, SSO_PROVIDER_NAMES, type SetupStep, type SsoProviderId } from './sso-setup.js';
