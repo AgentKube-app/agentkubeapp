@@ -23,7 +23,9 @@ export interface ToolFile {
   /** http: request template; {arg} and ${ENV} are substituted in url, headers and body. */
   http?: { method: string; url: string; headers?: Record<string, string>; body?: string; pick?: string;
     /** `html` keeps a web page's raw markup where the runner would turn it into text; `text` is the default. */
-    format?: 'text' | 'html' };
+    format?: 'text' | 'html';
+    /** G8 (TOOL.md `body_file`): the request's body is one of the conversation's files. */
+    bodyFile?: BodyFile };
   /** command: run in the agent folder with the arguments as JSON on stdin; stdout is the result. */
   command?: string;
   /** Free text under the implementation: when to use it, what it returns. */
@@ -47,6 +49,38 @@ export interface ToolFile {
 }
 
 export interface ToolPackages { npm: string[]; pip: string[] }
+
+/** G8: an http tool sends one of the conversation's files. `file` is the file's name in the conversation ({arg}s are filled
+ *  in). `as: raw` (default) sends the bytes as the body, with the file's type unless the tool sets content-type; `multipart`
+ *  sends multipart/form-data with the file in `field` (default "file") and `fields` as text parts ({arg} and ${ENV}
+ *  filled in). Only the conversation's own files, at most BODY_FILE_MAX_BYTES; only where the run has the conversation
+ *  (the gateway that holds its files). */
+export interface BodyFile { file: string; as: 'raw' | 'multipart'; field?: string; fields?: Record<string, string> }
+
+function parseBodyFile(v: unknown, method: string, hasBody: boolean, diagnostics: Diagnostic[]): BodyFile | undefined {
+  const bad = (m: string) => { diagnostics.push({ level: 'error', message: `body_file: ${m}` }); return undefined; };
+  // `body_file: "{file}"`, or a mapping; an unquoted `body_file: {file}` is YAML for { file: null }: the same
+  const o: Record<string, unknown> = typeof v === 'string' ? { file: v } : v && typeof v === 'object' && !Array.isArray(v) ? { ...(v as Record<string, unknown>) } : {};
+  if (o.file === null && Object.keys(o).length === 1) o.file = '{file}';
+  if (typeof o.file !== 'string' || !o.file.trim()) return bad('needs the file\'s name, for example body_file: "{file}" or body_file: { file: "{file}", as: multipart }');
+  const unknown = Object.keys(o).filter((k) => !['file', 'as', 'field', 'fields'].includes(k));
+  if (unknown.length) return bad(`unknown key${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')} (file, as, field, fields)`);
+  const as = o.as === undefined ? 'raw' : o.as;
+  if (as !== 'raw' && as !== 'multipart') return bad('as must be raw or multipart');
+  if (method === 'GET' || method === 'HEAD') return bad(`a ${method} request has no body; use POST or PUT`);
+  if (hasBody) return bad('use body or body_file, not both (multipart text parts go in fields)');
+  if (as === 'raw' && (o.field !== undefined || o.fields !== undefined)) return bad('field and fields apply to as: multipart only');
+  if (o.field !== undefined && (typeof o.field !== 'string' || !/^[A-Za-z0-9_.[\]-]{1,100}$/.test(o.field))) return bad('field must be a form field name, for example file');
+  let fields: Record<string, string> | undefined;
+  if (o.fields !== undefined) {
+    if (!o.fields || typeof o.fields !== 'object' || Array.isArray(o.fields)) return bad('fields must be a mapping of name → text');
+    fields = Object.fromEntries(Object.entries(o.fields as Record<string, unknown>).map(([k, x]) => [k, x === null || x === undefined ? '' : typeof x === 'object' ? JSON.stringify(x) : String(x)]));
+  }
+  return { file: o.file.trim(), as, ...(typeof o.field === 'string' ? { field: o.field } : {}), ...(fields && Object.keys(fields).length ? { fields } : {}) };
+}
+
+/** True when a run of this tool needs the conversation's files (it must run where they are: the conversation's gateway). */
+export const needsConversationFiles = (t: Pick<ToolFile, 'kind' | 'http'> | null | undefined): boolean => t?.kind === 'http' && !!t.http?.bodyFile;
 
 /** npm: name@x.y.z (scoped names too); pip: name==x.y.z. Nothing else (no ranges, tags, URLs or extras). */
 export const NPM_EXACT = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*@\d+\.\d+\.\d+$/;
@@ -140,7 +174,10 @@ export function parseToolFile(src: string, dirName: string): { tool: ToolFile | 
     let h = data.http as Record<string, unknown> | undefined;
     if (!h && fence && (fence[1] === 'yaml' || fence[1] === 'yml' || fence[1] === '')) { try { h = YAML.parse(fence[2]) as Record<string, unknown>; } catch { h = undefined; } }
     if (!h || typeof h !== 'object' || typeof h.url !== 'string') diagnostics.push({ level: 'error', message: 'an http tool needs http: { method, url, headers?, body?, pick? } in the frontmatter or a ```yaml block' });
-    else tool.http = { method: String(h.method ?? 'GET').toUpperCase(), url: h.url, headers: h.headers && typeof h.headers === 'object' ? Object.fromEntries(Object.entries(h.headers as Record<string, unknown>).map(([k, v]) => [k, String(v)])) : undefined, body: typeof h.body === 'string' ? h.body : h.body !== undefined ? JSON.stringify(h.body) : undefined, pick: typeof h.pick === 'string' ? h.pick : undefined, ...(h.format === 'html' || h.format === 'text' ? { format: h.format } : {}) };
+    else {
+      tool.http = { method: String(h.method ?? 'GET').toUpperCase(), url: h.url, headers: h.headers && typeof h.headers === 'object' ? Object.fromEntries(Object.entries(h.headers as Record<string, unknown>).map(([k, v]) => [k, String(v)])) : undefined, body: typeof h.body === 'string' ? h.body : h.body !== undefined ? JSON.stringify(h.body) : undefined, pick: typeof h.pick === 'string' ? h.pick : undefined, ...(h.format === 'html' || h.format === 'text' ? { format: h.format } : {}) };
+      if (h.body_file !== undefined) { const bf = parseBodyFile(h.body_file, tool.http.method, tool.http.body !== undefined, diagnostics); if (bf) tool.http.bodyFile = bf; }
+    }
   } else if (kind === 'command') {
     tool.command = (typeof data.command === 'string' ? data.command : fence?.[2] ?? '').trim();
     if (!tool.command) diagnostics.push({ level: 'error', message: 'a command tool needs its command line in a ```sh block (or command: in the frontmatter)' });
@@ -210,7 +247,8 @@ export function serializeToolFile(t: ToolFile): string {
   if (t.limits && Object.keys(t.limits).length) fm.limits = t.limits;
   if (t.sequential) fm.sequential = true;
   if (t.kind === 'sql' && t.connection && t.connection !== 'DATA_DATABASE_URL') fm.connection = t.connection;
-  if (t.kind === 'http' && t.http) fm.http = { method: t.http.method, url: t.http.url, ...(t.http.headers ? { headers: t.http.headers } : {}), ...(t.http.body ? { body: t.http.body } : {}), ...(t.http.pick ? { pick: t.http.pick } : {}), ...(t.http.format ? { format: t.http.format } : {}) };
+  if (t.kind === 'http' && t.http) fm.http = { method: t.http.method, url: t.http.url, ...(t.http.headers ? { headers: t.http.headers } : {}), ...(t.http.body ? { body: t.http.body } : {}), ...(t.http.pick ? { pick: t.http.pick } : {}), ...(t.http.format ? { format: t.http.format } : {}),
+    ...(t.http.bodyFile ? { body_file: { file: t.http.bodyFile.file, ...(t.http.bodyFile.as !== 'raw' ? { as: t.http.bodyFile.as } : {}), ...(t.http.bodyFile.field ? { field: t.http.bodyFile.field } : {}), ...(t.http.bodyFile.fields ? { fields: t.http.bodyFile.fields } : {}) } } : {}) };
   const parts = [`---\n${YAML.stringify(fm).trimEnd()}\n---`, ''];
   if (t.kind === 'sql') parts.push('```sql\n' + (t.sql ?? '').trim() + '\n```', '');
   if (t.kind === 'command') parts.push('```sh\n' + (t.command ?? '').trim() + '\n```', '');

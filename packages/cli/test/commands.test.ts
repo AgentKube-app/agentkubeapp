@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NO_ENVIRONMENTS_YET, NO_ENVIRONMENTS_YET_CLI, checkCliRequest, loadOrCreateKey, readConfig, updateConfig } from '@agentkubeapp/core';
+import { EMBED_SETTINGS_OWNER_ONLY, NO_ENVIRONMENTS_YET, NO_ENVIRONMENTS_YET_CLI, checkCliRequest, loadOrCreateKey, readConfig, updateConfig, KEY_BUILDER_SIGNIN_OWNER_ONLY } from '@agentkubeapp/core';
 import { main, type Io } from '../src/cli.js';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE } from '../src/commands.js';
 import { INDEX_WAIT } from '../src/commands/knowledge.js';
@@ -441,6 +441,17 @@ describe('§7.2–7.3 show and delete', () => {
     t = await run(['agent', 'hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
     expect(t.stdout).toMatch(new RegExp(`Committed +agents/hours-bot\\.md · ${when}\\n`));
   });
+  it('M7: agents and show say the access level (teams with their ids; private from an older runtime as members)', async () => {
+    route({ 'GET /api/agents': [{ ...AGENTS[0], access: 'teams', accessTeams: ['hr', 'finance'] }, { ...AGENTS[0], name: 'staff-bot', access: 'private' }, { ...AGENTS[0], name: 'open-bot', access: 'signed-in' }], 'GET /api/agents/hours-bot': { ...D, access: 'teams', accessTeams: ['hr', 'finance'] }, 'GET /api/agents/hours-bot/steps': SV });
+    let t = await run(['agents'], ['GET /api/agents']);
+    expect(t.stdout).toContain('ACCESS');
+    expect(t.stdout).toContain('teams: hr, finance');
+    expect(t.stdout).toMatch(/staff-bot.*members/);
+    expect(t.stdout).toMatch(/open-bot.*signed-in/);
+    seen = [];
+    t = await run(['agent', 'hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
+    expect(t.stdout).toMatch(/Access +Teams: hr, finance · people in the named teams only/);
+  });
   it('packages: the console\'s Tool packages rows; remove asks nothing (as the console) and sends the console\'s call', async () => {
     const P = { agent: 'hours-bot', remove: { allowed: true, title: 'Remove package from this tool' }, packages: [
       { tool: 'pdf', npm: ['pdf-lib@1.17.1'], pip: [], labels: [], hash: 'h', installed: true, installedAt: '2026-11-19T10:00:00Z', status: 'ok', state: 'Installed 2026-11-19', removable: true },
@@ -826,6 +837,13 @@ describe('capability 26: aka monitor (the console\'s Monitor, from GET /api/stat
     expect(t.stdout).toMatch(/dev +Docker · local +— +4 +9 +\$0\.01/);
     expect(t.stdout).toMatch(/12-01 3/);
     expect(await runJson(['monitor'])).toEqual(S);
+  });
+  it('the new-advisory alert names the gateways the rows are on (the console Monitor\'s banner words)', async () => {
+    const r = (gw: { id: string; label: string }) => ({ id: gw.id, kind: 'tool', state: 'installed', packages: [], total: 1, why: [], installedAt: null, how: '', checkedAt: null, advisories: [{ id: 'GHSA-1', severity: 'HIGH', package: 'axios@1.6.0' }], size: null, lastUsed: null, removable: true, gateway: gw });
+    route({ 'GET /api/stats/summary': S, 'GET /api/connector/packages': { rows: [r({ id: 'gw_3f2a9c1d', label: 'dev-gw' }), r({ id: 'gw_77aa0011', label: 'prod-gw' })], audit: [], alerts: 2, alert: 'old words' } });
+    const t = await run(['monitor'], ['GET /api/stats/summary', 'GET /api/connector/packages']);
+    expect(t.stdout).toContain('2 packages installed on 2 gateways (dev-gw, prod-gw) have a new security advisory. Review them in Settings › Execution & Gateway › Installed (aka gateway packages).');
+    expect(t.stdout).not.toContain('old words');
   });
   it('aka monitor <agent>: that agent\'s row; an agent with no calls is refused with the nearest name', async () => {
     route({ 'GET /api/stats/summary': S });
@@ -1287,6 +1305,23 @@ describe('§21 members and keys', () => {
     expect(await main(['members', 'invite', 'pat@acme.example'], io())).toBe(2);
     expect(seen).toHaveLength(0);
   });
+  it('members invite --file invites a list (Excel cells or CSV), one by one, and says what was not invited', async () => {
+    routes['POST /api/org/members'] = (b) => ((b as { email: string }).email === 'no@acme.example' ? { status: 400, json: { error: 'unknown role boss' } } : { json: { ok: true } });
+    const list = path.join(home, 'people.csv');
+    writeFileSync(list, 'Email\tRole\nana@acme.example\tdeveloper\nbo@acme.example\nnot-an-email\tqa\nno@acme.example\tboss\n');
+    const t = await run(['members', 'invite', '--file', list, '--role', 'viewer'], ['POST /api/org/members', 'POST /api/org/members', 'POST /api/org/members'], { code: 1 });
+    expect(seen.map((s) => s.body)).toEqual([{ email: 'ana@acme.example', role: 'developer' }, { email: 'bo@acme.example', role: 'viewer' }, { email: 'no@acme.example', role: 'boss' }]);
+    expect(t.stdout).toContain('✓ Invited ana@acme.example as developer');
+    expect(t.stdout).toContain('✓ Invited bo@acme.example as viewer');
+    expect(t.stdout).toContain('2 invited, 2 not');
+    expect(t.stderr).toContain('Line 4: "not-an-email" is not an email address');
+    writeFileSync(list, 'cy@acme.example,qa\n');
+    seen = [];
+    expect((await run(['members', 'invite', '--file', list], ['POST /api/org/members'])).stdout).toContain('1 invited');
+    seen = [];
+    expect(await main(['members', 'invite', 'pat@acme.example', '--file', list], io())).toBe(2);
+    expect(seen).toHaveLength(0);
+  });
   it('keys: never a value, in text or JSON (S2-63: the server\'s masked form and the id)', async () => {
     // the server lists a widget key's value (public, for Go live) and never a secret key's; the CLI prints neither
     route({ 'GET /api/access': { keys: [{ id: 'k_aaaaaaaaaaaa', masked: 'ak_…3456', key: 'aka_live_SECRET123456', label: 'k_widget_1', scopes: ['widget'], agents: ['invoice-final'], created: '2026-11-20T10:00:00Z' }, { id: 'k_bbbbbbbbbbbb', masked: 'ak_…4321', sealed: true, label: 'k_server', scopes: ['mcp', 'api'], agents: [], created: '2026-11-20T10:00:00Z' }] } });
@@ -1444,6 +1479,37 @@ describe('capability 22: aka keys create|revoke and aka keys origins, as Setting
     expect(await main(['keys', 'revoke'], io())).toBe(2);
     expect(seen).toHaveLength(0);
   });
+  it('N1 builder-signin <label>|<id> on|off: the same route by the id; a non-Owner gets the server\'s words; the list shows it', async () => {
+    const API = { id: 'k_ba9876543210', masked: 'ak_…ssss', sealed: true, label: 'Backend', scopes: ['api'], agents: [], created: '2026-11-21' };
+    route({ [V]: { ...VIEW, keys: [...VIEW.keys, API] } });
+    let body: unknown;
+    routes['PUT /api/access/keys/k_ba9876543210/builder-signin'] = (b) => { body = b; return { json: { ...VIEW, key: { ...API, builder_signin: (b as { on: boolean }).on || undefined } } }; };
+    let t = await run(['keys', 'builder-signin', 'Backend', 'on'], [V, 'PUT /api/access/keys/k_ba9876543210/builder-signin']);
+    expect(body).toEqual({ on: true });
+    expect(t.stdout).toContain('✓ Backend may sign people in to the builder');
+    seen = [];
+    expect(await runJson(['keys', 'builder-signin', 'k_ba9876543210', 'off'])).toEqual({ id: 'k_ba9876543210', label: 'Backend', builder_signin: false });
+    expect(body).toEqual({ on: false });
+    // a non-Owner: the server refuses with its words (exit 1)
+    routes['PUT /api/access/keys/k_ba9876543210/builder-signin'] = () => ({ status: 403, json: { error: 'forbidden', owner: true, message: KEY_BUILDER_SIGNIN_OWNER_ONLY } });
+    seen = [];
+    t = await run(['keys', 'builder-signin', 'Backend', 'on'], [V, 'PUT /api/access/keys/k_ba9876543210/builder-signin'], { code: 1 });
+    expect(t.stderr).toContain(KEY_BUILDER_SIGNIN_OWNER_ONLY);
+    // the list marks a key that may
+    route({ 'GET /api/access': { ...VIEW, keys: [{ ...API, builder_signin: true }] } });
+    seen = [];
+    t = await run(['keys'], ['GET /api/access']);
+    expect(t.stdout.replace(/\s+/g, ' '), t.stdout).toContain('k_ba9876543210 · builder sign-in');
+    seen = [];
+    expect(await runJson(['keys'])).toEqual({ keys: [{ id: 'k_ba9876543210', masked: 'ak_…ssss', label: 'Backend', scopes: ['api'], agents: [], created: '2026-11-21', builder_signin: true }] });
+    // usage mistakes send nothing; an unknown key is 1
+    seen = [];
+    for (const argv of [['keys', 'builder-signin'], ['keys', 'builder-signin', 'Backend'], ['keys', 'builder-signin', 'Backend', 'maybe']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
+    expect(seen).toHaveLength(0);
+    route({ [V]: VIEW });
+    t = await run(['keys', 'builder-signin', 'nope', 'on'], [V], { code: 1 });
+    expect(t.stderr).toContain('No key labelled "nope".');
+  });
   it('origins: the list as the console draws it (S2-69: Added is the kept date, "—" when none), the switch\'s state; --json without keys', async () => {
     route({ [V]: { ...VIEW, allowed_origins: ['https://a.example', 'https://old.example'] } });
     let t = await run(['keys', 'origins'], [V]);
@@ -1512,6 +1578,104 @@ describe('capability 22: aka keys create|revoke and aka keys origins, as Setting
     expect(t.stderr).toContain('Disable domain restrictions · needs write on Settings (you are Developer)');
     seen = [];
     expect(await main(['keys', 'origins', 'enforce', 'maybe'], io())).toBe(2);
+    expect(seen).toHaveLength(0);
+  });
+  it('G4 embed: the state, on asks first and names what it opens, off, already so sends nothing, the snippet; refusals first', async () => {
+    let body: unknown;
+    const EMBED_VIEW = { ...VIEW, embed_base: 'https://agentkube.app/builder/acme', can: { ...CAN, embed: { allowed: true, title: 'Embed the builder' } } };
+    route({ [V]: EMBED_VIEW });
+    let t = await run(['keys', 'embed'], [V]);
+    expect(t.stdout).toMatch(/Embed the builder +off/);
+    expect(t.stdout).toContain('https://a.example');
+    expect(t.stdout).toContain('https://agentkube.app/builder/acme');
+    seen = [];
+    t = await run(['keys', 'embed', '--json'], [V]);
+    expect(JSON.parse(t.stdout)).toEqual({ embed_builder: false, allowed_origins: ['https://a.example'], embed_base: 'https://agentkube.app/builder/acme' });
+    routes['PUT /api/access/embed'] = (b) => { body = b; return { json: { ...EMBED_VIEW, embed_builder: true } }; };
+    seen = [];
+    t = await run(['keys', 'embed', 'on'], [V, 'PUT /api/access/embed'], { answers: ['y'] });
+    expect(t.stdout).toContain('Turning embedding on lets pages on your allowed origins show the builder with your public key.');
+    expect(body).toEqual({ embed_builder: true });
+    expect(t.stdout).toContain('✓ Embedding the builder is on');
+    seen = [];
+    t = await run(['keys', 'embed', 'on'], [V], { code: 1, answers: ['n'] });
+    expect(t.stdout).toContain('Not changed.');
+    seen = [];
+    t = await run(['keys', 'embed', 'off'], [V]);
+    expect(t.stdout).toContain('Embedding the builder is off already.');
+    route({ [V]: { ...EMBED_VIEW, embed_builder: true } });
+    routes['PUT /api/access/embed'] = (b) => { body = b; return { json: EMBED_VIEW }; };
+    seen = [];
+    t = await run(['keys', 'embed', 'off'], [V, 'PUT /api/access/embed']);
+    expect(body).toEqual({ embed_builder: false });
+    expect(t.stdout).toContain('✓ Embedding the builder is off');
+    seen = [];
+    t = await run(['keys', 'embed', 'snippet', '--agent', 'intake-desk'], [V]);
+    expect(t.stdout).toContain('<script src="https://agentkube.app/builder/acme/builder.js"></script>\n<agent-builder runtime="https://agentkube.app/builder/acme" pk="YOUR_PUBLIC_KEY" agent="intake-desk"></agent-builder>');
+    expect(t.stdout).not.toContain('key="');
+    route({ [V]: { ...EMBED_VIEW, can: { ...DEV, embed: { allowed: false, title: 'Embed the builder · needs write on Settings (you are Developer)' } } } });
+    seen = [];
+    t = await run(['keys', 'embed', 'on', '--yes'], [V], { code: 1 });
+    expect(t.stderr).toContain('Embed the builder · needs write on Settings (you are Developer)');
+    seen = [];
+    expect(await main(['keys', 'embed', 'maybe'], io())).toBe(2);
+    expect(seen).toHaveLength(0);
+  });
+  it('H2: the public key shows and goes in the snippet; rotate asks first and names the new key; an Owner-only refusal is said', async () => {
+    const PK1 = 'pk_acme_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const PK2 = 'pk_acme_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+    const EMBED_VIEW = { ...VIEW, embed_builder: true, embed_key: PK1, embed_base: 'https://agentkube.app/builder/acme', can: { ...CAN, embed: { allowed: true, title: 'Embed the builder' } } };
+    route({ [V]: EMBED_VIEW });
+    let t = await run(['keys', 'embed'], [V]);
+    expect(t.stdout).toMatch(new RegExp(`Public key +${PK1}`));
+    seen = [];
+    t = await run(['keys', 'embed', 'snippet'], [V]);
+    expect(t.stdout).toContain(`<agent-builder runtime="https://agentkube.app/builder/acme" pk="${PK1}"></agent-builder>`);
+    expect(t.stdout).toContain('The public key is safe in your page');
+    seen = [];
+    t = await run(['keys', 'embed', 'rotate'], [V], { code: 1, answers: ['n'] });
+    expect(t.stdout).toContain('Pages with the old key stop showing the builder');
+    expect(t.stdout).toContain('Not rotated.');
+    routes['POST /api/access/embed/rotate'] = () => ({ json: { ...EMBED_VIEW, embed_key: PK2, rotated: true } });
+    seen = [];
+    t = await run(['keys', 'embed', 'rotate', '--yes'], [V, 'POST /api/access/embed/rotate']);
+    expect(t.stdout).toContain('New public key made; the old one no longer works.');
+    expect(t.stdout).toContain(PK2);
+    routes['POST /api/access/embed/rotate'] = () => ({ status: 403, json: { error: 'forbidden', message: 'Rotating the builder\'s public key needs the Owner role.' } });
+    seen = [];
+    t = await run(['keys', 'embed', 'rotate', '--yes'], [V, 'POST /api/access/embed/rotate'], { code: 1 });
+    expect(t.stderr).toContain('needs the Owner role');
+  });
+  it('N7: an Admin is refused by the server on aka keys origins add|remove|enforce and aka keys embed on|off; the Owner-only words are said (exit 1)', async () => {
+    const OWNER_ONLY = { status: 403, json: { error: 'forbidden', need: 'settings.write', owner: true, message: EMBED_SETTINGS_OWNER_ONLY } };
+    const ADMIN_VIEW = { ...VIEW, allowed_origins: ['https://www.acme.com'], embed_builder: true, can: { ...CAN, embed: { allowed: true, title: 'Embed the builder' } } };
+    route({ [V]: ADMIN_VIEW });
+    routes['POST /api/access/origins'] = () => OWNER_ONLY;
+    routes['PUT /api/access/origins'] = () => OWNER_ONLY;
+    routes['PUT /api/access/embed'] = () => OWNER_ONLY;
+    for (const [args, call] of [
+      [['keys', 'origins', 'add', 'https://attacker.example'], 'POST /api/access/origins'], [['keys', 'origins', 'remove', 'https://www.acme.com'], 'POST /api/access/origins'],
+      [['keys', 'origins', 'enforce', 'off', '--yes'], 'PUT /api/access/origins'], [['keys', 'embed', 'off'], 'PUT /api/access/embed'],
+    ] as Array<[string[], string]>) {
+      seen = [];
+      const t = await run(args, [V, call], { code: 1 });
+      expect(t.stderr).toContain(EMBED_SETTINGS_OWNER_ONLY);
+    }
+    route({ [V]: { ...ADMIN_VIEW, embed_builder: false } });
+    routes['PUT /api/access/embed'] = () => OWNER_ONLY;
+    seen = [];
+    const t = await run(['keys', 'embed', 'on', '--yes'], [V, 'PUT /api/access/embed'], { code: 1 });
+    expect(t.stderr).toContain(EMBED_SETTINGS_OWNER_ONLY);
+  });
+  it('M6: aka keys token --audience builder asks for a builder token; another audience is a usage error', async () => {
+    let body: unknown;
+    routes['POST /api/widget/tokens'] = (b) => { body = b; return { json: { token: 'awt_x', email: 'dana@acme.com', agents: [], expires: '2026-12-08T10:15:00Z', ttl: 10, audience: 'builder' } }; };
+    const t = await run(['keys', 'token', 'dana@acme.com', '--audience', 'builder'], ['POST /api/widget/tokens']);
+    expect(body).toEqual({ email: 'dana@acme.com', ttl: 10, audience: 'builder' });
+    expect(t.stdout).toContain('Builder token for dana@acme.com');
+    seen = [];
+    expect(await main(['keys', 'token', 'dana@acme.com', '--audience', 'admin'], io())).toBe(2);
+    expect(await main(['keys', 'token', 'dana@acme.com', '--audience', 'builder', '--agent', 'x'], io())).toBe(2);
     expect(seen).toHaveLength(0);
   });
   it('a person who may not read Settings gets the server\'s labelled refusal as it is (no "Error 403:"); help lists the commands', async () => {
@@ -1619,7 +1783,7 @@ describe('capability 3: members, groups and roles on the one route shape', () =>
   it('help lists groups and roles under Team; signed out they say so and call nothing', async () => {
     const t = io();
     expect(await main(['help'], t)).toBe(0);
-    expect(t.stdout).toMatch(/Team +members · groups · roles · teams · teams add\|remove <id> · copies \[copy\|changes\|take\|keep\] · keys · keys create\|revoke · keys origins add\|remove\|enforce · audit/);
+    expect(t.stdout).toMatch(/Team +members · groups · roles · teams · teams add\|remove <id> · teams notify <id> · teams bot · teams members <id> · teams sync · sso · sso set\|test\|remove · sso groups \[add\|remove <id>\] · sso trusted-apps add\|remove · copies \[copy\|changes\|take\|keep\] · keys · keys create\|revoke · keys origins add\|remove\|enforce · keys embed on\|off\|rotate\|snippet · audit/);
     const h = io(); expect(await main(['help', 'groups'], h)).toBe(0);
     for (const u of ['aka groups [--json]', 'aka groups create <name>', 'aka groups delete <id>', 'aka groups add <id> <email>', 'aka groups remove <id> <email>']) expect(h.stdout).toContain(u);
     const m = io(); expect(await main(['help', 'members'], m)).toBe(0);
@@ -2353,6 +2517,67 @@ describe('capability 15: aka teams, as Project team › Hand-off teams', () => {
   });
 });
 
+describe('G5: aka teams notify and aka teams bot (Microsoft Teams)', () => {
+  const BILLING = { id: 'billing', name: 'Billing', members: ['jo@acme.test'], channels: ['chat'], pick: 'queue' };
+  const VIEW = { teams: [BILLING], members: [], yaml: 'teams: {}\n', diagnostics: [], scope: 'organization', file: 'teams.yaml' };
+  const NOTIFY = { team: 'billing', channels: { teams: { name: 'Microsoft Teams', settings: { webhook: { label: 'Teams Workflows webhook address', set: false } } } } };
+  const HOOK = 'https://prod-1.westus.logic.azure.test/workflows/abc?sig=secret';
+  it('notify: shows whether each setting is set; a webhook is saved write-only and teams is added to the team; off removes both', async () => {
+    route({ 'GET /api/teams/billing/notify': NOTIFY, 'GET /api/teams': VIEW });
+    let t = await run(['teams', 'notify', 'billing'], ['GET /api/teams/billing/notify']);
+    expect(t.stdout).toContain('Microsoft Teams (teams) · Teams Workflows webhook address · not set');
+    let put: unknown; let team: unknown;
+    routes['PUT /api/teams/billing/notify/teams'] = (b) => { put = b; return { json: { team: 'billing', channel: 'teams', saved: ['webhook'] } }; };
+    routes['PUT /api/teams/billing'] = (b) => { team = b; return { json: { ok: true, teams: [], diagnostics: [], team: { id: 'billing', name: 'Billing' }, message: 'Saved team Billing' } }; };
+    seen = [];
+    t = await run(['teams', 'notify', 'billing', 'teams', HOOK], ['GET /api/teams/billing/notify', 'GET /api/teams', 'PUT /api/teams/billing/notify/teams', 'PUT /api/teams/billing']);
+    expect(put).toEqual({ settings: { webhook: HOOK } });
+    expect(team).toEqual({ team: { name: 'Billing', members: ['jo@acme.test'], channels: ['chat', 'teams'], pick: 'queue' } });
+    expect(t.stdout).toContain('✓ Billing receives hand-offs on Microsoft Teams');
+    expect(t.stdout).not.toContain(HOOK);
+    // without the address it is asked
+    seen = [];
+    route({ 'GET /api/teams': { ...VIEW, teams: [{ ...BILLING, channels: ['chat', 'teams'] }] } });
+    await run(['teams', 'notify', 'billing', 'teams'], ['GET /api/teams/billing/notify', 'GET /api/teams', 'PUT /api/teams/billing/notify/teams'], { answers: [HOOK] });
+    expect(put).toEqual({ settings: { webhook: HOOK } });
+    seen = [];
+    routes['DELETE /api/teams/billing/notify/teams'] = () => ({ json: { team: 'billing', channel: 'teams', removed: true } });
+    t = await run(['teams', 'notify', 'billing', 'teams', 'off'], ['GET /api/teams/billing/notify', 'GET /api/teams', 'DELETE /api/teams/billing/notify/teams', 'PUT /api/teams/billing']);
+    expect(team).toEqual({ team: { name: 'Billing', members: ['jo@acme.test'], channels: ['chat'], pick: 'queue' } });
+    expect(t.stdout).toContain('Billing no longer receives hand-offs on Microsoft Teams');
+    seen = [];
+    routes['PUT /api/teams/billing/notify/teams'] = () => ({ status: 400, json: { error: 'Teams webhook address must be an https address' } });
+    t = await run(['teams', 'notify', 'billing', 'teams', 'http://x.test/'], ['GET /api/teams/billing/notify', 'GET /api/teams', 'PUT /api/teams/billing/notify/teams'], { code: 1 });
+    expect(t.stderr).toContain('Teams webhook address must be an https address');
+    seen = [];
+    await run(['teams', 'notify'], [], { code: 2 });
+    await run(['teams', 'notify', 'billing', 'pager', 'x'], ['GET /api/teams/billing/notify'], { code: 2 });
+  });
+  it('bot: show, set (the password asked, never an argument or printed), remove (asks first)', async () => {
+    route({ 'GET /api/channels/teams': { kind: 'teams', connected: false, detail: 'messaging endpoint https://aka.test/api/channels/teams/receive' } });
+    let t = await run(['teams', 'bot'], ['GET /api/channels/teams']);
+    expect(t.stdout).toContain('Microsoft Teams bot not set');
+    expect(t.stdout).toContain('messaging endpoint https://aka.test/api/channels/teams/receive');
+    let sent: unknown;
+    routes['POST /api/channels/teams/connect'] = (b) => { sent = b; return { json: { kind: 'teams', connected: true, account: '00000000-0000-0000-0000-000000000001' } }; };
+    seen = [];
+    t = await run(['teams', 'bot', 'set', '--app-id', '00000000-0000-0000-0000-000000000001', '--tenant', '11111111-1111-1111-1111-111111111111'], ['POST /api/channels/teams/connect'], { answers: ['s3cret-pw'] });
+    expect(sent).toEqual({ settings: { app_id: '00000000-0000-0000-0000-000000000001', app_password: 's3cret-pw', tenant: '11111111-1111-1111-1111-111111111111' } });
+    expect(t.stdout).toContain('Microsoft Teams bot connected');
+    expect(t.stdout).not.toContain('s3cret-pw');
+    seen = [];
+    await run(['teams', 'bot', 'set', '--app-id', 'x'], [], { code: 1, answers: [''] });
+    seen = [];
+    await run(['teams', 'bot', 'set'], [], { code: 2 });
+    routes['DELETE /api/channels/teams'] = () => ({ json: { kind: 'teams', connected: false } });
+    seen = [];
+    t = await run(['teams', 'bot', 'remove'], [], { code: 1, answers: ['n'] });
+    expect(t.stdout).toContain('Not removed.');
+    seen = [];
+    expect((await run(['teams', 'bot', 'remove', '--yes'], ['DELETE /api/channels/teams'])).stdout).toContain('Microsoft Teams bot removed');
+  });
+});
+
 describe('2-1a: aka agent-types and aka engine settings (AgentTypes, EngineSettings; read-only as the console)', () => {
   const TYPES = {
     types: [
@@ -2529,5 +2754,190 @@ describe('step 2-10: CLI polish and parity', () => {
       for (const l of t.stdout.replace(/\x1b\[[0-9;]*m/g, '').split('\n')) expect([...l].length).toBeLessThan(columns);
       expect(t.stdout).toContain('Try · CLI');
     }
+  });
+});
+
+describe('G3: aka sso, aka teams members|sync, aka keys create --team, aka login --sso', () => {
+  const SSO = { configured: true, kind: 'oidc', provider: 'entra', clientId: 'cid-1', tenant: 'tid-1', issuer: 'https://login.microsoftonline.com/tid-1/v2.0', domains: ['acme.test'], require: false, join: true, defaultRole: 'viewer', groupsClaim: 'groups', directory: 'entra', secret: { set: true, at: '2026-12-07T12:00:00Z' }, signin: '/signin/sso?org=acme' };
+  it('aka sso: the settings, never a secret; not set up says how', async () => {
+    route({ 'GET /api/org/sso': SSO });
+    const t = await run(['sso'], ['GET /api/org/sso']);
+    for (const s of ['Provider', 'entra', 'tid-1', 'cid-1', 'acme.test', `${base}/signin/sso?org=acme`, 'members_from: entra:<group id>']) expect(t.stdout).toContain(s);
+    expect(await runJson(['sso'])).toEqual(SSO);
+    route({ 'GET /api/org/sso': { configured: false } });
+    seen = [];
+    expect((await run(['sso'], ['GET /api/org/sso'])).stdout).toContain('Single sign-on is not set up.');
+  });
+  it('aka sso set: only the flags named; the secret from a file or the environment, never a flag value', async () => {
+    let body: unknown;
+    routes['PUT /api/org/sso'] = (b) => { body = b; return { json: SSO }; };
+    const file = path.join(home, 'secret.txt');
+    writeFileSync(file, 'the-secret\n');
+    const t = await run(['sso', 'set', '--provider', 'entra', '--tenant', 'tid-1', '--client-id', 'cid-1', '--client-secret-file', file, '--domains', 'acme.test, b.test', '--require', 'off', '--join', 'on', '--default-role', 'viewer'], ['PUT /api/org/sso']);
+    expect(body).toEqual({ provider: 'entra', tenant: 'tid-1', clientId: 'cid-1', domains: ['acme.test', 'b.test'], require: false, join: true, defaultRole: 'viewer', clientSecret: 'the-secret' });
+    expect(t.stdout).toContain('Single sign-on saved (client secret replaced).');
+    expect(t.stdout).not.toContain('the-secret');
+    seen = [];
+    const e = io(); e.env.AKA_SSO_CLIENT_SECRET = 'from-env';
+    signIn();
+    expect(await main(['sso', 'set', '--require', 'on'], e)).toBe(0);
+    expect(body).toEqual({ require: true, clientSecret: 'from-env' });
+    expect(await main(['sso', 'set'], io())).toBe(2);
+    expect(await main(['sso', 'set', '--require', 'maybe'], io())).toBe(2);
+    expect(await main(['sso', 'set', '--client-secret', 'x'], io())).toBe(2);
+    routes['PUT /api/org/sso'] = () => ({ status: 400, json: { error: 'tenant is your Directory (tenant) ID (a GUID) or a verified domain; not common or organizations' } });
+    const bad = io();
+    expect(await main(['sso', 'set', '--tenant', 'common'], bad)).toBe(1);
+    expect(bad.stderr).toContain('not common or organizations');
+  });
+  it('aka sso test: each check; exit 1 when one fails; aka sso remove asks first', async () => {
+    route({ 'POST /api/org/sso/test': { ok: false, checks: [{ check: 'discovery', ok: true, detail: 'https://login…' }, { check: 'client credentials', ok: false, detail: 'refused (invalid_client)' }] } });
+    const t = await run(['sso', 'test'], ['POST /api/org/sso/test'], { code: 1 });
+    expect(t.stdout).toContain('discovery');
+    expect(t.stdout).toContain('refused (invalid_client)');
+    expect(t.stdout).toContain('Single sign-on is not ready');
+    route({ 'DELETE /api/org/sso': { configured: false } });
+    seen = [];
+    const no = await run(['sso', 'remove'], [], { code: 1, answers: ['n'] });
+    expect(no.stdout).toContain('Not removed.');
+    seen = [];
+    expect((await run(['sso', 'remove', '--yes'], ['DELETE /api/org/sso'])).stdout).toContain('Single sign-on is off.');
+  });
+  it('H2: aka sso trusted-apps lists, adds, removes (asks first); a bad id is a usage error; the Owner-only refusal is the server\'s', async () => {
+    const APP = '6f1c2a9e-1111-4222-8333-944455556666';
+    route({ 'GET /api/org/sso/trusted-apps': { apps: [], sso: true } });
+    let t = await run(['sso', 'trusted-apps'], ['GET /api/org/sso/trusted-apps']);
+    expect(t.stdout).toContain('No trusted apps');
+    let body: unknown;
+    routes['POST /api/org/sso/trusted-apps'] = (b) => { body = b; return { status: 201, json: { apps: [{ app: APP, added: '2026-12-08T10:00:00Z', by: 'boss@acme.test' }], sso: true, app: APP } }; };
+    seen = [];
+    t = await run(['sso', 'trusted-apps', 'add', APP], ['POST /api/org/sso/trusted-apps']);
+    expect(body).toEqual({ app: APP });
+    expect(t.stdout).toContain(`Trusted ${APP}`);
+    route({ 'GET /api/org/sso/trusted-apps': { apps: [{ app: APP, added: '2026-12-08T10:00:00Z', by: 'boss@acme.test' }], sso: false } });
+    seen = [];
+    t = await run(['sso', 'trusted-apps'], ['GET /api/org/sso/trusted-apps']);
+    expect(t.stdout).toContain(APP);
+    expect(t.stdout).toContain('Single sign-on is not set up');
+    seen = [];
+    t = await run(['sso', 'trusted-apps', 'remove', APP], [], { code: 1, answers: ['n'] });
+    expect(t.stdout).toContain('Not removed.');
+    routes[`DELETE /api/org/sso/trusted-apps/${APP}`] = () => ({ json: { apps: [], sso: true, app: APP } });
+    seen = [];
+    t = await run(['sso', 'trusted-apps', 'remove', APP, '--yes'], [`DELETE /api/org/sso/trusted-apps/${APP}`]);
+    expect(t.stdout).toContain(`No longer trusted: ${APP}.`);
+    routes['POST /api/org/sso/trusted-apps'] = () => ({ status: 403, json: { error: 'forbidden', owner: true, message: 'Trusted apps · needs the Owner role' } });
+    seen = [];
+    t = await run(['sso', 'trusted-apps', 'add', APP], ['POST /api/org/sso/trusted-apps'], { code: 1 });
+    expect(t.stderr).toContain('Trusted apps · needs the Owner role');
+    seen = [];
+    expect(await main(['sso', 'trusted-apps', 'add', 'has space'], io())).toBe(2);
+    expect(await main(['sso', 'trusted-apps', 'add'], io())).toBe(2);
+    expect(seen).toHaveLength(0);
+  });
+  it('aka sso groups search finds directory groups by name; aka sso steps shows the Entra set-up with this server\'s callback', async () => {
+    const G = '12345678-1234-1234-1234-123456789abc';
+    route({ 'GET /api/org/sso/groups/search': { directory: 'entra', groups: [{ id: G, ref: `entra:${G}`, name: 'Approvers', description: 'Approve releases', listed: true }] } });
+    const t = await run(['sso', 'groups', 'search', 'appr', 'team'], ['GET /api/org/sso/groups/search']);
+    expect(seen[0].query).toBe('?q=appr%20team');
+    expect(t.stdout).toContain('Approvers');
+    expect(t.stdout).toContain(G);
+    expect(t.stdout).toContain('listed');
+    seen = [];
+    const st = await run(['sso', 'steps'], []);
+    expect(st.stdout).toContain(`${new URL(base).origin}/signin/sso/callback`);
+    expect(st.stdout).toContain('GroupMember.Read.All');
+    expect(st.stdout).toContain('Microsoft Entra ID: set-up steps');
+    const sj = await run(['sso', 'steps', '--provider', 'entra', '--json'], []);
+    expect(JSON.parse(sj.stdout).provider).toBe('entra');
+    const o = io();
+    expect(await main(['sso', 'steps', '--provider', 'okta'], o)).toBe(2);
+    expect(o.stderr).toContain('No set-up steps for okta. Providers with steps: entra');
+  });
+  it('members invite says whether the invitation was emailed', async () => {
+    route({ 'POST /api/org/members': { ok: true, emailed: true } });
+    expect((await run(['members', 'invite', 'pat@acme.example', '--role', 'qa'], ['POST /api/org/members'])).stdout).toContain('invitation emailed');
+    route({ 'POST /api/org/members': { ok: true, emailed: false } });
+    seen = [];
+    expect((await run(['members', 'invite', 'pat@acme.example', '--role', 'qa'], ['POST /api/org/members'])).stdout).toContain('no email sent');
+  });
+  it('aka sso groups: the Owner\'s list of syncable directory groups; add and remove; the refusal is the server\'s', async () => {
+    const G = '99999999-8888-7777-6666-555555555555';
+    const LIST = { directory: 'entra', groups: [{ id: G, ref: `entra:${G}`, added: '2026-12-08T10:00:00Z', by: 'ana@acme.test' }] };
+    route({ 'GET /api/org/sso/groups': { directory: 'entra', groups: [] } });
+    expect((await run(['sso', 'groups'], ['GET /api/org/sso/groups'])).stdout).toContain('No syncable directory groups.');
+    let body: unknown;
+    routes['POST /api/org/sso/groups'] = (b) => { body = b; return { json: LIST }; };
+    seen = [];
+    const add = await run(['sso', 'groups', 'add', G], ['POST /api/org/sso/groups']);
+    expect(body).toEqual({ group: G });
+    expect(add.stdout).toContain(`entra:${G}`);
+    route({ [`DELETE /api/org/sso/groups/entra%3A${G}`]: { directory: 'entra', groups: [] } });
+    seen = [];
+    expect((await run(['sso', 'groups', 'remove', `entra:${G}`], [`DELETE /api/org/sso/groups/entra%3A${G}`])).stdout).toContain('off the list');
+    expect(await runJson(['sso', 'groups'])).toEqual({ directory: 'entra', groups: [] });
+    expect(await main(['sso', 'groups', 'add'], io())).toBe(2);
+    expect(await main(['sso', 'groups', 'drop', G], io())).toBe(2);
+    routes['POST /api/org/sso/groups'] = () => ({ status: 403, json: { error: 'forbidden', owner: true, message: 'Add a syncable directory group · needs the Owner role (you are Admin)' } });
+    const e = io();
+    expect(await main(['sso', 'groups', 'add', G], e)).toBe(1);
+  });
+  it('aka teams members: read, set, add, remove; a directory team\'s refusal is the server\'s', async () => {
+    let body: unknown;
+    route({ 'GET /api/teams/tier1/members': { team: 'tier1', name: 'Tier 1', members: ['ana@acme.test'], scope: 'organization' } });
+    const t = await run(['teams', 'members', 'tier1'], ['GET /api/teams/tier1/members']);
+    expect(t.stdout).toContain('Tier 1');
+    expect(t.stdout).toContain('ana@acme.test');
+    routes['PUT /api/teams/tier1/members'] = (b) => { body = b; return { json: { team: 'tier1', members: ['bo@acme.test'], added: ['bo@acme.test'], removed: ['ana@acme.test'] } }; };
+    seen = [];
+    expect((await run(['teams', 'members', 'tier1', 'set', 'bo@acme.test'], ['PUT /api/teams/tier1/members'])).stdout).toContain('Team tier1: +bo@acme.test -ana@acme.test');
+    expect(body).toEqual({ members: ['bo@acme.test'] });
+    routes['PATCH /api/teams/tier1/members'] = (b) => { body = b; return { json: { team: 'tier1', members: ['bo@acme.test', 'cy@acme.test'], added: ['cy@acme.test'], removed: [] } }; };
+    seen = [];
+    await run(['teams', 'members', 'tier1', 'add', 'cy@acme.test'], ['PATCH /api/teams/tier1/members']);
+    expect(body).toEqual({ add: ['cy@acme.test'] });
+    seen = [];
+    await run(['teams', 'members', 'tier1', 'remove', 'bo@acme.test,cy@acme.test'], ['PATCH /api/teams/tier1/members']);
+    expect(body).toEqual({ remove: ['bo@acme.test', 'cy@acme.test'] });
+    routes['PUT /api/teams/approvers/members'] = () => ({ status: 409, json: { error: 'Team approvers takes its members from the directory group entra:g; change the group in the directory, then run aka teams sync' } });
+    seen = [];
+    const d = await run(['teams', 'members', 'approvers', 'set', 'x@acme.test'], ['PUT /api/teams/approvers/members'], { code: 1 });
+    expect(d.stderr).toContain('then run aka teams sync');
+    expect(await main(['teams', 'members', 'tier1', 'move', 'x'], io())).toBe(2);
+    expect(await main(['teams', 'members'], io())).toBe(2);
+  });
+  it('aka teams sync: each team\'s change or why it failed; exit 1 when one failed', async () => {
+    route({ 'POST /api/teams/sync': { teams: [{ id: 'approvers', from: 'entra:g1', members: ['a@acme.test', 'z@acme.test'], added: ['z@acme.test'], removed: [] }, { id: 'leads', from: 'entra:g2', error: 'Entra has no group g2' }], changed: 1, synced: '2026-12-07T12:00:00Z' } });
+    const t = await run(['teams', 'sync'], ['POST /api/teams/sync'], { code: 1 });
+    expect(t.stdout).toContain('approvers');
+    expect(t.stdout).toContain('+z@acme.test');
+    expect(t.stdout).toContain('Entra has no group g2');
+    expect(t.stdout).toContain('1 team changed; each change is in the audit log.');
+    route({ 'POST /api/teams/sync': { teams: [], message: 'No team takes its members from a directory group (members_from).' } });
+    seen = [];
+    expect((await run(['teams', 'sync'], ['POST /api/teams/sync'])).stdout).toContain('No team takes its members');
+  });
+  it('aka keys create --team: an api key\'s teams', async () => {
+    let body: unknown;
+    const VIEW = { org: { id: 'acme', name: 'Acme' }, allowed_origins: [], keys: [], can: { create: { allowed: true, title: 'Create key' } } };
+    const S = { id: 'k_ssssssssssss', key: `ak_acme_${'s'.repeat(32)}`, label: 'sync', scopes: ['api'], agents: [], teams: ['tier1'] };
+    route({ 'GET /api/access': VIEW });
+    routes['POST /api/access/keys'] = (b) => { body = b; return { status: 201, json: { ...VIEW, key: S, new_keys: [S] } }; };
+    await run(['keys', 'create', '--label', 'sync', '--scope', 'api', '--team', 'tier1, billing'], ['GET /api/access', 'POST /api/access/keys']);
+    expect(body).toEqual({ label: 'sync', scopes: ['api'], agents: [], teams: ['tier1', 'billing'] });
+    expect(await main(['keys', 'create', '--scope', 'widget', '--team', 'tier1'], io())).toBe(2);
+  });
+  it('aka login --sso <org> opens /signin/sso?org= with the CLI\'s port and state', async () => {
+    const t = io();
+    let opened = '';
+    t.open = (u: string) => { opened = u; throw new Error('stop here'); };
+    t.signinTimeoutMs = 50;
+    await main(['login', '--sso', 'Acme', '--base', base], t);
+    const u = new URL(opened);
+    expect(u.pathname).toBe('/console/signin/sso');
+    expect(u.searchParams.get('org')).toBe('acme');
+    expect(u.searchParams.get('cli')).toMatch(/^\d+$/);
+    expect(u.searchParams.get('state')).toBeTruthy();
+    expect(await main(['login', '--sso', ' '], io())).toBe(2);
   });
 });

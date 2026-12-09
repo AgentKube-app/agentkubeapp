@@ -46,6 +46,37 @@ select id, name from customers where email = :email
 
 `http: { method, url, headers?, body?, pick? }` in the frontmatter (or a fenced yaml block). `{arg}` and `${VAR}` are substituted in url, headers and body; a non-GET body defaults to `content-type: application/json`; `pick` walks the parsed response (`data.contacts[0].id`). Non-2xx responses are errors.
 
+#### Send a conversation file (`body_file`)
+
+An http tool can send one of the conversation's files to your API as the request body. The file goes from your gateway
+straight to your API and never passes through AgentKube.app.
+
+```yaml
+kind: http
+args:
+  file: { type: string, description: The conversation file to send, e.g. quote.pdf }
+  case: { type: string, description: The case id }
+http:
+  method: POST
+  url: https://portal.example.com/api/cases/{case}/documents
+  headers: { authorization: "Bearer ${PORTAL_TOKEN}" }
+  body_file: { file: "{file}", as: multipart, field: document, fields: { case: "{case}" } }
+```
+
+- `body_file: "{file}"` sends the file's bytes raw, with the file's type as `content-type` (unless the tool sets one).
+- `as: multipart` sends `multipart/form-data`:
+  - the file goes in `field` (default `file`), under its own name;
+  - `fields` are text parts, with `{arg}` and `${VAR}` substituted.
+- The file must be one of the conversation's own files, as Files lists it (uploaded by the person or made by a tool).
+  Any other name is refused: another conversation's file, a path, or a file the conversation doesn't list.
+- The file can be at most 10 MB (the conversation file limit).
+- `body_file` and `body` can't be used together, and the method can't be `GET`.
+- A `body_file` tool runs only in a conversation, on your gateway, because that's where the conversation's files are.
+  Paired gateways run it there automatically. Outside a conversation (`aka tools test`, the business MCP) it is refused.
+
+To have your API fetch files instead of receiving them, subscribe to the `file.ready` [webhook](../../guides/webhooks.md)
+and read `GET /api/sessions/{id}/files/{name}`.
+
 ### command
 
 ```markdown

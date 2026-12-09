@@ -221,6 +221,25 @@ export class SessionStore {
     } finally { await fh.close(); }
   }
 
+  /** G8 (an http tool's body_file): one of the conversation's own files, whole. Only a file the conversation lists (its
+   *  index), a regular file inside its folder (no link out of it), at most `maxBytes`. */
+  async readWhole(session: string, name: string, maxBytes: number): Promise<{ name: string; type: string; data: Buffer }> {
+    const s = checkSession(session); const n = checkName(name);
+    const ref = (await this.list(s)).find((f) => f.name === n);
+    if (!ref) throw new Error(`no file named ${n} in this conversation`);
+    const d = this.dir(s);
+    const abs = path.join(d, n);
+    const st = await fs.lstat(abs).catch(() => null);
+    if (!st || !st.isFile()) throw new Error(`no file named ${n} in this conversation`);
+    const real = await fs.realpath(abs);
+    const root = await fs.realpath(d);
+    if (!real.startsWith(root + path.sep)) throw new Error(`file not allowed: ${n}`);
+    if (st.size > maxBytes) throw new Error(`${n} is larger than ${Math.floor(maxBytes / 1024 / 1024)} MB`);
+    const data = await fs.readFile(real);
+    if (data.length > maxBytes) throw new Error(`${n} is larger than ${Math.floor(maxBytes / 1024 / 1024)} MB`);
+    return { name: n, type: ref.type, data };
+  }
+
   /** files.drop: the session folder goes. */
   async drop(session: unknown): Promise<{ dropped: boolean }> {
     const d = this.dir(checkSession(session));

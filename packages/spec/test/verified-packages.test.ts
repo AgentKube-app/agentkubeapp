@@ -54,3 +54,24 @@ describe('the Installed list\'s words', () => {
     expect(depsInstalledLine(1, ['left-pad'], true)).toBe('Project dependencies ready (1 package, checked, from the cache); not on the verified list: left-pad');
   });
 });
+
+describe('the new-advisory alert, naming the gateway(s)', () => {
+  const a = [{ id: 'GHSA-1', severity: 'HIGH', package: 'axios@1.6.0' }];
+  const dev = { id: 'gw_3f2a9c1d', label: 'dev-gw' };
+  const prod = { id: 'gw_77aa0011', label: 'prod-gw' };
+  it('one gateway: its label and short id; several: how many and their labels; none named: "your gateway"', async () => {
+    const { installedAlertHead, installedAlertTextFor, installedAlertText, gatewayNameText, shortGatewayId } = await import('../src/index.js');
+    expect(shortGatewayId('gw_3f2a9c1d')).toBe('gw_3f2a…');
+    expect(shortGatewayId('gw_1')).toBe('gw_1');
+    expect(gatewayNameText(dev)).toBe('dev-gw (gw_3f2a…)');
+    expect(gatewayNameText({ id: 'gw_3f2a9c1d', label: '' })).toBe('gw_3f2a…');
+    expect(installedAlertHead([{ advisories: a, gateway: dev }, { advisories: [], gateway: prod }])).toBe('1 package installed on gateway dev-gw (gw_3f2a…) has a new security advisory.');
+    expect(installedAlertHead([{ advisories: a, gateway: dev }, { advisories: a, gateway: prod }, { advisories: a, gateway: prod }])).toBe('3 packages installed on 2 gateways (dev-gw, prod-gw) have a new security advisory.');
+    expect(installedAlertHead([{ advisories: a }])).toBe('1 package installed on your gateway has a new security advisory.');
+    expect(installedAlertHead([{ advisories: [] }])).toBe('');
+    expect(installedAlertTextFor([{ advisories: a, gateway: dev }])).toBe('1 package installed on gateway dev-gw (gw_3f2a…) has a new security advisory. Review them in Settings › Execution & Gateway › Installed (aka gateway packages).');
+    expect(installedAlertTextFor([])).toBe('');
+    // today's text is kept for what still calls it
+    expect(installedAlertText(1)).toBe('1 package installed on your gateway has a new security advisory. Review them in Settings › Engine and gateway › Installed (aka gateway packages).');
+  });
+});

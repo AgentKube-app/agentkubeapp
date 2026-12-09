@@ -58,6 +58,7 @@ Ask for their email, then book the first free slot.
 | `skills` | | Folders under `skills/` |
 | `knowledge` | | Source ids from `knowledge.yaml` |
 | `runtime` | | `agentkubeapp` or `claude`: what runs the agent's steps (absent: the organization's default) |
+| `access` | | Who may talk to the agent, everywhere (widget, hosted chat page, API sessions, members' own conversations, channels, approvals in a conversation). `public` (absent: `public`): anyone. `signed-in`: anyone authenticated (a widget token, an SSO or AgentKube sign-in, a verified channel identity). `members`: members of the organization (`private`, the earlier word, is the same). `{ teams: [hr, finance] }`: only people in those teams of `teams.yaml` (a team may take its members from a directory group, `members_from`). An API key is the organization's integration and passes every level. A channel user passes a level other than `public` only with a verified identity (Microsoft Teams on a single-tenant bot); Slack, WhatsApp, SMS and email are refused. An unknown word is a warning (the default applies); a teams form that names no team is an error (the agent does not run) |
 | `builder.type` | | The agent type: `intake`, `support`, `scheduler`, `sales`, `custom` or `workflow` ship; an organization may add its own (`aka agent-types`) |
 | `builder.handoff.team` | | A team in `teams.yaml` |
 | `builder.memory` | | `local` or `cloud`: the agent remembers accepted facts (absent: no memory) |

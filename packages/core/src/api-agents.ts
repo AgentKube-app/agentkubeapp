@@ -1,5 +1,6 @@
 // One agent: its parsed file, deleting it, and its tools' packages (api-operations.md §4; capability 8, Agents).
 import type { Client } from './client.js';
+import type { AgentAccess } from '@agentkubeapp/spec';
 
 const enc = encodeURIComponent;
 export type AgentTarget = { kind: string; n?: number; name?: string };
@@ -24,9 +25,16 @@ export interface AgentDetail {
   };
   diagnostics?: Array<{ level: string; message: string }>;
   raw?: string;
+  /** G9 + M7: who may talk to it: public, signed-in, members or teams (absent: a runtime before G9; a runtime before M7
+   *  may still answer `private`, the same as members). */
+  access?: AgentAccess | 'private';
+  /** M7: the teams of `access: teams`. */
+  accessTeams?: string[];
   lastChange?: AgentLastChange;
   delete?: AgentDeleteView;
 }
+// G9 + M7: who may talk to an agent (public, signed-in, members, teams)
+export { type AgentAccess, AGENT_ACCESS_DEFAULT, AGENT_ACCESS_LABELS, agentAccessOf, AGENT_ACCESS_VALUES, AGENT_ACCESS_MEANING, type AgentAccessRule, agentAccessRuleOf, agentAccessText } from '@agentkubeapp/spec';
 export interface AgentDeleted { ok: boolean; keptMemory?: boolean; memoryArchive?: string; keptSessions?: boolean; sessionsRemoved?: number; inboxClosed?: number }
 /** One tool's packages for an agent (GET /api/agents/:name/packages). */
 export interface AgentToolPackages {

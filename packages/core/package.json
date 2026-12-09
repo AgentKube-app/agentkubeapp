@@ -20,6 +20,14 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./fetch": {
+      "types": "./dist/fetch.d.ts",
+      "import": "./dist/fetch.js"
+    },
+    "./webhooks": {
+      "types": "./dist/api-webhooks.d.ts",
+      "import": "./dist/api-webhooks.js"
+    },
     "./sign": {
       "types": "./dist/sign.d.ts",
       "import": "./dist/sign.js"

@@ -221,7 +221,7 @@ describe('aka gateway install', () => {
     expect(run).toEqual(['run', '-d', '--name', 'agentkubeapp-gateway', '--restart', 'unless-stopped', '--hostname', 'mac-studio', '--security-opt', `seccomp=${path.join(home, 'gateway', 'seccomp.json')}`, '-e', `AGENTKUBEAPP_URL=${new URL(base).origin}`, '-e', 'AGENTKUBEAPP_PAIR=acme.OLD', ...PREVIEW, '-v', 'agentkubeapp-gateway:/data', 'agentkubeapp/gateway:latest']);
   });
 
-  it('when the pairing route is refused it says what is missing and points to Settings › Engine and gateway', async () => {
+  it('when the pairing route is refused it says what is missing and points to Settings › Execution & Gateway', async () => {
     signIn();
     routes['GET /api/connector'] = () => ({ json: { available: true, max: 1, connectors: [gw()] } });
     routes['POST /api/connector/pairing'] = () => ({ status: 409, json: { error: 'Your plan includes one connector. Disconnect one first, or upgrade your plan.' } });
@@ -229,7 +229,7 @@ describe('aka gateway install', () => {
     const t = io(d.docker);
     expect(await main(['gateway', 'install', '--image', 'standard'], t)).toBe(1);
     expect(t.stderr).toContain('POST /api/connector/pairing: 409 Your plan includes one connector');
-    expect(t.stderr).toContain(`Open Settings › Engine and gateway to pair: ${base}/settings/engine-and-gateway`);
+    expect(t.stderr).toContain(`Open Settings › Execution & Gateway to pair: ${base}/settings/engine-and-gateway`);
     expect(d.calls.some((a) => a[0] === 'run' && a[1] === '-d')).toBe(false);
   });
 
@@ -237,7 +237,7 @@ describe('aka gateway install', () => {
     signIn();
     const t = io(fakeDocker().docker);
     expect(await main(['gateway', 'install', '--image', 'slim'], t)).toBe(1);
-    expect(t.stderr).toContain('Open Settings › Engine and gateway to pair');
+    expect(t.stderr).toContain('Open Settings › Execution & Gateway to pair');
     expect(seen.map((s) => s.key)).toEqual(['GET /api/connector']);
   });
 
@@ -388,7 +388,7 @@ describe('aka gateway, the rest', () => {
         // a held set the Owner approved in the Inbox (the run again installed it): who, and the advisories accepted
         { id: 'c'.repeat(64), kind: 'project', state: 'installed', packages: [{ ecosystem: 'npm', name: 'react-router', version: '6.28.0', direct: true }], total: 3, why: [{ tool: 'build-app' }], installedAt: '2026-12-02T04:00:00.000Z', how: 'approved by owner@example.test (advisories GHSA-y)', checkedAt: '2026-12-02T04:00:00.000Z', advisories: [], size: 1048576, lastUsed: null, removable: true },
       ],
-      audit: [], dependencies: { mode: 'approve', label: 'after approval', problems: [] }, can, alerts: 1, alert: '1 package installed on your gateway has a new security advisory. Review them in Settings › Engine and gateway › Installed (aka gateway packages).', total: 214,
+      audit: [], dependencies: { mode: 'approve', label: 'after approval', problems: [] }, can, alerts: 1, alert: '1 package installed on your gateway has a new security advisory. Review them in Settings › Execution & Gateway › Installed (aka gateway packages).', total: 214,
     } });
     routes['GET /api/connector/packages'] = () => list();
     const t = io(fakeDocker().docker);
@@ -430,6 +430,18 @@ describe('aka gateway, the rest', () => {
     const off = io(fakeDocker().docker);
     expect(await main(['gateway', 'packages'], off)).toBe(1);
     expect(off.stdout).toContain('needs the gateway online');
+  });
+
+  it('packages: each row names its gateway (label and short id) and the alert names the gateway, from the same route data', async () => {
+    signIn();
+    const row = (id: string, gw: { id: string; label: string }, adv: boolean) => ({ id, kind: 'tool', state: 'installed', packages: [{ ecosystem: 'npm', name: 'axios', version: '1.6.0', direct: true, verified: 'verified' }], total: 1, why: [{ tool: 'http-fetch' }], installedAt: null, how: 'automatically', checkedAt: null, advisories: adv ? [{ id: 'GHSA-jr5f-v2jv-69x6', severity: 'HIGH', package: 'axios@1.6.0' }] : [], size: null, lastUsed: null, removable: true, gateway: gw });
+    routes['GET /api/connector/packages'] = () => ({ json: { rows: [row('r1', { id: 'gw_3f2a9c1d', label: 'dev-gw' }, true), row('r2', { id: 'gw_77aa0011', label: 'prod-gw' }, false)], audit: [], alerts: 1, alert: '1 package installed on your gateway has a new security advisory. Review them in Settings › Engine and gateway › Installed (aka gateway packages).' } });
+    const t = io(fakeDocker().docker);
+    expect(await main(['gateway', 'packages'], t)).toBe(0);
+    expect(t.stdout).toContain('1 package installed on gateway dev-gw (gw_3f2a…) has a new security advisory. Review them in Settings › Execution & Gateway › Installed (aka gateway packages).');
+    expect(t.stdout).not.toContain('Engine and gateway');
+    expect(t.stdout).toMatch(/Gateway +dev-gw \(gw_3f2a…\)/);
+    expect(t.stdout).toMatch(/Gateway +prod-gw \(gw_77aa…\)/);
   });
 
   it('secrets: the console\'s gateway line and rows (the server\'s words), the hint for a missing value; the states exit 1', async () => {

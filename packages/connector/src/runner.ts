@@ -618,6 +618,8 @@ export class Runner {
       timeoutMs: this.o.timeoutMs ?? LIMITS.toolRunMs,
       ...extra,
       ...(demo && this.memory && !env[t.connection ?? ''] ? { fallback: demoFallback(this.memory) } : {}),
+      // G8: an http tool's body_file reads this run's own conversation's files (none without a conversation)
+      ...(net.session && net.session !== NO_SESSION ? { conversationFile: (file: string, max: number) => this.sessions.readWhole(net.session!, file, max) } : {}),
     };
     try {
       const r = await runTool(t, (args ?? {}) as Record<string, unknown>, ctx);

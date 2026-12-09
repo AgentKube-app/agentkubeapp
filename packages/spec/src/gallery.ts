@@ -7,8 +7,8 @@ import { parseAgent } from './parse.js';
 export type GalleryScope = 'org' | 'global';
 export const GALLERY_SCOPE_LABELS: Record<GalleryScope, string> = { org: 'This organization', global: 'Everyone' };
 export const isGalleryScope = (v: unknown): v is GalleryScope => v === 'org' || v === 'global';
-/** A template for everyone: verified (AgentKubeApp reviewed it) or unverified (published by its organization without that
- *  review). Both are signed: the signature proves who published it and that it is unchanged, not that it was reviewed. */
+/** A template for everyone: verified (AgentKubeApp reviewed it) or unverified (approved by AgentKubeApp staff but published as
+ *  its organization's, without that verification). Both are signed: the signature proves who published it and that it is unchanged, not that it was reviewed. */
 export type GalleryVerification = 'verified' | 'unverified';
 export const isGalleryVerification = (v: unknown): v is GalleryVerification => v === 'verified' || v === 'unverified';
 export const GALLERY_VERIFIED_BADGE = 'Verified';
@@ -122,10 +122,10 @@ export function galleryHandoffCount(agentFile: string): number {
 }
 
 // ---- Publish to Gallery --------------------------------------------------------------------------------------------------
-/** What each scope's choice says (`approver`: the organization's Owner or Admin, whose own org-scope or unverified
- *  submission is published at once). */
+/** What each scope's choice says (`approver`: the organization's Owner or Admin, whose own org-scope submission is
+ *  published at once; a submission for everyone, verified or unverified, waits for AgentKubeApp staff). */
 export function galleryScopeNote(scope: GalleryScope, approver: boolean, verification: GalleryVerification = 'verified'): string {
-  if (scope === 'global' && verification === 'unverified') return approver ? 'Published at once, as you are its Owner or Admin; every organization sees it, marked Unverified (not reviewed by AgentKubeApp).' : 'Your Owner or Admin approves it; every organization then sees it, marked Unverified (not reviewed by AgentKubeApp).';
+  if (scope === 'global' && verification === 'unverified') return 'AgentKubeApp staff approve it; every organization then sees it, marked Unverified (published as your organization’s, not verified by AgentKubeApp).';
   if (scope === 'global') return 'AgentKubeApp reviews it; every organization sees it, Verified.';
   return approver ? 'Published at once, as you are its Owner or Admin; only your organization sees it.' : 'Your Owner or Admin approves it; only your organization sees it.';
 }
@@ -135,11 +135,11 @@ export const galleryPublishButton = (atOnce: boolean) => (atOnce ? 'Publish' : '
 export function galleryPublishedText(published: boolean, scope: GalleryScope, verification: GalleryVerification = 'verified'): string {
   const unverified = scope === 'global' && verification === 'unverified';
   if (published) return unverified ? 'Published for everyone, marked Unverified. Every organization sees it in Gallery › Templates.' : 'Published. Your organization sees it in Gallery › Templates.';
-  return `Sent. It waits for ${scope === 'org' || unverified ? 'your organization’s Owner or Admin' : 'AgentKubeApp'} to approve it; you will see the result in Gallery › Templates under Your submissions.`;
+  return `Sent. It waits for ${scope === 'org' ? 'your organization’s Owner or Admin' : 'AgentKubeApp'} to approve it${unverified ? ' (it is then marked Unverified)' : ''}; you will see the result in Gallery › Templates under Your submissions.`;
 }
 /** The CLI's y/N question, naming who the publish reaches. */
 export function galleryPublishQuestion(agent: string, scope: GalleryScope, approver: boolean, verification: GalleryVerification = 'verified'): string {
-  if (scope === 'global' && verification === 'unverified') return approver ? `Publish ${agent} for everyone now, unverified (every organization sees it at once, marked Unverified, with no AgentKubeApp review)?` : `Submit ${agent} for everyone, unverified (your Owner or Admin approves it; no AgentKubeApp review)?`;
+  if (scope === 'global' && verification === 'unverified') return `Submit ${agent} for everyone, unverified (every organization, after AgentKubeApp staff approve it, marked Unverified)?`;
   if (scope === 'global') return `Submit ${agent} for everyone (every organization, after AgentKubeApp approves it)?`;
   return approver ? `Publish ${agent} to your organization now (everyone in it sees it at once)?` : `Submit ${agent} for your organization (its Owner or Admin approves it)?`;
 }
@@ -154,6 +154,18 @@ export const GALLERY_UNPUBLISH_REFUSED = 'Unpublish · the organization’s Owne
 export const GALLERY_UNPUBLISH_GLOBAL = 'Unpublish · a template for everyone is unpublished by AgentKubeApp staff';
 /** An unverified template for everyone is its organization's own: its Owner or Admin may unpublish it (as staff may). */
 export const galleryMayUnpublish = (scope: GalleryScope, unverified: boolean): boolean => scope === 'org' || unverified;
+/** Hide from our Gallery: an organization's Owner or Admin hides a template that is not its own (another organization's
+ *  unverified template for everyone, or one verified by AgentKubeApp) from its own Gallery, and shows it again. Members
+ *  other than the Owner or Admin no longer see it; the Owner and Admin see it marked Hidden. */
+export const GALLERY_HIDE = 'Hide from our Gallery';
+export const GALLERY_SHOW = 'Show in our Gallery';
+export const GALLERY_HIDDEN_MARK = 'Hidden';
+export const galleryHideQuestion = (title: string): string => `Hide "${title}" from your organization’s Gallery? Its members no longer see it; the Owner and Admin still see it, marked Hidden, and can show it again. Agents already made from it keep their files.`;
+export const galleryShowQuestion = (title: string): string => `Show "${title}" in your organization’s Gallery again? Every member sees it again.`;
+export const galleryHiddenText = (title: string): string => `Hidden "${title}" from your organization’s Gallery.`;
+export const galleryShownText = (title: string): string => `"${title}" shows in your organization’s Gallery again.`;
+export const GALLERY_HIDE_REFUSED = 'Hide from our Gallery · the organization’s Owner or Admin hides or shows Gallery templates';
+export const GALLERY_HIDE_OWN = 'Hide from our Gallery · this is your organization’s own template: Unpublish it instead';
 export const GALLERY_NEVER_SENT ='Never sent: members, emails, conversations, memory or knowledge.';
 export const GALLERY_NEEDS_HOSTED = 'Publishing to the Gallery needs the hosted console (your organization’s account).';
 /** The default description: the agent file's own `description`, cut to the listing's 400 characters (the dialog's). */

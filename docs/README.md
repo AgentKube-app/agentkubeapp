@@ -32,7 +32,9 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 - [Connect your gateway](guides/connect-gateway.md): pair the gateway and run your tools on your machine
 - [Go live](guides/go-live.md): the site widget and the hosted chat page
 - [Deploy](guides/deploy.md): Docker, Podman, Cloud Run, App Service
+- [Webhooks](guides/webhooks.md): signed events to your systems (conversation waiting, decided, resolved, file ready)
 - [Keys and secrets](guides/keys-and-secrets.md): model keys, tool secrets, runtime secrets
+- [Cloudflare Workers](guides/cloudflare-workers.md): the SDK's edge entry (`@agentkubeapp/core/fetch`) in a Worker
 - [Self-hosted and air-gapped](guides/self-hosted.md): activation, licences, offline use
 - [OpenShift and Kubernetes](guides/openshift-kubernetes.md): arbitrary user ids, seccomp, volumes
 
