@@ -12,6 +12,7 @@ model: default                    # optional, "default" or provider/model from p
 tools: [find-patient]             # optional, MCP tool names from .mcp.json
 skills: [collect-visit]           # optional, folders under skills/
 knowledge: [website, policies]    # optional, source ids from knowledge.yaml every step answers from (a step's own rule overrides)
+access: members                   # optional, public | signed-in | members | { teams: [hr, finance] } (absent: public; private = members); see widget.md
 builder:
   type: intake                    # intake | support | scheduler | sales | custom
   memory: local                   # local | cloud; absent = no memory
@@ -192,7 +193,8 @@ teams:
   on-call-nurses:
     name: On-call nurses                 # optional, defaults to the key
     members: [priya@northwind.health, marco@northwind.health]
-    channels: [chat]                     # chat = inbox queue; email = the packet is also mailed to `email`
+    channels: [chat]                     # chat = inbox queue; email = the packet is also mailed to `email`;
+                                         # teams = a card in Microsoft Teams (see below)
     hours: "Mon-Sun 07:00-22:00 America/Chicago"
     pick: queue                          # queue | round-robin (default queue)
     wait:                                # optional: automatic follow-ups while a customer waits (or `wait: off`)
@@ -208,9 +210,20 @@ teams:
     email: billing@northwind.health
 ```
 
-Members are emails (case-insensitive, deduplicated). `channels` defaults to `[chat]`; `email` is required when the email channel is listed. The `teams:` wrapper may be left out, and `delivery:` is read as an alias of `channels:`. A team with errors is dropped and reported; the rest of the file still loads. `unassigned` is reserved: handoffs whose agent names no team (or a team not in the file) land in that queue, which every team member sees.
+Members are emails (case-insensitive, deduplicated). `channels` (chat, email, teams) defaults to `[chat]`; `email` is required when the email channel is listed. The `teams:` wrapper may be left out, and `delivery:` is read as an alias of `channels:`. A team with errors is dropped and reported; the rest of the file still loads. `unassigned` is reserved: handoffs whose agent names no team (or a team not in the file) land in that queue, which every team member sees.
+
+**Members from a directory group.** `members_from: <directory>:<group id>` (for example `members_from: entra:4f1c…`, an Entra ID group's object id) makes a team's members that group's, nested groups included. The sync writes them into `members` every 15 minutes on hosted, and at once with `aka teams sync` (`POST /api/teams/sync`); each change is a commit and an audit entry (`team.members.synced`). `members` may be empty until the first sync. Such a team's members are not set by hand: change the group. The directory is the organization's single sign-on app (`aka sso set`); Microsoft Graph is the one there is today. Only a group an Owner listed as syncable (`aka sso groups add <group id>`) gives members; the sync refuses any other group for that team, and the team keeps its members until the group is listed.
+
+**Setting members from another system.** `GET /api/teams/<id>/members` reads a team's members; `PUT` (`{ "members": [...] }`) replaces them and `PATCH` (`{ "add": [...], "remove": [...] }`) changes them. Only the `members` line is rewritten, and each change is audited (`team.members.changed`). An `api`-scope key made with teams (`aka keys create --scope api --team tier1,billing`) may call these, for its own teams only; CLI: `aka teams members <id> [set|add|remove <email>,…]`.
 
 **Handoff semantics.** A `handoff` target pauses the agent: the session becomes `waiting_human`, the engine builds a context packet (two-line summary from the agent's last words, captured facts, the step reached, the branch text as the reason, the transcript so far) and emits `handoff`. The runtime then writes an inbox item for the team in the agent's `builder.handoff.team` and emits `inbox_item`. When the team lists `email`, the packet is also sent as plain text through the `email:` block in `providers.yaml` (see docs/public/reference/providers.md); without that block the item records `emailed: false` and a notice. An agent whose `handoff.team` names no team in `teams.yaml` gets a validation warning (not an error): its handoffs go to the `unassigned` queue.
+
+**Microsoft Teams.** When the team lists `teams`, each new item is posted to Teams as an Adaptive Card (the summary, the captured facts, a link to the item in the Inbox). Where it goes:
+
+- **A Teams conversation linked to the bot.** With the AgentKube Teams bot connected (`aka teams bot set`), a team member writes `@AgentKube link <team id>` in a Teams channel or chat; that team's cards then arrive there with **Approve** and **Request changes** (with a note). Pressing one is the same decision as the Inbox's (`POST /api/inbox/{id}/decision`), made as the Teams person: the bot reads their address from Teams, it must be a member of the item's team, and the item's history records it `via channel`. A gated approval shows no buttons (decide it in the Inbox). `unlink <team id>` stops it.
+- **Otherwise, the team's Teams Workflows webhook** (`aka teams notify <team id> teams <url>`): the card with a link to decide in the Inbox.
+
+The webhook address and the bot's password are kept in the organization's secrets (self-hosted: `.env`); they are written once and never shown. The bot's messaging endpoint is `<your public address>/api/channels/teams/receive`; every call to it must carry a valid Bot Framework token for the bot.
 
 While the session waits, the customer's messages go into the transcript without a model call. A person on the team picks the conversation up in the Inbox, replies as themselves (transcript role `human` with their name, delivered live to the customer), and either hands it back to a named step (the agent resumes there and sees the human turns in its history, labelled as a person's words) or closes it (the session ends). `pick: round-robin` is recorded for Phase 3 assignment; in Phase 2 both policies show the queue to every member and anyone may pick. `hours` is informational in Phase 2.
 

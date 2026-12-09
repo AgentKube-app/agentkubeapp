@@ -86,6 +86,10 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   label?: string; scope?: string;
   /** `aka keys create --scope full --expires <days>`: a full-access key's lifetime (90 unless given, at most 365). */
   expires?: string;
+  /** G1: `aka keys token <email> --ttl <minutes>`: a widget token's life (10 unless given, 5 to 15). */
+  ttl?: string;
+  /** M6: `aka keys token <email> --audience builder`: who the token is for (widget unless given). */
+  audience?: string;
   /** capability 23: `aka env define` / `aka deploy` (the Where card, the folder the deploy files are saved in); capability
    *  24: `aka golive --env` (Widget snippet per environment's chip). */
   target?: string; out?: string; env?: string;
@@ -109,10 +113,20 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   /** 2-3b: `aka conversation <id> files view <name> --open` (opens the saved file or the site's link). */
   open?: boolean;
   /** `aka conversation <id> files download --all --zip`: the files in one zip made on the spot (folders kept). */
-  zip?: boolean }
-const VALUE_FLAGS = new Set(['base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
-  'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'expires', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve', 'readme', 'readme-file']);
-const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified']);
+  zip?: boolean;
+  /** G2: `aka webhooks` (an endpoint's events; the delivery log's filters; `rotate --now` ends the old secret at once). */
+  events?: string; endpoint?: string; state?: string; event?: string; limit?: string; now?: boolean;
+  /** G3: `aka login --sso <org>`; `aka sso set` (the organization's identity provider: its preset, tenant or issuer, client
+   *  id, the secret read from a file or $AKA_SSO_CLIENT_SECRET, never typed; email domains, on|off switches, the role a
+   *  new person joins with, the groups claim); `aka keys create --team <id>,…` (an api key's teams). */
+  sso?: string; provider?: string; tenant?: string; issuer?: string; 'client-id'?: string; 'client-secret-file'?: string; domains?: string;
+  require?: string; join?: string; 'default-role'?: string; 'groups-claim'?: string; team?: string;
+  /** G5: `aka teams bot set --app-id <guid> [--tenant <guid>]` (the Teams bot's settings; its password is asked). */
+  'app-id'?: string }
+const VALUE_FLAGS = new Set(['sso', 'provider', 'tenant', 'issuer', 'client-id', 'client-secret-file', 'domains', 'require', 'join', 'default-role', 'groups-claim', 'team', 'base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
+  'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'expires', 'ttl', 'audience', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve', 'readme', 'readme-file',
+  'events', 'endpoint', 'state', 'event', 'limit', 'app-id']);
+const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now']);
 
 export function parseArgs(argv: string[]): { words: string[]; flags: Flags } {
   const words: string[] = []; const flags: Flags = {};
@@ -204,6 +218,9 @@ export async function main(argv: string[], io0: Io): Promise<number> {
     switch (w0) {
       case 'signup': case 'login': {
         const signup = w0 === 'signup';
+        // G3: `aka login --sso <org>`: the organization's single sign-on (its identity provider), then the same hand-back
+        const ssoOrg = !signup && typeof flags.sso === 'string' ? flags.sso.trim().toLowerCase() : undefined;
+        if (!signup && flags.sso !== undefined && !ssoOrg) throw new UsageError('Usage: aka login --sso <organization id>');
         // a fixed port for the sign-in listener (the container image sets it; the aka wrapper publishes it on 127.0.0.1)
         const listen = callbackListenOf(io.env);
         if ('error' in listen) throw new UsageError(listen.error);
@@ -218,7 +235,7 @@ export async function main(argv: string[], io0: Io): Promise<number> {
           // S2-95: said as a condition; the person has not signed up yet, and the browser shows the approval page if it applies
           if (signup) io.out(`\n  ${ui.needs('If your new account waits for approval, the browser says so.')}\n  ${ui.amber(`${SYM.needs} Then run`)} ${ui.blue('aka login')} ${ui.amber("once it's approved. You'll get an email.")}\n`);
         };
-        const g = await browserSignIn({ base, mode: signup ? 'signup' : 'signin', publicKey: key.publicKey, open: io.open, fetch: io.fetch, timeoutMs: io.signinTimeoutMs, onUrl, listen });
+        const g = await browserSignIn({ base, mode: signup ? 'signup' : 'signin', publicKey: key.publicKey, open: io.open, fetch: io.fetch, timeoutMs: io.signinTimeoutMs, onUrl, listen, ...(ssoOrg ? { sso: ssoOrg } : {}) });
         updateConfig({ base, token: g.token, org: g.org, email: g.email, keyPath: key.keyPath }, dir);
         io.out(`${signup ? '\n' : ''}  ${ui.ok(`Signed in as ${ui.white(g.email)} ${ui.grey(`(${g.org})`)}`)}\n`);
         if (signup) io.out(`\n  Next: ${ui.blue('aka connect models')} to add your model key, then ${ui.blue(form.newAgent())}\n`);
@@ -363,8 +380,16 @@ function agentRows(ui: Ui, list: Array<Record<string, unknown>>): string[] {
   const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
   const changed = (a: Record<string, unknown>) => lastChangeText(a.lastChange as { by?: string; version?: string; at?: string } | undefined);
   const projects = new Set(list.map((a) => s(a.project)).filter(Boolean));
-  const cols: TableColumn[] = [{ head: 'NAME', style: ui.white }, { head: 'TYPE', style: ui.grey }, ...(projects.size > 1 ? [{ head: 'PROJECT', style: ui.grey }] : []), { head: 'UPDATED', style: ui.grey }, { head: 'WHAT IT DOES' }];
-  const rows = list.map((a) => [s(a.name), s(a.type), ...(projects.size > 1 ? [s(a.project)] : []), changed(a), s(a.description)]);
+  // G9 + M7: public, signed-in, members or teams (with the teams), as the server answers it (a runtime before G9 sends none:
+  // no column; a runtime before M7 may say private, shown as members)
+  const ACCESS_WORDS = ['public', 'signed-in', 'members', 'teams', 'private'];
+  const access = list.some((a) => ACCESS_WORDS.includes(String(a.access)));
+  const accessCell = (a: Record<string, unknown>) => {
+    const w = a.access === 'private' ? 'members' : s(a.access);
+    return w === 'teams' && Array.isArray(a.accessTeams) ? `teams: ${(a.accessTeams as unknown[]).map(String).join(', ')}` : w;
+  };
+  const cols: TableColumn[] = [{ head: 'NAME', style: ui.white }, { head: 'TYPE', style: ui.grey }, ...(projects.size > 1 ? [{ head: 'PROJECT', style: ui.grey }] : []), ...(access ? [{ head: 'ACCESS', style: ui.grey }] : []), { head: 'UPDATED', style: ui.grey }, { head: 'WHAT IT DOES' }];
+  const rows = list.map((a) => [s(a.name), s(a.type), ...(projects.size > 1 ? [s(a.project)] : []), ...(access ? [accessCell(a)] : []), changed(a), s(a.description)]);
   return [
     titleLine(ui, 'Agents', projects.size === 1 ? [...projects][0] : undefined, list.length),
     '',

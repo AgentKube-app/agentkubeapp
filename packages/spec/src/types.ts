@@ -24,6 +24,9 @@ export interface Frontmatter {
   /** The agent runtime that runs this agent's steps (`ours` or `claude`); absent: the organization's default. Read only
    *  where the runtime choice is switched on. */
   runtime?: 'agentkubeapp' | 'claude';
+  /** G9 + M7: who may talk to the agent: `public`, `signed-in`, `members` (`private` is the same) or `{ teams: [...] }`;
+   *  absent: AGENT_ACCESS_DEFAULT (agent-access.ts). */
+  access?: import('./agent-access.js').AgentAccessValue;
   /** v3: the channels the agent is used through (harness, widget, teams, sms…). Informational; `builder.channels` is read when absent. */
   channels?: string[];
   builder?: {

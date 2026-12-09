@@ -8,6 +8,7 @@ export {
   GALLERY_NAME_STATE_TEXT, GALLERY_CREATE_NOTE, galleryCreateTitle, galleryUseTitle, galleryBindsText, GALLERY_NOT_HERE, GALLERY_SECRET_NOT_CHECKED, GALLERY_TEAMS_NOTE,
   galleryScopeNote, galleryPublishButton, galleryPublishedText, galleryPublishQuestion, GALLERY_NEVER_SENT, GALLERY_NEEDS_HOSTED, galleryTitleOf, galleryScanMessage, galleryDescriptionOf, GALLERY_DESCRIPTION_MAX,
   galleryReplacesText, GALLERY_UNPUBLISH, galleryUnpublishQuestion, galleryUnpublishedText, GALLERY_UNPUBLISH_REFUSED, GALLERY_UNPUBLISH_GLOBAL, galleryMayUnpublish,
+  GALLERY_HIDE, GALLERY_SHOW, GALLERY_HIDDEN_MARK, galleryHideQuestion, galleryShowQuestion, galleryHiddenText, galleryShownText, GALLERY_HIDE_REFUSED, GALLERY_HIDE_OWN,
   galleryReadmePath, GALLERY_README_LABEL, GALLERY_README_MAX, GALLERY_README_REQUIRED, galleryReadmeTooLong, galleryReadmeSource, GALLERY_TEAMS_NEVER_SENT, galleryHandoffsText, GALLERY_HANDOFFS_STANDARD, GALLERY_BEFORE_USE, galleryHandoffCount,
   isGalleryVerification, GALLERY_VERIFIED_BADGE, GALLERY_UNVERIFIED_BADGE, GALLERY_UNVERIFIED_WARNING, GALLERY_UNVERIFIED_ACCEPT, GALLERY_UNVERIFIED_NOT_ACCEPTED, type GalleryBadge, type GalleryVerifiedBy, GALLERY_BADGES, isGalleryBadge, GALLERY_BADGE_AGENTKUBEAPP, galleryOrgBadge, galleryBadgeText, galleryBadgeMark, galleryBadgeOf, GALLERY_PUBLISHED_BY, type GalleryVerification,
   type GalleryScope, type GalleryCheckLike, type GalleryNameState, type GalleryReplaces,
@@ -36,6 +37,10 @@ export interface GalleryTemplate {
   unverified?: boolean;
   /** The one badge (a template that passed the check): Verified by AgentKubeApp, Verified by <org>, or Unverified. */
   badge?: GalleryBadgeKind;
+  /** This organization published it (Unpublish is for these; Hide from our Gallery is for the others). */
+  mine?: boolean;
+  /** Hidden from this organization's Gallery (only its Owner and Admin receive these). */
+  hidden?: boolean;
 }
 /** A template's badge: the server's verdict, else its signed body (galleryBadgeOf); none when the check failed. */
 export const galleryBadgeOfTemplate = (t: GalleryTemplate): GalleryBadgeKind | null => (!t.check.ok ? null : t.badge ?? galleryBadgeOfBody(t.template.body));
@@ -72,6 +77,22 @@ export const galleryReplaces = (c: Client, org: string, agent: string, scope: st
 /** Step 2 (S2-82): Unpublish one of the organization's own templates (its Owner or Admin), as the console's Preview does. */
 export const galleryUnpublish = (c: Client, org: string, id: string) =>
   c.request<{ ok: boolean; template: { id: string; title: string; scope: string; status: string } }>('POST', `/api/account/orgs/${encodeURIComponent(org)}/catalog/templates/${encodeURIComponent(id)}/unpublish`, {});
+/** Hide from our Gallery (`hide`), or show it again: a template that is not the organization's own (its Owner or Admin), as
+ *  the console's template page does. */
+const galleryHideRoute = (c: Client, org: string, id: string, what: 'hide' | 'show') =>
+  c.request<{ ok: boolean; template: { id: string; title: string; scope: string; hidden: boolean } }>('POST', `/api/account/orgs/${encodeURIComponent(org)}/catalog/templates/${encodeURIComponent(id)}/${what}`, {});
+export const galleryHide = (c: Client, org: string, id: string) => galleryHideRoute(c, org, id, 'hide');
+export const galleryShow = (c: Client, org: string, id: string) => galleryHideRoute(c, org, id, 'show');
+/** Gallery package: a template the person sees, as a zip (template.json, the signed template, and its files under files/),
+ *  base64 with the file name it saves as (the console's Download package, through the account relay). */
+export const galleryPackage = (c: Client, org: string, id: string) =>
+  c.request<{ id: string; filename: string; package: string }>('GET', `/api/account/orgs/${encodeURIComponent(org)}/catalog/templates/${encodeURIComponent(id)}/package`);
+/** POST /api/catalog/import: Create this agent from a downloaded package (the zip as base64), as the console's Import
+ *  package: the server refuses an unsigned or changed package, checks its signature, roles and names as Create does, and
+ *  sends nothing to the Gallery. The answer adds the package's template and its publisher. */
+export interface GalleryImportView extends GalleryCreateView { template?: GalleryTemplate['template']; publisher?: string; reason?: string }
+export const galleryImport = (c: Client, pkg: string, names: Partial<GalleryCreateView['plan']>, dryRun = false, acceptUnverified = false) =>
+  c.request<GalleryImportView>('POST', '/api/catalog/import', { package: pkg, names, ...(dryRun ? { dryRun: true } : {}), ...(acceptUnverified ? { acceptUnverified: true } : {}) });
 /** POST /api/catalog/submissions: Publish to Gallery (the agent's name, the scope, for everyone verified or unverified, and
  *  the listing; never file content). */
 export const gallerySubmit = (c: Client, body: { agent: string; scope: 'org' | 'global'; verification?: 'verified' | 'unverified'; title: string; description: string; category: string; sample?: string; readme?: string }) =>

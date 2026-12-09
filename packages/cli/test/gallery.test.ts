@@ -2,7 +2,7 @@
 // the API: the calls, what is printed, the refusals before anything is asked, the y/N, and --json. Every request is checked
 // for the bearer token and a valid CLI signature.
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -231,6 +231,42 @@ describe('step 2: the re-publish warning (S2-81) and aka gallery unpublish (S2-8
   });
 });
 
+describe('aka gallery hide / show: Hide from our Gallery, as the console', () => {
+  const HIDE = 'POST /api/account/orgs/acme/catalog/templates/ct_test_00000001/hide';
+  const SHOW = 'POST /api/account/orgs/acme/catalog/templates/ct_test_00000001/show';
+  const OURS = { ...T2, mine: true };
+  it('hide: the Owner or Admin, a template not the organization\'s own, after a y/N; n sends nothing; --yes; --json', async () => {
+    route({ [ME]: OWNER, [TPL]: { templates: [T1, OURS] }, [HIDE]: { ok: true, template: { id: 'ct_test_00000001', title: 'Greeter', scope: 'global', hidden: true } } });
+    const t = await run(['gallery', 'hide', 'greeter'], [ME, TPL, ME, HIDE], { answers: ['y'] });
+    expect(t.asked.join('')).toContain('Hide "Greeter" from your organization’s Gallery?');
+    expect(t.stdout).toContain('✓ Hidden "Greeter" from your organization’s Gallery.');
+    const n = await run(['gallery', 'hide', 'greeter'], [ME, TPL, ME], { code: 1, answers: ['n'] });
+    expect(n.stdout).toContain('Not hidden.');
+    const j = await run(['gallery', 'hide', 'greeter', '--yes', '--json'], [ME, TPL, ME, HIDE]);
+    expect(JSON.parse(j.stdout).template.hidden).toBe(true);
+  });
+  it('show: the hidden one shows again; the list marks hidden templates', async () => {
+    route({ [ME]: OWNER, [TPL]: { templates: [{ ...T1, hidden: true }, OURS] }, [SHOW]: { ok: true, template: { id: 'ct_test_00000001', title: 'Greeter', scope: 'global', hidden: false } } });
+    const l = await run(['gallery'], [ME, TPL]);
+    expect(l.stdout).toMatch(/Greeter .*Hidden/);
+    expect(l.stdout).not.toMatch(/Ours .*Hidden/);
+    const t = await run(['gallery', 'show', 'greeter', '--yes'], [ME, TPL, ME, SHOW]);
+    expect(t.stdout).toContain('✓ "Greeter" shows in your organization’s Gallery again.');
+  });
+  it('refused first: not the Owner or Admin; the organization\'s own template; usage', async () => {
+    route({ [ME]: DEV, [TPL]: { templates: [T1, OURS] } });
+    let t = await run(['gallery', 'hide', 'greeter'], [ME, TPL, ME], { code: 1 });
+    expect(t.stderr).toContain('Hide from our Gallery · the organization’s Owner or Admin hides or shows Gallery templates');
+    expect(t.asked).toHaveLength(0);
+    route({ [ME]: OWNER });
+    t = await run(['gallery', 'hide', 'Ours'], [ME, TPL, ME], { code: 1 });
+    expect(t.stderr).toContain('Hide from our Gallery · this is your organization’s own template: Unpublish it instead');
+    seen = [];
+    for (const argv of [['gallery', 'hide'], ['gallery', 'show', 'a', 'b']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
+    expect(seen).toHaveLength(0);
+  });
+});
+
 describe('unverified templates for everyone: the badge, the warning, the acceptance, publish --unverified', () => {
   const UBODY = { ...BODY, id: 'ct_test_00000004', title: 'Community', agent: 'community', publisher: 'Acme', unverified: true };
   const T4 = { id: 'ct_test_00000004', template: { body: UBODY, signature: 's', key: 'k' }, check: { ok: true }, verified: false, unverified: true };
@@ -272,14 +308,15 @@ describe('unverified templates for everyone: the badge, the warning, the accepta
     expect(bodies[1].acceptUnverified).toBeUndefined();
   });
 
-  it('publish --unverified: for everyone, the Owner publishes at once, verification sent; with --scope org it is a usage mistake', async () => {
+  it('publish --unverified: for everyone, waits for AgentKubeApp staff even for the Owner, verification sent; with --scope org it is a usage mistake', async () => {
     let sent: Record<string, unknown> = {};
     route({ [ME]: OWNER, 'POST /api/catalog/snapshot': SNAP, [REPL]: { replaces: null } });
-    routes['POST /api/catalog/submissions'] = (b) => { sent = b as Record<string, unknown>; return { status: 201, json: { ok: true, autoApproved: true, submission: { id: 'ct_x', status: 'published', scope: 'global', verification: 'unverified' } } }; };
+    routes['POST /api/catalog/submissions'] = (b) => { sent = b as Record<string, unknown>; return { status: 201, json: { ok: true, submission: { id: 'ct_x', status: 'pending', scope: 'global', verification: 'unverified' } } }; };
     const t = await run(['agent', 'greeter', 'publish', '--unverified'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions'], { answers: ['y'] });
     expect(sent).toMatchObject({ agent: 'greeter', scope: 'global', verification: 'unverified' });
-    for (const s of ['Everyone, unverified', 'marked Unverified (not reviewed by AgentKubeApp)', 'tools/lookup-order/run.js', 'Published for everyone, marked Unverified.']) expect(t.stdout).toContain(s);
-    expect(t.asked[0]).toContain('for everyone now, unverified');
+    for (const s of ['Everyone, unverified', 'AgentKubeApp staff approve it; every organization then sees it, marked Unverified', 'tools/lookup-order/run.js', 'Sent. It waits for AgentKubeApp to approve it (it is then marked Unverified)']) expect(t.stdout).toContain(s);
+    expect(t.stdout).not.toContain('Owner or Admin approves');
+    expect(t.asked[0]).toContain('for everyone, unverified (every organization, after AgentKubeApp staff approve it');
     // without --unverified, everyone's is verified as before (no verification sent)
     await run(['agent', 'greeter', 'publish', '--scope', 'global', '--yes'], [ME, 'POST /api/catalog/snapshot', REPL, 'POST /api/catalog/submissions']);
     expect(sent.verification).toBeUndefined();
@@ -312,10 +349,10 @@ describe('aka cloud-accounts: the records Deploy reads (list only)', () => {
 describe('help', () => {
   it('a Gallery group; cloud-accounts under Release; each command’s usage', async () => {
     const t = io(); expect(await main(['help'], t)).toBe(0);
-    expect(t.stdout).toMatch(/Gallery +gallery · gallery <template> · gallery create <template> · gallery unpublish <template> · agent <name> publish/);
+    expect(t.stdout).toMatch(/Gallery +gallery · gallery <template> · gallery create <template> · gallery download <template> · gallery import <file.zip> · gallery unpublish <template> · gallery hide <template> · gallery show <template> · agent <name> publish/);
     expect(t.stdout).toMatch(/Release +env · env define <name> · cloud-accounts · agent <name> deploy <env> · golive · agent <name> promote <env> · agent <name> rollback <env>/);
     const h = io(); expect(await main(['help', 'gallery'], h)).toBe(0);
-    for (const u of ['aka gallery [--kind all|agents|tools]', 'aka gallery <template> [--json]', 'aka gallery create <template>']) expect(h.stdout).toContain(u);
+    for (const u of ['aka gallery [--kind all|agents|tools]', 'aka gallery <template> [--json]', 'aka gallery create <template>', 'aka gallery download <template>', 'aka gallery import <file.zip>']) expect(h.stdout).toContain(u);
     const p = io(); expect(await main(['help', 'publish'], p)).toBe(0);
     expect(p.stdout).toContain('aka agent <name> publish [--scope org|global]');
   });
@@ -390,5 +427,44 @@ describe('console item #16: the three badge words, as the console\'s template pa
     // an organization template signed before verifiedBy, from a server that sends no badge: still Verified by <org>
     route({ [ME]: OWNER, [TPL]: { templates: [T2] } });
     expect((await run(['gallery'], [ME, TPL])).stdout).toContain('Ours  ✓ Verified by Acme ·');
+  });
+});
+
+describe('aka gallery download and import: the template page\'s Download package and the Gallery\'s Import package', () => {
+  const PKG = 'GET /api/account/orgs/acme/catalog/templates/ct_test_00000001/package';
+  const IMPORT = 'POST /api/catalog/import';
+  it('download: saves the server\'s zip (base64) under --out; an existing file is never replaced; usage mistakes send nothing', async () => {
+    route({ [ME]: OWNER, [TPL]: { templates: [T1] }, [PKG]: { id: 'ct_test_00000001', filename: 'greeter-ct_test_00000001.zip', package: Buffer.from('PK zip').toString('base64') } });
+    const out = path.join(home, 'greeter.zip');
+    const t = await run(['gallery', 'download', 'greeter', '--out', out], [ME, TPL, ME, PKG]);
+    expect(t.stdout).toContain(`Saved Greeter as ${out}`);
+    expect(readFileSync(out, 'utf8')).toBe('PK zip');
+    const again = await run(['gallery', 'download', 'greeter', '--out', out], [ME, TPL, ME, PKG], { code: 1 });
+    expect(again.stderr).toContain('already exists');
+    seen = [];
+    for (const argv of [['gallery', 'download'], ['gallery', 'download', 'a', 'b']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
+    expect(seen).toHaveLength(0);
+  });
+  it('import: the server\'s dry run with who published it, then y/N, then Create on the import route with the package', async () => {
+    const file = path.join(home, 'greeter.zip');
+    writeFileSync(file, 'PK package');
+    const bodies: Array<Record<string, unknown>> = [];
+    route({ 'GET /api/connector/secrets': { keys: [] } });
+    routes[IMPORT] = (b) => { bodies.push(b as Record<string, unknown>); return (b as { dryRun?: boolean }).dryRun ? { json: { ok: true, ...VIEW, template: T1.template, publisher: 'Helpers Inc' } } : { status: 201, json: { ok: true, agent: 'greeter-2', project: 'default', written: ['agents/greeter-2.md'] } }; };
+    const t = await run(['gallery', 'import', file, '--agent', 'greeter-2'], [IMPORT, 'GET /api/connector/secrets', IMPORT], { answers: ['y'] });
+    for (const s of ['Create “Greeter” in this project', 'Published by Helpers Inc', '✓ Created greeter-2 in project default']) expect(t.stdout).toContain(s);
+    expect(bodies).toEqual([{ package: Buffer.from('PK package').toString('base64'), names: { agent: 'greeter-2' }, dryRun: true }, { package: Buffer.from('PK package').toString('base64'), names: { agent: 'greeter-2' } }]);
+  });
+  it('import: an unsigned or changed package is the server\'s refusal, before anything is asked; a missing file is a usage error', async () => {
+    const file = path.join(home, 'bad.zip');
+    writeFileSync(file, 'PK');
+    routes[IMPORT] = () => ({ status: 400, json: { error: 'This package is not signed. Import only a package downloaded from a Gallery; a changed or unsigned package cannot be created here.', reason: 'unsigned' } });
+    const t = await run(['gallery', 'import', file], [IMPORT], { code: 1 });
+    expect(t.stderr).toContain('This package is not signed');
+    expect(t.asked).toHaveLength(0);
+    seen = [];
+    expect(await main(['gallery', 'import', path.join(home, 'nope.zip')], io())).toBe(2);
+    expect(await main(['gallery', 'import'], io())).toBe(2);
+    expect(seen).toHaveLength(0);
   });
 });

@@ -7,7 +7,7 @@
 // The By model table (the project's), the organization's view for its Owner or Admin (cost by project, the org-wide
 // By model ranked by calls with the most-used line): `--by-model`, `--org`, `--org --by-project` (or `--by-project`),
 // `--org --by-model`.
-import { ApiError, gatewayPackages, COST_ESTIMATE_NOTE, MONITOR_ORG_TITLE, MONITOR_WINDOW_ERROR, monitorCostsNote, monitorOrganization, monitorSummary, monitorTitle, monitorWindowLabel, parseMonitorWindow, DEFAULT_MONITOR_WINDOW, type MonitorModelRowInfo, type MonitorOrgInfo, type MonitorSummaryInfo } from '@agentkubeapp/core';
+import { ApiError, gatewayPackages, installedAlertTextFor,COST_ESTIMATE_NOTE, MONITOR_ORG_TITLE, MONITOR_WINDOW_ERROR, monitorCostsNote, monitorOrganization, monitorSummary, monitorTitle, monitorWindowLabel, parseMonitorWindow, DEFAULT_MONITOR_WINDOW, type MonitorModelRowInfo, type MonitorOrgInfo, type MonitorSummaryInfo } from '@agentkubeapp/core';
 import { client, json, nearest, type Ctx } from './context.js';
 
 type Paint = (s: string) => string;
@@ -95,7 +95,8 @@ export async function monitor(ctx: Ctx): Promise<number> {
   io.out(`${ui.white('Monitor')} ${ui.grey(`· ${monitorTitle(win)}`)}\n\n`);
   // 2-3a: a new advisory in something installed on the gateway, as the console's Monitor shows it
   const installed = await gatewayPackages(ctx.sdk()).catch(() => null);
-  if (installed?.alert) io.out(`  ${ui.red(installed.alert)}\n\n`);
+  const alert = installed ? installedAlertTextFor(installed.rows) || installed.alert : undefined;
+  if (alert) io.out(`  ${ui.red(alert)}\n\n`);
   if (s.caching) {
     io.out(`  ${s.caching.line}\n`);
     io.out(`  ${s.caching.tokens.map((t) => `${ui.grey(t.l)} ${t.v}`).join('  ·  ')}\n`);

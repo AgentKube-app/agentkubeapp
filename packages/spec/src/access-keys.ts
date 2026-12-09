@@ -106,7 +106,26 @@ export const NO_ORIGINS_YET = 'No domains yet: any site can embed once it has a 
  *  pastes one, and the line under the snippet that says where to make it. */
 export const BUILDER_KEY_PLACEHOLDER = 'YOUR_BUILDER_KEY';
 export const BUILDER_KEY_NOTE = `Replace ${BUILDER_KEY_PLACEHOLDER} with a builder key: Settings › API keys › Create key, scope builder. It sits in your page, so put the builder only where the people you mean can open it.`;
-export const NO_KEYS_YET = 'No keys yet. Without a key or a domain restriction, anyone who finds the snippet can open sessions.';
+/** G4: embedding the builder on other sites (runtime.yaml `access.embed_builder`). Off: builder.js is not served (hosted) and
+ *  no other site's page may call the builder. On: the builder routes answer cross-origin calls from the allowed origins only
+ *  (Domain restrictions, exact or `https://*.example.com`; never "any site"), with a builder key, never cookies. */
+export const embedStatusText = (on: boolean) => (on ? 'Embedding the builder is on' : 'Embedding the builder is off');
+/** What turning it on opens (the CLI's y/N). */
+export const EMBED_ON_EXPOSES = 'Turning embedding on lets pages on your allowed origins open the builder with a builder key. Changes they apply are made as the signed-in user (a widget token) or as the key.';
+/** Said while it is on and no origin is allowed: nothing can embed it yet. */
+export const EMBED_NO_ORIGINS = 'No allowed origins yet: add the site that embeds the builder (aka keys origins add https://example.com).';
+/** A builder chat tied to a signed-in user (a widget token, `<agent-builder token="…">` or `identify(token)`): what it
+ *  applies is made as that user. Their token ended: apply waits for a new one. */
+export const BUILDER_TOKEN_EXPIRED = 'The signed-in user\'s token for this builder chat has expired. Ask your server for a new one and pass it to the builder (the token attribute or identify(token)).';
+/** One builder chat, one user: a token for someone else never takes it over. */
+export const BUILDER_TOKEN_OTHER_USER = 'This builder chat belongs to another signed-in user; start a new builder chat.';
+/** The builder snippet: builder.js from the runtime's embed base and one `<agent-builder>` with a builder key placeholder. */
+export function embedBuilderSnippet(base: string, o: { agent?: string } = {}): string {
+  const q = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const attrs = [`runtime="${q(base)}"`, `key="${BUILDER_KEY_PLACEHOLDER}"`, o.agent ? `agent="${q(o.agent)}"` : ''].filter(Boolean).join(' ');
+  return `<script src="${q(base)}/builder.js"></script>\n<agent-builder ${attrs}></agent-builder>`;
+}
+export const NO_KEYS_YET ='No keys yet. Without a key or a domain restriction, anyone who finds the snippet can open sessions.';
 
 /** The enforce switch: the console's warning while it is off, which is what turning it off exposes. */
 export const ENFORCE_OFF_WARNING = 'Domain restrictions are disabled: any site with a key can embed your agents. For development only.';

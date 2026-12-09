@@ -23,7 +23,7 @@ export interface OrgGroup { id: string; name: string; source?: string; externalI
 export interface RolesTableView { sections: string[]; roles: Array<{ id: string; label: string; description: string; cells: string[] }> }
 /** A key as the server lists it (S2-63): its id, the masked `ak_…abcd`, and the value only for a widget-only key; a new
  *  key's value is in the create answer once (`key`, `new_keys`). */
-export interface ApiKeyInfo { id?: string; masked?: string; key?: string; label?: string; scopes?: string[]; agents?: string[]; created?: string; [k: string]: unknown }
+export interface ApiKeyInfo { id?: string; masked?: string; key?: string; label?: string; scopes?: string[]; agents?: string[]; created?: string; /** N1: it may sign people in to the builder. */ builder_signin?: boolean; [k: string]: unknown }
 
 /** GET /api/auth/me: the signed-in person, their role and permissions. */
 export const whoAmI = (c: Client) => c.request<Me>('GET', '/api/auth/me');
@@ -32,7 +32,16 @@ const group = (id: string) => `/api/org/groups/${encodeURIComponent(id)}`;
 /** GET /api/org/members: members and open invitations, with the server's team answers for the client's project. */
 export const orgMembers = (c: Client) => c.request<OrgMembers>('GET', '/api/org/members');
 /** POST /api/org/members: invite someone with a role. */
-export const inviteMember = (c: Client, email: string, role: string) => c.request<{ ok: boolean }>('POST', '/api/org/members', { email, role });
+export const inviteMember = (c: Client, email: string, role: string) => c.request<{ ok: boolean; emailed?: boolean }>('POST', '/api/org/members', { email, role });
+/** Invite a list (parseInviteList's rows), one by one; each row's answer, the server's message when refused. */
+export async function inviteMembers(c: Client, rows: Array<{ email: string; role: string }>): Promise<Array<{ email: string; role: string; ok: boolean; emailed?: boolean; error?: string }>> {
+  const out: Array<{ email: string; role: string; ok: boolean; emailed?: boolean; error?: string }> = [];
+  for (const r of rows) {
+    try { const a = await inviteMember(c, r.email, r.role); out.push({ ...r, ok: true, ...(a?.emailed !== undefined ? { emailed: a.emailed } : {}) }); }
+    catch (e) { out.push({ ...r, ok: false, error: e instanceof Error ? e.message : String(e) }); }
+  }
+  return out;
+}
 /** DELETE /api/org/members/:email: remove a member, or withdraw an invitation. */
 export const removeMember = (c: Client, email: string) => c.request<{ ok: boolean; removed?: string }>('DELETE', member(email));
 /** PATCH /api/org/members/:email { roles }: a member's (or an invitation's) organization roles, as the console's Edit roles. */
@@ -47,6 +56,37 @@ export const createGroup = (c: Client, body: { name: string; members: string[]; 
 export const updateGroup = (c: Client, id: string, patch: { name?: string; members?: string[]; roles?: string[] }) => c.request<{ ok: boolean; group: OrgGroup }>('PATCH', group(id), patch);
 /** DELETE /api/org/groups/:id. */
 export const deleteGroup = (c: Client, id: string) => c.request<{ ok: boolean }>('DELETE', group(id));
+// ---- G3: single sign-on (an OIDC identity provider per organization; Entra ID is one preset). The client secret is write-only. ----
+export interface SsoView {
+  configured: boolean;
+  provider?: string; clientId?: string; tenant?: string; issuer?: string | null; domains?: string[]; require?: boolean; join?: boolean;
+  defaultRole?: string; groupsClaim?: string; directory?: string | null; secret?: { set: boolean; at?: string }; updated?: string; by?: string;
+  signin?: string; providers?: string[]; directories?: string[];
+  [k: string]: unknown;
+}
+export interface SsoInput { provider?: string; tenant?: string; issuer?: string; clientId?: string; clientSecret?: string; domains?: string[]; require?: boolean; join?: boolean; defaultRole?: string; groupsClaim?: string }
+export interface SsoTest { ok: boolean; checks: Array<{ check: string; ok: boolean; detail?: string }>; signin?: string; [k: string]: unknown }
+/** GET /api/org/sso. */
+export const ssoSettings = (c: Client) => c.request<SsoView>('GET', '/api/org/sso');
+/** PUT /api/org/sso: changes the fields sent (the secret only when sent). */
+export const setSso = (c: Client, body: SsoInput) => c.request<SsoView>('PUT', '/api/org/sso', body);
+/** DELETE /api/org/sso. */
+export const removeSso = (c: Client) => c.request<SsoView>('DELETE', '/api/org/sso');
+/** POST /api/org/sso/test: discovery, keys, the client secret and the directory, checked with the provider. */
+export const testSso = (c: Client) => c.request<SsoTest>('POST', '/api/org/sso/test');
+/** The directory groups whose members may fill teams (`members_from`): the Owner's list. */
+export interface SsoGroups { directory: string | null; groups: Array<{ id: string; ref: string; added: string; by: string; name?: string }>; [k: string]: unknown }
+/** Directory groups found by name (an Owner picking one); `listed`: already on the syncable list. */
+export interface SsoGroupSearch { directory: string | null; groups: Array<{ id: string; ref: string; name: string; description?: string; listed: boolean }>; [k: string]: unknown }
+/** GET /api/org/sso/groups. */
+export const ssoGroups = (c: Client) => c.request<SsoGroups>('GET', '/api/org/sso/groups');
+/** POST /api/org/sso/groups: a group (its id, or `entra:<id>`) added to the list (Owner). */
+export const addSsoGroup = (c: Client, group: string, name?: string) => c.request<SsoGroups>('POST', '/api/org/sso/groups', { group, ...(name ? { name } : {}) });
+/** GET /api/org/sso/groups/search?q=: the directory's groups whose name matches (an Owner). */
+export const searchSsoGroups = (c: Client, q: string) => c.request<SsoGroupSearch>('GET', `/api/org/sso/groups/search?q=${encodeURIComponent(q)}`);
+/** DELETE /api/org/sso/groups/:group: a group taken off the list (Owner); teams naming it stop syncing. */
+export const removeSsoGroup = (c: Client, group: string) => c.request<SsoGroups>('DELETE', `/api/org/sso/groups/${encodeURIComponent(group)}`);
+
 /** GET /api/access/roles-table: what every role can do. */
 export const rolesTable = (c: Client) => c.request<RolesTableView>('GET', '/api/access/roles-table');
 /** GET /api/access: the organization's access settings, with its API keys. */
@@ -62,17 +102,64 @@ export interface KeysAllowed { allowed: boolean; title: string }
 export interface AccessKeysView {
   org: { id: string; name: string } | null; allowed_origins: string[]; enforce_origins?: boolean; keys: ApiKeyInfo[]; files_keep_days?: number;
   origins_added?: Record<string, string>; diagnostics?: unknown[];
+  /** G4: other sites (the allowed origins) may embed the builder; absent: off. */
+  embed_builder?: boolean;
+  /** G4 (`?view=1`): the `runtime` an <agent-builder> on another site uses. */
+  embed_base?: string;
+  /** G4 (H2): the builder's public key (`pk_…`), made when embedding is turned on; safe in a page. */
+  embed_key?: string;
   /** Who may use each control, with the console's faded title (`?view=1`). */
-  can?: { create: KeysAllowed; revoke: KeysAllowed; addOrigin: KeysAllowed; removeOrigin: KeysAllowed; enforce: KeysAllowed };
+  can?: { create: KeysAllowed; revoke: KeysAllowed; addOrigin: KeysAllowed; removeOrigin: KeysAllowed; enforce: KeysAllowed; embed?: KeysAllowed };
 }
 /** GET /api/access?view=1: the view plus who may use each control. */
 export const accessKeysView = (c: Client) => c.request<AccessKeysView>('GET', '/api/access?view=1');
 /** POST /api/access/keys: Create key (the answer carries the new key's value, once). */
-export const createAccessKey = (c: Client, body: { label?: string; scopes: string[]; agents: string[]; expires_days?: number }) => c.request<AccessKeysView & { key: ApiKeyInfo; new_keys?: ApiKeyInfo[] }>('POST', '/api/access/keys', body);
+export const createAccessKey = (c: Client, body: { label?: string; scopes: string[]; agents: string[]; expires_days?: number; /** G3: an `api` key's teams (team members endpoint). */ teams?: string[]; /** N1: may sign people in to the builder (an Owner only; an api or full key). */ builder_signin?: boolean }) => c.request<AccessKeysView & { key: ApiKeyInfo; new_keys?: ApiKeyInfo[] }>('POST', '/api/access/keys', body);
 /** DELETE /api/access/keys/<key>: Revoke (by the key's value, as the console). */
 export const revokeAccessKey = (c: Client, id: string) => c.request<AccessKeysView>('DELETE', `/api/access/keys/${encodeURIComponent(id)}`);
+/** N1: PUT /api/access/keys/<id>/builder-signin { on }: whether an api or full key may sign people in to the builder (mint
+ *  `audience: 'builder'` tokens; an Owner only, off by default). Turning it off ends the key's builder tokens at once. */
+export const setKeyBuilderSignin = (c: Client, id: string, on: boolean) => c.request<AccessKeysView & { key: ApiKeyInfo }>('PUT', `/api/access/keys/${encodeURIComponent(id)}/builder-signin`, { on });
+export { KEY_BUILDER_SIGNIN_OFF, KEY_BUILDER_SIGNIN_PRIVILEGED, KEY_BUILDER_SIGNIN_OWNER_ONLY, KEY_BUILDER_SIGNIN_SCOPE, keyBuilderSigninText } from '@agentkubeapp/spec';
 /** POST /api/access/origins {add} / {remove}: the server normalises the origin and refuses a duplicate. */
 export const addAccessOrigin = (c: Client, origin: string) => c.request<AccessKeysView & { origin: string }>('POST', '/api/access/origins', { add: origin });
 export const removeAccessOrigin = (c: Client, origin: string) => c.request<AccessKeysView & { origin: string }>('POST', '/api/access/origins', { remove: origin });
 /** PUT /api/access/origins {enforce_origins}: the Disable domain restrictions switch (false = off). */
 export const setEnforceOrigins = (c: Client, on: boolean) => c.request<AccessKeysView>('PUT', '/api/access/origins', { enforce_origins: on });
+/** G4: PUT /api/access/embed {embed_builder}: whether the allowed origins may embed the builder (`aka keys embed on|off`). */
+export const setEmbedBuilder = (c: Client, on: boolean) => c.request<AccessKeysView>('PUT', '/api/access/embed', { embed_builder: on });
+export { embedStatusText, EMBED_ON_EXPOSES, EMBED_NO_ORIGINS, embedBuilderSnippet, BUILDER_KEY_NOTE } from '@agentkubeapp/spec';
+/** G4 (H2): POST /api/access/embed/rotate: a new public key; the old one, and every builder token made with it, stop at once (an Owner only). */
+export const rotateEmbedKey = (c: Client) => c.request<AccessKeysView & { rotated: true }>('POST', '/api/access/embed/rotate');
+export {
+  builderEmbedSnippet, BUILDER_PK_NOTE, BUILDER_PK_PLACEHOLDER, EMBED_ON_EXPOSES_PK, EMBED_ROTATE_QUESTION, EMBED_ROTATED, EMBED_ROTATE_OWNER_ONLY, EMBED_NO_KEY, isEmbedKey, EMBED_SETTINGS_OWNER_ONLY,
+  TOKEN_AUDIENCES, TOKEN_AUDIENCE_ERROR, BUILDER_TOKEN_MINUTES, type TokenAudience,
+  TRUSTED_APP_PATTERN, TRUSTED_APP_ERROR, TRUSTED_APPS_OWNER_ONLY, trustedAppAddedText, trustedAppRemovedText, trustedAppAlreadyText, trustedAppNotListedText, NO_TRUSTED_APPS,
+} from '@agentkubeapp/spec';
+/** G4 (H2): an app whose sign-in tokens the embedded builder takes (SSO pass-through): its application (client) id, the
+ *  audience of its tokens. */
+export interface TrustedApp { app: string; added: string; by: string }
+/** `sso`: whether the organization signs in with single sign-on (without it, trusted apps do nothing). */
+export interface TrustedAppsView { apps: TrustedApp[]; sso: boolean; app?: string }
+/** GET /api/org/sso/trusted-apps. */
+export const trustedApps = (c: Client) => c.request<TrustedAppsView>('GET', '/api/org/sso/trusted-apps');
+/** POST /api/org/sso/trusted-apps { app }: an Owner only. */
+export const addTrustedApp = (c: Client, app: string) => c.request<TrustedAppsView>('POST', '/api/org/sso/trusted-apps', { app });
+/** DELETE /api/org/sso/trusted-apps/<app>: an Owner only. */
+export const removeTrustedApp = (c: Client, app: string) => c.request<TrustedAppsView>('DELETE', `/api/org/sso/trusted-apps/${encodeURIComponent(app)}`);
+
+// ---- G1: signed user identity in the widget ----
+export {
+  WIDGET_TOKEN_MINUTES_DEFAULT, WIDGET_TOKEN_MINUTES_MIN, WIDGET_TOKEN_MINUTES_MAX, widgetTokenMinutes, widgetTokenEmail, WIDGET_TOKEN_TTL_ERROR, WIDGET_TOKEN_EMAIL_ERROR,
+  WIDGET_TOKEN_OWN_EMAIL_ONLY,
+} from '@agentkubeapp/spec';
+/** A widget token as POST /api/widget/tokens answers it: the token (shown once), its user, the agents it opens (none: every
+ *  agent the minting key may open), when it expires (ISO) and its life in minutes. */
+export interface WidgetToken { token: string; email: string; agents: string[]; expires: string; ttl: number; /** M6: `builder` when asked for the embedded builder. */ audience?: 'widget' | 'builder' }
+/** What a widget token is asked for: the signed-in user's email, optionally the agents it opens and its life (5–15 minutes,
+ *  10 unless given). */
+export interface WidgetTokenRequest { email: string; agents?: string[]; ttl?: number; /** M6: who the token is for: `widget` (default) or `builder` (the embedded builder, flow c). */ audience?: 'widget' | 'builder' }
+/** POST /api/widget/tokens: a short-lived signed token for one user of your site (call it from your server with an `api`
+ *  key; pass the token to the widget as `data-token` or `AgentKube.identify(token)`). Signed in as a person, for your own
+ *  email only (another user's answers 403, WIDGET_TOKEN_OWN_EMAIL_ONLY). */
+export const createWidgetToken = (c: Client, body: WidgetTokenRequest) => c.request<WidgetToken>('POST', '/api/widget/tokens', body);

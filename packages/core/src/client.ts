@@ -1,18 +1,26 @@
 // The token-authenticated API client: every call carries `Authorization: Bearer <token>` and the CLI's signature headers
 // (sign.ts). It only sends requests and reads answers; every decision is made by the API.
-import type { KeyObject } from 'node:crypto';
-import { signCliRequest } from './sign.js';
+// No Node.js imports here: this module is shared by the Node entry (index.ts) and the edge entry (fetch.ts). Signing with
+// the CLI's key needs node:crypto, so the Node entry hands its signer in (setRequestSigner); the edge entry has none.
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly body?: unknown) { super(message); }
 }
 
+/** The CLI's private key (a node:crypto KeyObject on the Node entry), opaque here so this module needs no Node types. */
+export type SigningKey = object;
+/** Makes the CLI's signature headers for one call (sign.ts `signCliRequest`, set by the Node entry). */
+export type RequestSigner = (o: { privateKey: SigningKey; method: string; path: string; body: string }) => Record<string, string>;
+let requestSigner: RequestSigner | undefined;
+/** How a client with `privateKey` signs its calls: the Node entry (index.ts) sets it when it loads. */
+export function setRequestSigner(s: RequestSigner | undefined): void { requestSigner = s; }
+
 export interface ClientOptions {
   /** API base, e.g. https://agentkube.app/console (no trailing slash needed). */
   base: string;
   token?: string;
-  /** The CLI's private key; every request is signed when it is set. */
-  privateKey?: KeyObject | null;
+  /** The CLI's private key; every request is signed when it is set (Node entry only). */
+  privateKey?: SigningKey | null;
   /** Sent as x-agentkubeapp-project, like the console's current project. */
   project?: string;
   fetch?: typeof fetch;
@@ -33,7 +41,7 @@ export type StreamEvent = { type: string; [k: string]: unknown };
 export class Client {
   readonly base: string;
   token?: string;
-  privateKey?: KeyObject | null;
+  privateKey?: SigningKey | null;
   project?: string;
   /** The channel new conversations are marked with (`api` unless the caller says otherwise, e.g. the CLI's `cli`). */
   readonly channel: string;
@@ -46,7 +54,9 @@ export class Client {
     this.privateKey = o.privateKey;
     this.project = o.project;
     this.channel = o.channel ?? 'api';
-    this.fetchImpl = o.fetch ?? fetch;
+    // called as a plain function: edge runtimes (Cloudflare Workers) refuse the global fetch called on another object
+    const f = o.fetch ?? fetch;
+    this.fetchImpl = (input, init) => f(input, init);
     this.session = o.session;
   }
 
@@ -61,7 +71,10 @@ export class Client {
     const h: Record<string, string> = { ...extra };
     if (body && !h['content-type']) h['content-type'] = 'application/json';
     if (this.token) h.authorization = `Bearer ${this.token}`;
-    if (this.privateKey) Object.assign(h, signCliRequest({ privateKey: this.privateKey, method, path, body }));
+    if (this.privateKey) {
+      if (!requestSigner) throw new Error('Signing with a private key needs the Node.js entry (@agentkubeapp/core); use an API key here.');
+      Object.assign(h, requestSigner({ privateKey: this.privateKey, method, path, body }));
+    }
     if (this.project) h['x-agentkubeapp-project'] = this.project;
     const session = this.token ? this.session?.get() : undefined;
     if (session) h.cookie = `${SESSION_COOKIE}=${encodeURIComponent(session)}`;

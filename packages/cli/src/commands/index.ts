@@ -13,6 +13,7 @@ import { memory, memoryAll } from './memory.js';
 import { models } from './models.js';
 import { projects } from './projects.js';
 import { teams } from './teams.js';
+import { sso } from './sso.js';
 import { copies } from './copies.js';
 import { tests } from './tests.js';
 import { test } from './test.js';
@@ -23,13 +24,14 @@ import { deploy, env, golive } from './release.js';
 import { gallery, publish } from './gallery.js';
 import { cloudAccountsCommand } from './cloud-accounts.js';
 import { agentTypes, engine } from './engine.js';
+import { webhooks } from './webhooks.js';
 import type { Ctx } from './context.js';
 
 export type { Ctx } from './context.js';
 export { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit } from './messages.js';
 
 type Run = (ctx: Ctx) => Promise<number>;
-const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, test, knowledge, memory: memoryAll, tools, skills, mcp, members, groups, roles, keys, policy, files, teams, copies, inbox, pick, approve: decide, changes: decide, schedule, env, deploy, golive, gallery, publish, 'cloud-accounts': cloudAccountsCommand, monitor, 'agent-types': agentTypes, engine };
+const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, test, knowledge, memory: memoryAll, tools, skills, mcp, members, groups, roles, keys, policy, files, teams, sso, copies, inbox, pick, approve: decide, changes: decide, schedule, env, deploy, golive, gallery, publish, 'cloud-accounts': cloudAccountsCommand, monitor, 'agent-types': agentTypes, engine, webhooks };
 /** `aka agent <name> <word>`. */
 const AGENT: Record<string, Run> = { show, delete: remove, memory, packages, steps, knowledge: agentKnowledge, schedules };
 

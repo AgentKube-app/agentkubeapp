@@ -15,6 +15,7 @@ collects the answers.
 - [Read a conversation](#read-a-conversation)
 - [The builder](#the-builder)
 - [Gallery](#gallery)
+- [Edge runtimes (Cloudflare Workers)](#edge-runtimes-cloudflare-workers)
 - [Errors](#errors)
 - [The full API](#the-full-api)
 - [Related](#related)
@@ -27,7 +28,8 @@ collects the answers.
 npm install @agentkubeapp/core
 ```
 
-It needs Node.js 20 or later and is an ES module (`import`, not `require`).
+It needs Node.js 20 or later and is an ES module (`import`, not `require`). On Cloudflare Workers and other edge
+runtimes, import `@agentkubeapp/core/fetch` instead (see [Edge runtimes](#edge-runtimes-cloudflare-workers)).
 
 ## Sign in
 
@@ -167,6 +169,18 @@ console.log(next.text);
 Other events include `files`, `approval_needed`, `error`, `stopped` and `done`. Pass `signal` (an `AbortSignal`) to stop
 waiting. To send files with a message, pass `files: [{ name, type, data }]`, with `data` in base64.
 
+## Sign a widget user
+
+On your server, with an `api` key, mint a short-lived token for the user signed in on your site and hand it to the
+widget (`data-token`, or `AgentKube.identify(token)` before it expires). Never send the key to the browser.
+
+```ts
+const { token, expires } = await api.widgetToken({ email: 'dana@acme.com', agents: ['events-desk'], ttl: 10 });
+```
+
+`ttl` is minutes, 5 to 15 (10 by default); no `agents` means every agent the key may open. See
+[widget.md "Signed-in users"](../public/reference/widget.md).
+
 ## Answer an approval
 
 In Manual or Plan mode a turn stops before a tool runs and waits for a yes or no. There are two ways to answer.
@@ -274,7 +288,7 @@ if (check.state.ok) await galleryCreate(aka.client, 'support-desk', { agent: 'su
 | `galleryTemplates(client)` | Every template you can see, each with the server's signature check (`check`) and its `badge`. |
 | `galleryCreate(client, template, names, dryRun?, acceptUnverified?)` | Create this agent in the current project. `dryRun` answers only the check. An unverified template needs `acceptUnverified: true`: nobody reviewed it, so read its files first. |
 | `gallerySnapshot(client, agent, readme?)` | What publishing would send: the agent's files, its tools' and skills' folders and its setup notes. Hand-off teams are never sent. |
-| `gallerySubmit(client, { agent, scope, verification?, title, description, category, sample?, readme? })` | Publish to Gallery. `scope: 'org'` is your organization; `'global'` is everyone, `verification: 'verified'` (reviewed by AgentKubeApp) or `'unverified'` (approved by your Owner or Admin, listed as Unverified). |
+| `gallerySubmit(client, { agent, scope, verification?, title, description, category, sample?, readme? })` | Publish to Gallery. `scope: 'org'` is your organization; `'global'` is everyone, `verification: 'verified'` (reviewed by AgentKubeApp) or `'unverified'` (approved by AgentKubeApp staff, listed as Unverified with your organization as the publisher). |
 | `galleryReplaces(client, org, agent, scope)` | The published template a new publish would replace, if any. |
 | `galleryUnpublish(client, org, id)` | Take one of your organization's templates out of Gallery (Owner or Admin). Agents made from it keep their files. |
 
@@ -287,6 +301,33 @@ if (check.state.ok) await galleryCreate(aka.client, 'support-desk', { agent: 'su
 **Setup notes.** A template's `README.md` (`galleryReadmeOf(body)`) is the publisher's notes for whoever creates it.
 `galleryHandoffsOf(body)` counts the hand-offs that need a team; until you set one, they go to the Inbox's unassigned
 queue. An agent that hands off needs setup notes to be published (at most 2,000 characters).
+
+## Edge runtimes (Cloudflare Workers)
+
+`@agentkubeapp/core/fetch` is the same SDK for runtimes without Node.js modules: Cloudflare Workers, Deno, Bun, edge
+functions. It exports the same `AgentKubeApp` class, `Client`, `ApiError` and functions as the main entry, with the same
+types; it uses only the global `fetch`, `TextDecoder` and web streams, and signs in with an API key (`token`).
+
+```ts
+import { AgentKubeApp, conversation, inboxList } from '@agentkubeapp/core/fetch';
+
+const aka = new AgentKubeApp({ base: 'https://agentkube.app/console', token: env.AKA_API_KEY });
+const turn = await aka.run('support', 'Where is order 1042?');
+const c = await conversation(aka.client, turn.session);
+```
+
+| Exported | What it covers |
+|---|---|
+| `AgentKubeApp` | `createSession`, `sendMessage`, `chat(id)` (`send`, `approve`, `stop`), `run`, `agents`, `inbox`, `decide` and the rest of the class |
+| `createConversation`, `getConversation`, `conversation`, `conversations`, `conversationEvents`, `sendWithFiles` | Start, read (transcript), list and follow conversations |
+| `conversationFileList`, `getFile`, `getBytes` | A conversation's files, and their bytes |
+| `inboxList`, `inboxItem` | The Inbox as a person (`as`, their email); decide with `aka.decide(id, as, decision, note?)` |
+| `agentDetail` | One agent's parsed file |
+| `ApiError`, `Client`, `parseFrame` | Errors, the underlying client, one server-sent event |
+
+Not in it: `fromConfig()`, the browser sign-in and the CLI's signing key, which need a computer's files (a client given
+`privateKey` here throws). Leave out the `fetch` option to use the runtime's own. A step-by-step Worker:
+[Cloudflare Workers guide](../guides/cloudflare-workers.md).
 
 ## Errors
 
@@ -306,11 +347,19 @@ try {
 
 `applyProposals` throws an `ApiError` too when a write stops the batch.
 
+## Webhooks
+
+`verifyWebhook({ body, headers, secret })` checks a delivery your endpoint received: the signature, the replay window
+and the body. It answers `{ ok: true, event }` or `{ ok: false, error }`. To manage endpoints, use `webhooks`,
+`addWebhook`, `updateWebhook`, `removeWebhook`, `rotateWebhookSecret`, `testWebhook`, `webhookDeliveries`,
+`webhookDelivery` and `redeliverWebhook`. They are also exported from `@agentkubeapp/core/webhooks`. See
+[Webhooks](../guides/webhooks.md).
+
 ## The full API
 
 The class covers the common calls: `health`, `me`, `projects`, `project`, `createProject`, `agents`, `schedules`,
 `setSchedule`, `putFile`, `applyFile`, sessions and chat, the builder, `inbox`, `pick`, `decide`, `knowledge`,
-`indexSource` and `environments`. The package also exports one function per console area (conversations, inbox,
+`indexSource`, `environments` and `widgetToken`. The package also exports one function per console area (conversations, inbox,
 knowledge, tools, models, deploy, tests, policy, Gallery and more). Each takes the client and calls one route.
 
 - Every `/api/*` route, body and event: [`public/reference/runtime-api.md`](../public/reference/runtime-api.md).
@@ -323,3 +372,4 @@ knowledge, tools, models, deploy, tests, policy, Gallery and more). Each takes t
 - [Platform API reference](platform-api.md)
 - [CLI reference](cli.md)
 - [Keys and secrets](../guides/keys-and-secrets.md)
+- [Cloudflare Workers and other edge runtimes](../guides/cloudflare-workers.md)

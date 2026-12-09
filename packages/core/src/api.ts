@@ -200,6 +200,12 @@ export class AgentKubeApp {
     };
   }
 
+  // ---- G1: signed user identity in the widget ----
+  /** `POST /api/widget/tokens`: a short-lived (5–15 minutes) signed token for the user signed in on your site. Call it from
+   *  your server with an `api` key, never from the browser; the page passes the token to the widget (`data-token`, or
+   *  `AgentKube.identify(token)` before it expires). Signed in as a person (not a key), for your own email only. */
+  widgetToken(body: { email: string; agents?: string[]; ttl?: number }) { return this.c.request<{ token: string; email: string; agents: string[]; expires: string; ttl: number }>('POST', '/api/widget/tokens', body); }
+
   // ---- inbox and decisions (8): `as` is the signed-in person's email ----
   // R2 (2-4): the organization-wide Inbox (every project the person sees), as the console's badge counts it
   inbox(as: string) { return this.c.request<{ items: Array<Record<string, unknown>>; counts?: { waiting: number } }>('GET', `/api/inbox?as=${enc(as)}&projects=all`); }

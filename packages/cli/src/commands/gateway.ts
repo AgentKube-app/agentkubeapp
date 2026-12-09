@@ -14,7 +14,7 @@ import {
 } from '@agentkubeapp/core';
 import {
   DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, heldRowText,
-  appPreviewRunArgs,
+  appPreviewRunArgs, installedAlertTextFor, gatewayNameText,
 } from '@agentkubeapp/core';
 import { COMMANDS, exampleLines } from '../commands.js';
 import { SYM, cliVersion, headerLine, makeUi, type Ui } from '../ui/index.js';
@@ -141,10 +141,10 @@ COMMANDS.push(
   { name: 'gateway stop', usage: USAGE.stop, does: 'stop the gateway container', operation: 'docker stop', examples: ['aka gateway stop'] },
   { name: 'gateway logs', usage: USAGE.logs, does: "the gateway container's log", operation: 'docker logs', examples: ['aka gateway logs', 'aka gateway logs --tail 100 --follow'] },
   { name: 'gateway update', usage: USAGE.update, does: 'pull the image again and restart the gateway', operation: 'docker pull, rm, run; GET /api/connector', examples: ['aka gateway update'] },
-  { name: 'gateway secrets', usage: USAGE.secrets, does: 'the keys your agents, tools and channels need, set or missing on your gateway (Settings › Keys and secrets)', operation: 'GET /api/connector/secrets', examples: ['aka gateway secrets'] },
+  { name: 'gateway secrets', usage: USAGE.secrets, does: 'the keys your agents, tools and channels need, set or missing on your gateway (Settings › Secrets & Credentials)', operation: 'GET /api/connector/secrets', examples: ['aka gateway secrets'] },
   { name: 'gateway disconnect', usage: USAGE.disconnect, does: 'disconnect a paired gateway from your account (its container keeps running until you stop it)', operation: 'GET /api/connector; DELETE /api/connector/:id', examples: ['aka gateway disconnect', 'aka gateway disconnect gw-7f3a --yes'] },
-  { name: 'gateway switch', usage: USAGE.switch, does: "Settings › Engine and gateway › Switch image: run your gateway on the other image, keeping its pairing and data (sealed as installed); for a gateway aka didn't install, the console's commands to run", operation: 'GET /api/connector; docker pull, run, rm', examples: ['aka gateway switch standard', 'aka gateway switch dev --yes'] },
-  { name: 'gateway packages', usage: USAGE.packages, does: 'what is installed on your gateway (tool packages, project dependencies, image built-ins), why, checks and size; remove, the project dependencies setting, and a CycloneDX SBOM (Settings › Engine and gateway › Installed); a set waiting for approval is decided in the Inbox (aka inbox, aka approve)', operation: 'GET /api/connector/packages, /api/connector/packages/sbom; DELETE /api/connector/packages/:id; PUT /api/connector/packages/policy', examples: ['aka gateway packages', 'aka gateway packages --sbom', 'aka gateway packages remove pkg-12 --yes', 'aka gateway packages dependencies approve'] },
+  { name: 'gateway switch', usage: USAGE.switch, does: "Settings › Execution & Gateway › Switch image: run your gateway on the other image, keeping its pairing and data (sealed as installed); for a gateway aka didn't install, the console's commands to run", operation: 'GET /api/connector; docker pull, run, rm', examples: ['aka gateway switch standard', 'aka gateway switch dev --yes'] },
+  { name: 'gateway packages', usage: USAGE.packages, does: 'what is installed on your gateway (tool packages, project dependencies, image built-ins), why, checks and size; remove, the project dependencies setting, and a CycloneDX SBOM (Settings › Execution & Gateway › Installed); a set waiting for approval is decided in the Inbox (aka inbox, aka approve)', operation: 'GET /api/connector/packages, /api/connector/packages/sbom; DELETE /api/connector/packages/:id; PUT /api/connector/packages/policy', examples: ['aka gateway packages', 'aka gateway packages --sbom', 'aka gateway packages remove pkg-12 --yes', 'aka gateway packages dependencies approve'] },
 );
 
 const VALUE = new Set(['base', 'project', 'image', 'image-tag', 'name', 'volume', 'network', 'tail']);
@@ -362,7 +362,7 @@ async function install(c: Ctx): Promise<number> {
   // 3. Pair: the console's one-time code and the server's install command, through its own route.
   step(3, 'Pair');
   const manual = (why: string) => {
-    io.err(`  ${ui.fail(why)}\n  Open Settings › Engine and gateway to pair: ${ui.blue(settingsPage(c.base))}\n`);
+    io.err(`  ${ui.fail(why)}\n  Open Settings › Execution & Gateway to pair: ${ui.blue(settingsPage(c.base))}\n`);
     return 1;
   };
   if (!before.available) return manual("Pairing a gateway isn't available for this account (GET /api/connector says it's off for this organization or plan).");
@@ -678,11 +678,15 @@ async function packages(c: Ctx, rest: string[]): Promise<number> {
     if (['no-connector', 'offline', 'update', 'timeout'].includes(r.reason ?? '')) io.out(`  ${ui.grey(INSTALLED_NEEDS_GATEWAY)} ${ui.blue(settingsPage(c.base))}\n`);
     return 1;
   }
-  if (r.alert) io.out(`  ${ui.red(r.alert)}\n`);
+  // the alert names the gateway(s), as the console's Monitor does (the server's own line when the rows carry no advisory)
+  const alert = installedAlertTextFor(r.rows) || r.alert;
+  if (alert) io.out(`  ${ui.red(alert)}\n`);
   if (!r.rows.length) { io.out(`  ${ui.grey(r.line ?? INSTALLED_EMPTY)}\n`); return 0; }
   for (const row of r.rows) {
     const t = installedRowText(row);
     io.out(`\n  ${ui.white(t.What)}  ${ui.grey(row.id.length > 20 ? row.id.slice(0, 12) : row.id)}${row.state === 'pending' ? `  ${ui.amber(t['When and how'])}` : ''}\n`);
+    // each row's gateway (label and short id), from the same route data
+    if (row.gateway?.id) io.out(`    ${ui.grey('Gateway'.padEnd(13))} ${gatewayNameText(row.gateway)}\n`);
     for (const k of INSTALLED_COLUMNS.slice(1)) {
       const v = t[k];
       const paint = k === 'Checks' && (row.advisories.length || row.held) ? ui.red(v) : k === 'Verified' && v.startsWith('no') ? ui.amber(v) : v;

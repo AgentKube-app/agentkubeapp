@@ -118,7 +118,7 @@ export async function gatewaySecrets(api: AgentKubeApp): Promise<GatewaySecrets>
 
 /** The list's words (spec, the console's too). */
 export {
-  DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, installedAlertText,
+  DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, installedAlertText, installedAlertTextFor, gatewayNameText,
   // a set held for the Owner, as the Installed row lists it (decided in the Inbox)
   heldRowText, heldWhat, type HeldAdvisory,
 } from '@agentkubeapp/spec';

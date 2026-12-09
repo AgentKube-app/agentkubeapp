@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-146 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+179 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -49,10 +49,15 @@ Sign up in the browser; this device gets a token.
 ### login
 
 ```bash
-aka login
+aka login [--sso <org>]
 ```
 
-Sign in in the browser; this device gets a token.
+Sign in in the browser; this device gets a token (--sso: with the organization's single sign-on, e.g. Microsoft Entra ID).
+
+```bash
+aka login
+aka login --sso acme
+```
 
 ### logout
 
@@ -231,7 +236,7 @@ aka engine settings --json
 aka engine runtime [--json]
 ```
 
-Settings › Engine and gateway › Agent runtime: the runtime agents run on (AgentKubeApp or Claude), whether Claude is available and why not.
+Settings › Execution & Gateway › Agent runtime: the runtime agents run on (AgentKubeApp or Claude), whether Claude is available and why not.
 
 ```bash
 aka engine runtime
@@ -249,6 +254,134 @@ Agent runtime › Change › Save: the organization's runtime (runtime.yaml agen
 ```bash
 aka engine runtime set agentkubeapp
 aka engine runtime set claude
+```
+
+### webhooks
+
+```bash
+aka webhooks [--json]
+```
+
+The organization's webhook endpoints (address, events, enabled; never their secrets) and the events they may ask for.
+
+```bash
+aka webhooks
+aka webhooks --json
+```
+
+### webhooks add <url>
+
+```bash
+aka webhooks add <url> [--events <event>,…|*] [--description <text>] [--json]
+```
+
+Add an endpoint (every event unless --events names some); its signing secret is printed once.
+
+```bash
+aka webhooks add https://portal.example.com/hooks/agentkube
+aka webhooks add https://portal.example.com/hooks --events session.waiting_human,inbox.decided --description "Events desk"
+```
+
+### webhooks deliveries
+
+```bash
+aka webhooks deliveries [--endpoint <id>] [--state pending|delivered|failed] [--event <event>] [--limit <n>] [--json]
+```
+
+The delivery log, newest first: each event, its endpoint, state, last answer and attempts.
+
+```bash
+aka webhooks deliveries
+aka webhooks deliveries --state failed --endpoint whe_123
+aka webhooks deliveries --event inbox.decided --limit 20 --json
+```
+
+### webhooks update <id>
+
+```bash
+aka webhooks update <id> [--url <url>] [--events <event>,…|*] [--description <text>] [--json]
+```
+
+Change an endpoint's address, events or description (only what the flags name).
+
+```bash
+aka webhooks update whe_123 --events "*"
+aka webhooks update whe_123 --url https://portal.example.com/hooks/v2
+```
+
+### webhooks enable|disable <id>
+
+```bash
+aka webhooks enable|disable <id> [--json]
+```
+
+Turn an endpoint on or off (off: it gets no events; its log stays).
+
+```bash
+aka webhooks disable whe_123
+aka webhooks enable whe_123
+```
+
+### webhooks remove <id>
+
+```bash
+aka webhooks remove <id> [--yes] [--json]
+```
+
+Remove an endpoint; its waiting deliveries end (asks first).
+
+```bash
+aka webhooks remove whe_123
+aka webhooks remove whe_123 --yes
+```
+
+### webhooks rotate <id>
+
+```bash
+aka webhooks rotate <id> [--now] [--yes] [--json]
+```
+
+A new signing secret, printed once; the old one also signs for 24 hours (both signatures are sent) unless --now (asks first).
+
+```bash
+aka webhooks rotate whe_123
+aka webhooks rotate whe_123 --now --yes
+```
+
+### webhooks test <id>
+
+```bash
+aka webhooks test <id> [--json]
+```
+
+Send a signed ping to an endpoint and show how it went.
+
+```bash
+aka webhooks test whe_123
+```
+
+### webhooks delivery <id>
+
+```bash
+aka webhooks delivery <id> [--json]
+```
+
+One delivery: its event (ids and summary) and every attempt.
+
+```bash
+aka webhooks delivery dlv_123
+```
+
+### webhooks redeliver <delivery-id>
+
+```bash
+aka webhooks redeliver <delivery-id> [--json]
+```
+
+Send a delivery's event again (the same event id, so the receiver still dedupes).
+
+```bash
+aka webhooks redeliver dlv_123
 ```
 
 ## Projects
@@ -483,7 +616,7 @@ aka files delete reports/old.pdf --yes
 aka agents
 ```
 
-List agents.
+List agents, with ACCESS from the agent file's access: field: public (anyone), signed-in (a widget token, a sign-in or a verified channel), members (the organization's members; private is the same) or teams: <ids> (people in those teams).
 
 ### agent-types
 
@@ -851,6 +984,33 @@ aka gallery create support-desk --agent support --tool lookup-order=find-order -
 aka gallery create community-desk --accept-unverified --yes
 ```
 
+### gallery download <template>
+
+```bash
+aka gallery download <template> [--out <file.zip>] [--json]
+```
+
+Download package: saves the template as a zip (template.json, the signed template, and its files readable under files/), as the template page's Download package; an existing file is never replaced. Import it in another workspace with aka gallery import.
+
+```bash
+aka gallery download support-desk
+aka gallery download support-desk --out support-desk.zip
+```
+
+### gallery import <file.zip>
+
+```bash
+aka gallery import <file.zip> [--agent <name>] [--tool <from>=<to>,…] [--skill <from>=<to>,…] [--accept-unverified] [--yes] [--json]
+```
+
+Import package: creates an agent from a downloaded Gallery package exactly as Create this agent (the server refuses an unsigned or changed package and checks its signature, then the same check, names and y/N, with who published it). Nothing is sent to the Gallery: publish it later with aka agent <name> publish.
+
+```bash
+aka gallery import support-desk.zip
+aka gallery import support-desk.zip --agent support --yes
+aka gallery import community-desk.zip --accept-unverified --yes
+```
+
 ### gallery unpublish <template>
 
 ```bash
@@ -864,13 +1024,39 @@ aka gallery unpublish support-desk
 aka gallery unpublish support-desk --yes
 ```
 
+### gallery hide <template>
+
+```bash
+aka gallery hide <template> [--yes] [--json]
+```
+
+Hide from our Gallery: hides a template that is not your organization's own (another organization's for everyone, or one verified by AgentKubeApp) from your organization's Gallery (its Owner or Admin; asks first). Other members no longer see it; the Owner and Admin see it marked Hidden. Your own templates leave with aka gallery unpublish.
+
+```bash
+aka gallery hide community-desk
+aka gallery hide community-desk --yes
+```
+
+### gallery show <template>
+
+```bash
+aka gallery show <template> [--yes] [--json]
+```
+
+Show in our Gallery: shows a template your organization hid in its Gallery again, for every member (its Owner or Admin; asks first).
+
+```bash
+aka gallery show community-desk
+aka gallery show community-desk --yes
+```
+
 ### agent <name> publish
 
 ```bash
 aka agent <name> publish [--scope org|global] [--unverified] [--title <title>] [--description <text>] [--category <category>] [--sample <text>] [--readme-file <path>] [--readme <text>] [--yes] [--json]
 ```
 
-Publish to Gallery: shows what is sent (the agent with no hand-off team, its setup notes and its tools' and skills' whole folders) and the published template it replaces, then asks, naming who it reaches (your organization: its Owner or Admin approves, an Owner's or Admin's own is published at once; everyone: AgentKubeApp reviews it, Verified; everyone with --unverified: your Owner or Admin approves it as for your organization, listed for everyone as Unverified, not reviewed). Hand-off teams are never sent: an agent that hands off needs setup notes, the repository's agents/<name>/README.md or --readme-file / --readme (at most 2,000 characters typed).
+Publish to Gallery: shows what is sent (the agent with no hand-off team, its setup notes and its tools' and skills' whole folders) and the published template it replaces, then asks, naming who it reaches (your organization: its Owner or Admin approves, an Owner's or Admin's own is published at once; everyone: AgentKubeApp reviews it, Verified; everyone with --unverified: AgentKubeApp staff approve it, listed for everyone as Unverified with your organization as the publisher). Hand-off teams are never sent: an agent that hands off needs setup notes, the repository's agents/<name>/README.md or --readme-file / --readme (at most 2,000 characters typed).
 
 ```bash
 aka agent support publish
@@ -1244,7 +1430,7 @@ aka gateway status --json
 aka gateway secrets [--json]
 ```
 
-The keys your agents, tools and channels need, set or missing on your gateway (Settings › Keys and secrets).
+The keys your agents, tools and channels need, set or missing on your gateway (Settings › Secrets & Credentials).
 
 ```bash
 aka gateway secrets
@@ -1306,7 +1492,7 @@ Pull the image again and restart the gateway.
 aka gateway switch standard|dev [--yes]
 ```
 
-Settings › Engine and gateway › Switch image: run your gateway on the other image, keeping its pairing and data (sealed as installed); for a gateway aka didn't install, the console's commands to run.
+Settings › Execution & Gateway › Switch image: run your gateway on the other image, keeping its pairing and data (sealed as installed); for a gateway aka didn't install, the console's commands to run.
 
 ```bash
 aka gateway switch standard
@@ -1319,7 +1505,7 @@ aka gateway switch dev --yes
 aka gateway packages [--json | --sbom] | packages remove <id> [--yes] | packages dependencies [auto|approve|off]
 ```
 
-What is installed on your gateway (tool packages, project dependencies, image built-ins), why, checks and size; remove, the project dependencies setting, and a CycloneDX SBOM (Settings › Engine and gateway › Installed); a set waiting for approval is decided in the Inbox (aka inbox, aka approve).
+What is installed on your gateway (tool packages, project dependencies, image built-ins), why, checks and size; remove, the project dependencies setting, and a CycloneDX SBOM (Settings › Execution & Gateway › Installed); a set waiting for approval is decided in the Inbox (aka inbox, aka approve).
 
 ```bash
 aka gateway packages
@@ -1439,13 +1625,15 @@ aka members --json
 
 ```bash
 aka members invite <email> --role <role>
+aka members invite --file <list.csv> [--role <default>]
 ```
 
-Invite someone to the workspace.
+Invite someone to the workspace, or a list (one per line: email, role; a CSV or cells pasted from Excel).
 
 ```bash
 aka members invite ana@acme.com --role builder
 aka members invite ana@acme.com --role admin
+aka members invite --file people.csv --role developer
 ```
 
 ### members remove <email>
@@ -1567,7 +1755,7 @@ aka teams --json
 ### teams add <id>
 
 ```bash
-aka teams add <id> [--name <name>] [--members <email>,…] [--channels chat,email] [--email <address>] [--hours "<hours>"] [--pick queue|round-robin] [--json]
+aka teams add <id> [--name <name>] [--members <email>,…] [--channels chat,email,teams] [--email <address>] [--hours "<hours>"] [--pick queue|round-robin] [--json]
 ```
 
 The Hand-off teams form's Save: a new team, or the team with this id edited (the flags change only what they name).
@@ -1576,6 +1764,48 @@ The Hand-off teams form's Save: a new team, or the team with this id edited (the
 aka teams add tier1
 aka teams add tier1 --name "Tier 1 Support" --members ana@acme.com --channels chat,email
 aka teams add tier1 --email support@acme.com --hours "Mon-Fri 9-17" --pick round-robin
+```
+
+### teams notify <id>
+
+```bash
+aka teams notify <id> [teams [<webhook url> | off]] [--json]
+```
+
+A team's channel settings, write-only (Microsoft Teams: the Workflows webhook each new Inbox item is posted to as a card); setting one adds the channel to the team, off removes both; without a url it is asked.
+
+```bash
+aka teams notify tier1
+aka teams notify tier1 teams
+aka teams notify tier1 teams off
+```
+
+### teams members <id>
+
+```bash
+aka teams members <id> [set|add|remove <email>,…] [--json]
+```
+
+A team's members; set replaces them, add and remove change them (a team with members_from takes its members from its directory group instead).
+
+```bash
+aka teams members tier1
+aka teams members tier1 set ana@acme.com,bo@acme.com
+aka teams members tier1 add cy@acme.com
+aka teams members tier1 remove bo@acme.com --json
+```
+
+### teams sync
+
+```bash
+aka teams sync [--json]
+```
+
+The teams with members_from: <provider>:<group> take their members from the directory now (it also runs every 15 minutes); each change is audited.
+
+```bash
+aka teams sync
+aka teams sync --json
 ```
 
 ### teams remove <id>
@@ -1589,6 +1819,147 @@ The form's Remove: agents that hand off to it land in the unassigned queue (asks
 ```bash
 aka teams remove tier1
 aka teams remove tier1 --yes
+```
+
+### teams bot
+
+```bash
+aka teams bot [show | set --app-id <Microsoft App ID> [--tenant <tenant id>] | remove [--yes]] [--json]
+```
+
+The Microsoft Teams bot that posts Inbox items with Approve / Request changes to a Teams conversation linked with "link <team id>" (its app password is asked, never shown again).
+
+```bash
+aka teams bot
+aka teams bot set --app-id 00000000-0000-0000-0000-000000000000 --tenant 11111111-1111-1111-1111-111111111111
+aka teams bot remove --yes
+```
+
+### sso
+
+```bash
+aka sso [--json]
+```
+
+The organization's single sign-on settings (the client secret is never shown).
+
+```bash
+aka sso
+aka sso --json
+```
+
+### sso set
+
+```bash
+aka sso set [--provider entra|oidc] [--tenant <id>] [--issuer <url>] [--client-id <id>] [--client-secret-file <path>] [--domains <domain>,…] [--require on|off] [--join on|off] [--default-role <role>] [--groups-claim <claim>] [--json]
+```
+
+Set up or change single sign-on, an Owner only (only what the flags name changes); the client secret is read from a file or $AKA_SSO_CLIENT_SECRET, never typed; --require on: members sign in only this way (Owners keep their other sign-in).
+
+```bash
+aka sso set --provider entra --tenant 72f988bf-86f1-41af-91ab-2d7cd011db47 --client-id 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b --client-secret-file ./entra-secret.txt --domains acme.com
+aka sso set --provider oidc --issuer https://login.acme.com --client-id agentkube --domains acme.com
+aka sso set --require on
+aka sso set --join off --default-role viewer
+```
+
+### sso groups
+
+```bash
+aka sso groups [add|remove <group id>] [--json]
+```
+
+The directory groups whose members may fill teams (teams.yaml members_from): an Owner adds or removes them; the sync refuses any other group.
+
+```bash
+aka sso groups
+aka sso groups add 99999999-8888-7777-6666-555555555555
+aka sso groups remove entra:99999999-8888-7777-6666-555555555555
+```
+
+### sso trusted-apps
+
+```bash
+aka sso trusted-apps [--json]
+```
+
+The apps whose sign-in tokens the embedded builder takes (single sign-on pass-through): a token from the organization's identity provider, issued for one of these apps (its audience), is swapped for a 15-minute builder token.
+
+```bash
+aka sso trusted-apps
+```
+
+### sso test
+
+```bash
+aka sso test [--json]
+```
+
+Check single sign-on with the provider (an Owner; at most 5 a minute): discovery, signing keys, the client secret, and the directory (group members).
+
+```bash
+aka sso test
+```
+
+### sso steps
+
+```bash
+aka sso steps [--provider <id>] [--json]
+```
+
+How to set up single sign-on with a provider (default entra; today only Microsoft Entra ID has steps), step by step, with this deployment's redirect URI (as the console's Set up panel).
+
+```bash
+aka sso steps
+```
+
+### sso remove
+
+```bash
+aka sso remove [--yes] [--json]
+```
+
+Turn single sign-on off, an Owner only: its settings, client secret and members' links to it are removed (asks first).
+
+```bash
+aka sso remove
+aka sso remove --yes
+```
+
+### sso groups search <name>
+
+```bash
+aka sso groups search <name> [--json]
+```
+
+Find the directory's security groups by name (an Owner), to add one: their names, ids and whether they are listed.
+
+```bash
+aka sso groups search approvers
+```
+
+### sso trusted-apps add <app>
+
+```bash
+aka sso trusted-apps add <app> [--json]
+```
+
+Trust an app (its application/client id): an Owner only.
+
+```bash
+aka sso trusted-apps add 6f1c2a9e-1111-4222-8333-944455556666
+```
+
+### sso trusted-apps remove <app>
+
+```bash
+aka sso trusted-apps remove <app> [--yes] [--json]
+```
+
+Stop trusting an app (asks first): an Owner only.
+
+```bash
+aka sso trusted-apps remove 6f1c2a9e-1111-4222-8333-944455556666 --yes
 ```
 
 ### copies
@@ -1672,15 +2043,16 @@ aka keys --json
 ### keys create
 
 ```bash
-aka keys create [--label <label>] [--scope widget,mcp,api,builder|all|full] [--expires <days>] [--agent <agent>,…] [--yes] [--json]
+aka keys create [--label <label>] [--scope widget,mcp,api,builder|all|full] [--expires <days>] [--agent <agent>,…] [--team <team>,…] [--yes] [--json]
 ```
 
-Create key: the new key is printed once, as the console shows it once (widget unless scopes are named; no agents = all). A builder key is for the embedded builder (its key attribute): the builder chat and what it reads, nothing else; an api key never reaches the builder. --scope all is widget, mcp, api and builder, after a warning (y/N). --scope full is full access, everything an Owner can do except manage API keys: an Owner only, for every agent, expiring after --expires days (90 unless given, at most 365), after a warning (y/N).
+Create key: the new key is printed once, as the console shows it once (widget unless scopes are named; no agents = all). --team (an api key): the hand-off teams whose members the key may read and change (GET|PUT|PATCH /api/teams/:id/members), only those. A builder key is for the embedded builder (its key attribute): the builder chat and what it reads, nothing else; an api key never reaches the builder. --scope all is widget, mcp, api and builder, after a warning (y/N). --scope full is full access, everything an Owner can do except manage API keys: an Owner only, for every agent, expiring after --expires days (90 unless given, at most 365), after a warning (y/N).
 
 ```bash
 aka keys create
 aka keys create --label website --scope widget
 aka keys create --label backend --scope api,mcp --agent support
+aka keys create --label approver-sync --scope api --team tier1,billing
 aka keys create --label embedded-builder --scope builder
 aka keys create --label everything --scope all --yes
 aka keys create --label ops --scope full --expires 30
@@ -1699,6 +2071,20 @@ aka keys origins
 aka keys origins --json
 ```
 
+### keys embed
+
+```bash
+aka keys embed [on [--yes] | off] [--json]
+```
+
+Embed the builder (<agent-builder>) on other sites: whether it is on, its public key (pk_…, safe in a page), the allowed origins it answers (aka keys origins) and its runtime address; on makes the public key and lets those origins show the builder to people who sign in (asks first), off stops it; on and off are an Owner's.
+
+```bash
+aka keys embed
+aka keys embed on --yes
+aka keys embed off
+```
+
 ### keys revoke <label>|<id>
 
 ```bash
@@ -1712,13 +2098,41 @@ aka keys revoke website
 aka keys revoke website --yes
 ```
 
+### keys builder-signin <label>|<id> on|off
+
+```bash
+aka keys builder-signin <label>|<id> on|off [--json]
+```
+
+Whether an api or full key may sign people in to the embedded builder (mint builder tokens: aka keys token <email> --audience builder, POST /api/widget/tokens). Off by default; an Owner only. The person then acts with their own role, never as an Owner or Admin (a key cannot sign those in), only within the key's agents, and what they change is recorded as "<email> via API key <key id>". Turning it off ends the key's builder tokens at once.
+
+```bash
+aka keys builder-signin backend on
+aka keys builder-signin k_0123456789ab off
+```
+
+### keys token <email>
+
+```bash
+aka keys token <email> [--agent <agent>,…] [--ttl <minutes>] [--audience widget|builder] [--json]
+```
+
+A widget token for one signed-in user of your site: short-lived (5 to 15 minutes, 10 unless --ttl), signed by the runtime, printed once. The page passes it to the widget (data-token, or AgentKube.identify(token) to refresh); the conversation then carries that user, and the widget's Inbox acts as them. Signed in as a person (Go live write), you mint one for your own email only (to try the widget as yourself); a token for any other user needs an api key, which your server uses (POST /api/widget/tokens, SDK widgetToken()). Every use checks again: the minting key not revoked, and you (or a member a key minted it for) still a member. --audience builder: a token for the embedded builder instead (token="…" on <agent-builder>; it opens the builder only, as that person with their own role); a widget token is refused by the builder and a builder token by the widget.
+
+```bash
+aka keys token you@acme.com
+aka keys token you@acme.com --agent events-desk --ttl 15
+aka keys token you@acme.com --audience builder
+aka keys token you@acme.com --json
+```
+
 ### keys origins add <origin>
 
 ```bash
 aka keys origins add <origin> [--json]
 ```
 
-Add origin (https:// is added when there is no scheme; one already allowed is refused).
+Add origin (an Owner only; https:// is added when there is no scheme; one already allowed is refused). The embedded builder takes exact origins only (https://host[:port], or http://localhost for local development); a https://*.x pattern is for the widget.
 
 ```bash
 aka keys origins add https://www.acme.com
@@ -1730,10 +2144,36 @@ aka keys origins add https://www.acme.com
 aka keys origins remove <origin> [--json]
 ```
 
-Remove origin.
+Remove origin (an Owner only).
 
 ```bash
 aka keys origins remove https://www.acme.com
+```
+
+### keys embed rotate
+
+```bash
+aka keys embed rotate [--yes] [--json]
+```
+
+A new public key for the embedded builder (an Owner only, asks first): pages with the old key stop showing the builder and every builder token made with it stops at once.
+
+```bash
+aka keys embed rotate
+aka keys embed rotate --yes
+```
+
+### keys embed snippet
+
+```bash
+aka keys embed snippet [--agent <agent>] [--json]
+```
+
+The <agent-builder> snippet for your site: builder.js from this runtime (hosted: /builder/<org>) and your public key (pk="pk_…", never an API key). Each person signs in (the builder's Sign in button, your app's single sign-on token in token="…", or a builder token your server mints: aka keys token <email> --audience builder) and acts with their own role.
+
+```bash
+aka keys embed snippet
+aka keys embed snippet --agent intake-desk
 ```
 
 ### keys origins enforce on|off
@@ -1742,7 +2182,7 @@ aka keys origins remove https://www.acme.com
 aka keys origins enforce on|off [--yes] [--json]
 ```
 
-The Disable domain restrictions switch: off lets any site with a key embed your agents (asks first).
+The Disable domain restrictions switch (an Owner only): off lets any site with a key embed your agents (asks first).
 
 ```bash
 aka keys origins enforce on

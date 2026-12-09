@@ -91,7 +91,7 @@ export async function main(o: MainOptions = {}): Promise<number> {
   const code = (env.AGENTKUBEAPP_PAIR ?? '').trim();
   let identity = await loadIdentity(dataDir);
   if (!isPaired(identity) || (code && identity.codeHash !== sha256(code))) {
-    if (!code) { log('not paired yet: start the gateway with AGENTKUBEAPP_PAIR set to the code shown in AgentKubeApp (Settings, Engine and gateway, Pair a gateway)'); return 1; }
+    if (!code) { log('not paired yet: start the gateway with AGENTKUBEAPP_PAIR set to the code shown in AgentKubeApp (Settings, Execution & Gateway, Pair a gateway)'); return 1; }
     // A fresh key for each new pairing, kept on disk (pending) first, so a crash mid-pairing never loses it.
     const pending = await loadIdentity(dataDir, true);
     const keys = pending && pending.codeHash === sha256(code) ? pending : { ...newKeyPair(), codeHash: sha256(code) };
