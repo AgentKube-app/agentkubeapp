@@ -1499,7 +1499,7 @@ aka agent support schedules resume 3
 aka skills sources [--json]
 ```
 
-The known skill sources: Official (AgentKubeApp's own repository: skills and tools) first, then the third-party groups; any other public GitHub link works too.
+The known skill sources: Official (AgentKubeApp's own repository: skills and tools) first, then Vendors and Third party; with no official repository, a note says so; any other public GitHub link works too.
 
 ```bash
 aka skills sources
@@ -1509,13 +1509,14 @@ aka skills sources --json
 ### skills browse <url>
 
 ```bash
-aka skills browse <url> [--json]
+aka skills browse <url> [--search <text>] [--json]
 ```
 
-A public GitHub repository or folder: the skills found (each folder with a SKILL.md, its name and what it is for) and the versions (the default branch's latest commit and the tags).
+A public GitHub repository or folder: the skills found (each folder with a SKILL.md, its name and what it is for) and the versions (the default branch's latest commit and the tags). --search keeps the skills whose name or description has the text (case ignored), the console's search box.
 
 ```bash
 aka skills browse https://github.com/anthropics/skills
+aka skills browse https://github.com/anthropics/skills --search pdf
 aka skills browse anthropics/skills --json
 ```
 

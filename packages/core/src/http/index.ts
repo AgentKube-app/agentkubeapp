@@ -5,3 +5,4 @@ export { ApiError, PROJECT_HEADER, createFetchTransport, enc, encPath, errorMess
 export { FOLLOW_RETRY_MS, follow, parseFrame, parseFrameData, readEvents, type ReadEventsOptions, type StreamEvent } from './events.js';
 export * from './types.js';
 export * as routes from './routes.js';
+export { skillSearch } from './skill-search.js';

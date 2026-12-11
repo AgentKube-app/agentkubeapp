@@ -11,12 +11,15 @@ collects the answers.
 - [List agents](#list-agents)
 - [Run a message](#run-a-message)
 - [Chat and stream](#chat-and-stream)
+- [Sign a widget user](#sign-a-widget-user)
 - [Answer an approval](#answer-an-approval)
 - [Read a conversation](#read-a-conversation)
 - [The builder](#the-builder)
 - [Gallery](#gallery)
+- [Skills: create and import](#skills-create-and-import)
 - [Edge runtimes (Cloudflare Workers)](#edge-runtimes-cloudflare-workers)
 - [Errors](#errors)
+- [Webhooks](#webhooks)
 - [The full API](#the-full-api)
 - [Related](#related)
 
@@ -49,6 +52,9 @@ import { fromConfig } from '@agentkubeapp/core';
 
 const aka = fromConfig({ project: 'support-desk' }); // project is optional
 ```
+
+`fromConfig({ base?, project?, dir? })` reads `~/.agentkubeapp/` (or `AGENTKUBEAPP_HOME`, or `dir`); `base` overrides the
+API's URL, which is otherwise `AGENTKUBEAPP_BASE`, then the CLI's saved base, then `https://agentkube.app/console`.
 
 **An API key.** Make a key with the `api` scope, from the terminal
 (`aka keys create --label backend --scope api`, add `--agent support` to limit it to one agent) or in the console
@@ -103,6 +109,7 @@ The options (`ClientOptions`):
 | `project` | Optional. The slug of the project calls act in, sent as `x-agentkubeapp-project`. |
 | `channel` | Optional. The channel new conversations are marked with: `api` (the default) or `cli`. The console's Conversations list shows it, so a conversation your app started reads **API**. |
 | `fetch` | Your own `fetch`, for tests or a proxy. |
+| `org` | Optional. The organization the token acts in; members and groups calls use its routes. `fromConfig()` fills it in. |
 | `privateKey`, `session` | The CLI's signing key and session; `fromConfig()` fills them in. Not needed with an API key. |
 
 `aka.client` is the underlying `Client`. The functions the package exports beside the class (for example
@@ -140,7 +147,8 @@ The answer is a `TurnResult`:
 | `errors` | The error messages the stream carried. |
 | `stopped` | `true` when the turn was stopped. |
 
-The conversation is marked as started from the CLI, so the console's Conversations list shows "CLI" for it.
+The conversation is marked with the client's `channel` (`api` unless you set it), so the conversations list shows where
+it came from.
 
 ## Chat and stream
 
@@ -175,11 +183,15 @@ On your server, with an `api` key, mint a short-lived token for the user signed 
 widget (`data-token`, or `AgentKube.identify(token)` before it expires). Never send the key to the browser.
 
 ```ts
-const { token, expires } = await api.widgetToken({ email: 'dana@acme.com', agents: ['events-desk'], ttl: 10 });
+const { token, expires } = await aka.widgetToken({ email: 'dana@example.com', agents: ['events-desk'], ttl: 10 });
 ```
 
-`ttl` is minutes, 5 to 15 (10 by default); no `agents` means every agent the key may open. See
-[widget.md "Signed-in users"](../public/reference/widget.md).
+`ttl` is minutes, 5 to 15 (10 by default); no `agents` means every agent the key may open. The answer is
+`{ token, email, agents, expires, ttl }`; the token is shown once. Signed in as a person instead of a key, you mint one
+for your own email only (to try the widget as yourself); another email answers 403. The CLI's `aka keys token <email>`
+calls the same route (`POST /api/widget/tokens`). For a token that opens the embedded builder instead of the widget, call
+`createWidgetToken(aka.client, { email, audience: 'builder' })` (the key needs builder sign-in turned on:
+`aka keys builder-signin <key> on`). See [widget.md "Signed-in users"](../public/reference/widget.md).
 
 ## Answer an approval
 
@@ -291,6 +303,9 @@ if (check.state.ok) await galleryCreate(aka.client, 'support-desk', { agent: 'su
 | `gallerySubmit(client, { agent, scope, verification?, title, description, category, sample?, readme? })` | Publish to Gallery. `scope: 'org'` is your organization; `'global'` is everyone, `verification: 'verified'` (reviewed by AgentKubeApp) or `'unverified'` (approved by AgentKubeApp staff, listed as Unverified with your organization as the publisher). |
 | `galleryReplaces(client, org, agent, scope)` | The published template a new publish would replace, if any. |
 | `galleryUnpublish(client, org, id)` | Take one of your organization's templates out of Gallery (Owner or Admin). Agents made from it keep their files. |
+| `galleryHide(client, org, id)`, `galleryShow(client, org, id)` | Hide a template that is not your organization's own from your organization's Gallery, or show it again (Owner or Admin). |
+| `galleryPackage(client, org, id)` | A template you can see, as a zip (base64) with the file name it saves as: `template.json`, the signed template, and its files under `files/`. `aka gallery download` in the CLI. |
+| `galleryImport(client, pkg, names, dryRun?, acceptUnverified?)` | Create this agent from a downloaded package (the zip as base64), as `galleryCreate` does. The server refuses an unsigned or changed package; nothing is sent to Gallery. `aka gallery import` in the CLI. |
 
 **Badges.** A template that passes the signature check carries one badge:
 - **Verified by AgentKubeApp**: a template for everyone that AgentKubeApp reviewed.
@@ -302,11 +317,94 @@ if (check.state.ok) await galleryCreate(aka.client, 'support-desk', { agent: 'su
 `galleryHandoffsOf(body)` counts the hand-offs that need a team; until you set one, they go to the Inbox's unassigned
 queue. An agent that hands off needs setup notes to be published (at most 2,000 characters).
 
+## Skills: create and import
+
+A skill is a folder `skills/<name>/` with a `SKILL.md` (a name and a one-line description in its frontmatter). These calls
+need a person's sign-in (`fromConfig()`) with the right to change skills (or a `full` key); an `api` key answers 403. The same calls are
+`aka skills add`, `aka skills sources`, `aka skills browse`, `aka skills import` and `aka tools import` in the CLI.
+
+**Create a skill.** `addSkill(client, { name, description, body? })` (`POST /api/skills`) writes `skills/<name>/SKILL.md`
+with the frontmatter and a starter body, and answers `201 { ok, path }`. Without a name or description it answers 400; when
+the folder exists, 409 (an existing skill is never replaced).
+
+```ts
+import { fromConfig, addSkill } from '@agentkubeapp/core';
+
+const aka = fromConfig();
+const { path } = await addSkill(aka.client, { name: 'explain-charge', description: 'When a customer asks what a charge on their bill is' });
+```
+
+**Import a skill from GitHub.** Import reads a public GitHub folder that holds a `SKILL.md`, checks it on the server and
+writes it into the organization's `skills/<name>/`, pinned to one commit. The three calls are in the `routes` of
+`@agentkubeapp/core/http`, with their types (`SkillSourcesAnswer`, `SkillBrowseAnswer`, `SkillImportRequest`,
+`SkillImportView`, `SkillImportDone`, `SkillImportRefusal`); each takes `aka.client`.
+
+| Function | Route | What it answers |
+|---|---|---|
+| `routes.skillSources(client)` | `GET /api/skills/sources` | The known sources in groups: `official` (AgentKubeApp's own repository, skills and tools; `null` with `officialNote` when the server has none set), then `thirdParty`, a list of groups (`group: 'vendors'` or `'thirdParty'`, shown as **Vendors** and **Third party**), each with its `sources`. Also `count` and `limits`. Any other public GitHub link works too. |
+| `routes.skillBrowse(client, { url, kind? })` | `POST /api/skills/browse` | A repository or folder: `skills` found (each folder with a `SKILL.md`: `name`, `title`, `description`, `files`, `size`, and `tooLarge` with `error` when over the limits), the Official repository's `tools` too, and `versions`: `latest` (the default branch's latest commit), `picked` (the link's own version, when it is another) and `tags`. |
+| `routes.skillImport(client, { url, skill?, version?, name?, kind?, dryRun?, acceptResponsibility? })` | `POST /api/skills/import` | With `dryRun: true`, the check and nothing written: `version`, `files`, `licence`, `check` (the security check's rows), `accept.needed`, `button`, and `replaces` when it would update an earlier import. Without it, the import: `201 { ok, name, kind, dir, repo, commit, written, source, message }`, with `replaced: { from, to }` when it was an update. |
+
+**Search the skills found.** `skillSearch(items, query)` from `@agentkubeapp/core/http` filters a browse answer's
+`skills` (or `tools`) locally, with no call to the server: an item matches when its `name`, `title` or `description`
+contains the query, case ignored; the query is trimmed, and an empty query keeps every item (no list gives `[]`). The
+console's **Search skills** box and `aka skills browse <url> --search <text>` both use it, so every surface finds the
+same skills.
+
+```ts
+import { routes, skillSearch } from '@agentkubeapp/core/http';
+
+const found = await routes.skillBrowse(aka.client, { url: 'https://github.com/owner/repo' });
+const pdf = skillSearch(found.skills, 'pdf'); // by name, title or description
+```
+
+```ts
+import { fromConfig } from '@agentkubeapp/core';
+import { routes, type SkillImportView } from '@agentkubeapp/core/http';
+
+const aka = fromConfig();
+const url = 'https://github.com/owner/repo/tree/main/skills/pdf';
+
+const check = (await routes.skillImport(aka.client, { url, dryRun: true })) as SkillImportView;
+console.log(check.version.text, check.files.text, check.licence.text, check.licence.notice ?? '');
+for (const row of check.check.rows) console.log(row.title);
+
+// a third-party skill needs acceptResponsibility; an Official one does not
+const done = await routes.skillImport(aka.client, { url, version: check.version.sha, acceptResponsibility: check.accept.needed || undefined });
+```
+
+The rules, all kept by the server:
+
+- **Version.** `version` is a tag, branch or commit; without it, the link's own, else the default branch's latest. The
+  skill is pinned to that commit: "The skill is pinned to the commit you pick. To update it later, import it again."
+- **Official and third party.** A skill from the Official repository needs no acceptance (its licence is "AgentKubeApp’s
+  own licence."). A skill from any other source shows a licence notice, "Check this skill's licence yourself.
+  AgentKubeApp isn't responsible for third-party skills.", and is imported only with `acceptResponsibility: true`, saying
+  the person reviewed the licence and the check and takes responsibility. Without it the import answers 400 with the
+  check and "Import needs acceptResponsibility: true, saying the person reviewed the licence and the check and takes
+  responsibility for this skill." (In the CLI that is `--accept-responsibility`; `--yes` never counts.)
+- **The check.** Every file is read on the server before anything is written, with no model call: scripts, network
+  calls, destructive shell, reads of secrets, decode-and-run, and hidden text or instructions to override the agent, each
+  with its file and line. It informs; only the limits block.
+- **Limits.** At most 200 files and 5 MB, and a `SKILL.md` with a name and description.
+- **Update (re-import).** Importing the same source again replaces it: every file of the new version is written into
+  `skills/<name>/` and files the new version no longer has are removed. A different skill with that name answers 409
+  "A skill called &lt;name&gt; already exists; choose another name."; pass `name` to import it under another name
+  (lowercase letters, numbers and dashes, at most 64).
+- **Tools.** `kind: 'tool'` imports a tool into `tools/<name>/` (a folder with a `TOOL.md`). Only the Official repository
+  offers tools: "Only the official repository offers tools; third-party sources offer skills." It also needs the right
+  to change MCP servers and tools.
+
+A refusal throws an `ApiError` whose `body` is a `SkillImportRefusal`: `error` (the message), `reason` (`not a GitHub
+link`, `tools official only`, `no repository`, `no version`, `no skill`, `no SKILL.md`, `too large`, `bad name`,
+`name taken`, `responsibility not accepted`, `github limit`, `github unreachable`) and, for some, the check. GitHub's
+limit answers 429: "GitHub's limit for this server is used up (60 calls an hour without a token). Try again later."
+
 ## Edge runtimes (Cloudflare Workers)
 
 `@agentkubeapp/core/fetch` is the same SDK for runtimes without Node.js modules: Cloudflare Workers, Deno, Bun, edge
-functions. It exports the same `AgentKubeApp` class, `Client`, `ApiError` and functions as the main entry, with the same
-types; it uses only the global `fetch`, `TextDecoder` and web streams, and signs in with an API key (`token`).
+functions. It exports the same `AgentKubeApp` class, `Client` and `ApiError` as the main entry and the functions in the
+table below, with the same types; it uses only the global `fetch`, `TextDecoder` and web streams, and signs in with an API key (`token`).
 
 ```ts
 import { AgentKubeApp, conversation, inboxList } from '@agentkubeapp/core/fetch';
@@ -320,8 +418,8 @@ const c = await conversation(aka.client, turn.session);
 |---|---|
 | `AgentKubeApp` | `createSession`, `sendMessage`, `chat(id)` (`send`, `approve`, `stop`), `run`, `agents`, `inbox`, `decide` and the rest of the class |
 | `createConversation`, `getConversation`, `conversation`, `conversations`, `conversationEvents`, `sendWithFiles` | Start, read (transcript), list and follow conversations |
-| `conversationFileList`, `getFile`, `getBytes` | A conversation's files, and their bytes |
-| `inboxList`, `inboxItem` | The Inbox as a person (`as`, their email); decide with `aka.decide(id, as, decision, note?)` |
+| `conversationFileList`, `conversationZip`, `getFile`, `getBytes` | A conversation's files, all of them as one zip, and their bytes |
+| `inboxList`, `inboxItem`, `INBOX_FILTERS`, `isInboxFilter` | The Inbox as a person (`as`, their email) and its filters; decide with `aka.decide(id, as, decision, note?)` |
 | `agentDetail` | One agent's parsed file |
 | `ApiError`, `Client`, `parseFrame` | Errors, the underlying client, one server-sent event |
 
@@ -357,10 +455,21 @@ and the body. It answers `{ ok: true, event }` or `{ ok: false, error }`. To man
 
 ## The full API
 
-The class covers the common calls: `health`, `me`, `projects`, `project`, `createProject`, `agents`, `schedules`,
-`setSchedule`, `putFile`, `applyFile`, sessions and chat, the builder, `inbox`, `pick`, `decide`, `knowledge`,
-`indexSource`, `environments` and `widgetToken`. The package also exports one function per console area (conversations, inbox,
-knowledge, tools, models, deploy, tests, policy, Gallery and more). Each takes the client and calls one route.
+The class covers the common calls: `health`, `me`, `revokeToken`, `projects`, `project`, `createProject`, `agents`,
+`schedules`, `setSchedule`, `putFile`, `applyFile`, sessions and chat (`createSession`, `sendMessage`, `answerApproval`,
+`stop`, `run`, `chat`), the builder, `inbox`, `pick`, `decide`, `knowledge`, `indexSource`, `environments` and
+`widgetToken`. The package also exports one function per area (conversations, inbox, knowledge, skills, tools, models,
+deploy, tests, policy, Gallery and more). Each takes the client and calls one route.
+
+The package has these entries:
+
+| Import | What it is |
+|---|---|
+| `@agentkubeapp/core` | The class, `fromConfig()`, the CLI's sign-in and every function above (Node.js). |
+| `@agentkubeapp/core/fetch` | The edge-safe subset ([Edge runtimes](#edge-runtimes-cloudflare-workers)). |
+| `@agentkubeapp/core/http` | The API layer the SDK is built on: `routes` (every route written once, each taking a client), the shared answer types, `ApiError` and the event-stream reader. No Node.js module. |
+| `@agentkubeapp/core/webhooks` | The webhook calls and `verifyWebhook` ([Webhooks](#webhooks)). |
+| `@agentkubeapp/core/sign` | The CLI's request signing (`signCliRequest`, `checkCliRequest`). |
 
 - Every `/api/*` route, body and event: [`public/reference/runtime-api.md`](../public/reference/runtime-api.md).
 - The `aka` command for each: [CLI reference](cli.md).

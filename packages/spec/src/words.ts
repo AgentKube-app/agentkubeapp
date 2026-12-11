@@ -1241,11 +1241,12 @@ function skillsImportWords() {
     'skillsImport.group.vendors': { text: 'Vendors', cli: 'VENDORS' },
     'skillsImport.group.thirdParty': { text: 'Third party', cli: 'THIRD PARTY' },
     'skillsImport.official.kinds': { text: 'skills and tools' },
-    'skillsImport.official.notSet': { text: 'No official repository is set up on this server yet.' },
+    'skillsImport.official.notSet': { text: 'No official repository for AgentKube.app yet.' },
     'skillsImport.source.copilot': { text: "skills, plus any repo's .github/skills/", cli: "any repo's .github/skills/" },
     'skillsImport.cancel': { text: 'Cancel' },
     'skillsImport.back': { text: 'Back' },
-    'skillsImport.change': { text: 'Change' },
+    // the chosen repository's row: back to the sources (was "Change")
+    'skillsImport.change': { text: 'Go back' },
     // The CLI's "what next" lines (labels and commands)
     'skillsImport.next.browse': { text: 'Browse:' },
     'skillsImport.next.import': { text: 'Import:' },
@@ -1287,7 +1288,9 @@ function skillsImportWords() {
     'skillsImport.col.skill': { text: 'Skill', cli: 'SKILL' },
     'skillsImport.col.tool': { text: 'Tool', cli: 'TOOL' },
     'skillsImport.col.for': { text: 'What it is for', cli: 'WHAT IT IS FOR' },
-    'skillsImport.check': { text: 'Check' },
+    // the search over the skills found (the console's box, aka skills browse --search): by name and description
+    'skillsImport.search': { text: 'Search skills' },
+    'skillsImport.search.none': { text: 'No skills match "{query}".' },
     'skillsImport.tooLargeBadge': { text: 'Too large' },
     // The check, shown before anything is written (aka skills import without the flag)
     'skillsImport.checkedBefore': { text: 'Checked before anything is written.' },

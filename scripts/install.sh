@@ -57,7 +57,7 @@ aka_install() {
   printf '\n'
   printf '%s╭──────────────────────────────────────────────────────────────────────╮%s\n' "$B" "$R"
   printf '%s                                                                      %s\n' "$v" "$v"
-  printf '%s   %s▄▀█ %s█▀▀ %s█▀▀ %s█▄ █ %s▀█▀ %s█▄▀ %s█ █ %s█▄▄ %s█▀▀ %s  %s▄▀█ %s█▀█ %s█▀█%s        %sv0.1.0%s   %s\n' \
+  printf '%s   %s▄▀█ %s█▀▀ %s█▀▀ %s█▄ █ %s▀█▀ %s█▄▀ %s█ █ %s█▄▄ %s█▀▀ %s  %s▄▀█ %s█▀█ %s█▀█%s        %sv0.2.0%s   %s\n' \
     "$v" "$L1" "$L2" "$L3" "$L4" "$L5" "$L6" "$L7" "$L8" "$L9" "$L10" "$L11" "$L12" "$L13" "$R" "$G" "$R" "$v"
   printf '%s   %s█▀█ %s█▄█ %s██▄ %s█ ▀█ %s █  %s█ █ %s█▄█ %s█▄█ %s██▄ %s▄ %s█▀█ %s█▀▀ %s█▀▀%s                 %s\n' \
     "$v" "$L1" "$L2" "$L3" "$L4" "$L5" "$L6" "$L7" "$L8" "$L9" "$L10" "$L11" "$L12" "$L13" "$R" "$v"
@@ -103,17 +103,20 @@ aka_install() {
 
   # ---- [3/3] Ready ----------------------------------------------------------------------------------------------------
   step 3/3 'Ready'
+  # shellcheck disable=SC2016 # $PATH is written to the profile as is, for the shell to expand there
+  line=$(printf 'export PATH="%s:$PATH"' "$bin")
   case "${SHELL:-}" in
     */zsh) profile="$home/.zshrc" ;;
     */bash) if [ "$(uname -s 2>/dev/null)" = Darwin ]; then profile="$home/.bash_profile"; else profile="$home/.bashrc"; fi ;;
+    # fish never reads ~/.profile: it gets its own file in conf.d, which every fish shell reads at start.
+    */fish) profile="$home/.config/fish/conf.d/aka.fish"; line=$(printf 'fish_add_path "%s"' "$bin") ;;
     *) profile="$home/.profile" ;;
   esac
-  # shellcheck disable=SC2016 # $PATH is written to the profile as is, for the shell to expand there
-  line=$(printf 'export PATH="%s:$PATH"' "$bin")
   if [ -f "$profile" ] && grep -qF "$line" "$profile"; then
     ok "aka is already on your PATH in $(tilde "$profile")"
   else
-    { printf '\n# AgentKubeApp CLI (aka)\n%s\n' "$line"; } >>"$profile" || fail "Cannot write to $(tilde "$profile"). Add this line to your shell profile: $line"
+    { mkdir -p "${profile%/*}" && printf '\n# AgentKubeApp CLI (aka)\n%s\n' "$line" >>"$profile"; } \
+      || fail "Cannot write to $(tilde "$profile"). Add this line to your shell profile: $line"
     ok "Added aka to your PATH in $(tilde "$profile") (open a new terminal)"
   fi
 
