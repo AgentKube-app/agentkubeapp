@@ -5,7 +5,7 @@ Platform API (`/v1/*`) at AgentKube.app.
 
 | Page | What it covers |
 |---|---|
-| [SDK](sdk.md) | `@agentkubeapp/core`, the TypeScript client on the `/api/*` routes the console, CLI and SDK use: sign in, run, chat, approvals, conversations, the builder. |
+| [SDK](sdk.md) | `@agentkubeapp/core`, the TypeScript client on the `/api/*` routes the console, CLI and SDK use: sign in, run, chat, approvals, conversations, the builder, skills. |
 | [Platform API reference](platform-api.md) | Every `/v1` operation, generated from the OpenAPI contract (`openapi.yaml`): parameters, bodies and responses. |
 
 **On this page**
@@ -26,9 +26,11 @@ self-hosted. JSON, with server-sent events for replies.
 | Sessions (widget, hosted page, console, CLI) | `POST /api/sessions`, `POST /api/sessions/{id}/messages`, `GET /api/sessions/{id}/events` |
 | Builder | `POST /api/builder/sessions`, `POST /api/builder/sessions/{id}/messages`, `/apply`, `/reject`, `/stop` |
 | Files | `GET`, `PUT` and `DELETE /api/files/{path}`, `POST /api/files/apply` |
-| Inbox and teams | `GET /api/inbox`, `POST /api/inbox/{id}/pick`, `/messages`, `/handback`, `/decision`, `GET` and `PUT /api/teams` |
+| Inbox and teams | `GET /api/inbox`, `POST /api/inbox/{id}/pick`, `/read`, `/messages`, `/handback`, `/decision`, `/close`, `GET` and `PUT /api/teams` |
 | Providers | `GET /api/providers`, `POST /api/providers/test`, `POST /api/providers/{id}/key` |
-| Tools | `GET` and `POST /api/tools` |
+| Skills | `GET` and `POST /api/skills` (list; create `skills/<name>/SKILL.md`) |
+| Skills import | `GET /api/skills/sources`, `POST /api/skills/browse`, `POST /api/skills/import` (`dryRun` for the check; `acceptResponsibility` for a third-party skill; `kind: 'tool'` for an Official tool) ([SDK](sdk.md#skills-create-and-import)) |
+| Tools | `GET` and `POST /api/tools`, `POST /api/tools/{name}/test` |
 | Go live | `GET /w.js`, `GET /chat/{agent}` |
 | Webhooks | `GET` and `POST /api/webhooks`, `PATCH` and `DELETE /api/webhooks/{id}`, `/rotate`, `/test`, `GET /api/webhooks/deliveries`, `POST /api/webhooks/deliveries/{id}/redeliver` ([Webhooks](../guides/webhooks.md)) |
 | Health and version | `GET /api/health`, `GET /api/version` |
@@ -80,8 +82,8 @@ and responses: [Platform API reference](platform-api.md).
 ## Typed client
 
 `@agentkubeapp/core` ([`packages/core`](../../packages/core)) is the SDK the `aka` CLI is built on: a client on
-AgentKubeApp's API with sign-in, request signing, chat, approvals and the builder. How to install it, sign in and use it:
-[SDK](sdk.md).
+AgentKubeApp's API with sign-in, request signing, chat, approvals and the builder. Every route is also written once in
+`@agentkubeapp/core/http` (`routes`), with the answer types. How to install it, sign in and use it: [SDK](sdk.md).
 
 ## Related
 

@@ -52,10 +52,33 @@ Common problems and what to do. Find the symptom, then follow the fix.
 
 | You see | Fix |
 |---|---|
-| `aka: command not found` | Add the `export PATH=…` line the installer printed to your shell profile, then open a new terminal. |
+| `aka: command not found` | Open a new terminal: the one-line installer added `aka` to your PATH in your shell profile (fish: `~/.config/fish/conf.d/aka.fish`). With `scripts/install-cli.sh`, add the `export PATH=…` line it printed to your shell profile first. |
+| `Node.js 20 or later is needed. …` | Install Node.js 20 or later from nodejs.org, then run the installer again. |
+| `… is not writable. Set NPM_PREFIX to a folder you own.` | Run the installer again with `NPM_PREFIX` set to a folder you own. |
+| `Installing agentkubeapp@… from npm failed.` | Read `~/.agentkubeapp/install.log`, then run the installer again. |
+| `You're signed out. Run aka login` | Run `aka login`. |
+| `Timed out after 10 minutes. …` | Sign-in waits 10 minutes. If your account waits for approval, run `aka login` once it is approved. |
+| `Port … is in use (another sign-in still waiting?) …` | Finish or close the other sign-in, then run the command again. In the container, pick another port: `AKA_LOGIN_PORT=47101 aka login`. |
 | `No agent called "…"` | Check the name with `aka agents`. |
 | `That form is gone. Use: …` | An older command form; type the form it shows. See the [CLI reference](cli.md). |
+| `Unknown command: …` or `unknown option --…` | Check the command with `aka help` or `aka help <command>`. |
+| `aka …: not available yet` | The command is coming in a later version; it did nothing (exit code 2). |
 | `No model is set up for your account yet.` | Run `aka connect models` and add your model key. |
+| `Your gateway is offline, so … can't run.` | Start it with `aka gateway start`, or check it with `aka gateway status`. |
+| `You've reached your plan's limit.` | The CLI prints this when the server refuses a call for your plan, followed by the server's reason, which says which limit; the command exits with code 1. Upgrade your plan to go past the limit. |
+| Tab completes nothing | Turn on completion: `aka completion bash\|zsh\|fish` (see [Shell completion](../start/cli-quickstart.md#shell-completion)), then open a new shell. Agent and project names appear only when you are signed in and online. |
+| `aka` on its own prints the help instead of opening the home | The home needs a terminal: not piped, no `--plain`, and `NO_COLOR` not set. |
+
+### Skills import
+
+| You see | Fix |
+|---|---|
+| `Run again with --accept-responsibility to import.` | The skill is not from the Official source. Read its licence and the check, then run the command again with the `--version` it shows and `--accept-responsibility`. `--yes` does not count. SDK: `routes.skillImport` needs `acceptResponsibility: true`. |
+| `A skill called … already exists; choose another name` | Import it under another name with `--name <name>`. Importing again from the same source updates it instead. |
+| `No SKILL.md in …/.` | Browse the repository to find the skill's folder: `aka skills browse <github link>`. |
+| `Only the official repository offers tools; third-party sources offer skills.` | Import skills from other sources with `aka skills import`; `aka tools import` takes the official repository only. |
+| `Too big to import: …` | The skill or tool is over the size limit the message names; it can't be imported. |
+| `GitHub's limit for this server is used up …` or `GitHub could not be reached from this server.` | Try again later. |
 
 ## Self-hosted runtime
 

@@ -142,6 +142,7 @@ export { setupSteps, providersWithSteps, ssoRedirectUri, SSO_SETUP_STEPS, SSO_PR
 export { words, wordPlaceholders, WORDS, WORD_SECTIONS, type WordEntry, type WordKey, type WordSurface, type WordVars } from '@agentkubeapp/spec';
 // a message as a server's answer carries it (key and values), shown in the surface's own wording
 export { wordOf, wordRef, isWordKey, type WordRef } from '@agentkubeapp/spec';
+export { skillImportFoundWord } from '@agentkubeapp/spec'; // "1 skill", "6 skills" for a filtered browse (the server's rule)
 // Step 3B: conversation reset, Inbox item files, add a skill (archiveBuilderSession is api-chat.ts's, exported above)
 export { resetConversation } from './api-conversations.js';
 export { inboxFiles } from './api-inbox.js';

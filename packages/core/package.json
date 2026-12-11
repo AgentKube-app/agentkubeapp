@@ -1,6 +1,6 @@
 {
   "name": "@agentkubeapp/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "The AgentKubeApp SDK: a thin client on AgentKubeApp's API (run, chat, approvals, the builder, sign-in). All logic runs on the API.",
   "license": "Apache-2.0",
@@ -54,7 +54,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@agentkubeapp/spec": "^0.1.0",
+    "@agentkubeapp/spec": "^0.2.0",
     "yaml": "^2.5.0"
   },
   "devDependencies": {

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { checkCliRequest, loadOrCreateKey, updateConfig, wordOf, wordRef, words, WORD_SECTIONS, type WordKey, type WordRef } from '@agentkubeapp/core';
+import { skillSearch } from '@agentkubeapp/core/http';
 import { main, type Io } from '../src/cli.js';
 
 type Reply = { status?: number; json?: unknown };
@@ -166,9 +167,11 @@ describe('aka skills sources', () => {
   });
 
   it('no official repository set on the server: its note under OFFICIAL; --json is the answer', async () => {
-    routes[SOURCES] = () => ({ json: { ...SOURCES_ANSWER, official: null, officialNote: 'No official repository is set up on this server yet.', officialNoteWord: W('skillsImport.official.notSet'), count: 6 } });
+    routes[SOURCES] = () => ({ json: { ...SOURCES_ANSWER, official: null, officialNote: wordOf(W('skillsImport.official.notSet'), 'sdk'), officialNoteWord: W('skillsImport.official.notSet'), count: 6 } });
     const t = await run(['skills', 'sources'], [SOURCES]);
-    expect(t.stdout).toContain('  OFFICIAL\n  No official repository is set up on this server yet.\n');
+    // words.ts's skillsImport.official.notSet, the console's text too
+    expect(t.stdout).toContain(`  OFFICIAL\n  ${words('skillsImport.official.notSet', 'cli')}\n`);
+    expect(t.stdout).toContain('  OFFICIAL\n  No official repository for AgentKube.app yet.\n');
     const j = await run(['skills', 'sources', '--json'], [SOURCES]);
     expect(JSON.parse(j.stdout).count).toBe(6);
   });
@@ -252,7 +255,7 @@ describe('aka skills browse <url>', () => {
     const t = await run(['skills', 'browse', 'https://gitlab.com/x/y'], [BROWSE], { code: 1 });
     expect(t.stderr).toBe('✗ Paste a link to a public GitHub repository or folder, like https://github.com/owner/repo/tree/main/skills/name.\n');
     const u = await run(['skills', 'browse'], [], { code: 2 });
-    expect(u.stderr).toContain('Usage: aka skills browse <url> [--json]');
+    expect(u.stderr).toContain('Usage: aka skills browse <url> [--search <text>] [--json]');
     routes[BROWSE] = () => ({ json: BROWSE_ANSWER });
     const j = await run(['skills', 'browse', 'anthropics/skills', '--json'], [BROWSE]);
     expect(JSON.parse(j.stdout).skills).toHaveLength(2);
@@ -271,6 +274,58 @@ describe('aka skills browse <url>', () => {
     // 16 colours (no TERM / COLORTERM): white is bold bright white, grey is bright black
     const marked = t.stdout.replaceAll('\x1b[1;97m', '[white]').replaceAll('\x1b[90m', '[grey]').replaceAll('\x1b[0m', '[/]');
     expect(marked.split('\n')).toContain('  [white]anthropics/skills[/] [grey]·[/] [white]2[/] [grey]skills[/]');
+  });
+
+  it('--search: the SDK\'s skillSearch over the same answer (name or description, case ignored); none: words.ts\'s line', async () => {
+    routes[BROWSE] = () => ({ json: BROWSE_ANSWER });
+    const t = await run(['skills', 'browse', 'https://github.com/anthropics/skills', '--search', 'WORD'], [BROWSE]);
+    // the server is asked the same; only the list is filtered, exactly as the SDK's skillSearch filters it
+    expect(seen[0].body).toEqual({ url: 'https://github.com/anthropics/skills' });
+    expect(skillSearch(BROWSE_ANSWER.skills, 'WORD').map((s) => s.name)).toEqual(['docx']);
+    expect(t.stdout).toContain('  SKILL   WHAT IT IS FOR\n  docx    Create and edit Word documents, tracked changes included\n');
+    expect(t.stdout).not.toMatch(/^ {2}pdf /m);
+    // the head counts the filtered skills (the server's rule via the SDK's skillImportFoundWord), not the server's 2
+    expect(t.stdout.split('\n')[0]).toBe('  anthropics/skills · 1 skill');
+    expect(t.stdout).not.toContain('2 skills');
+    expect(t.stdout).toContain('  VERSIONS\n');
+    expect(t.stdout).toContain('  Import one: aka skills import https://github.com/anthropics/skills/tree/main/skills/<skill>\n');
+    // --json gets the same filter (the text, the JSON and the console show the same skills)
+    const j = await run(['skills', 'browse', 'anthropics/skills', '--search', 'WORD', '--json'], [BROWSE]);
+    expect(JSON.parse(j.stdout).skills.map((s: { name: string }) => s.name)).toEqual(['docx']);
+    // by description too
+    const d = await run(['skills', 'browse', 'anthropics/skills', '--search', 'merge pdf'], [BROWSE]);
+    expect(d.stdout).toMatch(/^ {2}pdf /m);
+    expect(d.stdout).not.toMatch(/^ {2}docx /m);
+    // nothing matches: words.ts's skillsImport.search.none, no table and no import line
+    const n = await run(['skills', 'browse', 'anthropics/skills', '--search', 'zzz'], [BROWSE]);
+    expect(n.stdout).toContain(`\n  ${words('skillsImport.search.none', 'cli', { query: 'zzz' })}\n`);
+    expect(n.stdout).toContain('\n  No skills match "zzz".\n');
+    expect(n.stdout).not.toContain('WHAT IT IS FOR');
+    expect(n.stdout).not.toContain('Import one');
+    expect(n.stdout.split('\n')[0]).toBe('  anthropics/skills · 0 skills');
+    // no --search: every skill, as before
+    const a = await run(['skills', 'browse', 'anthropics/skills'], [BROWSE]);
+    expect(a.stdout).toMatch(/^ {2}docx /m);
+    expect(a.stdout).toMatch(/^ {2}pdf /m);
+    expect(a.stdout.split('\n')[0]).toBe('  anthropics/skills · 2 skills');
+  });
+
+  it('--search in a terminal: the filtered count coloured as the server\'s is ("[white]1[/] [grey]skill[/]")', async () => {
+    routes[BROWSE] = () => ({ json: BROWSE_ANSWER });
+    updateConfig({ base, token: 'tok', org: 'acme', email: 'a@acme.test' }, home);
+    const t = { ...io(), tty: true, columns: 100 } as Io & { stdout: string; stderr: string };
+    t.out = (s: string) => { t.stdout += s; }; t.err = (s: string) => { t.stderr += s; };
+    expect(await main(['skills', 'browse', 'anthropics/skills', '--search', 'WORD'], t), t.stderr).toBe(0);
+    const marked = t.stdout.replaceAll('\x1b[1;97m', '[white]').replaceAll('\x1b[90m', '[grey]').replaceAll('\x1b[0m', '[/]');
+    expect(marked.split('\n')).toContain('  [white]anthropics/skills[/] [grey]·[/] [white]1[/] [grey]skill[/]');
+  });
+
+  it('one interface: the CLI filters with the SDK\'s skillSearch, no filter of its own', () => {
+    const src = readFileSync(fileURLToPath(new URL('../src/commands/tools.ts', import.meta.url)), 'utf8');
+    expect(src).toContain('skillSearch(r.skills, search)');
+    expect(src).toContain("skillImportFoundWord(skills.length, 'skill')");
+    expect(src).not.toMatch(/skillsImport\.found\./);
+    expect(src).not.toMatch(/matchesSkillSearch|toLowerCase\(\)\.includes/);
   });
 });
 
@@ -485,12 +540,22 @@ describe('help and completion', () => {
     expect(await main(['help', 'skills', 'import'], h)).toBe(0);
     expect(h.stdout).toContain('aka skills import <url> [--skill <name>] [--version <tag or commit>] [--name <name>] [--accept-responsibility] [--json]');
     expect(h.stdout).toContain('--yes never counts');
+    // the groups by their names (words.ts's Vendors, Third party); browse's --search
+    const s = io();
+    expect(await main(['help', 'skills', 'sources'], s)).toBe(0);
+    expect(s.stdout).toContain('then Vendors and Third party');
+    expect(s.stdout).not.toContain('third-party groups');
+    const b = io();
+    expect(await main(['help', 'skills', 'browse'], b)).toBe(0);
+    expect(b.stdout).toContain('aka skills browse <url> [--search <text>] [--json]');
+    expect(b.stdout).toContain('aka skills browse https://github.com/anthropics/skills --search pdf');
   });
 
   it('completes the subcommands and the flags', async () => {
     const complete = async (w: string[]) => { const t = io(); expect(await main(['__complete', ...w], t)).toBe(0); return t.stdout.split('\n').filter(Boolean); };
     expect(await complete(['skills', ''])).toEqual(expect.arrayContaining(['sources', 'browse', 'import']));
     expect(await complete(['tools', ''])).toEqual(expect.arrayContaining(['import']));
+    expect(await complete(['skills', 'browse', PDF, '--'])).toEqual(expect.arrayContaining(['--search', '--json']));
     expect(await complete(['skills', 'import', PDF, '--'])).toEqual(expect.arrayContaining(['--skill', '--version', '--name', '--accept-responsibility', '--json']));
     expect(await complete(['tools', 'import', PDF, '--'])).toEqual(expect.arrayContaining(['--tool', '--version', '--name']));
   });
