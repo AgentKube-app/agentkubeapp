@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-206 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+210 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -1413,57 +1413,17 @@ aka tools runs-on lookup-order my-server
 aka tools runs-on lookup-order agentkubeapp
 ```
 
-### tools test <tool>
-
-```bash
-aka tools test <tool> [--args '{"name":"value"}'] [--json]
-```
-
-Test this tool: run it once.
-
-```bash
-aka tools test lookup-order
-aka tools test lookup-order --args '{"orderId":"A1001"}'
-aka tools test lookup-order --args '{"orderId":"A1001"}' --json
-```
-
-### tools save <name>
-
-```bash
-aka tools save <name> --description <text> [--kind http|sql|command] [--method <m>] [--url <url>] [--headers "<Name: value>"] [--body <text>] [--pick <path>] [--sql <query>] [--connection <ENV>] [--command <line>] [--inputs '[{"name":"x","type":"string","description":"…","required":true}]'] [--notes <text>] [--json]
-```
-
-+ New tool › Save tool: writes tools/<name>/TOOL.md (a tool of that name is replaced); your MCP serves it within a few seconds.
-
-```bash
-aka tools save lookup-order --description "Look up an order by id" --kind http --method GET --url https://api.acme.com/orders
-aka tools save count-tickets --description "Count open tickets" --kind sql --sql "select count(*) from tickets" --connection DATABASE_URL
-aka tools save disk-usage --description "Show disk usage" --kind command --command "df -h"
-```
-
 ### skills
 
 ```bash
 aka skills [--json]
 ```
 
-Skills: what each is for, the agents using it, when it changed, the project it belongs to.
+Skills: what each is for, the agents using it, when it changed, the project it belongs to; an imported one is tagged with where it came from (Imported · owner/repo @ commit, or Official · @ commit).
 
 ```bash
 aka skills
 aka skills --json
-```
-
-### skills add <name>
-
-```bash
-aka skills add <name> --description <text> [--json]
-```
-
-+ New skill › Create skill: skills/<name>/SKILL.md with a starter body (a name and a one-line description; an existing skill is not replaced).
-
-```bash
-aka skills add explain-charge --description "When a customer asks what a charge on their bill is"
 ```
 
 ### mcp
@@ -1531,6 +1491,99 @@ A schedule row's Pause or Resume: one schedule (without an id, the agent's only 
 ```bash
 aka agent support schedules pause
 aka agent support schedules resume 3
+```
+
+### skills sources
+
+```bash
+aka skills sources [--json]
+```
+
+The known skill sources: Official (AgentKubeApp's own repository: skills and tools) first, then the third-party groups; any other public GitHub link works too.
+
+```bash
+aka skills sources
+aka skills sources --json
+```
+
+### skills browse <url>
+
+```bash
+aka skills browse <url> [--json]
+```
+
+A public GitHub repository or folder: the skills found (each folder with a SKILL.md, its name and what it is for) and the versions (the default branch's latest commit and the tags).
+
+```bash
+aka skills browse https://github.com/anthropics/skills
+aka skills browse anthropics/skills --json
+```
+
+### skills import <url>
+
+```bash
+aka skills import <url> [--skill <name>] [--version <tag or commit>] [--name <name>] [--accept-responsibility] [--json]
+```
+
+Import a skill from a public GitHub folder into the organization's skills/<name>/, pinned to a commit: the server's check first (the version, files, licence and security check, nothing written). A third-party skill is imported only with --accept-responsibility (you reviewed the licence and the check and take responsibility; --yes never counts); an Official one needs no flag. The same source again replaces it; another skill of that name needs --name.
+
+```bash
+aka skills import https://github.com/anthropics/skills/tree/main/skills/pdf
+aka skills import https://github.com/anthropics/skills/tree/main/skills/pdf --version a1b2c3d --accept-responsibility
+aka skills import https://github.com/acme/agent-skills --skill pdf --name acme-pdf --accept-responsibility
+```
+
+### skills add <name>
+
+```bash
+aka skills add <name> --description <text> [--json]
+```
+
++ New skill › Create skill: skills/<name>/SKILL.md with a starter body (a name and a one-line description; an existing skill is not replaced).
+
+```bash
+aka skills add explain-charge --description "When a customer asks what a charge on their bill is"
+```
+
+### tools import <url>
+
+```bash
+aka tools import <url> [--tool <name>] [--version <tag or commit>] [--name <name>] [--json]
+```
+
+Import a tool from AgentKubeApp's official repository into tools/<name>/, pinned to a commit: the server's check first, then the import (only the official repository offers tools); your MCP serves it within a few seconds.
+
+```bash
+aka tools import https://github.com/agentkubeapp/skills/tree/main/tools/lookup-order
+aka tools import https://github.com/agentkubeapp/skills --tool lookup-order --version v1.2.0
+```
+
+### tools test <tool>
+
+```bash
+aka tools test <tool> [--args '{"name":"value"}'] [--json]
+```
+
+Test this tool: run it once.
+
+```bash
+aka tools test lookup-order
+aka tools test lookup-order --args '{"orderId":"A1001"}'
+aka tools test lookup-order --args '{"orderId":"A1001"}' --json
+```
+
+### tools save <name>
+
+```bash
+aka tools save <name> --description <text> [--kind http|sql|command] [--method <m>] [--url <url>] [--headers "<Name: value>"] [--body <text>] [--pick <path>] [--sql <query>] [--connection <ENV>] [--command <line>] [--inputs '[{"name":"x","type":"string","description":"…","required":true}]'] [--notes <text>] [--json]
+```
+
++ New tool › Save tool: writes tools/<name>/TOOL.md (a tool of that name is replaced); your MCP serves it within a few seconds.
+
+```bash
+aka tools save lookup-order --description "Look up an order by id" --kind http --method GET --url https://api.acme.com/orders
+aka tools save count-tickets --description "Count open tickets" --kind sql --sql "select count(*) from tickets" --connection DATABASE_URL
+aka tools save disk-usage --description "Show disk usage" --kind command --command "df -h"
 ```
 
 ## Quality

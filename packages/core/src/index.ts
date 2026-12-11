@@ -140,6 +140,8 @@ export { setupSteps, providersWithSteps, ssoRedirectUri, SSO_SETUP_STEPS, SSO_PR
 // The words file: every message, read with words(key, 'sdk' | 'cli', vars?), so the CLI and the SDK say what
 // the console says from one place.
 export { words, wordPlaceholders, WORDS, WORD_SECTIONS, type WordEntry, type WordKey, type WordSurface, type WordVars } from '@agentkubeapp/spec';
+// a message as a server's answer carries it (key and values), shown in the surface's own wording
+export { wordOf, wordRef, isWordKey, type WordRef } from '@agentkubeapp/spec';
 // Step 3B: conversation reset, Inbox item files, add a skill (archiveBuilderSession is api-chat.ts's, exported above)
 export { resetConversation } from './api-conversations.js';
 export { inboxFiles } from './api-inbox.js';

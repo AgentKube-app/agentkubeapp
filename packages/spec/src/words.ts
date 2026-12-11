@@ -908,7 +908,7 @@ const S4A_WEBHOOKS = {
 // ==== end: s4a-webhooks ====
 
 /** Every message, by key. */
-export const WORDS = { ...MODELS_GATEWAY, ...AGENTS_CHAT_FILES, ...INBOX_POLICY_TESTS_KNOWLEDGE, ...ACCOUNT_KEYS_TEAMS_GALLERY, ...s3aWords(), ...s3bWords(), ...s3cWords(), ...S4A_WEBHOOKS, ...s4bWords(), ...s4cWords() };
+export const WORDS = { ...MODELS_GATEWAY, ...AGENTS_CHAT_FILES, ...INBOX_POLICY_TESTS_KNOWLEDGE, ...ACCOUNT_KEYS_TEAMS_GALLERY, ...s3aWords(), ...s3bWords(), ...s3cWords(), ...S4A_WEBHOOKS, ...s4bWords(), ...s4cWords(), ...skillsImportWords(), ...cliMenuWords() };
 /** The four sections, for checks (a key is in one section only). */
 export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, WordEntry>>>> = {
   'models-gateway': MODELS_GATEWAY,
@@ -920,6 +920,10 @@ export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, Word
   's3c': s3cWords(),
   's4a-webhooks': S4A_WEBHOOKS,
   s4b: s4bWords(),
+  // skills import sits before s4c, which its own check keeps last
+  'skills-import': skillsImportWords(),
+  // the CLI screen's slash menu, before s4c too
+  'cli-menu': cliMenuWords(),
   's4c': s4cWords(),
 };
 /** A message's key. */
@@ -937,6 +941,27 @@ export function words(key: WordKey, surface: WordSurface, vars?: WordVars): stri
   const raw = surface === 'console' ? (e.console ?? e.text) : surface === 'cli' ? (e.cli ?? e.text) : (e.sdk ?? e.cli ?? e.text);
   if (!vars) return raw;
   return raw.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, name: string) => (Object.hasOwn(vars, name) ? String(vars[name]) : m));
+}
+
+/** A message as a server's answer carries it (one interface): the key and its values, so every surface shows the same
+ *  message in its own wording with wordOf(ref, surface). A value may itself be a message ("Look closely: {what}" with what
+ *  = "3 scripts"), worded for the same surface. */
+export interface WordRef { key: string; vars?: { readonly [name: string]: string | number | WordRef } }
+/** Whether `key` is a message's key. */
+export function isWordKey(key: unknown): key is WordKey {
+  return typeof key === 'string' && Object.hasOwn(WORDS, key);
+}
+/** A WordRef (no `vars` when there are none). */
+export function wordRef(key: WordKey, vars?: WordRef['vars']): WordRef {
+  return vars ? { key, vars } : { key };
+}
+/** A WordRef as `surface` shows it; `fallback` when it is missing or names no message (an older or newer server). */
+export function wordOf(ref: WordRef | null | undefined, surface: WordSurface, fallback = ''): string {
+  if (!ref || typeof ref !== 'object' || !isWordKey(ref.key)) return fallback;
+  if (!ref.vars || typeof ref.vars !== 'object') return words(ref.key, surface);
+  const vars: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(ref.vars)) vars[k] = v && typeof v === 'object' ? wordOf(v, surface) : v;
+  return words(ref.key, surface, vars);
 }
 
 // ==== section: s3a ====
@@ -1171,6 +1196,7 @@ function s4cWords() {
     'channels.bot.neverShown': { text: '(the password is never shown again)' },
     'channels.bot.removed': { text: '{name} bot removed' },
     'channels.secretHint': { text: "Entered only here, kept in your organization's secrets ({env}); never shown again, never typed in a terminal." },
+    'channels.noneConnected': { text: 'No channels connected yet.' },
     'agentType.about': { text: 'About this type' },
     'agentType.mustHave': { text: 'Must have' },
     'agentType.newProject': { text: 'New project' },
@@ -1178,3 +1204,206 @@ function s4cWords() {
   } satisfies Record<string, WordEntry>;
 }
 // ==== end: s4c ====
+
+// ==== section: skills-import ====
+// Skills import (approved, one interface): the import panel (screens sk-03..sk-11), `aka skills sources |
+// browse | import` (docs/design/skills-import-cli.txt) and the server's answers (the gateway's skills-import capability), in
+// one set of words. The CLI's own only where the medium differs (headings in capitals, a flag instead of a tick box). The
+// Skills page's footer is here too: + New skill opens the import panel now, not the Build chat. A function (hoisted), so
+// WORDS above can take it in.
+function skillsImportWords() {
+  return {
+    // Settings › Skills: the footer and the empty list's line
+    'skills.footer': { text: 'A skill is a folder with a SKILL.md. Editing opens the Repository editor. New skill creates one or imports one.' },
+    'skills.noneHint': { text: '+ New skill creates one, or imports one from a public GitHub folder that holds a SKILL.md.' },
+    // + New skill's panel, its first tab: Create a skill, the form `aka skills add <name> --description <text>`
+    // sends (its hint, the note and the refusals are s3b's and models-gateway's)
+    'skills.add.title': { text: 'Create a skill' },
+    'skills.add.name': { text: 'Name' },
+    'skills.add.description': { text: 'Description' },
+    'skills.add.create': { text: 'Create skill' },
+    // The panel's head; Paste a GitHub link; the Sources list (aka skills sources)
+    'skillsImport.title': { text: 'Import a skill' },
+    'skillsImport.titleTool': { text: 'Import a tool' },
+    'skillsImport.sub': { text: 'From a public GitHub folder that holds a SKILL.md' },
+    'skillsImport.subTool': { text: 'From AgentKubeApp’s official repository' },
+    'skillsImport.paste': { text: 'Paste a GitHub link' },
+    'skillsImport.placeholder': { text: 'https://github.com/owner/repo/tree/main/skills/name' },
+    'skillsImport.find': { text: 'Find skills' },
+    'skillsImport.findTools': { text: 'Find tools' },
+    'skillsImport.directories': { text: 'For skills.sh, skillsmp.com, smithery.ai and other directories: find a skill there, then paste its GitHub link here.' },
+    // the sources footer and the Copilot note: each surface's approved wording, unchanged; which one wording both surfaces
+    // share is the founder's call, then the `cli` override goes and `text` is that wording
+    'skillsImport.anyOther': { text: 'Any other public GitHub folder with a SKILL.md works: paste its link.', cli: 'Any other public GitHub link works too. Found a skill on skills.sh or another directory? Paste its GitHub link.' },
+    'skillsImport.sources': { text: 'Sources' },
+    'skillsImport.sources.title': { text: 'Skill sources' },
+    'skillsImport.group.official': { text: 'Official', cli: 'OFFICIAL' },
+    'skillsImport.group.vendors': { text: 'Vendors', cli: 'VENDORS' },
+    'skillsImport.group.thirdParty': { text: 'Third party', cli: 'THIRD PARTY' },
+    'skillsImport.official.kinds': { text: 'skills and tools' },
+    'skillsImport.official.notSet': { text: 'No official repository is set up on this server yet.' },
+    'skillsImport.source.copilot': { text: "skills, plus any repo's .github/skills/", cli: "any repo's .github/skills/" },
+    'skillsImport.cancel': { text: 'Cancel' },
+    'skillsImport.back': { text: 'Back' },
+    'skillsImport.change': { text: 'Change' },
+    // The CLI's "what next" lines (labels and commands)
+    'skillsImport.next.browse': { text: 'Browse:' },
+    'skillsImport.next.import': { text: 'Import:' },
+    'skillsImport.next.importOne': { text: 'Import one:' },
+    'skillsImport.next.version': { text: 'A tag or commit:' },
+    'skillsImport.next.versionDefault': { text: '(default: the latest)' },
+    'skillsImport.next.open': { text: 'Open it:' },
+    'skillsImport.cmd.browse': { text: 'aka skills browse <github link>' },
+    'skillsImport.cmd.import': { text: 'aka skills import <github link>' },
+    'skillsImport.cmd.importOne': { text: 'aka skills import {url}' },
+    'skillsImport.cmd.importTool': { text: 'aka tools import {url}' },
+    'skillsImport.cmd.pickSkill': { text: '<skill>' },
+    'skillsImport.cmd.pickTool': { text: '<tool>' },
+    'skillsImport.cmd.version': { text: '--version <tag or commit>' },
+    'skillsImport.cmd.rerun': { text: 'aka skills import <url> --version {sha} --accept-responsibility' },
+    'skillsImport.cmd.name': { text: '--name <name>' },
+    'skillsImport.cmd.open': { text: 'aka files show {path}' },
+    // Browse: the versions and the skills found (aka skills browse)
+    'skillsImport.version': { text: 'Version' },
+    'skillsImport.versions': { text: 'Versions', cli: 'VERSIONS' },
+    'skillsImport.version.at': { text: '{ref} @ {sha}' },
+    'skillsImport.version.ago': { text: '{version} ({ago})' },
+    'skillsImport.version.latest': { text: 'Latest:', cli: 'Latest' },
+    'skillsImport.version.tags': { text: 'Tags' },
+    'skillsImport.version.defaultBranch': { text: 'default branch' },
+    'skillsImport.version.tag': { text: 'tag' },
+    'skillsImport.version.latestMark': { text: 'latest' },
+    'skillsImport.pinned': { text: 'The skill is pinned to the commit you pick. To update it later, import it again.' },
+    'skillsImport.pinnedTool': { text: 'The tool is pinned to the commit you pick. To update it later, import it again.' },
+    // the count of what was found: one and many (skillImportFoundWord picks the key; the server's answer carries it)
+    'skillsImport.found': { text: 'Skills found ({n})', cli: '{n} skills' },
+    'skillsImport.foundOne': { text: 'Skills found ({n})', cli: '{n} skill' },
+    'skillsImport.foundTools': { text: 'Tools found ({n})', cli: '{n} tools' },
+    'skillsImport.foundToolsOne': { text: 'Tools found ({n})', cli: '{n} tool' },
+    'skillsImport.found.sub': { text: 'Each folder with a SKILL.md, with its name and description' },
+    'skillsImport.foundTools.sub': { text: 'Each folder with a TOOL.md, with its name and description' },
+    'skillsImport.noneFound': { text: 'No folder with a SKILL.md in this repository.' },
+    'skillsImport.noneFoundTools': { text: 'No folder with a TOOL.md in this repository.' },
+    'skillsImport.col.skill': { text: 'Skill', cli: 'SKILL' },
+    'skillsImport.col.tool': { text: 'Tool', cli: 'TOOL' },
+    'skillsImport.col.for': { text: 'What it is for', cli: 'WHAT IT IS FOR' },
+    'skillsImport.check': { text: 'Check' },
+    'skillsImport.tooLargeBadge': { text: 'Too large' },
+    // The check, shown before anything is written (aka skills import without the flag)
+    'skillsImport.checkedBefore': { text: 'Checked before anything is written.' },
+    'skillsImport.files': { text: 'Files' },
+    'skillsImport.files.count': { text: '{files}, {size}' },
+    'skillsImport.viewFiles': { text: 'View files' },
+    'skillsImport.licence': { text: 'Licence' },
+    'skillsImport.licence.found': { text: 'Licence file found: {file}.' },
+    'skillsImport.licence.none': { text: 'No licence file found in this repository.' },
+    'skillsImport.licence.notice': { text: "Check this skill's licence yourself. AgentKubeApp isn't responsible for third-party skills." },
+    'skillsImport.licence.official': { text: 'AgentKubeApp’s own licence.' },
+    'skillsImport.licence.open': { text: 'Open' },
+    'skillsImport.replaces': { text: 'Replaces' },
+    'skillsImport.check.title': { text: 'Security check' },
+    'skillsImport.check.sub': { text: 'Every file is read on the server before anything is written. No model call.' },
+    'skillsImport.check.toLookAt': { text: '{n} to look at' },
+    'skillsImport.row.look': { text: 'Look closely: {what}' },
+    'skillsImport.row.found': { text: '{label}: {n} found' },
+    'skillsImport.row.none': { text: '{label}: none found' },
+    'skillsImport.label.scripts': { text: 'Scripts' },
+    'skillsImport.label.network': { text: 'Network calls' },
+    'skillsImport.label.destructive': { text: 'Destructive shell' },
+    'skillsImport.label.secrets': { text: 'Reads secrets' },
+    'skillsImport.label.decode': { text: 'Decode and run' },
+    'skillsImport.label.hidden': { text: 'Hidden text or instructions to override the agent' },
+    'skillsImport.what.network': { text: 'network call' },
+    'skillsImport.what.networks': { text: 'network calls' },
+    'skillsImport.what.destructive': { text: 'destructive shell' },
+    'skillsImport.what.secrets': { text: 'reads secrets' },
+    'skillsImport.what.decode': { text: 'decode and run' },
+    'skillsImport.what.hidden': { text: 'hidden text or instructions to override the agent' },
+    'skillsImport.item.network': { text: '{tool} to an external host ({host})', cli: '{tool} to {host} (an external host)' },
+    'skillsImport.item.networkCall': { text: '{tool} call' },
+    'skillsImport.item.destructive': { text: 'runs {command}' },
+    'skillsImport.item.secret': { text: 'reads {name}' },
+    'skillsImport.item.decode': { text: 'decodes and runs code ({code})' },
+    'skillsImport.item.zeroWidth': { text: 'zero-width characters' },
+    'skillsImport.item.tagChars': { text: 'invisible tag characters' },
+    'skillsImport.item.bidi': { text: 'text direction controls' },
+    'skillsImport.item.comment': { text: 'an HTML comment' },
+    'skillsImport.item.override': { text: 'tells the agent "{phrase}"' },
+    'skillsImport.item.more': { text: '…and {n} more' },
+    // The tick box, Import and Replace, and what an import says when done
+    'skillsImport.accept': { text: 'I reviewed the licence and the check, and I take responsibility for this skill.' },
+    'skillsImport.import': { text: 'Import {name}' },
+    'skillsImport.replace': { text: 'Replace {name} ({from} → {to})' },
+    'skillsImport.replaceNote': { text: '{name} is already imported from {repo} @ {from}. Replacing writes every file of the new version into {dir}.' },
+    'skillsImport.imported': { text: 'Imported {name} into {dir} · {repo} @ {sha}' },
+    'skillsImport.replaced': { text: 'Replaced {name} ({from} → {to}) · {dir} · {repo} @ {to}' },
+    // The name field (a name clash)
+    'skillsImport.name.label': { text: 'Name' },
+    'skillsImport.name.hint': { text: 'Imported as skills/<name>/. Lowercase letters, numbers and dashes.' },
+    'skillsImport.name.hintTool': { text: 'Imported as tools/<name>/. Lowercase letters, numbers and dashes.' },
+    'skillsImport.name.bad': { text: 'A name is lowercase letters, numbers and dashes (at most 64).' },
+    // The server's refusals
+    'skillsImport.nameTaken': { text: 'A skill called {name} already exists; choose another name.', cli: 'A skill called {name} already exists; choose another name' },
+    'skillsImport.nameTakenTool': { text: 'A tool called {name} already exists; choose another name.', cli: 'A tool called {name} already exists; choose another name' },
+    'skillsImport.tooLarge': { text: 'Too large to import: {files} files, {size}. A skill can have at most {maxFiles} files and {maxSize}.', cli: 'Too big to import: {files} files, {size}. A skill can have at most {maxFiles} files and {maxSize}.' },
+    'skillsImport.tooLargeTool': { text: 'Too large to import: {files} files, {size}. A tool can have at most {maxFiles} files and {maxSize}.', cli: 'Too big to import: {files} files, {size}. A tool can have at most {maxFiles} files and {maxSize}.' },
+    // the one "no SKILL.md" rule: browse's notice and import's refusal say it the same way
+    'skillsImport.noSkillMdIn': { text: "No SKILL.md in {path}/. A skill's folder needs a SKILL.md with a name and description." },
+    'skillsImport.noToolMdIn': { text: "No TOOL.md in {path}/. A tool's folder needs a TOOL.md with a name and description." },
+    'skillsImport.notAccepted': {
+      text: 'Tick "I reviewed the licence and the check, and I take responsibility for this skill." to import.',
+      cli: 'Run again with --accept-responsibility to import.',
+      sdk: 'Import needs acceptResponsibility: true, saying the person reviewed the licence and the check and takes responsibility for this skill.',
+    },
+    'skillsImport.toolsOfficialOnly': { text: 'Only the official repository offers tools; third-party sources offer skills.' },
+    'skillsImport.notGithub': { text: 'Paste a link to a public GitHub repository or folder, like https://github.com/owner/repo/tree/main/skills/name.' },
+    'skillsImport.repoNotFound': { text: 'No public GitHub repository {repo}.' },
+    'skillsImport.versionNotFound': { text: 'No version {version} in {repo}.' },
+    'skillsImport.skillNotFound': { text: 'No skill {skill} in {repo}.' },
+    'skillsImport.githubLimit': { text: "GitHub's limit for this server is used up (60 calls an hour without a token). Try again later." },
+    'skillsImport.githubUnreachable': { text: 'GitHub could not be reached from this server. Try again later.' },
+    // Sizes, counts and how long ago a commit was made
+    'skillsImport.size.kb': { text: '{n} KB' },
+    'skillsImport.size.mb': { text: '{n} MB' },
+    'skillsImport.n.file': { text: '1 file' },
+    'skillsImport.n.files': { text: '{n} files' },
+    'skillsImport.n.script': { text: '1 script' },
+    'skillsImport.n.scripts': { text: '{n} scripts' },
+    'skillsImport.n.skill': { text: '1 skill' },
+    'skillsImport.n.skills': { text: '{n} skills' },
+    'skillsImport.n.tool': { text: '1 tool' },
+    'skillsImport.n.tools': { text: '{n} tools' },
+    'skillsImport.ago.today': { text: 'today' },
+    'skillsImport.ago.hour': { text: '1 hour ago' },
+    'skillsImport.ago.hours': { text: '{n} hours ago' },
+    'skillsImport.ago.day': { text: '1 day ago' },
+    'skillsImport.ago.days': { text: '{n} days ago' },
+    'skillsImport.ago.week': { text: '1 week ago' },
+    'skillsImport.ago.weeks': { text: '{n} weeks ago' },
+    'skillsImport.ago.month': { text: '1 month ago' },
+    'skillsImport.ago.months': { text: '{n} months ago' },
+    'skillsImport.ago.year': { text: '1 year ago' },
+    'skillsImport.ago.years': { text: '{n} years ago' },
+    // The tag on an imported row (Skills, Tools, aka skills)
+    'skillsImport.tag.imported': { text: 'Imported · {repo} @ {sha}' },
+    'skillsImport.tag.official': { text: 'Official · @ {sha}' },
+    // Settings › MCP with no server yet: the line after mcp.none (+ New tool imports Official tools)
+    'mcp.noneImportHint': { text: 'Add one above; your own MCP serves the tools you import with + New tool.' },
+  } satisfies Record<string, WordEntry>;
+}
+// ==== end: skills-import ====
+
+// ==== section: cli-menu ====
+// The `aka` screen's slash menu (cli-issues C2): the rows' words the command registry and the chats' lists
+// don't already have. The CLI's only (the console has no slash menu). A function (hoisted), so WORDS above can take it in.
+function cliMenuWords() {
+  return {
+    'cliMenu.noMatch': { text: 'no matching command' },
+    'cliMenu.more': { text: '{n} more' },
+    'cliMenu.exit': { text: 'leave' },
+    // the builder chat's own list (aka agent <name> edit, aka agent new <name>)
+    'cliMenu.builder.attach': { text: 'send a text file to the builder' },
+    'cliMenu.builder.new': { text: 'start the builder conversation over' },
+  } satisfies Record<string, WordEntry>;
+}
+// ==== end: cli-menu ====
