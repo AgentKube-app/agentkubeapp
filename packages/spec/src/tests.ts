@@ -5,6 +5,7 @@
 // built the agent) and use checks (did the agent behave when we talked to it). A run passes only if no use check failed and,
 // when the run built the agent, every build check passed: the Tests page's rule (testsLogic `runPasses`), now the rule of
 // Deploy's "tests green", Monitor's "Failed checks" and `aka tests` too.
+import { words } from './words.js';
 
 /** What the rules read of a run (a TestRunSummary has every field). */
 export interface TestRunCounts {
@@ -52,7 +53,7 @@ export function testsStatus(runs: ReadonlyArray<TestRunCounts & { run: number; s
 }
 
 /** The words of a verdict as `aka tests` prints them. */
-export const verdictText = (r: TestRunCounts): string => { const f = failedChecks(r); return f ? `${f} failed` : 'passed'; };
+export const verdictText = (r: TestRunCounts): string => { const f = failedChecks(r); return f ? words('tests.failed', 'cli', { n: f }) : words('tests.passed', 'cli'); };
 
 /** The Tests page's locked line, as the CLI prints it. */
-export const TESTS_NOT_ON = 'Tests are not turned on for this workspace.';
+export const TESTS_NOT_ON = words('tests.notOn', 'cli');

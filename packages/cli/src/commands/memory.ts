@@ -2,7 +2,7 @@
 // Memory: every agent's pending proposals and facts) with `aka memory accept|dismiss --all` (Accept all / Dismiss all).
 import { usageOf } from '../commands.js';
 import { form } from '../grammar.js';
-import { agentMemory, decideMemoryProposals, memoryOverview, memoryProposal, type MemoryDecideAll } from '@agentkubeapp/core';
+import { agentMemory, decideMemoryProposals, memoryOverview, memoryProposal, words, type MemoryDecideAll } from '@agentkubeapp/core';
 import { client, json, oneLine, plural, str, type Ctx } from './context.js';
 
 /** Accept all / Dismiss all's result: the server's line, then each failed proposal with its reason. Exit 1 when one failed. */
@@ -29,7 +29,7 @@ export async function memory(ctx: Ctx): Promise<number> {
     if (!id || extra.length) throw ctx.usage(`Usage: ${form.agent('<name>', 'memory', action, '<id>')}`);
     const r = await memoryProposal(client(ctx), agent, id, action);
     if (json(ctx, r)) return 0;
-    io.out(`  ${ui.ok(action === 'accept' ? `Remembered. ${agent} will use it from the next conversation.` : `Dismissed ${id}.`)}\n`);
+    io.out(`  ${ui.ok(action === 'accept' ? words('memory.remembered', 'cli', { agent }) : words('memory.dismissedId', 'cli', { id }))}\n`);
     return 0;
   }
   if (action) throw ctx.usage(usageOf('memory'));
@@ -37,11 +37,13 @@ export async function memory(ctx: Ctx): Promise<number> {
   if (json(ctx, m)) return 0;
   const facts = m.files ?? [];
   const proposed = m.proposed ?? [];
-  io.out(`  ${ui.white('Facts')}  ${ui.grey(`(${facts.length})`)}\n`);
-  if (!facts.length) io.out(`    ${ui.grey('none yet')}\n`);
+  io.out(`  ${ui.white(words('memory.factsTitle', 'cli'))}  ${ui.grey(`(${facts.length})`)}\n`);
+  if (!facts.length) io.out(`    ${ui.grey(words('memory.noFiles', 'cli'))}\n`);
   for (const f of facts) io.out(`    • ${oneLine(f.title || f.body, 100)}\n`);
+  // no proposal waiting is said in the console's words (the CLI printed nothing here)
+  if (!proposed.length) io.out(`\n  ${ui.grey(words('memory.nothingProposed', 'cli'))}\n`);
   if (proposed.length) {
-    io.out(`\n  ${ui.needs(`${plural(proposed.length, 'proposal')} waiting`)}\n`);
+    io.out(`\n  ${ui.needs(words('memory.proposalsWaiting', 'cli', { proposals: plural(proposed.length, 'proposal') }))}\n`);
     for (const p of proposed) io.out(`    ${p.id}  "${oneLine(p.text, 80)}"${p.session ? `  ${ui.grey(`· from conversation ${str(p.session)}`)}` : ''}\n`);
     io.out(`\n  ${ui.grey(`${form.agent(agent, 'memory', 'accept', '<id>')} · ${form.agent(agent, 'memory', 'dismiss', '<id>')} · … --all`)}\n`);
   }
@@ -63,8 +65,8 @@ export async function memoryAll(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
   // S2-28: Settings › Memory's storage badge, the server's words
   if (r.storageText) io.out(`  ${ui.grey(`Memory: ${r.storageText}`)}\n\n`);
-  io.out(`  ${ui.white('Pending proposals')}  ${ui.grey(`(${r.pending.length})`)}\n`);
-  if (!r.pending.length) io.out(`    ${ui.grey(r.nothingWaiting ?? 'Nothing waiting.')}\n`);
+  io.out(`  ${ui.white(words('memory.pendingProposals', 'cli'))}  ${ui.grey(`(${r.pending.length})`)}\n`);
+  if (!r.pending.length) io.out(`    ${ui.grey(r.nothingWaiting ?? words('memory.nothingWaitingShort', 'cli'))}\n`);
   for (const p of r.pending) io.out(`    ${p.agent}${p.project ? ui.grey(` [${p.project}]`) : ''}  ${p.id}  "${oneLine(p.text, 80)}"  ${ui.grey(`· ${p.src}`)}\n`);
   if (r.pending.length) io.out(`    ${ui.grey(`${form.agent('<name>', 'memory', 'accept|dismiss', '<id>')} · aka memory accept|dismiss --all`)}\n`);
   for (const a of r.agents.filter((x) => (x.memory?.files ?? []).length > 0)) {

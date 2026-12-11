@@ -1,11 +1,11 @@
 // One agent: its parsed file, deleting it, and its tools' packages (api-operations.md §4; capability 8, Agents).
 import type { Client } from './client.js';
 import type { AgentAccess } from '@agentkubeapp/spec';
-
-const enc = encodeURIComponent;
+import * as R from './http/routes.js';
+import type { AgentLastChange } from './http/index.js';
 export type AgentTarget = { kind: string; n?: number; name?: string };
-/** The console's Build › Committed line (capability 8): the file, who and version where the server keeps history, `at` the time shown. */
-export interface AgentLastChange { file: string; by?: string; version?: string; at: string }
+/** The console's Build › Committed line (capability 8): the file, who and version where the server keeps history, `at` the time shown (the shared API layer's shape). */
+export type { AgentLastChange } from './http/index.js';
 /** The console's Delete agent dialog, from the server (capability 8): whether you may delete, its faded title, its words. */
 export interface AgentDeleteView {
   allowed: boolean;
@@ -44,13 +44,10 @@ export interface AgentToolPackages {
 export interface AgentPackagesView { agent: string; packages: AgentToolPackages[]; remove?: { allowed: boolean; title: string } }
 
 /** GET /api/agents/:name. */
-export const agentDetail = (c: Client, name: string) => c.request<AgentDetail>('GET', `/api/agents/${enc(name)}`);
+export const agentDetail = (c: Client, name: string) => R.agent<AgentDetail>(c, name);
 /** DELETE /api/agents/:name: the agent, its conversations, Inbox items and memory (unless kept). */
-export const deleteAgent = (c: Client, name: string, o: { keepMemory?: boolean; keepSessions?: boolean } = {}) => {
-  const q = [o.keepMemory ? 'keepMemory=1' : '', o.keepSessions ? 'keep=sessions' : ''].filter(Boolean).join('&');
-  return c.request<AgentDeleted>('DELETE', `/api/agents/${enc(name)}${q ? `?${q}` : ''}`);
-};
+export const deleteAgent = (c: Client, name: string, o: { keepMemory?: boolean; keepSessions?: boolean } = {}) => R.deleteAgent<AgentDeleted>(c, name, o);
 /** GET /api/agents/:name/packages: the packages its tools bring, installed on the gateway or not. */
-export const agentPackages = (c: Client, name: string) => c.request<AgentPackagesView>('GET', `/api/agents/${enc(name)}/packages`);
+export const agentPackages = (c: Client, name: string) => R.agentPackages<AgentPackagesView>(c, name);
 /** DELETE /api/agents/:name/packages/:tool: removes the record; the gateway removes the unused folder later. */
-export const removeAgentPackages = (c: Client, name: string, tool: string) => c.request<{ ok: boolean }>('DELETE', `/api/agents/${enc(name)}/packages/${enc(tool)}`);
+export const removeAgentPackages = (c: Client, name: string, tool: string) => R.removeAgentPackages<{ ok: boolean }>(c, name, tool);

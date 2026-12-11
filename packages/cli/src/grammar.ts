@@ -49,7 +49,7 @@ export function translate(words: string[], firstWords: ReadonlySet<string>): str
   if (w0 === 'schedule') return fail(`aka agent ${w1 ?? '<name>'} schedules${tail(2)}`);
   if (w0 === 'test' || w0 === 'publish' || w0 === 'promote' || w0 === 'rollback') return fail(`aka agent ${w1 ?? '<name>'} ${w0}${tail(2)}`);
   if (w0 === 'deploy' && w1 && w1 !== 'all') return fail(`aka agent ${w1} deploy${tail(2)}`);
-  if (w0 === 'golive' && w1 && !w1.startsWith('-')) return fail(`aka agent ${w1} golive${tail(2)}`);
+  if (w0 === 'golive' && w1 && !w1.startsWith('-') && w1 !== 'publish' && w1 !== 'unpublish') return fail(`aka agent ${w1} golive${tail(2)}`);
   if (!firstWords.has(w0) && w1 && NAME_FIRST.has(w1)) return fail(`aka agent ${w0} ${w1}${tail(2)}`);
   return words;
 }

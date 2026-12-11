@@ -15,6 +15,15 @@ export function widgetSnippet(agent: string, base: string, access?: { org?: stri
   return `<script src="${base}/w.js" data-agent="${q(agent)}"${attrs}></script>`;
 }
 
+/** The organization id and widget key a snippet carries (the server puts them in only for someone who may read them), so
+ *  the same snippet can be written for another environment or as Inline. */
+export function snippetAccess(snippet: string | null | undefined): { org?: string; key?: string } {
+  const un = (s: string) => s.replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const org = /\bdata-org="([^"]*)"/.exec(snippet ?? '')?.[1];
+  const key = /\bdata-key="([^"]*)"/.exec(snippet ?? '')?.[1];
+  return { ...(org ? { org: un(org) } : {}), ...(key ? { key: un(key) } : {}) };
+}
+
 /** Today's hosted chat page for an agent (the Link snippet). */
 export function hostedPage(agent: string, base: string): string {
   return `${base}/chat/${encodeURIComponent(agent)}`;

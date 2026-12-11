@@ -18,8 +18,9 @@ AgentKubeApp; this page shows some of it.
 | `preview` | Shown as **Coming soon**, not usable. |
 | `off` | Not shown anywhere: no menu entry, no button, no link. |
 
-A flag may have a different state on the hosted service, for example where a feature is self-hosted only. A few flags
-are **pilot** flags: off until a pilot passes, and only the operator of a deployment can turn them on for the pilot.
+A flag may have a different state on the hosted service, for example where a feature is self-hosted only. A flag can
+also be a **pilot** flag: off until a pilot passes, and only the operator of a deployment can turn it on for the pilot.
+No flag is a pilot flag today.
 
 ## Turning a flag off
 
@@ -50,7 +51,7 @@ unknown key, or any other value, is ignored with a warning. The one exception is
 | `projects.multiple` | Several projects per organization: the project switcher, `projects/<slug>/` | on |
 | `tests.suite` | Tests: suite, cases, runs, on the plans that include it | on |
 | `inbox.twoApprover` | Two-approver production approvals | off |
-| `engine.agentRuntime` | The agent runtime choice: AgentKubeApp (`agentkubeapp`) or Claude (`claude`) | off, pilot |
+| `engine.agentRuntime` | The agent runtime choice: AgentKubeApp (`agentkubeapp`) or Claude (`claude`). Claude is the default when it is available | on |
 
 ## Related
 

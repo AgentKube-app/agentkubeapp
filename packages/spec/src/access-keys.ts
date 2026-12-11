@@ -2,6 +2,8 @@
 // for the server (the AccessKeys interface), the console and the CLI. The origin normalising and the duplicate check were the
 // browser's (harness Access.tsx); the server applies them now, with the same words. Key security (step 2, S2-63): the server
 // keeps secret keys sealed, lists every key masked with its id, and revokes by id.
+// Some of the words are entries of the words file (words.ts, section account-keys-teams-gallery); their names here stay.
+import { words } from './words.js';
 
 /** `builder`: the embedded builder's key (`<agent-builder key="…">`): the builder chat and what the element reads to show it,
  *  nothing else. A secret key, shown once, like `mcp` and `api`; an `api` key never reaches the builder.
@@ -58,12 +60,12 @@ export const DEFAULT_KEY_LABEL = 'Key';
 /** A key's label as created: trimmed, the default when empty. */
 export const keyLabelOf = (label: unknown) => String(label ?? '').trim() || DEFAULT_KEY_LABEL;
 /** The Agents column: the agents a key is limited to, or "all". */
-export const keyAgents = (k: { agents: readonly string[] }) => (k.agents.length ? k.agents.join(', ') : 'all');
+export const keyAgents = (k: { agents: readonly string[] }) => (k.agents.length ? k.agents.join(', ') : words('keys.allAgents', 'console'));
 
 /** Create key's refusal when the organization is not set (the console's line beside the faded Create). */
-export const NO_ORG_FOR_KEY = 'Set the organization first (General and profile).';
+export const NO_ORG_FOR_KEY = words('keys.noOrg', 'console');
 /** The server's 400 for the same case (unchanged). */
-export const NO_ORG_FOR_KEY_ERROR = 'set the organization id first (Settings › General)';
+export const NO_ORG_FOR_KEY_ERROR = words('keys.noOrgError', 'console');
 export const KEY_CREATED = 'Key created';
 export const NEW_KEY_TITLE = 'Your new key · shown once';
 export const NEW_KEY_NOTE = 'Copy it now. You won’t see it again.';
@@ -125,7 +127,7 @@ export function embedBuilderSnippet(base: string, o: { agent?: string } = {}): s
   const attrs = [`runtime="${q(base)}"`, `key="${BUILDER_KEY_PLACEHOLDER}"`, o.agent ? `agent="${q(o.agent)}"` : ''].filter(Boolean).join(' ');
   return `<script src="${q(base)}/builder.js"></script>\n<agent-builder ${attrs}></agent-builder>`;
 }
-export const NO_KEYS_YET ='No keys yet. Without a key or a domain restriction, anyone who finds the snippet can open sessions.';
+export const NO_KEYS_YET = words('keys.none', 'console');
 
 /** The enforce switch: the console's warning while it is off, which is what turning it off exposes. */
 export const ENFORCE_OFF_WARNING = 'Domain restrictions are disabled: any site with a key can embed your agents. For development only.';

@@ -2,7 +2,6 @@
 // Organization and members (capability 3): every command calls the one route shape (`/api/org/…`, the same on hosted and
 // self-hosted) or the roles table, as the console's Settings › Teams and groups and Project team do. The roles, labels,
 // merged assignments and refusals are the server's; nothing about roles is worked out here.
-import { readFileSync } from 'node:fs';
 import { table } from '../ui/layout.js';
 import { INVITE_LIST_HELP, inviteMembers, parseInviteList } from '@agentkubeapp/core';
 import { accessView, createGroup, deleteGroup, inviteMember, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type OrgMember, type RolesTableView } from '@agentkubeapp/core';
@@ -13,9 +12,9 @@ import {
   createWidgetToken, widgetTokenEmail, widgetTokenMinutes,
   setEmbedBuilder, embedStatusText, EMBED_NO_ORIGINS,
   rotateEmbedKey, builderEmbedSnippet, BUILDER_PK_NOTE, EMBED_ON_EXPOSES_PK, EMBED_ROTATE_QUESTION, EMBED_ROTATED, EMBED_ROTATE_OWNER_ONLY, EMBED_NO_KEY, TOKEN_AUDIENCES, TOKEN_AUDIENCE_ERROR,
-  setKeyBuilderSignin, keyBuilderSigninText,
+  setKeyBuilderSignin, keyBuilderSigninText, words,
 } from '@agentkubeapp/core';
-import { client, fields, json, noAgent, plural, rows, str, when, type Ctx } from './context.js';
+import { client, confirm, failed, fields, json, noAgent, plural, readLocal, rows, str, when, type Ctx } from './context.js';
 import { padEnd } from '../ui/index.js';
 
 export async function whoami(ctx: Ctx): Promise<number> {
@@ -32,7 +31,7 @@ export async function whoami(ctx: Ctx): Promise<number> {
 
 const MEMBERS_USAGE = 'Usage: aka members [invite <email> --role <role> | invite --file <list.csv> [--role <default>] | remove <email> [--yes] | role <email> <role>[,<role>…]]';
 /** Whether the invitation email went (an older server does not say). */
-const emailNote = (ui: Ctx['ui'], emailed: boolean | undefined) => (emailed === undefined ? '' : ui.grey(emailed ? ' · invitation emailed' : ' · no email sent (email is not set up): tell them to sign in'));
+const emailNote = (ui: Ctx['ui'], emailed: boolean | undefined) => (emailed === undefined ? '' : ui.grey(` · ${words(emailed ? 'members.invitationEmailed' : 'members.noEmailSent', 'cli')}`));
 const INVITE_FILE_USAGE = 'Usage: aka members invite --file <list.csv> [--role <default role>]';
 /** A comma-separated list (`--members a,b`, `qa,viewer`), as typed. */
 const list = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -46,12 +45,12 @@ export async function members(ctx: Ctx): Promise<number> {
     // a list (CSV, or cells pasted from Excel into a text file); --role is the default for a line without one
     if (email || extra.length) throw ctx.usage(INVITE_FILE_USAGE);
     let text: string;
-    try { text = readFileSync(ctx.flags.file, 'utf8'); } catch { throw ctx.usage(`Cannot read ${ctx.flags.file}`); }
+    text = readLocal(ctx, ctx.flags.file);
     const list = parseInviteList(text, ctx.flags.role);
     for (const p of list.problems) io.err(`  ${ui.fail(`Line ${p.line}: ${p.message}`)}\n`);
     if (!list.rows.length) { io.err(`  ${ui.fail('Nobody to invite.')} ${ui.grey(INVITE_LIST_HELP)}\n`); return 1; }
     const done = await inviteMembers(client(ctx), list.rows);
-    for (const d of done) io.out(d.ok ? `  ${ui.ok(`Invited ${d.email} as ${d.role}`)}${emailNote(ui, d.emailed)}\n` : `  ${ui.fail(`${d.email}: ${d.error}`)}\n`);
+    for (const d of done) io.out(d.ok ? `  ${ui.ok(words('members.invitedAs', 'cli', { email: d.email, role: d.role }))}${emailNote(ui, d.emailed)}\n` : `  ${ui.fail(`${d.email}: ${d.error}`)}\n`);
     const failed = done.filter((d) => !d.ok).length + list.problems.length;
     io.out(`  ${ui.grey(`${done.filter((d) => d.ok).length} invited${failed ? `, ${failed} not` : ''}`)}\n`);
     return failed ? 1 : 0;
@@ -60,7 +59,7 @@ export async function members(ctx: Ctx): Promise<number> {
     const role = ctx.flags.role?.trim();
     if (!email || !role || extra.length) throw ctx.usage('Usage: aka members invite <email> --role <role>');
     const a = await inviteMember(client(ctx), email, role);
-    io.out(`  ${ui.ok(`Invited ${email} as ${role}`)}${emailNote(ui, a?.emailed)}\n`);
+    io.out(`  ${ui.ok(words('members.invitedAs', 'cli', { email, role }))}${emailNote(ui, a?.emailed)}\n`);
     return 0;
   }
   if (sub === 'remove') {
@@ -73,13 +72,10 @@ export async function members(ctx: Ctx): Promise<number> {
     const invite = (r.invites ?? []).find((i) => i.email.toLowerCase() === who);
     if (!member && !invite) throw notListed(ctx, email);
     const target = member?.email ?? invite!.email;
-    if (!ctx.flags.yes) {
-      const yes = ((await io.ask(`  ${ui.needs(invite && !member ? `Withdraw the invitation for ${target}?` : `Remove ${target} from the organization?`)} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-      if (yes !== 'y' && yes !== 'yes') { io.out(`  ${ui.grey('Not removed.')}\n`); return 1; }
-    }
+    if (!(await confirm(ctx, words(invite && !member ? 'members.withdrawQuestion' : 'members.removeQuestion', 'cli', { who: target }), { no: 'Not removed.' }))) return 1;
     const done = await removeMember(c, target);
     if (json(ctx, done)) return 0;
-    io.out(`  ${ui.ok(done.removed === 'invite' ? `Withdrew ${target}` : `Removed ${target}`)}\n`);
+    io.out(`  ${ui.ok(words(done.removed === 'invite' ? 'members.withdrew' : 'members.removed', 'cli', { who: target }))}\n`);
     return 0;
   }
   if (sub === 'role') {
@@ -89,7 +85,7 @@ export async function members(ctx: Ctx): Promise<number> {
     if (json(ctx, done)) return 0;
     // the labels as the server sends them (a member's; an invitation's answer carries none)
     const now = done.member?.labels ?? done.invite?.labels ?? [];
-    io.out(`  ${ui.ok(`Saved the roles of ${email}`)}${now.length ? ` ${ui.grey(`· ${now.join(', ')}`)}` : ''}\n`);
+    io.out(`  ${ui.ok(words('members.rolesSaved', 'cli', { who: email }))}${now.length ? ` ${ui.grey(`· ${now.join(', ')}`)}` : ''}\n`);
     return 0;
   }
   if (sub) throw ctx.usage(MEMBERS_USAGE);
@@ -97,11 +93,11 @@ export async function members(ctx: Ctx): Promise<number> {
   if (json(ctx, r)) return 0;
   const people = r.members ?? [];
   const invites = r.invites ?? [];
-  if (!people.length && !invites.length) { io.out('  No members yet.\n'); return 0; }
+  if (!people.length && !invites.length) { io.out(`  ${words('members.none', 'cli')}\n`); return 0; }
   const label = (m: { role: string; labels?: string[] }) => (m.labels?.length ? m.labels.join(', ') : m.role);
   io.out(`${table(ui, [{ head: 'PERSON', style: ui.white }, { head: 'ROLES' }, { head: 'STATUS', style: ui.grey }], [
     ...people.map((m) => [m.email, label(m), 'member']),
-    ...invites.map((i) => [i.email, label(i), `invited${i.at ? ` ${when(i.at)}` : ''}`]),
+    ...invites.map((i) => [i.email, label(i), `${words('members.inviteStatus', 'cli')}${i.at ? ` ${when(i.at)}` : ''}`]),
   ]).join('\n')}\n`);
   return 0;
 }
@@ -117,7 +113,7 @@ export async function groups(ctx: Ctx): Promise<number> {
     if (!name || !roles.length) throw ctx.usage('Usage: aka groups create <name> --role <role>[,<role>…] [--members <email>,…]');
     const done = await createGroup(client(ctx), { name, members: list(ctx.flags.members), roles });
     if (json(ctx, done)) return 0;
-    io.out(`  ${ui.ok(`Created ${done.group.name}`)} ${ui.grey(`· ${done.group.id} · ${plural(done.group.members.length, 'member')} · ${(done.group.labels ?? done.group.roles).join(', ')}`)}\n`);
+    io.out(`  ${ui.ok(words('groups.created', 'cli', { name: done.group.name }))} ${ui.grey(`· ${done.group.id} · ${plural(done.group.members.length, 'member')} · ${(done.group.labels ?? done.group.roles).join(', ')}`)}\n`);
     return 0;
   }
   if (sub === 'delete') {
@@ -125,13 +121,10 @@ export async function groups(ctx: Ctx): Promise<number> {
     if (!id || extra.length) throw ctx.usage('Usage: aka groups delete <id> [--yes]');
     const c = client(ctx);
     const { group } = await orgGroup(c, id);
-    if (!ctx.flags.yes) {
-      const yes = ((await io.ask(`  ${ui.needs(`Delete the group ${group.name}? Its members lose the roles it gives.`)} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-      if (yes !== 'y' && yes !== 'yes') { io.out(`  ${ui.grey('Not deleted.')}\n`); return 1; }
-    }
+    if (!(await confirm(ctx, words('groups.deleteQuestion', 'cli', { name: group.name }), { no: 'Not deleted.' }))) return 1;
     const done = await deleteGroup(c, group.id);
     if (json(ctx, done)) return 0;
-    io.out(`  ${ui.ok(`Deleted ${group.name}`)}\n`);
+    io.out(`  ${ui.ok(words('groups.deleted', 'cli', { name: group.name }))}\n`);
     return 0;
   }
   if (sub === 'add' || sub === 'remove') {
@@ -146,16 +139,16 @@ export async function groups(ctx: Ctx): Promise<number> {
     const next = sub === 'add' ? (has ? group.members : [...group.members, email.trim()]) : group.members.filter((m) => m.toLowerCase() !== who);
     const done = await updateGroup(c, group.id, { members: next });
     if (json(ctx, done)) return 0;
-    io.out(`  ${ui.ok(`Saved ${done.group.name}`)} ${ui.grey(`· ${plural(done.group.members.length, 'member')}`)}\n`);
+    io.out(`  ${ui.ok(words('groups.saved', 'cli', { name: done.group.name }))} ${ui.grey(`· ${plural(done.group.members.length, 'member')}`)}\n`);
     return 0;
   }
   if (sub) throw ctx.usage(GROUPS_USAGE);
   const r = await orgGroups(client(ctx));
   if (json(ctx, r)) return 0;
   const gs = r.groups ?? [];
-  if (!gs.length) { io.out(`  No groups yet. ${ui.grey('Create one with aka groups create <name> --role <role>.')}\n`); return 0; }
-  io.out(`${table(ui, [{ head: 'GROUP', style: ui.white }, { head: 'ID', style: ui.grey }, { head: 'MEMBERS', style: ui.grey }, { head: 'ROLES' }],
-    gs.map((g) => [g.name, [g.id, g.source && g.source !== 'local' ? g.source : ''].filter(Boolean).join(' · '), String(g.members.length), (g.labels ?? g.roles).join(', ') || 'no roles'])).join('\n')}\n`);
+  if (!gs.length) { io.out(`  ${words('groups.none', 'cli')} ${ui.grey('Create one with aka groups create <name> --role <role>.')}\n`); return 0; }
+  io.out(`${table(ui, [{ head: 'GROUP', style: ui.white }, { head: 'ID', style: ui.grey }, { head: 'MEMBERS', style: ui.grey }, { head: words('groups.rolesColumn', 'cli') }],
+    gs.map((g) => [g.name, [g.id, g.source && g.source !== 'local' ? g.source : ''].filter(Boolean).join(' · '), String(g.members.length), (g.labels ?? g.roles).join(', ') || words('groups.noRoles', 'cli')])).join('\n')}\n`);
   return 0;
 }
 
@@ -177,7 +170,7 @@ export async function roles(ctx: Ctx): Promise<number> {
     io.out(fields(ui, [
       ['Organization', (m.labels ?? []).join(', ') || '—'],
       [`Project ${project}`, projectLabels.join(', ') || '—'],
-      ['Through groups', (m.viaGroups ?? []).map((v) => `${v.labels.join(', ')} from ${v.group}`).join('; ') || '—'],
+      [words('members.throughGroups', 'cli'), (m.viaGroups ?? []).map((v) => `${v.labels.join(', ')} from ${v.group}`).join('; ') || '—'],
       [`In ${project}`, (m.directLabels ?? []).join(', ') || '—'],
     ]));
     return 0;
@@ -195,7 +188,7 @@ export function matrixText(ui: Ctx['ui'], t: RolesTableView): string {
   const head = t.sections.map((s) => s.slice(0, 3).padEnd(4)).join('');
   let out = `  ${padEnd(ui.grey('Role'), w)}${ui.grey(head.trimEnd())}\n`;
   for (const r of t.roles) out += `  ${padEnd(ui.white(r.label), w)}${r.cells.map((c) => padEnd(c === '---' ? ui.grey(c) : c, 4)).join('').trimEnd()}\n`;
-  out += `  ${ui.grey(`Columns: ${t.sections.join(' · ')}. r read, w write, d delete.`)}\n`;
+  out += `  ${ui.grey(`Columns: ${t.sections.join(' · ')}. ${words('roles.legend', 'cli')}.`)}\n`;
   return out;
 }
 
@@ -221,10 +214,10 @@ export async function keys(ctx: Ctx): Promise<number> {
   const list = (r.keys ?? []).map(listed);
   if (json(ctx, { keys: list })) return 0;
   // capability 22: the console's tab is "API keys"
-  if (!list.length) { ctx.io.out(`  No API keys. ${ctx.ui.grey('Create one in Settings › API keys.')}\n`); return 0; }
+  if (!list.length) { ctx.io.out(`  ${words('keys.none', 'cli')} ${ctx.ui.grey(words('keys.noneHint', 'cli'))}\n`); return 0; }
   const { ui } = ctx;
-  ctx.io.out(`${table(ui, [{ head: 'KEY', style: ui.white }, { head: 'SCOPE' }, { head: 'VALUE', style: ui.grey }, { head: 'CREATED', style: ui.grey }, { head: 'AGENTS · ID' }],
-    list.map((k) => [k.label || k.id, scopeWords(k.scopes), k.masked ?? '', k.created ? day(k.created) : '', [k.agents.join(', ') || 'all agents', k.id, ...(k.builder_signin ? ['builder sign-in'] : [])].join(' · ')])).join('\n')}\n`);
+  ctx.io.out(`${table(ui, [{ head: words('keys.col.label', 'cli'), style: ui.white }, { head: words('keys.col.scopes', 'cli') }, { head: 'VALUE', style: ui.grey }, { head: words('keys.col.created', 'cli'), style: ui.grey }, { head: words('keys.col.agents', 'cli') }],
+    list.map((k) => [k.label || k.id, scopeWords(k.scopes), k.masked ?? '', k.created ? day(k.created) : '', [k.agents.join(', ') || words('keys.allAgents', 'cli'), k.id, ...(k.builder_signin ? [words('keys.col.builderSignin', 'cli')] : [])].join(' · ')])).join('\n')}\n`);
   return 0;
 }
 
@@ -253,17 +246,6 @@ function keysRefused(ctx: Ctx, may: KeysAllowed | undefined): boolean {
   if (!may || may.allowed) return false;
   ctx.io.err(`${ctx.ui.fail(may.title)}\n`);
   return true;
-}
-/** A refused or failed write: the server's text (exit 1). */
-function keysFailed(ctx: Ctx, e: unknown): number {
-  if (!(e instanceof ApiError) || e.status === 401) throw e;
-  ctx.io.err(`${ctx.ui.fail(e.message)}\n`);
-  return 1;
-}
-/** y/N; true for y. */
-async function yes(ctx: Ctx, question: string): Promise<boolean> {
-  const a = ((await ctx.io.ask(`  ${ctx.ui.needs(question)} ${ctx.ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-  return a === 'y' || a === 'yes';
 }
 
 /** Create key: the form's Label, Scopes (widget unless named) and Agents (none = all); the value is printed once. */
@@ -299,17 +281,17 @@ async function keysCreate(ctx: Ctx): Promise<number> {
   const warning = full && days?.days ? fullKeyWarning(fullKeyExpiry(days.days)) : typed.includes('all') ? ALL_SCOPES_WARNING : null;
   if (warning && !ctx.flags.yes) {
     io.out(`  ${full ? ui.red(warning) : ui.amber(warning)}\n`);
-    if (!(await yes(ctx, 'Create this key?'))) { io.out(`  ${ui.grey('Not created.')}\n`); return 1; }
+    if (!(await confirm(ctx, 'Create this key?', { no: 'Not created.' }))) return 1;
   }
   let r;
-  try { r = await createAccessKey(c, { label: (ctx.flags.label ?? '').trim(), scopes, agents, ...(teams.length ? { teams } : {}), ...(full && days?.days ? { expires_days: days.days } : {}) }); } catch (e) { return keysFailed(ctx, e); }
+  try { r = await createAccessKey(c, { label: (ctx.flags.label ?? '').trim(), scopes, agents, ...(teams.length ? { teams } : {}), ...(full && days?.days ? { expires_days: days.days } : {}) }); } catch (e) { return failed(ctx, e); }
   // S2-63: every key made, its value printed this once (two when a widget scope and a secret one were asked for)
   const made = r.new_keys?.length ? r.new_keys : [r.key];
   if (json(ctx, { key: r.key, new_keys: made })) return 0;
   io.out(`  ${ui.white(NEW_KEY_TITLE)}\n`);
   for (const k of made) io.out(`  ${made.length > 1 ? `${ui.grey(`${scopeWords(k.scopes)}:`)} ` : ''}${str(k.key)}\n`);
   io.out(`  ${ui.grey(NEW_KEY_NOTE)}\n`);
-  for (const k of made) io.out(`  ${ui.ok(KEY_CREATED)} ${ui.grey(`· ${str(k.label)} · ${scopeWords(k.scopes)} · ${(k.agents ?? []).join(', ') || 'all agents'} · ${str(k.id)}${(k as { expires?: unknown }).expires ? ` · expires ${str((k as { expires?: unknown }).expires)}` : ''}`)}\n`);
+  for (const k of made) io.out(`  ${ui.ok(KEY_CREATED)} ${ui.grey(`· ${str(k.label)} · ${scopeWords(k.scopes)} · ${(k.agents ?? []).join(', ') || words('keys.allAgents', 'cli')} · ${str(k.id)}${(k as { expires?: unknown }).expires ? ` · expires ${str((k as { expires?: unknown }).expires)}` : ''}`)}\n`);
   return 0;
 }
 
@@ -330,9 +312,9 @@ async function keysRevoke(ctx: Ctx): Promise<number> {
   const label = str(found[0].label) || which;
   if (!ctx.flags.yes) {
     io.out(`  ${revokeKeyQuestion(label)}\n`);
-    if (!(await yes(ctx, 'Revoke?'))) { io.out(`  ${ui.grey('Not revoked.')}\n`); return 1; }
+    if (!(await confirm(ctx, 'Revoke?', { no: 'Not revoked.' }))) return 1;
   }
-  try { await revokeAccessKey(c, str(found[0].id)); } catch (e) { return keysFailed(ctx, e); }
+  try { await revokeAccessKey(c, str(found[0].id)); } catch (e) { return failed(ctx, e); }
   if (json(ctx, { revoked: label, id: str(found[0].id) })) return 0;
   io.out(`  ${ui.ok(revokedKeyText(label))}\n`);
   return 0;
@@ -355,7 +337,7 @@ async function keysBuilderSignin(ctx: Ctx): Promise<number> {
   const id = str(found[0].id);
   const label = str(found[0].label) || id;
   let r;
-  try { r = await setKeyBuilderSignin(c, id, op === 'on'); } catch (e) { return keysFailed(ctx, e); }
+  try { r = await setKeyBuilderSignin(c, id, op === 'on'); } catch (e) { return failed(ctx, e); }
   if (json(ctx, { id, label, builder_signin: r.key?.builder_signin === true })) return 0;
   io.out(`  ${ui.ok(keyBuilderSigninText(label, op === 'on'))}\n`);
   return 0;
@@ -384,7 +366,7 @@ async function keysToken(ctx: Ctx): Promise<number> {
     if (unknown) throw noAgent(ctx, unknown, names);
   }
   let r;
-  try { r = await createWidgetToken(client(ctx), { email, ...(agents.length ? { agents } : {}), ttl: ttl.minutes, ...(audience === 'builder' ? { audience: 'builder' as const } : {}) }); } catch (e) { return keysFailed(ctx, e); }
+  try { r = await createWidgetToken(client(ctx), { email, ...(agents.length ? { agents } : {}), ttl: ttl.minutes, ...(audience === 'builder' ? { audience: 'builder' as const } : {}) }); } catch (e) { return failed(ctx, e); }
   if (json(ctx, r)) return 0;
   if (audience === 'builder') {
     io.out(`  ${ui.white(`Builder token for ${r.email} · shown once`)}\n`);
@@ -392,9 +374,10 @@ async function keysToken(ctx: Ctx): Promise<number> {
     io.out(`  ${ui.grey(`Expires ${r.expires} (${r.ttl} min). Pass it to the embedded builder: token="…" or element.identify(token); it opens the builder only, as ${r.email} with their own role.`)}\n`);
     return 0;
   }
-  io.out(`  ${ui.white(`Widget token for ${r.email} · shown once`)}\n`);
+  // the console's "Test the widget as yourself" shows the same lines (words section s4b)
+  io.out(`  ${ui.white(words('widgetToken.shownOnce', 'cli', { email: r.email }))}\n`);
   io.out(`  ${r.token}\n`);
-  io.out(`  ${ui.grey(`Expires ${r.expires} (${r.ttl} min) · ${r.agents.length ? r.agents.join(', ') : 'all agents'}. Pass it to the widget: data-token="…" or AgentKube.identify(token).`)}\n`);
+  io.out(`  ${ui.grey(words('widgetToken.expires', 'cli', { expires: r.expires, ttl: r.ttl, agents: r.agents.length ? r.agents.join(', ') : words('keys.allAgents', 'cli') }))}\n`);
   return 0;
 }
 
@@ -410,7 +393,7 @@ async function keysOrigins(ctx: Ctx): Promise<number> {
     const origins = v.allowed_origins ?? [];
     if (!origins.length) io.out(`  ${ui.grey(NO_ORIGINS_YET)}\n`);
     // S2-69: the date the server keeps (origins_added), as the console's Added column; "—" for origins added before it was kept
-    else io.out(`${table(ui, [{ head: 'ALLOWED ORIGIN', style: ui.white }, { head: 'ADDED', style: ui.grey }, { head: 'USED BY', style: ui.grey }], origins.map((o) => [o, day(v.origins_added?.[o]), ORIGIN_USED_BY])).join('\n')}\n`);
+    else io.out(`${table(ui, [{ head: words('origins.col.origin', 'cli'), style: ui.white }, { head: words('origins.col.added', 'cli'), style: ui.grey }, { head: words('origins.col.usedBy', 'cli'), style: ui.grey }], origins.map((o) => [o, day(v.origins_added?.[o]), ORIGIN_USED_BY])).join('\n')}\n`);
     const on = v.enforce_origins !== false;
     io.out(`\n${fields(ui, [['Domain restrictions', on ? ui.green('on') : ui.amber('off')]])}`);
     if (!on) io.out(`  ${ui.needs(ENFORCE_OFF_WARNING)}\n`);
@@ -423,7 +406,7 @@ async function keysOrigins(ctx: Ctx): Promise<number> {
     const v = await keysView(c);
     if (keysRefused(ctx, op === 'add' ? v.can?.addOrigin : v.can?.removeOrigin)) return 1;
     let r;
-    try { r = op === 'add' ? await addAccessOrigin(c, arg) : await removeAccessOrigin(c, arg); } catch (e) { return keysFailed(ctx, e); }
+    try { r = op === 'add' ? await addAccessOrigin(c, arg) : await removeAccessOrigin(c, arg); } catch (e) { return failed(ctx, e); }
     if (json(ctx, { origin: r.origin, allowed_origins: r.allowed_origins })) return 0;
     io.out(`  ${ui.ok(op === 'add' ? addedOriginText(r.origin) : removedOriginText(r.origin))}\n`);
     return 0;
@@ -436,10 +419,10 @@ async function keysOrigins(ctx: Ctx): Promise<number> {
     if (on === (v.enforce_origins !== false)) { io.out(`  ${ui.grey(`Domain restrictions are already ${arg}.`)}\n`); return 0; }
     if (!on && !ctx.flags.yes) {
       io.out(`  ${ui.needs(ENFORCE_OFF_EXPOSES)}\n`);
-      if (!(await yes(ctx, 'Disable domain restrictions?'))) { io.out(`  ${ui.grey('Not changed.')}\n`); return 1; }
+      if (!(await confirm(ctx, 'Disable domain restrictions?', { no: 'Not changed.' }))) return 1;
     }
     let r;
-    try { r = await setEnforceOrigins(c, on); } catch (e) { return keysFailed(ctx, e); }
+    try { r = await setEnforceOrigins(c, on); } catch (e) { return failed(ctx, e); }
     if (json(ctx, { enforce_origins: r.enforce_origins !== false })) return 0;
     io.out(`  ${ui.ok(enforceStatusText(on))}\n`);
     return 0;
@@ -471,15 +454,15 @@ async function keysEmbed(ctx: Ctx): Promise<number> {
     if (!v.embed_key) { io.err(`${ui.fail(EMBED_NO_KEY)}\n`); return 1; }
     if (!ctx.flags.yes) {
       io.out(`  ${ui.needs(EMBED_ROTATE_QUESTION)}\n`);
-      if (!(await yes(ctx, 'Rotate the public key?'))) { io.out(`  ${ui.grey('Not rotated.')}\n`); return 1; }
+      if (!(await confirm(ctx, 'Rotate the public key?', { no: 'Not rotated.' }))) return 1;
     }
     let r;
     try { r = await rotateEmbedKey(c); } catch (e) {
       if (e instanceof ApiError && e.status === 403) { io.err(`${ui.fail(EMBED_ROTATE_OWNER_ONLY)}\n`); return 1; }
-      return keysFailed(ctx, e);
+      return failed(ctx, e);
     }
     if (json(ctx, { rotated: true, embed_key: r.embed_key })) return 0;
-    io.out(`  ${ui.ok(EMBED_ROTATED)}\n${fields(ui, [['Public key', r.embed_key || '—']])}  ${ui.grey('Update your pages: aka keys embed snippet')}\n`);
+    io.out(`  ${ui.ok(EMBED_ROTATED)}\n${fields(ui, [['Public key', r.embed_key || '—']])}  ${ui.grey(words('embed.updatePages', 'cli'))}\n`);
     return 0;
   }
   if (op === 'on' || op === 'off') {
@@ -488,10 +471,10 @@ async function keysEmbed(ctx: Ctx): Promise<number> {
     if (want === on) { if (json(ctx, { embed_builder: on })) return 0; io.out(`  ${ui.grey(`${embedStatusText(on)} already.`)}\n`); return 0; }
     if (want && !ctx.flags.yes) {
       io.out(`  ${ui.needs(EMBED_ON_EXPOSES_PK)}\n`);
-      if (!(await yes(ctx, 'Embed the builder on your allowed origins?'))) { io.out(`  ${ui.grey('Not changed.')}\n`); return 1; }
+      if (!(await confirm(ctx, 'Embed the builder on your allowed origins?', { no: 'Not changed.' }))) return 1;
     }
     let r;
-    try { r = await setEmbedBuilder(c, want); } catch (e) { return keysFailed(ctx, e); }
+    try { r = await setEmbedBuilder(c, want); } catch (e) { return failed(ctx, e); }
     if (json(ctx, { embed_builder: r.embed_builder === true })) return 0;
     io.out(`  ${ui.ok(embedStatusText(r.embed_builder === true))}\n`);
     if (want && !origins.length) io.out(`  ${ui.needs(EMBED_NO_ORIGINS)}\n`);

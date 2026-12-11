@@ -1,7 +1,7 @@
 // Work package 2-1a: `aka agent-types [<type>]` (the agent types the builder chooses from, AgentTypes) and
 // `aka engine settings` (Settings › Engine › Orchestration's rows, EngineSettings). Read-only, as the console: the files
 // (agent-types/<type>.md, engine-settings.yaml, runtime.yaml) are edited in the repository.
-import { agentTypeView, agentTypesList, engineRuntimeView, engineSettingsView, orchestrationCostLine, setEngineRuntime } from '@agentkubeapp/core';
+import { agentTypeView, agentTypesList, engineRuntimeView, engineSettingsView, orchestrationCostLine, setEngineRuntime, words } from '@agentkubeapp/core';
 import { client, fields, json, type Ctx } from './context.js';
 
 const TYPES_USAGE = 'Usage: aka agent-types [<type>] [--json]';
@@ -16,7 +16,7 @@ export async function agentTypes(ctx: Ctx): Promise<number> {
     const t = await agentTypeView(client(ctx), type);
     if (json(ctx, t)) return 0;
     io.out(`  ${ui.white(t.type)}  ${t.title}${t.status ? `  ${ui.grey(`(${t.status})`)}` : ''}\n  ${t.summary}\n\n`);
-    io.out(fields(ui, [['Must have', t.requires], ['New project', t.projectType ?? '—'], ['From', t.path]]));
+    io.out(fields(ui, [[words('agentType.mustHave', 'cli'), t.requires], [words('agentType.newProject', 'cli'), t.projectType ?? '—'], [words('agentType.from', 'cli'), t.path]]));
     for (const s of SECTIONS) {
       const body = (t.sections[s] ?? '').trim();
       if (body) io.out(`\n  ${ui.white(s)}\n${body.split('\n').map((l) => `  ${l}`).join('\n')}\n`);

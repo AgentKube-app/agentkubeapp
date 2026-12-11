@@ -14,15 +14,18 @@ import { nextLine, table } from '../ui/layout.js';
 import { form } from '../grammar.js';
 import { usageOf } from '../commands.js';
 import {
-  ApiError, INBOX_FILTERS, closeInboxItem, handBackInboxItem, inboxHandlingText, inboxItem, inboxList, inboxPickerOf, inboxTookOverText, isInboxFilter, pickInboxItem, readInboxItem, replyInboxItem,
-  type InboxItemDetail, type InboxItemInfo, type InboxListInfo, type InboxThreadInfo,
+  ApiError, INBOX_FILTERS, WORDS, closeInboxItem, decideInboxItem, handBackInboxItem, inboxFiles, inboxHandlingText, inboxItem, inboxList, inboxPickerOf, inboxTookOverText, isInboxFilter, pickInboxItem, readInboxItem, replyInboxItem, words,
+  type InboxItemDetail, type InboxItemInfo, type InboxListInfo, type InboxThreadInfo, type WordKey,
 } from '@agentkubeapp/core';
 import { renderMarkdown } from '../ui/index.js';
-import { client, json, shortWhen, str, when, type Ctx } from './context.js';
+import { client, json, plural, shortWhen, str, when, type Ctx } from './context.js';
 
 const USAGE = usageOf('inbox', 'inbox item', 'inbox reply', 'inbox handback', 'inbox close');
 const HANDBACK_USAGE = usageOf('inbox handback');
 const SUBS = new Set(['reply', 'handback', 'close']);
+
+/** An item's state or type as the CLI prints it (the words file's CLI wording: the raw value); another value as it is. */
+const said = (kind: 'state' | 'type', v: unknown): string => { const k = `inbox.${kind}.${str(v)}`; return k in WORDS ? words(k as WordKey, 'cli') : str(v); };
 
 /** The person the Inbox is for: the signed-in email (the console's `as`). */
 const asOf = (ctx: Ctx) => ctx.cfg.email ?? '';
@@ -41,6 +44,11 @@ async function acting(ctx: Ctx, fn: () => Promise<number>): Promise<number> {
 
 export async function inbox(ctx: Ctx): Promise<number> {
   const [, sub, ...rest] = ctx.words;
+  // step 3B: `aka inbox files <id>`
+  if (sub === 'files' && rest.length) {
+    if (rest.length > 1) throw ctx.usage(usageOf('inbox files'));
+    return await inboxFileList(ctx, rest[0]);
+  }
   if (sub !== undefined && SUBS.has(sub)) {
     const [id, ...more] = rest;
     if (!id) throw ctx.usage(`Usage: ${sub === 'reply' ? 'aka inbox reply <id> <text>' : sub === 'handback' ? 'aka inbox handback <id> [note] | aka inbox handback <id> --step <n>' : 'aka inbox close <id>'}`);
@@ -64,13 +72,13 @@ async function list(ctx: Ctx): Promise<number> {
   const l: InboxListInfo = await inboxList(client(ctx), asOf(ctx), filter, search || undefined);
   if (json(ctx, { items: l.items, ...(l.counts ? { counts: l.counts } : {}) })) return 0;
   if (l.counts) io.out(`${INBOX_FILTERS.map(([f, label]) => (f === filter ? ui.white(`${label} ${l.counts![f]}`) : ui.grey(`${label} ${l.counts![f]}`))).join(ui.grey(' · '))}\n\n`);
-  if (!l.items.length) io.out(search && !(l.counts?.all ?? 0) ? `${ui.grey(`No results for “${search}”. Try another word, or clear the search.`)}\n` : filter === 'all' ? 'Nothing waiting.\n' : `${ui.grey(`No ${INBOX_FILTERS.find(([f]) => f === filter)![1].toLowerCase()} items.`)}\n`);
+  if (!l.items.length) io.out(search && !(l.counts?.all ?? 0) ? `${ui.grey(`${words('inbox.noResults', 'cli', { q: search })}. ${words('inbox.noResultsHint', 'cli')}`)}\n` : filter === 'all' ? `${words('inbox.nothingWaiting', 'cli')}\n` : `${ui.grey(`${words('inbox.noFilterItems', 'cli', { filter: INBOX_FILTERS.find(([f]) => f === filter)![1].toLowerCase() })}.`)}\n`);
   // S2-08 (step 2-2): the console row's title (the server's), the reason on an older server
   // a table under headings; the title wraps under its column, never cut
   if (l.items.length) {
     io.out(`${table(ui, [{ head: 'ID', style: ui.white }, { head: 'STATE', style: ui.grey }, { head: 'AGENT' }, { head: 'TEAM', style: ui.grey }, { head: 'WHAT' }],
-      l.items.map((it) => [str(it.id), str(it.state), str(it.agent), str(it.teamName ?? it.team), str(it.title ?? it.reason)])).join('\n')}\n`);
-    io.out(`\n${nextLine(ui, ['Open one', 'aka inbox <id>'], ['Take it', form.inbox('pick', '<id>')], ['Approve', form.inbox('approve', '<id>')])}\n`);
+      l.items.map((it) => [str(it.id), said('state', it.state), str(it.agent), str(it.teamName ?? it.team), str(it.title ?? it.reason)])).join('\n')}\n`);
+    io.out(`\n${nextLine(ui, ['Open one', 'aka inbox <id>'], [words('inbox.takeOver', 'cli'), form.inbox('pick', '<id>')], ['Approve', form.inbox('approve', '<id>')])}\n`);
   }
   return 0;
 }
@@ -101,22 +109,22 @@ async function show(ctx: Ctx, id: string): Promise<number> {
   if (json(ctx, v)) return 0;
   const me = asOf(ctx).trim().toLowerCase();
   const size = v.teamSize;
-  let out = `  ${ui.white(it.id)}  ${str(it.state)}  ${str(it.type)}  ${str(it.agent)}  ${str(it.teamName ?? it.team)}\n`;
+  let out = `  ${ui.white(it.id)}  ${said('state', it.state)}  ${said('type', it.type)}  ${str(it.agent)}  ${str(it.teamName ?? it.team)}\n`;
   if (it.title) out += `  ${ui.white(str(it.title))}\n`;
-  out += `  ${ui.grey(`To: ${str(it.teamName || it.team)}${size ? ` (${size} member${size === 1 ? '' : 's'})` : ''}`)}\n`;
+  out += `  ${ui.grey(`To: ${str(it.teamName || it.team)}${size ? ` (${plural(size, 'member')})` : ''}`)}\n`;
   if (it.reason) out += `  ${ui.grey(str(it.reason))}\n`;
   // S2-08 (step 2-2): the facts the conversation captured, as the console's Facts list on the item
   if (it.facts?.length) out += `  ${ui.white('Facts')}\n${it.facts.map((f) => `    ${ui.grey(`${f.name}:`)} ${f.value}\n`).join('')}`;
   if (it.status === 'picked' && it.pickedBy && it.pickedBy !== me) out += `  ${ui.amber(inboxHandlingText(it.pickedByName || it.pickedBy))}\n`;
   out += '\n';
-  if (!v.session) out += `  ${ui.grey('The conversation is no longer kept.')}\n`;
+  if (!v.session) out += `  ${ui.grey(words('inbox.noLongerKept', 'cli'))}\n`;
   else out += threadLines(ctx, v.thread ?? []);
   // a done item: the console's outcome line under the thread (the server's words; the time as the console writes it), then
   // the private note the console shows with it
   if (v.outcome) {
     const at = shortWhen(v.outcome.at);
     out += `\n  ${ui.grey(`${v.outcome.text}${at ? ` · ${at}` : ''}`)}\n`;
-    if (it.note) out += `  ${ui.grey(`Private note to ${str(it.agent)}: ${it.note}`)}\n`;
+    if (it.note) out += `  ${ui.grey(words('inbox.privateNote', 'cli', { agent: str(it.agent), note: it.note }))}\n`;
   }
   const files = v.files ?? [];
   if (files.length) out += `\n  ${ui.white('Files')} ${ui.grey(String(files.length))}\n${files.map((f) => `    ${f.name}${f.from ? ` ${ui.grey(`· ${f.from}`)}` : ''}\n`).join('')}`;
@@ -148,7 +156,7 @@ async function handBack(ctx: Ctx, id: string, note: string): Promise<number> {
     const r = await handBackInboxItem(client(ctx), id, asOf(ctx), { ...(step !== undefined ? { step } : {}), ...(note ? { note } : {}) });
     if (json(ctx, r)) return 0;
     // C9 (step 2-2): the step by its name, and the other steps a hand back can choose (--step), as the console's step picker
-    ctx.io.out(`Handed back ${id} to ${str(r.item.agent)} at step ${str(r.session.step)}${r.stepName ? ` · ${r.stepName}` : ''}.\n`);
+    ctx.io.out(`${words('inbox.handedBack', 'cli', { id, agent: str(r.item.agent), step: str(r.session.step), stepName: r.stepName ? ` · ${r.stepName}` : '' })}\n`);
     const others = (r.steps ?? []).filter((x) => x.n !== r.session.step);
     if (step === undefined && others.length) ctx.io.out(`  ${ctx.ui.grey(`To resume at another step: aka inbox handback <id> --step <n> (${others.map((x) => `${x.n} ${x.name}`).join(' · ')})`)}\n`);
     return 0;
@@ -159,7 +167,7 @@ async function close(ctx: Ctx, id: string): Promise<number> {
   return acting(ctx, async () => {
     const r = await closeInboxItem(client(ctx), id, asOf(ctx));
     if (json(ctx, r)) return 0;
-    ctx.io.out(`Closed ${id}.\n`);
+    ctx.io.out(`${words('inbox.closed', 'cli', { id })}\n`);
     return 0;
   });
 }
@@ -170,8 +178,8 @@ export async function pick(ctx: Ctx): Promise<number> {
   if (!id) throw ctx.usage(usageOf('pick'));
   ctx.needSignIn();
   return acting(ctx, async () => {
-    await ctx.sdk().pick(id, asOf(ctx));
-    ctx.io.out(`Picked ${id}.\n`);
+    await pickInboxItem(client(ctx), id, asOf(ctx));
+    ctx.io.out(`${words('inbox.pickedUp', 'cli', { id })}\n`);
     return 0;
   });
 }
@@ -183,8 +191,19 @@ export async function decide(ctx: Ctx): Promise<number> {
   if (!id) throw ctx.usage(`Usage: aka ${w0} <id> [note]`);
   ctx.needSignIn();
   return acting(ctx, async () => {
-    await ctx.sdk().decide(id, asOf(ctx), w0 === 'approve' ? 'approved' : 'changes', note || undefined);
-    ctx.io.out(w0 === 'approve' ? `Approved ${id}.\n` : `Requested changes on ${id}.\n`);
+    await decideInboxItem(client(ctx), id, asOf(ctx), w0 === 'approve' ? 'approved' : 'changes', note || undefined);
+    ctx.io.out(`${words(w0 === 'approve' ? 'inbox.approved' : 'inbox.changesRequested', 'cli', { id })}\n`);
     return 0;
   });
+}
+
+/** Step 3B: `aka inbox files <id>`, the conversation's files as the console's Inbox lists them under the review files (the
+ *  server's list: the conversation's, else the hand-off's, newest first). */
+async function inboxFileList(ctx: Ctx, id: string): Promise<number> {
+  const { ui, io } = ctx;
+  const list = await inboxFiles(client(ctx), id, asOf(ctx));
+  if (json(ctx, { files: list })) return 0;
+  if (!list.length) { io.out(`  ${words('files.none', 'cli')}\n`); return 0; }
+  io.out(`  ${ui.grey(words('inbox.files.all', 'cli'))}\n${table(ui, [{ head: 'NAME', style: ui.white }, { head: 'FROM', style: ui.grey }, { head: 'TYPE', style: ui.grey }], list.map((f) => [str(f.name), str(f.from), str(f.type)])).join('\n')}\n`);
+  return 0;
 }

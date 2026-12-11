@@ -2,6 +2,7 @@
 // person's items, their counts (the console's chips and badge), an item's thread and files, and every rule (who may pick,
 // reply, hand back, decide or close, and the refusals) are the server's; nothing is worked out here.
 import type { Client } from './client.js';
+import * as R from './http/routes.js';
 
 export { INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, INBOX_APPROVAL_WAIT, inboxApprovalWaitText, INBOX_APPROVAL_QUEUED, type InboxFilter } from '@agentkubeapp/spec';
 import { INBOX_FILTER_QUERY, type InboxFilter } from '@agentkubeapp/spec';
@@ -37,24 +38,30 @@ export interface InboxItemDetail {
   [k: string]: unknown;
 }
 
-const enc = encodeURIComponent;
-const asQ = (as: string) => `as=${enc(as)}`;
 /** The person's Inbox, with a console filter (All, For me, Team, Done) as the console sends it. */
 export function inboxList(c: Client, as: string, filter: InboxFilter = 'all', search?: string) {
   const f = INBOX_FILTER_QUERY[filter];
   // the console's order: the search (?q=), then the filter's state= / tag=
   // R2 (2-4): the organization-wide Inbox, as the console's /console/inbox lists it (every project the person sees)
-  const extra = [search?.trim() ? `q=${enc(search.trim())}` : '', ...(f ? [f.state?.length ? `state=${f.state.join(',')}` : '', ...(f.tag ?? []).map((t) => `tag=${enc(t)}`)] : []), 'projects=all'].filter(Boolean);
-  return c.request<InboxListInfo>('GET', `/api/inbox?${asQ(as)}${extra.map((x) => `&${x}`).join('')}`);
+  return R.inbox<InboxListInfo>(c, as, { q: search, ...(f ? { state: f.state, tag: f.tag } : {}), projects: 'all' });
 }
 /** One item: the item, its conversation, the thread and the files. */
-export const inboxItem = (c: Client, id: string, as: string) => c.request<InboxItemDetail>('GET', `/api/inbox/${enc(id)}?${asQ(as)}`);
+export const inboxItem = (c: Client, id: string, as: string) => R.inboxItem<InboxItemDetail>(c, id, as);
 /** Opening an item marks it read for this person (the console's call on opening). */
-export const readInboxItem = (c: Client, id: string, as: string) => c.request<{ item: InboxItemInfo }>('POST', `/api/inbox/${enc(id)}/read`, { as });
-export const pickInboxItem = (c: Client, id: string, as: string) => c.request<{ item: InboxItemInfo }>('POST', `/api/inbox/${enc(id)}/pick`, { as });
+export const readInboxItem = (c: Client, id: string, as: string) => R.readInbox<{ item: InboxItemInfo }>(c, id, as);
+export const pickInboxItem = (c: Client, id: string, as: string) => R.pickInbox<{ item: InboxItemInfo }>(c, id, as);
 /** The team's reply to the customer (the item must be picked up by you). */
-export const replyInboxItem = (c: Client, id: string, as: string, text: string) => c.request<{ ok: boolean; delivered: number }>('POST', `/api/inbox/${enc(id)}/messages`, { as, text });
+export const replyInboxItem = (c: Client, id: string, as: string, text: string) => R.replyInbox<{ ok: boolean; delivered: number }>(c, id, as, text);
 /** Hand back to the agent, at `step` (else where it stopped), with an optional private `note` for the agent. */
 export const handBackInboxItem = (c: Client, id: string, as: string, o: { step?: number; note?: string } = {}) =>
-  c.request<{ item: InboxItemInfo; session: { step: number; agent?: string }; stepName?: string; steps?: Array<{ n: number; name: string }> }>('POST', `/api/inbox/${enc(id)}/handback`, { as, ...(o.step !== undefined ? { step: o.step } : {}), ...(o.note ? { note: o.note } : {}) });
-export const closeInboxItem = (c: Client, id: string, as: string) => c.request<{ item: InboxItemInfo }>('POST', `/api/inbox/${enc(id)}/close`, { as });
+  R.handBackInbox<{ item: InboxItemInfo; session: { step: number; agent?: string }; stepName?: string; steps?: Array<{ n: number; name: string }> }>(c, id, as, o);
+export const closeInboxItem = (c: Client, id: string, as: string) => R.closeInbox<{ item: InboxItemInfo }>(c, id, as);
+/** Approve / Request changes on an approval item, the comment (`note`) optional as in the console. */
+export const decideInboxItem = (c: Client, id: string, as: string, decision: 'approved' | 'changes', note?: string) =>
+  R.decideInbox<{ item: InboxItemInfo }>(c, id, as, decision, note);
+/** GET /api/inbox/:id/files: the item's conversation files (else the packet's), newest first, as the console's Inbox lists
+ *  them. */
+export async function inboxFiles(c: Client, id: string, as: string): Promise<InboxFileInfo[]> {
+  const data = await R.inboxFiles<InboxFileInfo[] | { files?: InboxFileInfo[] }>(c, id, as);
+  return Array.isArray(data) ? data : data?.files ?? [];
+}

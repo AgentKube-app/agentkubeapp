@@ -11,23 +11,19 @@
 //   aka sso trusted-apps [add|remove <app>]
 //                                       G4 (H2): the apps whose sign-in tokens the embedded builder takes (Owner changes)
 // Every check and refusal is the server's (accounts keeps the settings and seals the secret).
-import { readFileSync } from 'node:fs';
 import {
-  ApiError, addSsoGroup, removeSso, removeSsoGroup, searchSsoGroups, type SsoGroupSearch, setSso, ssoGroups, ssoSettings, testSso, type SsoGroups, type SsoInput, type SsoView,
+  addSsoGroup, removeSso, removeSsoGroup, searchSsoGroups, type SsoGroupSearch, setSso, ssoGroups, ssoSettings, testSso, type SsoGroups, type SsoInput, type SsoView,
   setupSteps, providersWithSteps, SSO_PROVIDER_NAMES, type SsoProviderId, ssoRedirectUri, trustedApps, addTrustedApp, removeTrustedApp, TRUSTED_APP_PATTERN, TRUSTED_APP_ERROR, trustedAppAddedText, trustedAppRemovedText, NO_TRUSTED_APPS,
+  // the words file (words.ts) under another name: `groups` below takes the command's `words`
+  words as wordText,
 } from '@agentkubeapp/core';
-import { client, fields, json, str, type Ctx } from './context.js';
+import { client, confirm, failed, fields, json, readLocal, str, type Ctx } from './context.js';
 
 const USAGE = 'Usage: aka sso [set [--provider entra|oidc] [--tenant <id>] [--issuer <url>] [--client-id <id>] [--client-secret-file <path>] [--domains <domain>,…] [--require on|off] [--join on|off] [--default-role <role>] [--groups-claim <claim>] | test | steps | remove [--yes] | groups [search <name> | add|remove <group id>] | trusted-apps [add|remove <app>]] [--json]';
 const STEPS_USAGE = 'Usage: aka sso steps [--provider <id>] [--json]';
 const GROUPS_USAGE = 'Usage: aka sso groups [search <name> | add|remove <group id>] [--json]';
 export const SSO_SECRET_ENV = 'AKA_SSO_CLIENT_SECRET';
 
-function failed(ctx: Ctx, e: unknown): number {
-  if (!(e instanceof ApiError) || e.status === 401) throw e;
-  ctx.io.err(`${ctx.ui.fail(e.message)}\n`);
-  return 1;
-}
 const onOff = (ctx: Ctx, name: string, v: string | undefined): boolean | undefined => {
   if (v === undefined) return undefined;
   if (/^(on|true|yes)$/i.test(v)) return true;
@@ -37,19 +33,19 @@ const onOff = (ctx: Ctx, name: string, v: string | undefined): boolean | undefin
 
 function view(ctx: Ctx, v: SsoView): string {
   const { ui } = ctx;
-  if (!v.configured) return `  Single sign-on is not set up. ${ui.grey('Set it up: aka sso set --provider entra --tenant <tenant id> --client-id <id> --client-secret-file <path> --domains acme.com')}\n`;
+  if (!v.configured) return `  ${wordText('sso.notSetUp', 'cli')} ${ui.grey('Set it up: aka sso set --provider entra --tenant <tenant id> --client-id <id> --client-secret-file <path> --domains acme.com')}\n`;
   return fields(ui, [
     ['Provider', str(v.provider)],
-    ...(v.tenant ? [['Tenant', str(v.tenant)] as [string, string]] : []),
-    ['Issuer', str(v.issuer)],
-    ['Client id', str(v.clientId)],
-    ['Client secret', v.secret?.set ? `set${v.secret.at ? ui.grey(` · ${str(v.secret.at)}`) : ''}` : ui.amber('not set')],
-    ['Domains', (v.domains ?? []).join(', ')],
-    ['Required', v.require ? 'yes: members sign in only this way (Owners keep their other sign-in)' : 'no'],
-    ['New people', v.join ? `join as ${str(v.defaultRole)} unless a claim mapping gives roles` : 'only invited members and members already in'],
-    ['Groups claim', str(v.groupsClaim)],
+    ...(v.tenant ? [[wordText('sso.field.tenant', 'cli'), str(v.tenant)] as [string, string]] : []),
+    [wordText('sso.field.issuer', 'cli'), str(v.issuer)],
+    [wordText('sso.field.clientId', 'cli'), str(v.clientId)],
+    [wordText('sso.field.clientSecret', 'cli'), v.secret?.set ? `set${v.secret.at ? ui.grey(` · ${str(v.secret.at)}`) : ''}` : ui.amber('not set')],
+    [wordText('sso.field.domains', 'cli'), (v.domains ?? []).join(', ')],
+    ['Required', v.require ? wordText('sso.requireNote', 'cli') : 'no'],
+    [wordText('sso.field.newPeople', 'cli'), v.join ? wordText('sso.newPeopleJoin', 'cli', { role: str(v.defaultRole) }) : 'only invited members and members already in'],
+    [wordText('sso.field.groupsClaim', 'cli'), str(v.groupsClaim)],
     ...(v.directory ? [['Directory', `${str(v.directory)} (teams.yaml members_from: ${str(v.directory)}:<group id>)`] as [string, string]] : []),
-    ['Sign-in link', `${ctx.base.replace(/\/+$/, '')}${str(v.signin)}`],
+    [wordText('sso.field.signinLink', 'cli'), `${ctx.base.replace(/\/+$/, '')}${str(v.signin)}`],
     ...(v.updated ? [['Changed', `${str(v.updated)}${v.by ? ` by ${str(v.by)}` : ''}`] as [string, string]] : []),
   ]);
 }
@@ -73,10 +69,7 @@ async function trusted(ctx: Ctx): Promise<number> {
   }
   const id = String(app).trim();
   if (!TRUSTED_APP_PATTERN.test(id)) throw ctx.usage(`${TRUSTED_APP_ERROR}. ${TRUSTED_USAGE}`);
-  if (op === 'remove' && !flags.yes) {
-    const a = ((await io.ask(`  ${ui.needs(`Stop trusting ${id}? Its users' sign-in tokens no longer open the embedded builder (builder tokens already made end within 15 minutes).`)} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-    if (a !== 'y' && a !== 'yes') { io.out(`  ${ui.grey('Not removed.')}\n`); return 1; }
-  }
+  if (op === 'remove' && !(await confirm(ctx, wordText('sso.trustedRemoveQuestion', 'cli', { app: id }), { no: 'Not removed.' }))) return 1;
   let v; try { v = op === 'add' ? await addTrustedApp(c, id) : await removeTrustedApp(c, id); } catch (e) { return failed(ctx, e); }
   if (json(ctx, v)) return 0;
   io.out(`  ${ui.ok(op === 'add' ? trustedAppAddedText(id) : trustedAppRemovedText(id))}\n`);
@@ -92,7 +85,7 @@ async function groups(ctx: Ctx, words: string[]): Promise<number> {
     const text = [id, ...more].filter((x) => x !== undefined).join(' ');
     let r: SsoGroupSearch; try { r = await searchSsoGroups(client(ctx), text); } catch (e) { return failed(ctx, e); }
     if (json(ctx, r)) return 0;
-    if (!r.groups.length) { io.out(`  No ${str(r.directory)} security groups match "${text}".\n`); return 0; }
+    if (!r.groups.length) { io.out(`  ${wordText('sso.noGroupsMatch', 'cli', { directory: str(r.directory), text })}\n`); return 0; }
     for (const g of r.groups) io.out(`  ${ui.white(g.name)} ${ui.grey(g.id)}${g.listed ? ` ${ui.ok('listed')}` : ''}${g.description ? `\n    ${ui.grey(g.description)}` : ''}\n`);
     io.out(`\n  ${ui.grey('Add one: aka sso groups add <id>')}\n`);
     return 0;
@@ -102,10 +95,10 @@ async function groups(ctx: Ctx, words: string[]): Promise<number> {
   let v: SsoGroups;
   try { v = op === 'add' ? await addSsoGroup(c, id) : op === 'remove' ? await removeSsoGroup(c, id) : await ssoGroups(c); } catch (e) { return failed(ctx, e); }
   if (json(ctx, v)) return 0;
-  if (op) io.out(`  ${ui.ok(op === 'add' ? `${id} may now give teams their members.` : `${id} is off the list; teams naming it stop syncing.`)}\n`);
-  if (!v.groups?.length) { io.out(`  No syncable directory groups. ${ui.grey('An Owner adds one: aka sso groups add <group id>')}\n`); return 0; }
+  if (op) io.out(`  ${ui.ok(wordText(op === 'add' ? 'sso.groupAdded' : 'sso.groupRemoved', 'cli', { group: id }))}\n`);
+  if (!v.groups?.length) { io.out(`  ${wordText('sso.noSyncGroups', 'cli')} ${ui.grey('An Owner adds one: aka sso groups add <group id>')}\n`); return 0; }
   for (const g of v.groups) io.out(`  ${g.name ? `${ui.white(g.name)} ` : ''}${str(g.ref)} ${ui.grey(`· added ${str(g.added)} by ${str(g.by)}`)}\n`);
-  io.out(`  ${ui.grey('teams.yaml: members_from: <one of these>')}\n`);
+  io.out(`  ${ui.grey(wordText('sso.membersFromHint', 'cli'))}\n`);
   return 0;
 }
 
@@ -148,30 +141,27 @@ export async function sso(ctx: Ctx): Promise<number> {
     // the secret is never a flag's value (shell history, process lists): a file, or the environment
     if (flags['client-secret-file'] !== undefined) {
       let s: string;
-      try { s = readFileSync(flags['client-secret-file'], 'utf8'); } catch { throw ctx.usage(`Can't read ${flags['client-secret-file']}.`); }
+      s = readLocal(ctx, flags['client-secret-file'], { message: `Can't read ${flags['client-secret-file']}.` });
       body.clientSecret = s.trim();
     } else if (io.env[SSO_SECRET_ENV]) body.clientSecret = String(io.env[SSO_SECRET_ENV]).trim();
     if (!Object.keys(body).length) throw ctx.usage(USAGE);
     let v; try { v = await setSso(c, body); } catch (e) { return failed(ctx, e); }
     if (json(ctx, v)) return 0;
-    io.out(`  ${ui.ok(`Single sign-on saved${body.clientSecret ? ' (client secret replaced)' : ''}.`)} ${ui.grey('Check it: aka sso test')}\n${view(ctx, v)}`);
+    io.out(`  ${ui.ok(wordText('sso.saved', 'cli', { replaced: body.clientSecret ? ` (${wordText('sso.secretReplaced', 'cli')})` : '' }))} ${ui.grey('Check it: aka sso test')}\n${view(ctx, v)}`);
     return 0;
   }
   if (sub === 'test') {
     let t; try { t = await testSso(c); } catch (e) { return failed(ctx, e); }
     if (json(ctx, t)) return t.ok ? 0 : 1;
     for (const x of t.checks ?? []) io.out(`  ${x.ok ? ui.ok(x.check) : ui.fail(x.check)}${x.detail ? ` ${ui.grey(`· ${x.detail}`)}` : ''}\n`);
-    io.out(t.ok ? `  ${ui.ok('Single sign-on works.')} ${ui.grey(`Sign in: aka login --sso ${str(ctx.cfg.org) || '<org>'}`)}\n` : `  ${ui.fail('Single sign-on is not ready; see the checks above.')}\n`);
+    io.out(t.ok ? `  ${ui.ok(wordText('sso.works', 'cli'))} ${ui.grey(`Sign in: aka login --sso ${str(ctx.cfg.org) || '<org>'}`)}\n` : `  ${ui.fail(wordText('sso.notReady', 'cli'))}\n`);
     return t.ok ? 0 : 1;
   }
   if (sub === 'remove') {
-    if (!flags.yes) {
-      const a = ((await io.ask(`  ${ui.needs('Turn single sign-on off? Its settings and client secret are removed; people sign in the other ways again.')} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-      if (a !== 'y' && a !== 'yes') { io.out(`  ${ui.grey('Not removed.')}\n`); return 1; }
-    }
+    if (!(await confirm(ctx, wordText('sso.removeQuestion', 'cli'), { no: 'Not removed.' }))) return 1;
     let v; try { v = await removeSso(c); } catch (e) { return failed(ctx, e); }
     if (json(ctx, v)) return 0;
-    io.out(`  ${ui.ok('Single sign-on is off.')}\n`);
+    io.out(`  ${ui.ok(wordText('sso.off', 'cli'))}\n`);
     return 0;
   }
   throw ctx.usage(USAGE);

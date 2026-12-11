@@ -3,6 +3,7 @@
 // message and who may, Delete, History) and every refusal are the server's (GET /api/folder?view=org, GET /api/files/<path>?view=1).
 import type { Client } from './client.js';
 import type { ViewAnswer } from './api-conversation-files.js';
+import * as R from './http/routes.js';
 
 export { lineDiff, type DiffLine } from '@agentkubeapp/spec';
 
@@ -43,15 +44,14 @@ export interface RepoFile {
 /** PUT /api/files/<path>: where it was written and the agent file's diagnostics. */
 export interface RepoFileWrite { path: string; mtime: string; diagnostics: Array<{ level: string; message: string; line?: number }>; [k: string]: unknown }
 
-const encPath = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 /** The organization's repository as the console's Repository groups it. */
-export const repositoryFolder = (c: Client) => c.request<RepoFolder>('GET', '/api/folder?view=org');
+export const repositoryFolder = (c: Client) => R.folder<RepoFolder>(c, 'org');
 /** One file with the Repository editor's view of it. */
-export const repositoryFile = (c: Client, path: string) => c.request<RepoFile>('GET', `/api/files/${encPath(path)}?view=1`);
+export const repositoryFile = (c: Client, path: string) => R.getFileView<RepoFile>(c, path);
 /** GET /api/files/<path>?preview=1[&entry=]: how the Repository's Viewer shows the file (the same answer as a conversation's
  *  file gets; `entry`: a file inside a zip). */
 export const viewRepositoryFile = (c: Client, path: string, entry?: string) =>
-  c.request<ViewAnswer>('GET', `/api/files/${encPath(path)}?preview=1${entry ? `&entry=${encodeURIComponent(entry)}` : ''}`);
+  R.previewFile<ViewAnswer>(c, path, entry);
 /** The console's Save: the whole text, as the file editor writes it (`replace`), with the message the server's view names. */
 export const saveRepositoryFile = (c: Client, path: string, content: string, message: string) =>
-  c.request<RepoFileWrite>('PUT', `/api/files/${encPath(path)}`, { content, message, replace: true });
+  R.putFile<RepoFileWrite>(c, path, { content, message, replace: true });

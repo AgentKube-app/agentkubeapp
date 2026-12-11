@@ -19,7 +19,7 @@ export async function deliverFiles(api: AgentKubeApp, session: string, files: Fi
     const dir = path.join(cwd, 'out');
     for (const name of names) {
       try {
-        const bytes = await getFile(api, session, name);
+        const bytes = await getFile(api, session, name, { whenReady: true });
         mkdirSync(dir, { recursive: true });
         writeFileSync(path.join(dir, outName(name)), bytes);
         saved.push(name);

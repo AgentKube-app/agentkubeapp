@@ -2,12 +2,15 @@
 // same steps, through `setupSteps(provider, redirectUri)`. `redirectUri` is this deployment's sign-in callback (its
 // origin + /signin/sso/callback). A provider's steps are data in SSO_SETUP_STEPS: adding one needs no new screen or command.
 
+import { words } from './words.js';
+
 export interface SetupStep { title: string; detail: string[] }
 
 /** The identity providers, by the ids the console tiles and `aka sso set --provider` use. */
 export type SsoProviderId = 'entra' | 'oidc' | 'okta' | 'google';
+// The names are entries of the words file (words.ts, section account-keys-teams-gallery); the name here stays.
 export const SSO_PROVIDER_NAMES: Record<SsoProviderId, string> = {
-  entra: 'Microsoft Entra ID', oidc: 'OpenID Connect', okta: 'Okta', google: 'Google Workspace',
+  entra: words('sso.provider.entra', 'console'), oidc: words('sso.provider.oidc', 'console'), okta: words('sso.provider.okta', 'console'), google: words('sso.provider.google', 'console'),
 };
 
 /** This deployment's single sign-on callback, from any address on it (the console's origin, or the CLI's base URL). */

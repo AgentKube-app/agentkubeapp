@@ -11,9 +11,8 @@
 import { heading } from '../ui/layout.js';
 import { usageOf } from '../commands.js';
 import { form } from '../grammar.js';
-import { readFileSync } from 'node:fs';
 import { agentKnowledge, agentSteps, attachAgentKnowledge, detachAgentKnowledge, saveAgentSteps, type AgentConfigWrite, type StepCard } from '@agentkubeapp/core';
-import { client, json, type Ctx } from './context.js';
+import { client, confirm, json, readLocal, type Ctx } from './context.js';
 import { listed } from './agent.js';
 import { agentKnowledgeTest } from './knowledge.js';
 
@@ -78,7 +77,7 @@ async function setSteps(ctx: Ctx, name: string, args: string[]): Promise<number>
   const file = ctx.flags.file;
   if (args.length || !file) throw ctx.usage(SET_USAGE);
   let text: string;
-  try { text = readFileSync(file, 'utf8'); } catch { throw ctx.usage(`Cannot read ${file}`); }
+  text = readLocal(ctx, file);
   let body: { file: Record<string, unknown> } | { markdown: string };
   if (/\.json$/i.test(file)) {
     let j: unknown;
@@ -92,10 +91,7 @@ async function setSteps(ctx: Ctx, name: string, args: string[]): Promise<number>
   const v = await agentSteps(c, name);
   // who may not: the console's faded Save title, nothing sent
   if (!v.save.allowed) { io.err(`${ui.fail(v.save.title)}\n`); return 1; }
-  if (!ctx.flags.yes) {
-    const a = ((await io.ask(`  ${ui.needs(`Save the steps of ${name} (${v.path}) from ${file}?`)} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-    if (a !== 'y' && a !== 'yes') { io.out(`  ${ui.grey('Not saved.')}\n`); return 1; }
-  }
+  if (!(await confirm(ctx, `Save the steps of ${name} (${v.path}) from ${file}?`, { no: 'Not saved.' }))) return 1;
   const w = await saveAgentSteps(c, name, body);
   if (json(ctx, w)) return 0;
   io.out(`  ${ui.ok(`Saved ${ui.white(w.path)}`)}\n${diagnostics(ctx, w)}`);

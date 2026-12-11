@@ -12,15 +12,19 @@ import { form } from '../grammar.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  ApiError, agentSchedules, defineEnvironment, deployLatest, deployTargets, environmentsView, goLiveView, renderDeploy,
-  deployActionLabel, deployCommandLead, environmentsErrorText, goLiveFile, defaultSnippetEnvironment, hostOf, slugEnv, targetCards, scheduleLine, noSchedulesText,
+  ApiError, defineEnvironment, deployLatest, deployTargets, environmentsView, goLiveView, renderDeploy,
+  deployActionLabel, deployCommandLead, environmentsErrorText, goLiveFile, hostOf, slugEnv, targetCards, widgetSnippet, hostedPage, snippetAccess,
   goLiveOffText, goLiveSwitchesFor, isProdEnvironment,
-  NO_ENVIRONMENTS_YET_CLI, DEPLOY_FILES_NOTE, AWS_PLACEHOLDER_NOTE, WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS,
-  type EnvironmentsViewInfo, type EnvRow, type TargetCard,
+  readGoLiveText, saveGoLiveText, goLivePath, readGoLiveSettings, goLivePublished, publishGoLive, unpublishGoLive, goLiveCommitMessage, GOLIVE_FILE_WORDS,
+  gatewayStatus, gatewayTags, gatewayDisplayName, environmentGateway, needsApproval, type GatewaysFile,
+  taggedEnvironments, GATEWAY_TAGS_WORDS, GOLIVE_COMING_SOON,
+  NO_ENVIRONMENTS_YET_CLI, DEPLOY_FILES_NOTE, AWS_PLACEHOLDER_NOTE, WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE,
+  type EnvironmentsViewInfo, type EnvRow, type TargetCard, words,
+  deleteEnvironment, definedEnvironments, orgEnvironmentNames, orgRuntimes, type RuntimeInfo,
 } from '@agentkubeapp/core';
-import { client, fields, json, noAgent, rows, type Ctx } from './context.js';
+import { ago, client, confirm, failed, fields, json, noAgent, plural, rows, type Ctx } from './context.js';
 
-const ENV_USAGE = usageOf('env', 'env define');
+const ENV_USAGE = usageOf('env', 'env define', 'env delete', 'env names', 'env runtimes');
 const DEFINE_USAGE = usageOf('env define');
 const DEPLOY_USAGE = usageOf('deploy');
 const GOLIVE_USAGE = usageOf('golive');
@@ -33,12 +37,6 @@ async function read<T>(f: () => Promise<T>): Promise<T> {
     throw e;
   }
 }
-/** A refused or failed write: the server's text (exit 1). */
-function failed(ctx: Ctx, e: unknown): number {
-  if (!(e instanceof ApiError) || e.status === 401) throw e;
-  ctx.io.err(`${ctx.ui.fail(e.message)}\n`);
-  return 1;
-}
 const connWord = (ctx: Ctx, r: EnvRow) => (r.conn === 'connected' ? ctx.ui.green(`● ${r.conn}`) : r.conn === 'disconnected' ? ctx.ui.amber(`● ${r.conn}`) : ctx.ui.grey(`○ ${r.conn}`));
 
 // ---- aka env ---------------------------------------------------------------------------------------------------------
@@ -46,6 +44,11 @@ const connWord = (ctx: Ctx, r: EnvRow) => (r.conn === 'connected' ? ctx.ui.green
 export async function env(ctx: Ctx): Promise<number> {
   const [, sub, ...rest] = ctx.words;
   if (sub === 'define') return await envDefine(ctx, rest);
+  if (sub === 'delete' && rest.length) return await envDelete(ctx, rest);
+  // step 3A: `aka env <name>` still shows an environment named delete, names or runtimes (it comes first, as before)
+  if ((sub === 'delete' || sub === 'names' || sub === 'runtimes') && !rest.length && !(await named(ctx, sub))) {
+    return sub === 'delete' ? await envDelete(ctx, rest) : sub === 'names' ? await envNames(ctx) : await envRuntimes(ctx);
+  }
   if (rest.length) throw ctx.usage(ENV_USAGE);
   const c = client(ctx);
   const v = await read(() => environmentsView(c));
@@ -59,13 +62,13 @@ export async function env(ctx: Ctx): Promise<number> {
   if (sub) {
     const def = v.defined.environments.find((e) => e.name === sub);
     const row = v.rows.find((r) => r.name === sub);
-    if (!def && !row) throw ctx.usage(`No environment named ${sub}.`);
+    if (!def && !row) throw ctx.usage(words('env.notFound', 'cli', { name: sub }));
     if (json(ctx, def ?? row)) return 0;
     const r = row!;
     io.out(`  ${ui.white(r.name)}  ${connWord(ctx, r)}\n`);
     io.out(fields(ui, [
-      ['Target and region', r.where],
-      ['Containers', r.components.join(', ') || '—'],
+      [words('env.field.where', 'cli'), r.where],
+      [words('env.containers', 'cli'), r.components.join(', ') || '—'],
       ['Version', r.version],
       ...(def ? [['Runtimes', String(def.runtimes.length)] as [string, string]] : []),
       ...(def && Object.keys(def.tags).length ? [['Tags', Object.entries(def.tags).map(([k, x]) => `${k}=${x}`).join(', ')] as [string, string]] : []),
@@ -77,7 +80,7 @@ export async function env(ctx: Ctx): Promise<number> {
   if (json(ctx, { environments: v.defined.environments })) return 0;
   // S2-119 (2-10): the CLI's own line ("Define one with aka env define …"), not the console's "Define one below"
   if (!v.rows.length) { io.out(`  ${ui.grey(NO_ENVIRONMENTS_YET_CLI)}\n`); return 0; }
-  io.out(`${table(ui, [{ head: 'ENVIRONMENT', style: ui.white }, { head: 'WHERE IT RUNS' }, { head: 'VERSION', style: ui.grey }, { head: 'CONNECTION' }], v.rows.map((r) => [r.name, r.where, r.version, connWord(ctx, r)])).join('\n')}\n`);
+  io.out(`${table(ui, [{ head: words('env.col.env', 'cli'), style: ui.white }, { head: words('env.col.where', 'cli') }, { head: 'VERSION', style: ui.grey }, { head: 'CONNECTION' }], v.rows.map((r) => [r.name, r.where, r.version, connWord(ctx, r)])).join('\n')}\n`);
   return 0;
 }
 
@@ -102,6 +105,92 @@ async function envDefine(ctx: Ctx, args: string[]): Promise<number> {
   try { r = await defineEnvironment(c, name, { target: card.id, components: ['runtime'] }); } catch (e) { return failed(ctx, e); }
   if (json(ctx, r)) return 0;
   io.out(`  ${ui.ok(`Defined ${name}`)} ${ui.grey(`· ${card.l} · runtime`)}\n`);
+  return 0;
+}
+
+/** Step 3A: is there an environment called `name` (defined, or reported by its runtime)? Then `aka env <name>` shows it, as
+ *  before the delete / names / runtimes words were added. A view that can't be read answers no (the word's own command
+ *  then says what it can). */
+async function named(ctx: Ctx, name: string): Promise<boolean> {
+  try {
+    const v = await environmentsView(client(ctx));
+    return !!v.defined?.environments.some((e) => e.name === name) || v.rows.some((r) => r.name === name);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) throw e;
+    return false;
+  }
+}
+
+/** Step 3A: Deploy › Environments › Delete. The console offers it on a defined environment only (not on one only reported
+ *  by its runtime), asks its confirm, and the server decides who may (its refusal is printed as it words it). */
+async function envDelete(ctx: Ctx, args: string[]): Promise<number> {
+  const { ui, io } = ctx;
+  const [name, ...extra] = args;
+  if (!name || extra.length) throw ctx.usage(usageOf('env delete'));
+  const c = client(ctx);
+  const v = await read(() => environmentsView(c));
+  if (!v.defined) { io.err(`${ui.fail(environmentsErrorText(v.definedError ?? 'they could not be read here'))}\n`); return 1; }
+  if (!v.defined.environments.some((e) => e.name === name)) {
+    if (v.rows.some((r) => r.name === name)) { io.err(`${ui.fail(words('env.delete.implicit', 'cli', { name }))}\n`); return 1; }
+    throw ctx.usage(words('env.notFound', 'cli', { name }));
+  }
+  if (!(await confirm(ctx, words('env.delete.question', 'cli', { name }), { no: words('delete.not', 'cli') }))) return 1;
+  let r: { ok: boolean };
+  try { r = await deleteEnvironment(c, name); } catch (e) { return failed(ctx, e); }
+  if (json(ctx, r)) return 0;
+  io.out(`  ${ui.ok(words('env.delete.done', 'cli', { name }))}\n`);
+  return 0;
+}
+
+/** Step 3A: Settings › Organization › Environments: each name, whether it is declared, and how many runtimes carry it (the
+ *  console's chip count). */
+async function envNames(ctx: Ctx): Promise<number> {
+  const { ui, io } = ctx;
+  const c = client(ctx);
+  let e: Awaited<ReturnType<typeof orgEnvironmentNames>>, r: Awaited<ReturnType<typeof orgRuntimes>>;
+  try { [e, r] = await Promise.all([read(() => orgEnvironmentNames(c)), read(() => orgRuntimes(c))]); } catch (x) {
+    // step 3A fix: the names can't be read (e.g. 400, no control plane): the console's line, as `aka env` prints it
+    if (!(x instanceof ApiError) || x.status === 401) throw x;
+    if (ctx.flags.json) { io.out(jsonText({ error: x.message }, io)); return 1; }
+    io.err(`${ui.fail(environmentsErrorText(x.message))}\n`);
+    return 1;
+  }
+  if (json(ctx, { ...e, runtimes: r.runtimes })) return 0;
+  if (!e.environments.length) { io.out(`  ${ui.grey(NO_ENVIRONMENTS_YET_CLI)}\n`); return 0; }
+  const count = (n: string) => r.runtimes.filter((x) => x.environment === n).length;
+  io.out(`${table(ui, [{ head: words('env.col.env', 'cli'), style: ui.white }, { head: words('env.names.col.declared', 'cli') }, { head: words('env.names.col.runtimes', 'cli') }], e.environments.map((n) => [n, e.declared.includes(n) ? 'yes' : '—', String(count(n))])).join('\n')}\n`);
+  return 0;
+}
+
+/** Step 3A: the runtimes as Settings › Engine lists them (loadGatewayRows): the definitions' runtimes (each one's
+ *  environment) and those no definition has ("—"); where the definitions can't be read or name none, every runtime with its
+ *  own tag; where neither can be read or names one, the paired gateways of GET /api/connector ("—"). A paired gateway no
+ *  runtime names is listed too. A failed read is passed over, as the console does (a sign-in that ran out still says so). */
+async function envRuntimes(ctx: Ctx): Promise<number> {
+  const { ui, io } = ctx;
+  const c = client(ctx);
+  const soft = async <T>(f: () => Promise<T>): Promise<T | undefined> => {
+    try { return await f(); } catch (e) { if (e instanceof ApiError && e.status === 401) throw e; return undefined; }
+  };
+  type Row = { id: string; name: string; environment: string; version: string; heartbeat: string; host: string };
+  const paired = (await soft(() => gatewayStatus(ctx.sdk())))?.connectors ?? [];
+  const byId = new Map(paired.map((g) => [g.id, g]));
+  // step 3A fix: a paired gateway's name and environment tag from gateways.yaml (aka gateway tag), as Settings › Execution &
+  // Gateway shows them (loadGateways: tagName and tags); quietly none when the file can't be read
+  const file: GatewaysFile = paired.length ? (await soft(() => gatewayTags(ctx.sdk()))) ?? {} : {};
+  const tagged = (id: string) => (byId.has(id) ? file[id] : undefined);
+  const row = (x: RuntimeInfo, env: string): Row => ({ id: x.id, name: tagged(x.id)?.name?.trim() || x.name || x.id, environment: tagged(x.id)?.tags?.environment || env || '—', version: x.version ?? byId.get(x.id)?.version.replace(/^v/, '') ?? '—', heartbeat: x.lastSeen ?? x.lastHeartbeat ?? '', host: x.host ?? '' });
+  const gatewayRow = (g: (typeof paired)[number]): Row => ({ id: g.id, name: tagged(g.id)?.name?.trim() || g.label || g.id.slice(0, 12), environment: tagged(g.id)?.tags?.environment || '—', version: g.version.replace(/^v/, '') || '—', heartbeat: g.lastSeen ?? '', host: '' });
+  const withPaired = (rs: Row[]) => [...rs, ...paired.filter((g) => !rs.some((r) => r.id === g.id)).map(gatewayRow)];
+  let rowsOut: Row[] = [];
+  const d = await soft(() => definedEnvironments(c));
+  if (d) rowsOut = [...d.environments.flatMap((e) => e.runtimes.map((x) => row(x, e.name))), ...d.unassigned.map((x) => row(x, '—'))];
+  if (!rowsOut.length) rowsOut = ((await soft(() => orgRuntimes(c)))?.runtimes ?? []).map((x) => row(x, x.environment));
+  rowsOut = withPaired(rowsOut);
+  if (json(ctx, { runtimes: rowsOut })) return 0;
+  if (!rowsOut.length) { io.out(`  ${ui.grey(words('env.runtimes.none', 'cli'))}\n`); return 0; }
+  const k = (key: 'name' | 'environment' | 'version' | 'heartbeat' | 'host') => words(`env.runtimes.col.${key}`, 'cli');
+  io.out(`${table(ui, [{ head: k('name'), style: ui.white }, { head: k('environment') }, { head: k('version'), style: ui.grey }, { head: k('heartbeat') }, { head: k('host'), style: ui.grey }], rowsOut.map((x) => [x.name, x.environment, x.version, x.heartbeat ? ago(x.heartbeat) : '—', x.host || '—'])).join('\n')}\n`);
   return 0;
 }
 
@@ -156,44 +245,136 @@ export async function deploy(ctx: Ctx): Promise<number> {
 
 // ---- aka golive ------------------------------------------------------------------------------------------------------
 
-/** Go live: one agent's Intranet widget (its state and inline snippet), Hosted chat page, Widget snippet per environment and
- *  Schedule, as the console's cards show them (the widget key as on screen, for someone who may read Settings). */
+/** Go live as the console's rows draw it (console-review/go-live-after.html): one line per environment the gateways are
+ *  tagged with (gateways.yaml, the project's first; an environment defined in the control plane is an extra line), with its
+ *  gateway and whether it is published (its golive/<env>.yaml); the selected environment's snippet and hosted chat page
+ *  (`--env`, else the first, as the console opens the first row); the Coming soon items. No gateway tagged with an
+ *  environment: today's single row (the widget's state and snippet, the hosted chat page). No Schedule: schedules are on
+ *  the agent's Steps. */
 export async function golive(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
+  if (ctx.words[1] === 'publish' || ctx.words[1] === 'unpublish') return await goliveWrite(ctx, ctx.words[1], ctx.words.slice(2));
   const [, named, ...extra] = ctx.words;
   if (extra.length) throw ctx.usage(GOLIVE_USAGE);
   const c = client(ctx);
-  const agents = (await ctx.sdk().agents()).map((a) => String(a.name));
+  const api = ctx.sdk();
+  const agents = (await api.agents()).map((a) => String(a.name));
   const agent = named ?? agents[0] ?? '';
   if (named && !agents.includes(named)) throw noAgent(ctx, named, agents);
   const origin = (() => { try { return new URL(ctx.base).origin; } catch { return ''; } })();
-  const [v, envView] = await Promise.all([read(() => goLiveView(c, origin, agent || undefined)), read(() => environmentsView(c)).catch(() => null as EnvironmentsViewInfo | null)]);
+  const [v, envView, st, tagFile] = await Promise.all([
+    read(() => goLiveView(c, origin, agent || undefined)), read(() => environmentsView(c)).catch(() => null as EnvironmentsViewInfo | null),
+    gatewayStatus(api).catch(() => null), gatewayTags(api).catch(() => ({}) as GatewaysFile),
+  ]);
   const a = v.agents.find((x) => x.agent === agent) ?? v.agents[0];
-  const envs = envView?.defined?.environments ?? [];
+  const gws = (st?.connectors ?? []).map((g) => ({ id: g.id, name: gatewayDisplayName(g, tagFile), tags: tagFile[g.id]?.tags ?? {} }));
+  const tagged = taggedEnvironments(gws, v.project);
+  const names = [...tagged, ...(envView?.defined?.environments ?? []).map((e) => e.name).filter((n) => !tagged.includes(n))];
   const picked = ctx.flags.env ?? ctx.flags.environment;
-  const envSel = picked ? envs.find((e) => e.name === picked) : defaultSnippetEnvironment(envs);
-  if (picked && !envSel) throw ctx.usage(envs.length ? `No environment named ${picked}. Environments: ${envs.map((e) => e.name).join(', ')}.` : `No environment named ${picked}. ${NO_SNIPPET_ENVIRONMENTS}`);
-  const schedules = agent ? await agentSchedules(c, agent).then((s) => s.schedules, () => null) : [];
-  const file = goLiveFile(v, envSel?.name);
-  const envSnippet = envSel ? a?.environments[envSel.name]?.snippet ?? '' : a?.snippet ?? '';
-  // step 2 (S2-73): the selected environment's switches (else this runtime's own), as the console's cards show them
-  const sw = goLiveSwitchesFor(v, envSel?.name);
-  if (json(ctx, { agent: a ?? null, file, environment: envSel?.name ?? null, environmentSnippet: envSnippet, switches: sw, schedules: (schedules ?? []).map((s) => scheduleLine(s)) })) return 0;
+  const envSel = picked ?? names[0];
+  if (picked && !names.includes(picked)) throw ctx.usage(names.length ? `No environment named ${picked}. Environments: ${names.join(', ')}.` : `No environment named ${picked}. ${GOLIVE_FILE_WORDS.tagGatewayHint}`);
+  // each environment: its gateway, and published or not (its golive/<env>.yaml as the server reads it)
+  const rows = names.map((name) => {
+    const g = environmentGateway(gws, name, v.project).gateway;
+    const f = v.environments.find((e) => e.name === name)?.golive ?? null;
+    const sw = f ? { widget: f.widget, hostedPage: f.hostedPage, path: f.path } : v.switches?.[name]?.path ? v.switches[name]! : null;
+    const published = !!sw && (sw.widget || sw.hostedPage);
+    const state = published ? `${GOLIVE_FILE_WORDS.published} · widget ${sw!.widget ? 'on' : 'off'} · hosted page ${sw!.hostedPage ? 'on' : 'off'}` : `${GOLIVE_FILE_WORDS.notPublished} · ${sw ? `widget: off in golive/${name}.yaml` : GOLIVE_FILE_WORDS.noFileYet(name)}`;
+    return { name, gateway: g?.name ?? null, approval: needsApproval(g?.tags), published, state, file: goLivePath(v.project, name) };
+  });
+  const base = envSel ? a?.environments[envSel]?.base ?? a?.base ?? '' : a?.base ?? '';
+  const envSnippet = envSel ? a?.environments[envSel]?.snippet ?? (a ? widgetSnippet(a.agent, base, snippetAccess(a.snippet)) : '') : a?.snippet ?? '';
+  const file = envSel ? `golive/${envSel}.yaml` : goLiveFile(v, undefined);
+  // step 2 (S2-73): the selected environment's switches (else this runtime's own)
+  const sw = goLiveSwitchesFor(v, envSel);
+  if (json(ctx, { agent: a ?? null, file, environment: envSel ?? null, environmentSnippet: envSnippet, switches: sw, environments: rows, comingSoon: GOLIVE_COMING_SOON })) return 0;
   if (!a) { io.out(`  ${ui.grey(`No agents yet. Build one: ${form.newAgent()}`)}\n`); return 0; }
-  const dot = a.state === 'Live' ? ui.green('●') : a.state === 'Unreachable' ? ui.amber('●') : ui.grey('○');
   const indent = (s: string) => s.split('\n').map((l) => `    ${l}`).join('\n');
   io.out(`  ${ui.white(`Go live · ${a.agent}`)} ${ui.grey(`· ${file}`)}\n\n`);
-  const widgetOff = !sw.widget && !!sw.path;
   const pageOff = !sw.hostedPage && !!sw.path;
-  io.out(`  ${ui.white('Intranet widget')}  ${widgetOff ? `${ui.grey('○')} ${goLiveOffText(sw.path!)}` : `${dot} ${a.stateText}`}\n${indent(a.inline)}\n    ${ui.grey(WIDGET_CARD_NOTE)}\n\n`);
+  if (!rows.length) {
+    // no gateway tagged with an environment: the console's single "hosted" row
+    const dot = a.state === 'Live' ? ui.green('●') : a.state === 'Unreachable' ? ui.amber('●') : ui.grey('○');
+    const widgetOff = !sw.widget && !!sw.path;
+    io.out(`  ${ui.white(words('golive.widgetHosted', 'cli'))}  ${widgetOff ? `${ui.grey('○')} ${goLiveOffText(sw.path!)}` : `${dot} ${a.stateText}`}\n${indent(a.inline)}\n    ${ui.grey(WIDGET_CARD_NOTE)}\n\n`);
+  } else {
+    const w = Math.max(...rows.map((r) => r.name.length));
+    const gw = Math.max(...rows.map((r) => (r.gateway ?? GATEWAY_TAGS_WORDS.noGatewayTagged(r.name)).length));
+    io.out(`  ${ui.white(words('golive.widgetSection', 'cli'))}  ${ui.grey(`${rows.filter((r) => r.published).length} of ${plural(rows.length, 'environment')} published`)}\n`);
+    for (const r of rows) {
+      const g = (r.gateway ?? GATEWAY_TAGS_WORDS.noGatewayTagged(r.name)).padEnd(gw);
+      io.out(`    ${r.name === envSel ? ui.white(`▸ ${r.name.padEnd(w)}`) : `  ${r.name.padEnd(w)}`}  ${r.gateway ? g : ui.red(g)}  ${r.published ? ui.green(r.state) : ui.grey(r.state)}${r.approval ? ui.grey('  · approval: yes (Request approval: coming soon)') : ''}\n`);
+    }
+    io.out(`\n  ${ui.white(`Embed snippet · ${envSel}`)}\n${indent(envSnippet)}\n    ${ui.grey(ALLOWED_ORIGINS_NOTE)}\n\n`);
+  }
+  const link = rows.length ? hostedPage(a.agent, base) : a.link;
   io.out(pageOff
-    ? `  ${ui.white('Hosted chat page')}  ${ui.grey('off')} ${ui.grey(`(${goLiveOffText(sw.path!)})`)}\n    ${a.link}\n    ${ui.grey(`${hostOf(a.base)} · ${goLiveOffText(sw.path!)}`)}\n\n`
-    : `  ${ui.white('Hosted chat page')}  ${ui.green('on')} ${ui.grey(`(${HOSTED_PAGE_ALWAYS_ON})`)}\n    ${a.link}\n    ${ui.grey(`${hostOf(a.base)} · ${HOSTED_PAGE_NOTE}`)}\n\n`);
-  const chips = envs.map((e) => (e.name === envSel?.name ? ui.white(`[${e.name}]`) : e.name)).join(' ');
-  io.out(`  ${ui.white('Widget snippet per environment')}  ${envs.length ? chips : ui.grey(NO_SNIPPET_ENVIRONMENTS)}\n${indent(envSnippet)}\n    ${ui.grey(ALLOWED_ORIGINS_NOTE)}\n\n`);
-  io.out(`  ${ui.white('Schedule')}\n`);
-  // the console shows the no-schedules line when they cannot be read too
-  if (!schedules?.length) io.out(`    ${ui.grey(noSchedulesText(agent))}\n`);
-  else io.out(schedules.map((s) => `    ${ui.grey(`${scheduleLine(s)}. Runs are tagged Scheduled with the slot.`)}\n`).join(''));
+    ? `  ${ui.white(words('golive.hostedPage', 'cli'))}  ${ui.grey('off')} ${ui.grey(`(${goLiveOffText(sw.path!)})`)}\n    ${link}\n    ${ui.grey(`${hostOf(base)} · ${goLiveOffText(sw.path!)}`)}\n\n`
+    : `  ${ui.white(words('golive.hostedPage', 'cli'))}  ${ui.green('on')} ${ui.grey(`(${HOSTED_PAGE_ALWAYS_ON})`)}\n    ${link}\n    ${ui.grey(`${hostOf(base)} · ${HOSTED_PAGE_NOTE}`)}\n\n`);
+  if (!rows.length) io.out(`  ${ui.grey(GOLIVE_FILE_WORDS.tagGatewayHint)} ${ui.blue('aka gateway tag <gateway> environment=<name>')}\n\n`);
+  io.out(`  ${ui.white(words('golive.comingSoon', 'cli'))}  ${ui.grey(GOLIVE_COMING_SOON.join(' · '))}\n`);
+  io.out(`  ${ui.grey('Also:')} ${ui.blue(`aka golive publish ${envSel ?? '<env>'} --agent ${a.agent}`)}${ui.grey(' · ')}${ui.blue(`aka golive unpublish ${envSel ?? '<env>'}`)}\n`);
+  return 0;
+}
+
+// ---- aka golive publish | unpublish <env> ------------------------------------------------------------------------------
+
+/** Go live's rows (console-review/go-live-after.html): Publish / Update and Unpublish write the project's golive/<env>.yaml
+ *  through the files route (PUT /api/files/…), with spec's reader and writer, as the console's buttons do. An environment
+ *  whose gateway (gateways.yaml, the gateway tagged with the environment, the project's first) carries `approval: yes` is
+ *  not published: Request approval is coming soon, as the console's faded button says. */
+async function goliveWrite(ctx: Ctx, action: 'publish' | 'unpublish', rest: string[]): Promise<number> {
+  const { ui, io } = ctx;
+  const usage = usageOf(`golive ${action}`);
+  const [envName, ...extra] = rest;
+  const hp = ctx.flags['hosted-page'];
+  if (!envName || extra.length || (hp !== undefined && !/^(on|off)$/.test(hp)) || (action === 'unpublish' && (ctx.flags.agent || hp !== undefined))) throw ctx.usage(usage);
+  const c = client(ctx);
+  const api = ctx.sdk();
+  const origin = (() => { try { return new URL(ctx.base).origin; } catch { return ''; } })();
+  const [envView, v, st, file] = await Promise.all([
+    read(() => environmentsView(c)).catch(() => null as EnvironmentsViewInfo | null), read(() => goLiveView(c, origin)),
+    gatewayStatus(api).catch(() => null), gatewayTags(api).catch(() => ({}) as GatewaysFile),
+  ]);
+  const project = v.project;
+  // the environments: the ones the gateways are tagged with (the project's first), then any defined in the control plane
+  const gws = (st?.connectors ?? []).map((g) => ({ id: g.id, name: gatewayDisplayName(g, file), tags: file[g.id]?.tags ?? {} }));
+  const tagged = taggedEnvironments(gws, project);
+  const names = [...tagged, ...(envView?.defined?.environments.map((e) => e.name) ?? envView?.names ?? []).filter((n) => !tagged.includes(n))];
+  if (!names.includes(envName)) throw ctx.usage(names.length ? `No environment named ${envName}. Environments: ${names.join(', ')}.` : `No environment named ${envName}. ${GOLIVE_FILE_WORDS.tagGatewayHint}`);
+  const agent = ctx.flags.agent;
+  if (agent) {
+    const agents = (await api.agents()).map((a) => String(a.name));
+    if (!agents.includes(agent)) throw noAgent(ctx, agent, agents);
+  }
+  const about = { project, env: envName };
+  const path = goLivePath(project, envName);
+  if (action === 'publish') {
+    // the environment's gateway as Settings › Execution & Gateway tags it; none readable (hosted, no gateway): no approval
+    const { gateway } = environmentGateway(gws, envName, project);
+    if (gateway && needsApproval(gateway.tags)) {
+      io.err(`${ui.fail(GOLIVE_FILE_WORDS.approvalSoon(envName))} ${ui.grey(`(${gateway.name})`)}\n`);
+      return 1;
+    }
+  }
+  const text = await read(() => readGoLiveText(c, path));
+  const was = text !== null ? readGoLiveSettings(text) : null;
+  if (text !== null && !was) { io.err(`${ui.fail(GOLIVE_FILE_WORDS.doesNotParse(envName))}\n`); return 1; }
+  if (action === 'unpublish' && !goLivePublished(was)) {
+    if (json(ctx, { environment: envName, path, published: false, changed: false })) return 0;
+    io.out(`  ${ui.grey(`${GOLIVE_FILE_WORDS.notPublished} · ${text === null ? GOLIVE_FILE_WORDS.noFileYet(envName) : path}`)}\n`);
+    return 0;
+  }
+  const kind = action === 'unpublish' ? 'unpublish' : goLivePublished(was) ? 'update' : 'publish';
+  let next: string;
+  try {
+    next = action === 'unpublish' ? unpublishGoLive(text, about) : publishGoLive(text, { agents: agent ? [agent] : was?.agents ?? [], ...(hp ? { hostedPage: hp === 'on' } : {}) }, about);
+  } catch (e) { io.err(`${ui.fail((e as Error).message)}\n`); return 1; }
+  try { await saveGoLiveText(c, path, next, goLiveCommitMessage(kind, envName)); } catch (e) { return failed(ctx, e); }
+  const now = readGoLiveSettings(next)!;
+  if (json(ctx, { environment: envName, path, published: goLivePublished(now), changed: true, settings: now })) return 0;
+  const done = `${kind === 'unpublish' ? words('golive.unpublished', 'cli') : kind === 'update' ? words('golive.updated', 'cli') : GOLIVE_FILE_WORDS.published} in ${envName}`;
+  io.out(`  ${ui.ok(done)} ${ui.grey(`· ${path}`)}\n${next.trimEnd().split('\n').map((l) => `    ${ui.grey(l)}`).join('\n')}\n`);
+  io.out(`  ${ui.grey(`The ${envName} runtime serves it as the file says. Also:`)} ${ui.blue(`aka golive --env ${envName}`)}\n`);
   return 0;
 }

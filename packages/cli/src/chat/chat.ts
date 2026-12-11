@@ -1,7 +1,7 @@
 // `aka agent <name> chat` (cli-look-and-feel.md §9): the conversation, the settings bar under the input (§9.1), the slash
 // commands (§9.2), files saved to ./out/, and the hand-off to a person (§9.7). Every setting, file and report is the API's.
 import {
-  ApiError, clearContext, conversationEvents, createConversation, getContext, getConversation, inboxApprovalWaitText, listModels, patchSettings, sendWithFiles,
+  ApiError, clearContext, conversationEvents, createConversation, getContext, getConversation, inboxApprovalWaitText, listModels, patchSettings, sendWithFiles, words,
   type AgentKubeApp, type ContextClear, type FileRef, type SessionSettings, type SettingsPatch, type StreamEvent, type Upload,
 } from '@agentkubeapp/core';
 import { SYM, markdownAfter, visibleWidth, type Ui } from '../ui/index.js';
@@ -14,8 +14,8 @@ import { deliverFiles, readUpload, size } from './files.js';
 export const SLASH: Array<[name: string, does: string]> = [
   ['/model', 'choose the model for this conversation'],
   ['/complexity', 'low · standard · high'],
-  ['/mode', 'auto · manual (approve each tool) · plan (approve the plan)'],
-  ['/test', "test mode on or off (test conversations aren't counted)"],
+  ['/mode', `auto · manual (${words('chat.modeHint.manual', 'cli')}) · plan (${words('chat.modeHint.plan', 'cli')})`],
+  ['/test', `test mode on or off (${words('chat.testModeOn', 'cli')})`],
   ['/files', 'ask · always · never, for saving files the agent makes'],
   ['/attach', 'send a file to the agent'],
   ['/context', 'what the model sees and what it cost'],
@@ -34,11 +34,11 @@ export const approvalTitle = (ev: StreamEvent): string | undefined => {
 };
 
 const EFFORTS = ['low', 'standard', 'high'] as const;
-const MODES: Array<[id: 'auto' | 'manual' | 'plan', label: string]> = [['auto', 'auto'], ['manual', 'manual (approve each tool)'], ['plan', 'plan (approve the plan)']];
+const MODES: Array<[id: 'auto' | 'manual' | 'plan', label: string]> = [['auto', 'auto'], ['manual', `manual (${words('chat.modeHint.manual', 'cli')})`], ['plan', `plan (${words('chat.modeHint.plan', 'cli')})`]];
 const FILES: FilesMode[] = ['ask', 'always', 'never'];
 const CLEARS: Array<[what: ContextClear, word: string, done: string]> = [
   ['results', 'results', 'Cleared the tool results.'],
-  ['files', 'files', 'Cleared the files from what the agent sees (they stay in the conversation).'],
+  ['files', 'files', words('chat.clearFiles', 'cli')],
   ['transcript', 'conversation', 'Cleared the conversation.'],
   // the console's "Start over (files kept)" (Context › Details), the same call: its words, as the files stay
   ['all', 'all', 'Start over (files kept): messages, facts and results are cleared. Files stay in Files.'],
@@ -49,7 +49,7 @@ const clearLabel = (c: (typeof CLEARS)[number]) => (c[0] === 'all' ? 'all · Sta
 /** R1 (step 2-2, follow-ups in a finished conversation): the line under a finished conversation, as the console's (its ENDED_TEXT and the
  *  follow-up hint), with the CLI's command for a new conversation. */
 export function finishedLine(status: string): string {
-  return `${status === 'ended' ? 'The agent closed the conversation.' : 'The agent finished.'} Ask about what happened here, or /new to start a new conversation for new work.`;
+  return `${words(status === 'ended' ? 'conversations.ended.ended' : 'conversations.ended.resolved', 'cli')} ${words('conversations.followUpHint', 'cli')}`;
 }
 
 /** C22: how long after a turn the bar reads the cost again (the console's CONTEXT_SETTLE_MS). */
@@ -167,7 +167,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
           if (i === null) { io.out(`  ${ui.grey('Model unchanged.')}\n`); return; }
           pickId = i === 0 ? null : labels[i];
         }
-        await setSettings({ model: pickId }, `Model: ${pickId ?? `default${def ? ` (${def})` : ''}`} for this conversation`);
+        await setSettings({ model: pickId }, `Model: ${pickId ?? (def ? words('models.leftAtDefault', 'cli', { model: def }) : 'default')} for this conversation`);
         return;
       }
       case '/complexity': {
@@ -187,7 +187,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
         if (on === st.test) { io.out(`  ${ui.grey(`Test mode is already ${on ? 'on' : 'off'}.`)}\n`); return; }
         // As the console's Test mode: a test conversation is a new one, marked when it starts.
         st.test = on;
-        io.out(`  ${ui.ok(`Test mode ${on ? "on (test conversations aren't counted)" : 'off'}: a new conversation`)}\n`);
+        io.out(`  ${ui.ok(`Test mode ${on ? `on (${words('chat.testModeOn', 'cli')})` : 'off'}: a new conversation`)}\n`);
         await begin();
         return;
       }
@@ -250,7 +250,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
   const waitingLine = (team?: string, approval?: string) => {
     if (approval !== undefined) return ui.needs(inboxApprovalWaitText(approval || undefined));
     const t = teamWords(team);
-    return ui.needs(`Waiting for a person${t ? ` (${t})` : ''}. Their reply will appear here.`);
+    return ui.needs(words('chat.waitingForPerson', 'cli', { detail: t ? ` (${t})` : '' }));
   };
   const waitForPerson = (team?: string, approval?: string) => {
     if (approval !== undefined) waitingApproval = approval;
@@ -287,7 +287,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
         for (const m of missed) {
           if (!m.text?.trim()) continue;
           if (m.role === 'assistant') out.push(`${ui.white(`${agent} ${SYM.prompt}`)} ${drawn(m.text.trim())}`);
-          else if (m.role === 'human') out.push(`${ui.white(`${m.name || 'A person'}${m.team ? ` (${m.team})` : ''} ${SYM.prompt}`)} ${m.text}`);
+          else if (m.role === 'human') out.push(`${ui.white(`${m.name || words('chat.personNoName', 'cli')}${m.team ? ` (${m.team})` : ''} ${SYM.prompt}`)} ${m.text}`);
         }
         if (out.length) say(out.join('\n'));
         if (s.status === 'active') waitingApproval = undefined;
@@ -297,10 +297,10 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
     shown = undefined; mark();
     void conversationEvents(api, id, (ev: StreamEvent) => {
       if (ev.type === 'human' && typeof ev.text === 'string') {
-        const who = `${typeof ev.name === 'string' && ev.name ? ev.name : 'A person'}${typeof ev.team === 'string' && ev.team ? ` (${ev.team})` : ''}`;
+        const who = `${typeof ev.name === 'string' && ev.name ? ev.name : words('chat.personNoName', 'cli')}${typeof ev.team === 'string' && ev.team ? ` (${ev.team})` : ''}`;
         say(`${ui.white(`${who} ${SYM.prompt}`)} ${ev.text}`);
       } else if (ev.type === 'handback') {
-        say(ui.grey(`  ${agent} has the conversation again.`));
+        say(ui.grey(`  ${words('chat.hasConversationAgain', 'cli', { agent })}`));
       } else if (ev.type === 'text' && typeof ev.delta === 'string') reply += ev.delta;
       else if (ev.type === 'message_start' && reply.trim()) { lines.push(`${ui.white(`${agent} ${SYM.prompt}`)} ${drawn(reply.trim())}`); reply = ''; }
       else if (ev.type === 'action' && typeof ev.skill === 'string') lines.push(`${ui.grey(`  ${SYM.tool} ${ev.skill}`)} ${typeof ev.error === 'string' && ev.error ? `${ui.red(`${SYM.fail} failed`)} ${ui.grey(ev.error)}` : ui.green(SYM.ok)}`);

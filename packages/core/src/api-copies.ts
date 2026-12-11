@@ -3,8 +3,8 @@
 // Take org update, Keep mine. The server keeps every rule (which project, the provenance, the three-way comparison, the
 // conflicts, who may); these only call it with the current project, as the console does.
 import type { Client } from './client.js';
+import * as R from './http/routes.js';
 
-const enc = encodeURIComponent;
 export type CopyKind = 'skill' | 'tool' | 'step';
 export const COPY_KINDS: readonly CopyKind[] = ['skill', 'tool', 'step'];
 /** One copy's row. */
@@ -28,13 +28,12 @@ export interface CopyChanges {
 export type CopyResolutions = Record<string, Record<string, 'org' | 'project'>>;
 
 /** The copies of the current project, or the copies agent `agent` uses (the Build page). */
-export const listCopies = (c: Client, agent?: string) => c.request<{ project: string | null; copies: CopyInfo[] }>('GET', `/api/shared${agent ? `?agent=${enc(agent)}` : ''}`);
-const url = (kind: CopyKind, name: string, op: string) => `/api/shared/${kind}/${enc(name)}/${op}`;
+export const listCopies = (c: Client, agent?: string) => R.sharedCopies<{ project: string | null; copies: CopyInfo[] }>(c, agent);
 /** Copy into project. */
-export const copyIntoProject = (c: Client, kind: CopyKind, name: string) => c.request<{ ok: boolean; copied: boolean; commit: string | null; copy: CopyInfo }>('POST', url(kind, name, 'copy'), {});
+export const copyIntoProject = (c: Client, kind: CopyKind, name: string) => R.copyIntoProject<{ ok: boolean; copied: boolean; commit: string | null; copy: CopyInfo }>(c, kind, name);
 /** See changes. */
-export const copyChanges = (c: Client, kind: CopyKind, name: string) => c.request<CopyChanges>('GET', url(kind, name, 'changes'));
+export const copyChanges = (c: Client, kind: CopyKind, name: string) => R.copyChanges<CopyChanges>(c, kind, name);
 /** Take org update (with the conflicts' choices). */
-export const takeOrgUpdate = (c: Client, kind: CopyKind, name: string, resolutions: CopyResolutions = {}) => c.request<{ ok: boolean; commit: string | null; copy: CopyInfo }>('POST', url(kind, name, 'take'), { resolutions });
+export const takeOrgUpdate = (c: Client, kind: CopyKind, name: string, resolutions: CopyResolutions = {}) => R.takeOrgUpdate<{ ok: boolean; commit: string | null; copy: CopyInfo }>(c, kind, name, { resolutions });
 /** Keep mine. */
-export const keepMyCopy = (c: Client, kind: CopyKind, name: string) => c.request<{ ok: boolean; commit: string | null; copy: CopyInfo }>('POST', url(kind, name, 'keep'), {});
+export const keepMyCopy = (c: Client, kind: CopyKind, name: string) => R.keepMyCopy<{ ok: boolean; commit: string | null; copy: CopyInfo }>(c, kind, name);

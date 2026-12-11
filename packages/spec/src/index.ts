@@ -83,7 +83,7 @@ export {
 export {
   DEFAULT_WELCOME, widgetSnippet, hostedPage, widgetBase, agentStatus, goLiveStateText, widgetKeyFor, hostOf, goLiveAgentView, defaultSnippetEnvironment,
   WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS, noSchedulesText, goLiveFile, scheduleLine,
-  GOLIVE_OFF_ANSWER, goLiveOffText, goLiveSwitchesFor,
+  GOLIVE_OFF_ANSWER, goLiveOffText, goLiveSwitchesFor, snippetAccess,
   type ReachabilityInfo, type GoLiveState, type GoLiveAgentView, type GoLiveSwitchesInfo,
 } from './golive.js';
 export { failedChecks, testVerdict, testPasses, newestRun, testsStatus, verdictText, TESTS_NOT_ON, type TestRunCounts, type TestVerdict } from './tests.js';
@@ -121,8 +121,21 @@ export {
 export { DOWNLOAD_ALL_ZIP, DOWNLOAD_ALL_ZIP_TITLE, conversationZipName, storedZip } from './files-zip.js';
 export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE } from './gateway-names.js';
 export {
+  GATEWAYS_FILE, ENVIRONMENT_TAG, PROJECT_TAG, GATEWAY_TAGS_WORDS, tagKeyProblem, tagValueProblem, gatewayNameProblem, parseGatewaysFile, serializeGatewaysFile, orderedTags,
+  withGatewayEntry, changeGatewayTags, parseTagArgs, tagChipText, tagsLine, gatewayDisplayName, tagKeysOf, tagFilterOptions, matchesTagFilter, groupByTag, gatewaysShownText,
+  environmentGateway, taggedEnvironments, APPROVAL_TAG, needsApproval,
+  type GatewayTagEntry, type GatewaysFile,
+} from './gateway-tags.js';
+export {
+  goLiveEnvProblem, goLivePath, readGoLiveSettings, goLivePublished, writeGoLiveSettings, publishGoLive, unpublishGoLive, goLiveCommitMessage, goLiveCliLines, GOLIVE_FILE_WORDS, GOLIVE_COMING_SOON,
+  type GoLiveSettings,
+} from './golive-file.js';
+export {
   WEBHOOK_EVENTS, WEBHOOK_EVENT_TEXT, WEBHOOK_PING, WEBHOOK_HEADERS, WEBHOOK_TOLERANCE_S, WEBHOOK_LIMITS, WEBHOOK_RETRY_DELAYS_MS, WEBHOOK_ROTATION_GRACE_MS,
   isWebhookEvent, webhookSignedText, webhookSignatures, webhookUrlProblem, webhookEventsProblem, type WebhookEvent, type WebhookEventType,
 } from './webhooks.js';
 export { INVITE_LIST_MAX, INVITE_LIST_HELP, parseInviteList, type InviteRow, type InviteListProblem, type InviteList } from './invite-list.js';
 export { setupSteps, providersWithSteps, ssoRedirectUri, SSO_SETUP_STEPS, SSO_PROVIDER_NAMES, type SetupStep, type SsoProviderId } from './sso-setup.js';
+// The words file: every message for the console, the SDK and the CLI (words(), its entries and the constants
+// that alias them, including the ones moved from spec-cloud). Everything words.ts exports, so a new entry needs no line here.
+export * from './words.js';

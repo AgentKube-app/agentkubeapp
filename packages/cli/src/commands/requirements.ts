@@ -3,9 +3,8 @@
 //   aka project <name> requirements update <text> | --file <path> [--yes]  replace it (the console's Edit › Save; asks first)
 //   aka project <name> requirements approve                                not available yet (approval has no backend)
 // Who may save, and the commit message, are the server's (GET/PUT /api/projects/:slug/requirements).
-import { readFileSync } from 'node:fs';
-import { projectRequirements, updateRequirements, type RequirementsView } from '@agentkubeapp/core';
-import { client, json, plural, when, type Ctx } from './context.js';
+import { projectRequirements, updateRequirements, words, type RequirementsView } from '@agentkubeapp/core';
+import { client, confirm, json, plural, readLocal, when, type Ctx } from './context.js';
 
 const EMPTY = 'No requirements yet. Write what the project must do; the agent is built from it.';
 const UPDATE_USAGE = 'Usage: aka project <name> requirements update <text> | --file <path> [--yes]';
@@ -40,20 +39,17 @@ export async function projectRequirementsCommand(ctx: Ctx, slug: string, args: s
   if ((!given.trim() && !file) || (given.trim() && file)) throw ctx.usage(UPDATE_USAGE);
   let text = given;
   if (file) {
-    try { text = readFileSync(file, 'utf8'); } catch { throw ctx.usage(`Cannot read ${file}`); }
+    text = readLocal(ctx, file);
   }
   const c = client(ctx);
   const r = await projectRequirements(c, slug);
   // who may not: the console's faded Edit title, nothing sent
   if (!r.edit.allowed) { io.err(`${ui.fail(r.edit.title)}\n`); return 1; }
   // the console's Save is off while the text is unchanged
-  if (r.exists && text === r.text) { io.out(`  ${ui.grey(`Nothing to save: the text is the same as ${r.path}.`)}\n`); return 0; }
+  if (r.exists && text === r.text) { io.out(`  ${ui.grey(words('repository.nothingToSave', 'cli', { path: r.path }))}\n`); return 0; }
   // S2-113 (2-10): "1 line", not "1 lines"
   const q = `Replace the requirements of ${r.project} (${r.path}, ${r.exists ? plural(lineCount(r.text), 'line') : 'no file yet'} → ${plural(lineCount(text), 'line')})?`;
-  if (!ctx.flags.yes) {
-    const a = ((await io.ask(`  ${ui.needs(q)} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-    if (a !== 'y' && a !== 'yes') { io.out(`  ${ui.grey('Not saved.')}\n`); return 1; }
-  }
+  if (!(await confirm(ctx, q, { no: 'Not saved.' }))) return 1;
   const w = await updateRequirements(c, r.project, text);
   if (json(ctx, w)) return 0;
   io.out(`  ${ui.ok(`Saved ${ui.white(w.path)}`)} ${ui.grey('· just now')}\n`);

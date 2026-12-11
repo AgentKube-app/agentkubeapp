@@ -6,10 +6,10 @@
 // conversation's files, later too, saved to ./out/ or --out <folder>).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { DOWNLOAD_ALL_ZIP, conversationFileList, conversationZipName, deleteUnsavedFiles, getBytes, getFile, saveConversationFile, viewConversationFile, type ConversationFileEntry, type ViewAnswer } from '@agentkubeapp/core';
+import { DOWNLOAD_ALL_ZIP, conversationFileList, conversationZip, conversationZipName, deleteUnsavedFiles, getBytes, getFile, saveConversationFile, viewConversationFile, words, type ConversationFileEntry, type ViewAnswer } from '@agentkubeapp/core';
 import { padEnd } from '../ui/index.js';
 import { outName, size } from '../chat/files.js';
-import { client, json, type Ctx } from './context.js';
+import { client, confirm, json, type Ctx } from './context.js';
 
 const USAGE = 'Usage: aka conversation <id> files [--json] · files save <name> [--path <repository path>] · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] [--json] · files download [<name> | --all [--zip]] [--out <folder>]';
 /** The kinds the CLI prints in the terminal (the rest are saved to a file, or a link). */
@@ -50,7 +50,7 @@ export async function showView(ctx: Ctx, a: ViewAnswer, hints: { entry: string; 
     return 0;
   }
   if (PRINTED.has(a.kind)) {
-    const text = new TextDecoder().decode(await getBytes(c, a.link));
+    const text = new TextDecoder().decode(await getBytes(c, a.link, { whenReady: true }));
     const lines = text.split(/\r?\n/);
     const max = 400;
     io.out('\n');
@@ -61,7 +61,7 @@ export async function showView(ctx: Ctx, a: ViewAnswer, hints: { entry: string; 
   }
   // a picture, a PDF, a video or sound, a converted page or any other file: saved, then opened when asked
   const html = a.kind === 'html';
-  const bytes = await getBytes(c, a.kind === 'download' ? a.download : a.link);
+  const bytes = await getBytes(c, a.kind === 'download' ? a.download : a.link, { whenReady: true });
   const dir = outDir(ctx);
   const base = outName(a.name.split('/').pop() ?? a.name);
   const file = path.join(dir, html ? `${base.replace(/\.[^.]+$/, '')}.preview.html` : a.renderer !== 'download' && a.mode === 'convert' && a.kind === 'pdf' ? `${base.replace(/\.[^.]+$/, '')}.pdf` : base);
@@ -79,7 +79,7 @@ async function download(ctx: Ctx, id: string, name: string | undefined): Promise
   // Download all (.zip): one zip made on the spot by the server, folders kept; saved here only
   if (ctx.flags.zip) {
     if (name || !ctx.flags.all) throw ctx.usage('--zip goes with --all: aka conversation <id> files download --all --zip [--out <folder>]');
-    const bytes = await getBytes(c, `/api/sessions/${encodeURIComponent(id)}/files.zip`);
+    const bytes = await conversationZip(c, id, { whenReady: true });
     const dir = outDir(ctx);
     mkdirSync(dir, { recursive: true });
     const file = path.join(dir, conversationZipName(id));
@@ -89,13 +89,13 @@ async function download(ctx: Ctx, id: string, name: string | undefined): Promise
   }
   const names = name ? [name] : ctx.flags.all ? (await conversationFileList(c, id)).files.map((f) => f.name) : null;
   if (!names) throw ctx.usage('Name a file, or --all for every file of the conversation.');
-  if (!names.length) { io.out('  No files in this conversation.\n'); return 0; }
+  if (!names.length) { io.out(`  ${words('files.none', 'cli')}\n`); return 0; }
   const dir = outDir(ctx);
   mkdirSync(dir, { recursive: true });
   let failed = 0;
   for (const n of names) {
     try {
-      const bytes = await getFile(c, id, n);
+      const bytes = await getFile(c, id, n, { whenReady: true });
       writeFileSync(path.join(dir, outName(n)), bytes);
       io.out(`  ${ui.ok(`${n}`)} ${ui.grey(`→ ${path.relative(ctx.io.cwd ?? process.cwd(), path.join(dir, outName(n)))} (${size(bytes.length)})`)}\n`);
     } catch (e) { failed++; io.err(`  ${ui.fail(`Not saved: ${n}`)} ${ui.grey(`· ${(e as Error).message}`)}\n`); }
@@ -111,11 +111,11 @@ export async function conversationFiles(ctx: Ctx, id: string, rest: string[]): P
   if (!rest.length) {
     const r = await conversationFileList(client(ctx), id);
     if (json(ctx, r)) return 0;
-    if (!r.files.length) { io.out('  No files in this conversation.\n'); return 0; }
+    if (!r.files.length) { io.out(`  ${words('files.none', 'cli')}\n`); return 0; }
     const wName = Math.max(...r.files.map((f) => f.name.length));
     const wWho = Math.max(...r.files.map((f) => whose(f).length));
-    for (const f of r.files) io.out(`  ${padEnd(ui.white(f.name), wName + 2)}${ui.grey(whose(f).padEnd(wWho))}  ${f.saved ? `saved to ${f.saved}` : ui.grey('not saved')}\n`);
-    if (r.files.some((f) => f.save.offered)) io.out(`\n  ${ui.grey(`Save to repository: aka conversation ${id} files save <name>`)}\n`);
+    for (const f of r.files) io.out(`  ${padEnd(ui.white(f.name), wName + 2)}${ui.grey(whose(f).padEnd(wWho))}  ${f.saved ? `${words('files.storage.saved', 'cli')} ${f.saved}` : ui.grey(words('files.storage.unsaved', 'cli'))}\n`);
+    if (r.files.some((f) => f.save.offered)) io.out(`\n  ${ui.grey(`${words('files.saveToRepository', 'cli')}: aka conversation ${id} files save <name>`)}\n`);
     return 0;
   }
   const [sub, name, ...extra] = rest;
@@ -130,7 +130,7 @@ export async function conversationFiles(ctx: Ctx, id: string, rest: string[]): P
   if (entry && !entry.save.offered) { io.err(`${ui.fail(entry.save.why ?? `The console offers no Save to repository for ${name}.`)}\n`); return 1; }
   const r = await saveConversationFile(c, id, name, ctx.flags.path);
   if (json(ctx, r)) return 0;
-  io.out(`  ${ui.ok(`Saved ${name} to ${r.path}`)}\n`);
+  io.out(`  ${ui.ok(words('files.savedTo', 'cli', { name, path: r.path }))}\n`);
   return 0;
 }
 
@@ -144,13 +144,12 @@ async function deleteUnsaved(ctx: Ctx, id: string): Promise<number> {
   if (!v) throw new Error('This server does not say what Delete unsaved files removes; update it, or use the console.');
   if (!v.allowed) { io.err(`${ui.fail(v.title)}\n`); return 1; }
   // S2-115 (2-10): a conversation with no files says so, as the console's Files panel does
-  if (!list.files.length) { io.out('  No files in this conversation.\n'); return 0; }
+  if (!list.files.length) { io.out(`  ${words('files.none', 'cli')}\n`); return 0; }
   // nothing to delete: the console's button is disabled with this title
-  if (!v.offered) { io.out(`  ${ui.grey(`${v.question}: nothing to delete.`)}\n`); return 0; }
+  if (!v.offered) { io.out(`  ${ui.grey(`${v.question}: ${words('files.everyFileSaved', 'cli')}`)}\n`); return 0; }
   if (!ctx.flags.yes) {
     io.out(`  ${v.question}\n  ${ui.grey(v.names.join(', '))}\n`);
-    const a = ((await io.ask(`  ${ui.needs('Delete?')} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-    if (a !== 'y' && a !== 'yes') { io.out(`  ${ui.grey('Not deleted.')}\n`); return 1; }
+    if (!(await confirm(ctx, 'Delete?', { no: words('delete.not', 'cli') }))) return 1;
   }
   const r = await deleteUnsavedFiles(c, id);
   if (json(ctx, r)) return 0;

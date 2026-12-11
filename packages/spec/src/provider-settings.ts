@@ -10,12 +10,13 @@
 //     which are secret, defaults. The console's Add a provider form and the CLI are drawn from it and the server checks saves
 //     against it. Secret fields are entered only in the browser, never in a terminal.
 import YAML from 'yaml';
+import { words } from './words.js';
 
 /** The three model roles of providers.yaml, in the console's order. */
 export const MODEL_ROLES = ['default', 'builder', 'embedding'] as const;
 export type ModelRole = (typeof MODEL_ROLES)[number];
 /** Each role's label: the console's picker labels (Settings › Models and providers). */
-export const MODEL_ROLE_LABELS: Record<ModelRole, string> = { default: 'Default model', builder: 'Builder model', embedding: 'Embedding model' };
+export const MODEL_ROLE_LABELS: Record<ModelRole, string> = { default: words('models.role.default', 'console'), builder: words('models.role.builder', 'console'), embedding: words('models.role.embedding', 'console') };
 
 /** providers.yaml with `key` (default / builder / embedding) set to `ref`, or removed when ref is empty; comments kept. */
 export function setModelRef(yaml: string, key: 'default' | 'builder' | 'embedding', ref: string): string {
@@ -147,7 +148,7 @@ export function cardState(hasKey: boolean, c: LiveCheck | undefined): CardState 
   return keyRejected(c) ? 'rejected' : 'unreachable';
 }
 /** The card's state words. */
-export const CARD_STATE_WORDS: Record<CardState, string> = { connected: 'connected', checking: 'checking…', unreachable: 'not reachable', rejected: 'key rejected', 'no-key': 'no key' };
+export const CARD_STATE_WORDS: Record<CardState, string> = { connected: words('models.state.connected', 'cli'), checking: words('models.state.checking', 'cli'), unreachable: words('models.state.unreachable', 'cli'), rejected: words('models.state.rejected', 'cli'), 'no-key': words('models.state.no-key', 'cli') };
 
 // ---- the settings schema of a vendor plug ----------------------------------------------------------------------------
 

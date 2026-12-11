@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-179 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+206 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -256,6 +256,19 @@ aka engine runtime set agentkubeapp
 aka engine runtime set claude
 ```
 
+### features
+
+```bash
+aka features [--json]
+```
+
+The feature flags in force (on, off or preview), as the console reads them.
+
+```bash
+aka features
+aka features --json
+```
+
 ### webhooks
 
 ```bash
@@ -384,6 +397,46 @@ Send a delivery's event again (the same event id, so the receiver still dedupes)
 aka webhooks redeliver dlv_123
 ```
 
+### org
+
+```bash
+aka org [--json]
+```
+
+Settings › Organization: the organization's name and id (fixed once API keys exist), and how long conversation files are kept (Files keep-days).
+
+```bash
+aka org
+aka org --json
+```
+
+### org set
+
+```bash
+aka org set --name <name> [--id <id>] [--json]
+```
+
+Settings › Organization › Save: rename the organization; with no organization yet, its id too (the id is fixed once API keys exist).
+
+```bash
+aka org set --name "Northwind Health"
+aka org set --name "Northwind Health" --id northwind
+```
+
+### org keep-days
+
+```bash
+aka org keep-days [<days>] [--json]
+```
+
+Files keep-days: what agents make and people share in a conversation is kept on your gateway until the conversation is deleted (0), or removed after that many days without activity (7, 30, 90, 365 or any number).
+
+```bash
+aka org keep-days
+aka org keep-days 30
+aka org keep-days 0
+```
+
 ## Projects
 
 ### project new <name>
@@ -500,6 +553,20 @@ Replace the requirements (the console's Edit › Save; asks first).
 ```bash
 aka project support requirements update "Answer order questions within 2 minutes"
 aka project support requirements update --file requirements.md --yes
+```
+
+### project <name> set
+
+```bash
+aka project <name> set [--name <name>] [--type <type>] [--approval on|off] [--environments <env>,…|none] [--agents <agent>,…|none] [--json]
+```
+
+Change a project's settings: its name, type, human approval, environments and agents (only what the flags name changes; Team write on the project).
+
+```bash
+aka project support set --name "Customer support"
+aka project support set --approval on
+aka project support set --environments dev,production --agents support,triage
 ```
 
 ### project <name> requirements approve
@@ -669,6 +736,19 @@ The builder chat on an agent that exists; approve proposals like Apply all.
 ```bash
 aka agent support edit
 aka agent support edit "also answer refund questions"
+```
+
+### agent <name> edit
+
+```bash
+aka agent <name> edit --new [description] [--yes]
+```
+
+Build › New conversation: the builder chat this device keeps for the agent is archived on the runtime (.agentkubeapp/chats/<id>.json), then a new one starts (/new in the chat does the same).
+
+```bash
+aka agent support edit --new
+aka agent support edit --new "start over: answer refund questions only"
 ```
 
 ### agent <name> chat
@@ -914,6 +994,19 @@ Request changes on an Inbox item.
 aka inbox changes 42 "Use the customer's first name"
 ```
 
+### inbox files <id>
+
+```bash
+aka inbox files <id> [--json]
+```
+
+An Inbox item's files as the console's Inbox lists them: the conversation's (else the hand-off's), newest first.
+
+```bash
+aka inbox files 42
+aka inbox files 42 --json
+```
+
 ### conversations
 
 ```bash
@@ -926,6 +1019,59 @@ The Conversations list, with the console's filters.
 aka conversations
 aka conversations --agent support --environment production --date 7d
 aka conversations --status open --search "refund"
+```
+
+### conversation <id> reset
+
+```bash
+aka conversation <id> reset [--step <n>] [--yes] [--json]
+```
+
+Reset: the conversation starts again at step 1 (or --step); its messages, what it captured and its files are cleared (asks first).
+
+```bash
+aka conversation 42 reset
+aka conversation 42 reset --step 2 --yes
+```
+
+### conversation <id>
+
+```bash
+aka conversation <id> [--json]
+```
+
+One conversation: the transcript, team decisions and files.
+
+```bash
+aka conversation 42
+aka conversation 42 --json
+```
+
+### conversation <id> delete
+
+```bash
+aka conversation <id> delete [--yes]
+```
+
+Context › Details › Delete conversation: its messages and unsaved files go (asks first).
+
+```bash
+aka conversation 42 delete
+aka conversation 42 delete --yes
+```
+
+### conversation <id> files
+
+```bash
+aka conversation <id> files [--json] · files save <name> [--path <p>] · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] · files download [<name> | --all [--zip]] [--out <folder>]
+```
+
+A conversation's files (the Files panel); save one to the repository; delete the unsaved ones; view one as the Viewer shows it (text in the terminal, a site's preview link, anything else saved to ./out/); download them (--zip: all in one zip, folders kept).
+
+```bash
+aka conversation 42 files
+aka conversation 42 files save report.pdf
+aka conversation 42 files download --all --zip --out ./files
 ```
 
 ### notify <target> <text>
@@ -1065,6 +1211,57 @@ aka agent support publish --scope global --description "Answers customer questio
 aka agent support publish --scope global --unverified --title "Community Desk"
 aka agent support publish --readme-file notes/support-setup.md
 aka agent support publish --readme "Refunds over $200 go to a person: create a Finance team and set it as the hand-off"
+```
+
+### gallery submissions
+
+```bash
+aka gallery submissions [--json]
+```
+
+Gallery submissions: Waiting for your approval (the organization's Owner or Admin) and Your submissions with what was decided.
+
+```bash
+aka gallery submissions
+aka gallery submissions --json
+```
+
+### gallery review <submission>
+
+```bash
+aka gallery review <submission> [--json]
+```
+
+A submission's Review: what it holds, the published template it replaces and each file's change.
+
+```bash
+aka gallery review sub_1
+aka gallery review sub_1 --json
+```
+
+### gallery approve <submission>
+
+```bash
+aka gallery approve <submission> [--note "<text>"] [--yes] [--json]
+```
+
+Approve and publish a submission waiting for your organization's approval (its Owner or Admin; asks first).
+
+```bash
+aka gallery approve sub_1
+aka gallery approve sub_1 --note "Thanks" --yes
+```
+
+### gallery reject <submission>
+
+```bash
+aka gallery reject <submission> --note "<text>" [--yes] [--json]
+```
+
+Reject a submission waiting for your organization's approval, with a note to the submitter (needed; its Owner or Admin; asks first).
+
+```bash
+aka gallery reject sub_1 --note "Remove the test tool first"
 ```
 
 ## Agent parts
@@ -1257,6 +1454,18 @@ aka skills
 aka skills --json
 ```
 
+### skills add <name>
+
+```bash
+aka skills add <name> --description <text> [--json]
+```
+
++ New skill › Create skill: skills/<name>/SKILL.md with a starter body (a name and a one-line description; an existing skill is not replaced).
+
+```bash
+aka skills add explain-charge --description "When a customer asks what a charge on their bill is"
+```
+
 ### mcp
 
 ```bash
@@ -1396,6 +1605,32 @@ aka monitor --org --by-project --window 30d
 aka monitor --org --by-model --window all
 ```
 
+### monitor
+
+```bash
+aka monitor [<agent>] --by-environment [--json]
+```
+
+Conversations, model calls and estimated cost per environment, all time (Go live's numbers per environment); with an agent, that agent's.
+
+```bash
+aka monitor --by-environment
+aka monitor support --by-environment --json
+```
+
+### monitor
+
+```bash
+aka monitor --stats [--json]
+```
+
+The counted conversations per agent: how many, the last one and by source.
+
+```bash
+aka monitor --stats
+aka monitor --stats --json
+```
+
 ## Gateway
 
 ### gateway install
@@ -1447,6 +1682,20 @@ Disconnect a paired gateway from your account (its container keeps running until
 ```bash
 aka gateway disconnect
 aka gateway disconnect gw-7f3a --yes
+```
+
+### gateway sandbox
+
+```bash
+aka gateway sandbox [set <setting>=<value> …] [--json]
+```
+
+Conversation sandbox: its isolation and settings on your online gateway (budget-pct, idle-minutes, call-memory-mb, call-seconds), each within its limits; set saves the ones named.
+
+```bash
+aka gateway sandbox
+aka gateway sandbox set budget-pct=60 idle-minutes=30
+aka gateway sandbox --json
 ```
 
 ### gateway start
@@ -1514,6 +1763,20 @@ aka gateway packages remove pkg-12 --yes
 aka gateway packages dependencies approve
 ```
 
+### gateway tag
+
+```bash
+aka gateway tag [--json] | tag <id|name> key=value … [--remove <key>[,<key>]]
+```
+
+Your gateways with their tags, or set and remove one gateway's tags (environment, project, any key=value; name= sets the name shown in place of its hostname): the repository's gateways.yaml, as Settings › Execution & Gateway › Edit tags saves it. Pushing tags to the gateway and routing by tag are coming soon.
+
+```bash
+aka gateway tag
+aka gateway tag cli-dev-gw environment=dev project=cli-a team=payments
+aka gateway tag cli-dev-gw --remove team
+```
+
 ## Release
 
 ### env
@@ -1540,6 +1803,45 @@ aka env define <name> [--target <target>] [--json]
 ```bash
 aka env define staging
 aka env define production --target docker
+```
+
+### env delete <name>
+
+```bash
+aka env delete <name> [--yes] [--json]
+```
+
+Deploy › Environments › Delete: the definition goes, its runtime keeps running (asks first); an environment only reported by its runtime has none to delete.
+
+```bash
+aka env delete staging
+aka env delete qa2 --yes
+```
+
+### env names
+
+```bash
+aka env names [--json]
+```
+
+Settings › Organization › Environments: the organization's environment names, which are declared and how many runtimes carry each.
+
+```bash
+aka env names
+aka env names --json
+```
+
+### env runtimes
+
+```bash
+aka env runtimes [--json]
+```
+
+The runtimes that checked in, as Settings › Engine lists them: each one's environment, version, heartbeat and host (the definitions' runtimes first, else every runtime, else the paired gateways).
+
+```bash
+aka env runtimes
+aka env runtimes --json
 ```
 
 ### cloud-accounts
@@ -1576,10 +1878,35 @@ aka golive
 aka agent <name> golive [--env <name>] [--json]
 ```
 
-Go live: the widget's state and snippet, the hosted chat page, the widget snippet per environment and the schedule, as the console shows them.
+Go live, as the console's rows: one line per environment the gateways are tagged with (its gateway, published or not), the selected environment's embed snippet and hosted chat page, and the Coming soon items; with no gateway tagged with an environment, today's single widget and hosted page.
 
 ```bash
 aka agent support golive --env production
+```
+
+### golive publish <env>
+
+```bash
+aka golive publish <env> [--agent <name>] [--hosted-page on|off] [--json]
+```
+
+Go live › an environment's Publish / Update: the widget on in the project's golive/<env>.yaml, with the agent (else as the file had it; none: every agent of the project) and the hosted chat page on or off; the environment's runtime enforces it. An environment whose gateway is tagged approval: yes is not published (Request approval is coming soon).
+
+```bash
+aka golive publish dev --agent support
+aka golive publish prod --hosted-page off
+```
+
+### golive unpublish <env>
+
+```bash
+aka golive unpublish <env> [--json]
+```
+
+Go live › an environment's Unpublish: the widget and the hosted chat page off in the project's golive/<env>.yaml (the file and its agents stay).
+
+```bash
+aka golive unpublish dev
 ```
 
 ### agent <name> promote <env>
@@ -1604,6 +1931,32 @@ Roll back. *(not available yet)*
 
 ```bash
 aka agent support rollback production
+```
+
+### cloud-accounts add azure|aws|gcp <account>
+
+```bash
+aka cloud-accounts add azure|aws|gcp <account> [--region <region>] [--status <status>] [--secret-ref <reference>] [--json]
+```
+
+Add a cloud-account record Deploy reads (records only: no credential, a secret is named by its reference such as ${AZURE_CLIENT_SECRET}; Deploy write).
+
+```bash
+aka cloud-accounts add azure Contoso-Prod --region westeurope
+aka cloud-accounts add aws 123456789012 --region us-east-1 --status pending
+```
+
+### cloud-accounts remove <id>
+
+```bash
+aka cloud-accounts remove <id> [--yes] [--json]
+```
+
+Remove a cloud-account record (Deploy delete; asks first).
+
+```bash
+aka cloud-accounts remove ca_1
+aka cloud-accounts remove ca_1 --yes
 ```
 
 ## Team
@@ -2294,6 +2647,33 @@ aka policy cancel 42
 aka policy cancel 42 --yes
 ```
 
+### policy recover
+
+```bash
+aka policy recover [--file <token file>] [--json]
+```
+
+Break-glass recovery: a recovery contact's AgentKubeApp-signed recovery token makes you a temporary Owner for team and owner management until it expires (once per token); the token is read from a file or asked, never taken as an argument.
+
+```bash
+aka policy recover
+aka policy recover --file recovery-token.txt
+```
+
+### policy recovery-contacts
+
+```bash
+aka policy recovery-contacts [set <email>[,<email>] | clear] [--yes] [--json]
+```
+
+The organization's 1–2 recovery contacts, carried in its licences (hosted, an Owner only); set replaces them, clear removes them (asks first).
+
+```bash
+aka policy recovery-contacts
+aka policy recovery-contacts set ana@acme.com,bo@acme.com
+aka policy recovery-contacts clear --yes
+```
+
 ### policy reject <id>
 
 ```bash
@@ -2304,6 +2684,19 @@ Reject a pending grant change: the last applied file is written back (Owner).
 
 ```bash
 aka policy reject 42
+```
+
+### policy recover end
+
+```bash
+aka policy recover end [--yes] [--json]
+```
+
+End the recovery early (the temporary Owner, or an Owner; asks first).
+
+```bash
+aka policy recover end
+aka policy recover end --yes
 ```
 
 ## More
@@ -2320,46 +2713,6 @@ Print a shell completion script (Tab completes commands, agent and project names
 aka completion zsh >> ~/.zshrc
 aka completion bash >> ~/.bashrc
 aka completion fish > ~/.config/fish/completions/aka.fish
-```
-
-### conversation <id>
-
-```bash
-aka conversation <id> [--json]
-```
-
-One conversation: the transcript, team decisions and files.
-
-```bash
-aka conversation 42
-aka conversation 42 --json
-```
-
-### conversation <id> delete
-
-```bash
-aka conversation <id> delete [--yes]
-```
-
-Context › Details › Delete conversation: its messages and unsaved files go (asks first).
-
-```bash
-aka conversation 42 delete
-aka conversation 42 delete --yes
-```
-
-### conversation <id> files
-
-```bash
-aka conversation <id> files [--json] · files save <name> [--path <p>] · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] · files download [<name> | --all [--zip]] [--out <folder>]
-```
-
-A conversation's files (the Files panel); save one to the repository; delete the unsaved ones; view one as the Viewer shows it (text in the terminal, a site's preview link, anything else saved to ./out/); download them (--zip: all in one zip, folders kept).
-
-```bash
-aka conversation 42 files
-aka conversation 42 files save report.pdf
-aka conversation 42 files download --all --zip --out ./files
 ```
 
 ### memory

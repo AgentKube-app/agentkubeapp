@@ -1,6 +1,9 @@
 // Who am I, the organization's members, groups and roles, and API keys (api-operations.md §1, §2). Functions that take the
-// client. Organization and members (capability 3): the one route shape `/api/org/…`, the same on hosted and self-hosted.
-import type { Client } from './client.js';
+// client. Organization and members (capability 3): the console's account routes `/api/account/orgs/<org>/…`, falling back
+// to the one route shape `/api/org/…` (the same on hosted and self-hosted) when the runtime has no account API.
+import { ApiError, type Client } from './client.js';
+import * as R from './http/routes.js';
+import type { SsoGroupSearch, SsoGroups, SsoInput, SsoTest, SsoView, TrustedAppsView } from './http/index.js';
 
 export interface Me {
   user?: { email?: string; org?: string; role?: string; labels?: string[]; [k: string]: unknown };
@@ -13,12 +16,12 @@ export interface Me {
 export interface ViaGroup { id: string; group: string; roles: string[]; labels: string[] }
 /** A member; capability 3 adds, for the project the call names, their own roles there, the roles they hold there themselves
  *  (`direct`, labels `directLabels`) and the roles their groups give them (`viaGroups`). */
-export interface OrgMember { email: string; role: string; roles?: string[]; labels?: string[]; added?: string; name?: string | null; projectRoles?: string[]; direct?: string[]; directLabels?: string[]; viaGroups?: ViaGroup[]; [k: string]: unknown }
+export interface OrgMember { email: string; role: string; roles?: string[]; labels?: string[]; added?: string; name?: string | null; /** The account API's seat licence (null when not set) and the groups the member is in (ids). */ licence?: string | null; groups?: string[]; projectRoles?: string[]; direct?: string[]; directLabels?: string[]; viaGroups?: ViaGroup[]; [k: string]: unknown }
 export interface OrgInvite { email: string; role: string; roles?: string[]; labels?: string[]; by?: string; at?: string; [k: string]: unknown }
 /** One row of Role assignments, merged by the server. */
 export interface RoleAssignment { type: 'group' | 'person'; id: string; orgRoles: string[]; orgLabels: string[]; projectRoles: string[]; projectLabels: string[]; roles: string[]; labels: string[] }
 export interface OrgMembers { members?: OrgMember[]; invites?: OrgInvite[]; project?: string; assignments?: RoleAssignment[]; roleChoices?: Array<{ id: string; label: string }> }
-export interface OrgGroup { id: string; name: string; source?: string; externalId?: string | null; members: string[]; roles: string[]; labels?: string[]; [k: string]: unknown }
+export interface OrgGroup { id: string; name: string; source?: string; externalId?: string | null; members: string[]; roles: string[]; labels?: string[]; /** The account API's dates and who changed it last. */ created?: string; updated?: string; by?: string; [k: string]: unknown }
 /** The roles table (GET /api/access/roles-table): the sections and every role's cells in that order. */
 export interface RolesTableView { sections: string[]; roles: Array<{ id: string; label: string; description: string; cells: string[] }> }
 /** A key as the server lists it (S2-63): its id, the masked `ak_…abcd`, and the value only for a widget-only key; a new
@@ -26,71 +29,68 @@ export interface RolesTableView { sections: string[]; roles: Array<{ id: string;
 export interface ApiKeyInfo { id?: string; masked?: string; key?: string; label?: string; scopes?: string[]; agents?: string[]; created?: string; /** N1: it may sign people in to the builder. */ builder_signin?: boolean; [k: string]: unknown }
 
 /** GET /api/auth/me: the signed-in person, their role and permissions. */
-export const whoAmI = (c: Client) => c.request<Me>('GET', '/api/auth/me');
-const member = (email: string) => `/api/org/members/${encodeURIComponent(email)}`;
-const group = (id: string) => `/api/org/groups/${encodeURIComponent(id)}`;
-/** GET /api/org/members: members and open invitations, with the server's team answers for the client's project. */
-export const orgMembers = (c: Client) => c.request<OrgMembers>('GET', '/api/org/members');
-/** POST /api/org/members: invite someone with a role. */
-export const inviteMember = (c: Client, email: string, role: string) => c.request<{ ok: boolean; emailed?: boolean }>('POST', '/api/org/members', { email, role });
+export const whoAmI = (c: Client) => R.authMe<Me>(c);
+/** Members and groups as the console calls them: the organization's account route (`/api/account/orgs/<org>/…`; `org`
+ *  given, else the client's) first; today's `/api/org/…` when no organization is known, or when the runtime has no account
+ *  API (a self-hosted gateway: the account route answers 404, 405 or 501). Any other answer (a refusal) is the server's. */
+async function orgCall<T>(c: Client, call: (prefix: string) => Promise<T>, org = c.org): Promise<T> {
+  if (org) {
+    try { return await call(R.accountPath(org, '')); }
+    catch (e) { if (!(e instanceof ApiError) || ![404, 405, 501].includes(e.status)) throw e; }
+  }
+  return call(R.ORG_PATH);
+}
+/** GET /api/account/orgs/:org/members (else /api/org/members): members and open invitations, with the server's team answers for the client's project. */
+export const orgMembers = (c: Client, org?: string) => orgCall(c, (prefix) => R.orgMembers<OrgMembers>(c, prefix), org);
+/** POST /api/account/orgs/:org/members (else /api/org/members): invite someone with a role. */
+export const inviteMember = (c: Client, email: string, role: string, org?: string) => orgCall(c, (prefix) => R.inviteOrgMember<{ ok: boolean; emailed?: boolean; email?: string; role?: string; roles?: string[] }>(c, prefix, { email, role }), org);
 /** Invite a list (parseInviteList's rows), one by one; each row's answer, the server's message when refused. */
-export async function inviteMembers(c: Client, rows: Array<{ email: string; role: string }>): Promise<Array<{ email: string; role: string; ok: boolean; emailed?: boolean; error?: string }>> {
+export async function inviteMembers(c: Client, rows: Array<{ email: string; role: string }>, org?: string): Promise<Array<{ email: string; role: string; ok: boolean; emailed?: boolean; error?: string }>> {
   const out: Array<{ email: string; role: string; ok: boolean; emailed?: boolean; error?: string }> = [];
   for (const r of rows) {
-    try { const a = await inviteMember(c, r.email, r.role); out.push({ ...r, ok: true, ...(a?.emailed !== undefined ? { emailed: a.emailed } : {}) }); }
+    try { const a = await inviteMember(c, r.email, r.role, org); out.push({ ...r, ok: true, ...(a?.emailed !== undefined ? { emailed: a.emailed } : {}) }); }
     catch (e) { out.push({ ...r, ok: false, error: e instanceof Error ? e.message : String(e) }); }
   }
   return out;
 }
-/** DELETE /api/org/members/:email: remove a member, or withdraw an invitation. */
-export const removeMember = (c: Client, email: string) => c.request<{ ok: boolean; removed?: string }>('DELETE', member(email));
-/** PATCH /api/org/members/:email { roles }: a member's (or an invitation's) organization roles, as the console's Edit roles. */
-export const setMemberRoles = (c: Client, email: string, roles: string[]) => c.request<{ ok: boolean; member?: OrgMember; invite?: OrgInvite }>('PATCH', member(email), { roles });
-/** GET /api/org/groups: the organization's groups. */
-export const orgGroups = (c: Client) => c.request<{ groups?: OrgGroup[] }>('GET', '/api/org/groups');
-/** GET /api/org/groups/:id: one group. */
-export const orgGroup = (c: Client, id: string) => c.request<{ group: OrgGroup }>('GET', group(id));
-/** POST /api/org/groups: a local group with members and default roles, as the console's New group. */
-export const createGroup = (c: Client, body: { name: string; members: string[]; roles: string[] }) => c.request<{ ok: boolean; group: OrgGroup }>('POST', '/api/org/groups', { name: body.name, source: 'local', members: body.members, roles: body.roles });
-/** PATCH /api/org/groups/:id: change a group (its members, here). */
-export const updateGroup = (c: Client, id: string, patch: { name?: string; members?: string[]; roles?: string[] }) => c.request<{ ok: boolean; group: OrgGroup }>('PATCH', group(id), patch);
-/** DELETE /api/org/groups/:id. */
-export const deleteGroup = (c: Client, id: string) => c.request<{ ok: boolean }>('DELETE', group(id));
+/** DELETE /api/account/orgs/:org/members/:email (else /api/org/members/:email): remove a member, or withdraw an invitation. */
+export const removeMember = (c: Client, email: string, org?: string) => orgCall(c, (prefix) => R.removeOrgMember<{ ok: boolean; removed?: string }>(c, prefix, email), org);
+/** PATCH /api/account/orgs/:org/members/:email { roles } (else /api/org/members/:email): a member's (or an invitation's) organization roles, as the console's Edit roles. */
+export const setMemberRoles = (c: Client, email: string, roles: string[], org?: string) => orgCall(c, (prefix) => R.updateOrgMember<{ ok: boolean; member?: OrgMember; invite?: OrgInvite }>(c, prefix, email, { roles }), org);
+/** GET /api/account/orgs/:org/groups (else /api/org/groups): the organization's groups. */
+export const orgGroups = (c: Client, org?: string) => orgCall(c, (prefix) => R.orgGroups<{ groups?: OrgGroup[] }>(c, prefix), org);
+/** GET /api/account/orgs/:org/groups/:id (else /api/org/groups/:id): one group. */
+export const orgGroup = (c: Client, id: string, org?: string) => orgCall(c, (prefix) => R.orgGroup<{ group: OrgGroup }>(c, prefix, id), org);
+/** POST /api/account/orgs/:org/groups (else /api/org/groups): a local group with members and default roles, as the console's New group. */
+export const createGroup = (c: Client, body: { name: string; members: string[]; roles: string[] }, org?: string) => orgCall(c, (prefix) => R.createOrgGroup<{ ok: boolean; group: OrgGroup }>(c, prefix, { name: body.name, source: 'local', members: body.members, roles: body.roles }), org);
+/** PATCH /api/account/orgs/:org/groups/:id (else /api/org/groups/:id): change a group (its members, here). */
+export const updateGroup = (c: Client, id: string, patch: { name?: string; members?: string[]; roles?: string[] }, org?: string) => orgCall(c, (prefix) => R.updateOrgGroup<{ ok: boolean; group: OrgGroup }>(c, prefix, id, patch), org);
+/** DELETE /api/account/orgs/:org/groups/:id (else /api/org/groups/:id). */
+export const deleteGroup = (c: Client, id: string, org?: string) => orgCall(c, (prefix) => R.deleteOrgGroup<{ ok: boolean }>(c, prefix, id), org);
 // ---- G3: single sign-on (an OIDC identity provider per organization; Entra ID is one preset). The client secret is write-only. ----
-export interface SsoView {
-  configured: boolean;
-  provider?: string; clientId?: string; tenant?: string; issuer?: string | null; domains?: string[]; require?: boolean; join?: boolean;
-  defaultRole?: string; groupsClaim?: string; directory?: string | null; secret?: { set: boolean; at?: string }; updated?: string; by?: string;
-  signin?: string; providers?: string[]; directories?: string[];
-  [k: string]: unknown;
-}
-export interface SsoInput { provider?: string; tenant?: string; issuer?: string; clientId?: string; clientSecret?: string; domains?: string[]; require?: boolean; join?: boolean; defaultRole?: string; groupsClaim?: string }
-export interface SsoTest { ok: boolean; checks: Array<{ check: string; ok: boolean; detail?: string }>; signin?: string; [k: string]: unknown }
+// SsoView, SsoInput, SsoTest, SsoGroups and SsoGroupSearch are the shared API layer's (the console reads the same)
+export type { SsoGroupSearch, SsoGroups, SsoInput, SsoTest, SsoView } from './http/index.js';
 /** GET /api/org/sso. */
-export const ssoSettings = (c: Client) => c.request<SsoView>('GET', '/api/org/sso');
+export const ssoSettings = (c: Client) => R.ssoSettings<SsoView>(c);
 /** PUT /api/org/sso: changes the fields sent (the secret only when sent). */
-export const setSso = (c: Client, body: SsoInput) => c.request<SsoView>('PUT', '/api/org/sso', body);
+export const setSso = (c: Client, body: SsoInput) => R.setSso<SsoView>(c, body);
 /** DELETE /api/org/sso. */
-export const removeSso = (c: Client) => c.request<SsoView>('DELETE', '/api/org/sso');
+export const removeSso = (c: Client) => R.removeSso<SsoView>(c);
 /** POST /api/org/sso/test: discovery, keys, the client secret and the directory, checked with the provider. */
-export const testSso = (c: Client) => c.request<SsoTest>('POST', '/api/org/sso/test');
-/** The directory groups whose members may fill teams (`members_from`): the Owner's list. */
-export interface SsoGroups { directory: string | null; groups: Array<{ id: string; ref: string; added: string; by: string; name?: string }>; [k: string]: unknown }
-/** Directory groups found by name (an Owner picking one); `listed`: already on the syncable list. */
-export interface SsoGroupSearch { directory: string | null; groups: Array<{ id: string; ref: string; name: string; description?: string; listed: boolean }>; [k: string]: unknown }
+export const testSso = (c: Client) => R.testSso<SsoTest>(c);
 /** GET /api/org/sso/groups. */
-export const ssoGroups = (c: Client) => c.request<SsoGroups>('GET', '/api/org/sso/groups');
+export const ssoGroups = (c: Client) => R.ssoGroups<SsoGroups>(c);
 /** POST /api/org/sso/groups: a group (its id, or `entra:<id>`) added to the list (Owner). */
-export const addSsoGroup = (c: Client, group: string, name?: string) => c.request<SsoGroups>('POST', '/api/org/sso/groups', { group, ...(name ? { name } : {}) });
+export const addSsoGroup = (c: Client, group: string, name?: string) => R.addSsoGroup<SsoGroups>(c, group, name);
 /** GET /api/org/sso/groups/search?q=: the directory's groups whose name matches (an Owner). */
-export const searchSsoGroups = (c: Client, q: string) => c.request<SsoGroupSearch>('GET', `/api/org/sso/groups/search?q=${encodeURIComponent(q)}`);
+export const searchSsoGroups = (c: Client, q: string) => R.searchSsoGroups<SsoGroupSearch>(c, q);
 /** DELETE /api/org/sso/groups/:group: a group taken off the list (Owner); teams naming it stop syncing. */
-export const removeSsoGroup = (c: Client, group: string) => c.request<SsoGroups>('DELETE', `/api/org/sso/groups/${encodeURIComponent(group)}`);
+export const removeSsoGroup = (c: Client, group: string) => R.removeSsoGroup<SsoGroups>(c, group);
 
 /** GET /api/access/roles-table: what every role can do. */
-export const rolesTable = (c: Client) => c.request<RolesTableView>('GET', '/api/access/roles-table');
+export const rolesTable = (c: Client) => R.rolesTable<RolesTableView>(c);
 /** GET /api/access: the organization's access settings, with its API keys. */
-export const accessView = (c: Client) => c.request<{ keys?: ApiKeyInfo[]; [k: string]: unknown }>('GET', '/api/access');
+export const accessView = (c: Client) => R.access<{ keys?: ApiKeyInfo[]; [k: string]: unknown }>(c);
 
 // ---- capability 22: Settings › API keys and Domain restrictions (the same routes as the console) ----
 export {
@@ -112,41 +112,40 @@ export interface AccessKeysView {
   can?: { create: KeysAllowed; revoke: KeysAllowed; addOrigin: KeysAllowed; removeOrigin: KeysAllowed; enforce: KeysAllowed; embed?: KeysAllowed };
 }
 /** GET /api/access?view=1: the view plus who may use each control. */
-export const accessKeysView = (c: Client) => c.request<AccessKeysView>('GET', '/api/access?view=1');
+export const accessKeysView = (c: Client) => R.access<AccessKeysView>(c, { view: true });
 /** POST /api/access/keys: Create key (the answer carries the new key's value, once). */
-export const createAccessKey = (c: Client, body: { label?: string; scopes: string[]; agents: string[]; expires_days?: number; /** G3: an `api` key's teams (team members endpoint). */ teams?: string[]; /** N1: may sign people in to the builder (an Owner only; an api or full key). */ builder_signin?: boolean }) => c.request<AccessKeysView & { key: ApiKeyInfo; new_keys?: ApiKeyInfo[] }>('POST', '/api/access/keys', body);
+export const createAccessKey = (c: Client, body: { label?: string; scopes: string[]; agents: string[]; expires_days?: number; /** G3: an `api` key's teams (team members endpoint). */ teams?: string[]; /** N1: may sign people in to the builder (an Owner only; an api or full key). */ builder_signin?: boolean }) => R.createAccessKey<AccessKeysView & { key: ApiKeyInfo; new_keys?: ApiKeyInfo[] }>(c, body);
 /** DELETE /api/access/keys/<key>: Revoke (by the key's value, as the console). */
-export const revokeAccessKey = (c: Client, id: string) => c.request<AccessKeysView>('DELETE', `/api/access/keys/${encodeURIComponent(id)}`);
+export const revokeAccessKey = (c: Client, id: string) => R.revokeAccessKey<AccessKeysView>(c, id);
 /** N1: PUT /api/access/keys/<id>/builder-signin { on }: whether an api or full key may sign people in to the builder (mint
  *  `audience: 'builder'` tokens; an Owner only, off by default). Turning it off ends the key's builder tokens at once. */
-export const setKeyBuilderSignin = (c: Client, id: string, on: boolean) => c.request<AccessKeysView & { key: ApiKeyInfo }>('PUT', `/api/access/keys/${encodeURIComponent(id)}/builder-signin`, { on });
+export const setKeyBuilderSignin = (c: Client, id: string, on: boolean) => R.setKeyBuilderSignin<AccessKeysView & { key: ApiKeyInfo }>(c, id, on);
 export { KEY_BUILDER_SIGNIN_OFF, KEY_BUILDER_SIGNIN_PRIVILEGED, KEY_BUILDER_SIGNIN_OWNER_ONLY, KEY_BUILDER_SIGNIN_SCOPE, keyBuilderSigninText } from '@agentkubeapp/spec';
 /** POST /api/access/origins {add} / {remove}: the server normalises the origin and refuses a duplicate. */
-export const addAccessOrigin = (c: Client, origin: string) => c.request<AccessKeysView & { origin: string }>('POST', '/api/access/origins', { add: origin });
-export const removeAccessOrigin = (c: Client, origin: string) => c.request<AccessKeysView & { origin: string }>('POST', '/api/access/origins', { remove: origin });
+export const addAccessOrigin = (c: Client, origin: string) => R.addAccessOrigin<AccessKeysView & { origin: string }>(c, origin);
+export const removeAccessOrigin = (c: Client, origin: string) => R.removeAccessOrigin<AccessKeysView & { origin: string }>(c, origin);
 /** PUT /api/access/origins {enforce_origins}: the Disable domain restrictions switch (false = off). */
-export const setEnforceOrigins = (c: Client, on: boolean) => c.request<AccessKeysView>('PUT', '/api/access/origins', { enforce_origins: on });
+export const setEnforceOrigins = (c: Client, on: boolean) => R.setEnforceOrigins<AccessKeysView>(c, on);
 /** G4: PUT /api/access/embed {embed_builder}: whether the allowed origins may embed the builder (`aka keys embed on|off`). */
-export const setEmbedBuilder = (c: Client, on: boolean) => c.request<AccessKeysView>('PUT', '/api/access/embed', { embed_builder: on });
+export const setEmbedBuilder = (c: Client, on: boolean) => R.setEmbedBuilder<AccessKeysView>(c, on);
 export { embedStatusText, EMBED_ON_EXPOSES, EMBED_NO_ORIGINS, embedBuilderSnippet, BUILDER_KEY_NOTE } from '@agentkubeapp/spec';
 /** G4 (H2): POST /api/access/embed/rotate: a new public key; the old one, and every builder token made with it, stop at once (an Owner only). */
-export const rotateEmbedKey = (c: Client) => c.request<AccessKeysView & { rotated: true }>('POST', '/api/access/embed/rotate');
+export const rotateEmbedKey = (c: Client) => R.rotateEmbedKey<AccessKeysView & { rotated: true }>(c);
 export {
   builderEmbedSnippet, BUILDER_PK_NOTE, BUILDER_PK_PLACEHOLDER, EMBED_ON_EXPOSES_PK, EMBED_ROTATE_QUESTION, EMBED_ROTATED, EMBED_ROTATE_OWNER_ONLY, EMBED_NO_KEY, isEmbedKey, EMBED_SETTINGS_OWNER_ONLY,
   TOKEN_AUDIENCES, TOKEN_AUDIENCE_ERROR, BUILDER_TOKEN_MINUTES, type TokenAudience,
   TRUSTED_APP_PATTERN, TRUSTED_APP_ERROR, TRUSTED_APPS_OWNER_ONLY, trustedAppAddedText, trustedAppRemovedText, trustedAppAlreadyText, trustedAppNotListedText, NO_TRUSTED_APPS,
 } from '@agentkubeapp/spec';
 /** G4 (H2): an app whose sign-in tokens the embedded builder takes (SSO pass-through): its application (client) id, the
- *  audience of its tokens. */
-export interface TrustedApp { app: string; added: string; by: string }
-/** `sso`: whether the organization signs in with single sign-on (without it, trusted apps do nothing). */
-export interface TrustedAppsView { apps: TrustedApp[]; sso: boolean; app?: string }
+ *  audience of its tokens; TrustedAppsView's `sso`: whether the organization signs in with single sign-on (without it,
+ *  trusted apps do nothing). Both are the shared API layer's. */
+export type { TrustedApp, TrustedAppsView } from './http/index.js';
 /** GET /api/org/sso/trusted-apps. */
-export const trustedApps = (c: Client) => c.request<TrustedAppsView>('GET', '/api/org/sso/trusted-apps');
+export const trustedApps = (c: Client) => R.trustedApps<TrustedAppsView>(c);
 /** POST /api/org/sso/trusted-apps { app }: an Owner only. */
-export const addTrustedApp = (c: Client, app: string) => c.request<TrustedAppsView>('POST', '/api/org/sso/trusted-apps', { app });
+export const addTrustedApp = (c: Client, app: string) => R.addTrustedApp<TrustedAppsView>(c, app);
 /** DELETE /api/org/sso/trusted-apps/<app>: an Owner only. */
-export const removeTrustedApp = (c: Client, app: string) => c.request<TrustedAppsView>('DELETE', `/api/org/sso/trusted-apps/${encodeURIComponent(app)}`);
+export const removeTrustedApp = (c: Client, app: string) => R.removeTrustedApp<TrustedAppsView>(c, app);
 
 // ---- G1: signed user identity in the widget ----
 export {
@@ -162,4 +161,10 @@ export interface WidgetTokenRequest { email: string; agents?: string[]; ttl?: nu
 /** POST /api/widget/tokens: a short-lived signed token for one user of your site (call it from your server with an `api`
  *  key; pass the token to the widget as `data-token` or `AgentKube.identify(token)`). Signed in as a person, for your own
  *  email only (another user's answers 403, WIDGET_TOKEN_OWN_EMAIL_ONLY). */
-export const createWidgetToken = (c: Client, body: WidgetTokenRequest) => c.request<WidgetToken>('POST', '/api/widget/tokens', body);
+export const createWidgetToken = (c: Client, body: WidgetTokenRequest) => R.createWidgetToken<WidgetToken>(c, body);
+
+// Step 3C: Settings › Organization and Settings › Execution & Gateway › Files keep-days, as the console's client calls them.
+/** PUT /api/org: the organization's id and name (the id is fixed once API keys exist; the server keeps it). */
+export const saveOrg = (c: Client, body: { id: string; name: string }) => R.putOrg<AccessKeysView>(c, body);
+/** PUT /api/access/files: days a conversation's files are kept after its last activity (0: until it is deleted). */
+export const setFilesKeepDays = (c: Client, days: number) => R.putFilesKeepDays<AccessKeysView>(c, days);

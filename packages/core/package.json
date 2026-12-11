@@ -28,6 +28,10 @@
       "types": "./dist/api-webhooks.d.ts",
       "import": "./dist/api-webhooks.js"
     },
+    "./http": {
+      "types": "./dist/http/index.d.ts",
+      "import": "./dist/http/index.js"
+    },
     "./sign": {
       "types": "./dist/sign.d.ts",
       "import": "./dist/sign.js"

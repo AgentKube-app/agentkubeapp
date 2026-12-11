@@ -5,8 +5,8 @@
 // case at a time).
 import { usageOf } from '../commands.js';
 import { form } from '../grammar.js';
-import { ApiError, startTestRun, testJob, testRunEstimate, type TestJobInfo } from '@agentkubeapp/core';
-import { client, json, type Ctx } from './context.js';
+import { ApiError, startTestRun, testJob, testRunEstimate, words, type TestJobInfo } from '@agentkubeapp/core';
+import { client, confirm, json, type Ctx } from './context.js';
 
 const USAGE = usageOf('test');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -27,11 +27,10 @@ export async function test(ctx: Ctx): Promise<number> {
   if (!ctx.flags.yes) {
     if (ctx.flags.json) throw ctx.usage('--json needs --yes (the run spends model calls; confirm it with --yes)');
     io.out(`  ${est.confirm}\n`);
-    const a = ((await io.ask(`  ${ui.needs('Run it?')} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-    if (a !== 'y' && a !== 'yes') { io.out(`  ${ui.grey('Not run. Nothing was spent.')}\n`); return 1; }
+    if (!(await confirm(ctx, 'Run it?', { no: 'Not run. Nothing was spent.' }))) return 1;
   }
   let { job } = await startTestRun(c, agent, one).catch((e: unknown) => { throw plain(e); });
-  if (!ctx.flags.json) io.out(`  Running ${one} on ${agent}…\n`);
+  if (!ctx.flags.json) io.out(`  ${words('tests.runningOf', 'cli', { case: one, agent })}\n`);
   while (job.status === 'running') {
     await sleep(2000);
     job = (await testJob(c, job.id).catch((e: unknown) => { throw plain(e); })).job;
@@ -45,6 +44,6 @@ function result(ctx: Ctx, job: TestJobInfo): string {
   const { ui } = ctx;
   const lines = job.runs.map((r) => `  ${r.verdict === 'fail' ? ui.fail('failed') : ui.ok('passed')}  ${r.case}  ${ui.grey(`(aka tests ${r.case} ${r.id})`)}`);
   for (const e of job.errors) lines.push(`  ${ui.grey(e)}`);
-  if (!job.runs.length) lines.unshift(`  ${ui.fail('Not run.')}`);
+  if (!job.runs.length) lines.unshift(`  ${ui.fail(`${words('tests.notRun', 'cli')}.`)}`);
   return `${lines.join('\n')}\n`;
 }

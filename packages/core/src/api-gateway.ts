@@ -5,6 +5,8 @@
 // the install command, counts the plan's gateways and checks the role. Capability 20: the types are what the API sends.
 import type { AgentKubeApp } from './api.js';
 import { ApiError } from './client.js';
+import * as R from './http/routes.js';
+import type { GatewayPlacement, ToolPlace } from './http/index.js';
 
 /** The images offered at install: standard, dev (the default) and slim. */
 export type GatewayPairImage = 'standard' | 'dev' | 'slim';
@@ -64,7 +66,12 @@ export interface GatewayPairParams {
   replaces?: string;
 }
 /** `isolation`: 'sealed' or 'weak'; null while no gateway is online. */
-export interface GatewaySandbox { online: boolean; paired: boolean; isolation: 'sealed' | 'weak' | null }
+export interface GatewaySandbox { online: boolean; paired: boolean; isolation: 'sealed' | 'weak' | null;
+  /** Step 3C: the conversation sandbox's settings (null: the gateway reports none, the defaults apply), its defaults and
+   *  each setting's [lowest, highest] (absent from older servers). */
+  config?: GatewaySandboxConfig | null; defaults?: GatewaySandboxConfig; limits?: Record<keyof GatewaySandboxConfig, [number, number]> }
+/** The conversation sandbox's settings (Settings › Execution & Gateway › Conversation sandbox). */
+export interface GatewaySandboxConfig { budgetPct: number; idleMinutes: number; callMemoryMb: number; callSeconds: number }
 /** One key of the scan: names and status only, never a value; `detail` is the console's second line. */
 export interface GatewaySecretKey { name: string; status: 'set' | 'missing'; source: string | null; usedBy: Array<{ file: string; kind: string; label: string }>; detail?: string; rotated?: string; auto?: boolean }
 /** GET /api/connector/secrets, an answer or a state; `line` is the console's gateway line (absent from older servers). */
@@ -80,7 +87,7 @@ const OFF: GatewayStatus = { available: false, max: 0, connectors: [] };
 /** GET /api/connector. A runtime without the route (404) is the same as the gateway being off, as in the console. */
 export async function gatewayStatus(api: AgentKubeApp): Promise<GatewayStatus> {
   try {
-    const s = await api.client.request<Partial<GatewayStatus>>('GET', '/api/connector');
+    const s = await R.gatewayStatus<Partial<GatewayStatus>>(api.client);
     // S2-51: the whole answer (as the console reads it), with the three fields it always has made safe
     return { ...(s && typeof s === 'object' ? s : {}), available: !!s?.available, max: Number(s?.max ?? 0), connectors: Array.isArray(s?.connectors) ? s.connectors : [] };
   } catch (e) {
@@ -91,19 +98,24 @@ export async function gatewayStatus(api: AgentKubeApp): Promise<GatewayStatus> {
 
 /** POST /api/connector/pairing: the console's Pair a gateway. 409 (ApiError) at the plan's gateway limit. */
 export function gatewayPairing(api: AgentKubeApp, p: GatewayPairParams | GatewayPairImage = 'standard'): Promise<GatewayPairing> {
-  return api.client.request<GatewayPairing>('POST', '/api/connector/pairing', typeof p === 'string' ? { image: p } : p);
+  return R.gatewayPairing<GatewayPairing>(api.client, typeof p === 'string' ? { image: p } : p);
 }
 
 /** GET /api/connector/sandbox. */
 export function gatewaySandbox(api: AgentKubeApp): Promise<GatewaySandbox> {
-  return api.client.request<GatewaySandbox>('GET', '/api/connector/sandbox');
+  return R.gatewaySandbox<GatewaySandbox>(api.client);
+}
+/** Step 3C: PUT /api/connector/sandbox, the conversation sandbox's Save (503 offline, 409 an older gateway or its refusal,
+ *  as ApiError). */
+export function setGatewaySandbox(api: AgentKubeApp, config: GatewaySandboxConfig): Promise<{ ok: boolean; config: GatewaySandboxConfig }> {
+  return R.setGatewaySandbox<{ ok: boolean; config: GatewaySandboxConfig }>(api.client, config);
 }
 
 /** GET /api/connector/secrets. The states (no gateway 409, offline 503, needs an update, no answer 504) are answers, not
  *  errors, as on the console's page; 404 is a runtime without the scan. */
 export async function gatewaySecrets(api: AgentKubeApp): Promise<GatewaySecrets> {
   try {
-    const r = await api.client.request<Omit<GatewaySecrets, 'status'>>('GET', '/api/connector/secrets');
+    const r = await R.gatewaySecrets<Omit<GatewaySecrets, 'status'>>(api.client);
     return { ...r, status: 200, keys: Array.isArray(r?.keys) ? r.keys : [] };
   } catch (e) {
     if (e instanceof ApiError && e.status !== 401 && e.status !== 403) {
@@ -142,7 +154,7 @@ export interface GatewayInstalled {
 }
 export async function gatewayPackages(api: AgentKubeApp): Promise<GatewayInstalled> {
   try {
-    const r = await api.client.request<Omit<GatewayInstalled, 'status'>>('GET', '/api/connector/packages');
+    const r = await R.gatewayPackages<Omit<GatewayInstalled, 'status'>>(api.client);
     return { ...r, status: 200, rows: Array.isArray(r?.rows) ? r.rows : [], audit: Array.isArray(r?.audit) ? r.audit : [] };
   } catch (e) {
     if (e instanceof ApiError && e.status !== 401 && e.status !== 403) {
@@ -154,30 +166,52 @@ export async function gatewayPackages(api: AgentKubeApp): Promise<GatewayInstall
 }
 /** DELETE /api/connector/packages/:id (Remove). */
 export function gatewayPackageRemove(api: AgentKubeApp, id: string): Promise<{ ok: boolean; message?: string }> {
-  return api.client.request('DELETE', `/api/connector/packages/${encodeURIComponent(id)}`);
+  return R.removeGatewayPackage(api.client, id);
 }
 /** PUT /api/connector/packages/policy (Project dependencies: automatic, after approval, off). */
 export function gatewayDependencies(api: AgentKubeApp, mode: 'auto' | 'approve' | 'off'): Promise<{ ok: boolean; message?: string }> {
-  return api.client.request('PUT', '/api/connector/packages/policy', { dependencies: mode });
+  return R.gatewayDependencies(api.client, mode);
 }
 /** GET /api/connector/packages/sbom: CycloneDX JSON. */
 export function gatewaySbom(api: AgentKubeApp): Promise<Record<string, unknown>> {
-  return api.client.request('GET', '/api/connector/packages/sbom');
+  return R.gatewaySbom(api.client);
 }
 
-/** Where a tool runs (Settings › MCP › a gateway tool's "Runs on"): AgentKubeApp (hosted) or the customer's gateway. */
-export type ToolPlace = 'hosted' | 'connector';
-/** GET /api/connector's `placement`: the default and each tool's own choice. */
-export interface GatewayPlacement { default: ToolPlace; tools: Record<string, ToolPlace> }
+// ---- gateway tags: the repository's gateways.yaml (spec gateway-tags), the console's Edit tags -----------------------
+
+export {
+  GATEWAYS_FILE, ENVIRONMENT_TAG, PROJECT_TAG, GATEWAY_TAGS_WORDS, parseGatewaysFile, serializeGatewaysFile, changeGatewayTags, parseTagArgs, tagsLine, gatewayDisplayName,
+  environmentGateway, taggedEnvironments, APPROVAL_TAG, needsApproval,
+  type GatewaysFile, type GatewayTagEntry,
+} from '@agentkubeapp/spec';
+import { GATEWAYS_FILE, parseGatewaysFile, serializeGatewaysFile, type GatewaysFile } from '@agentkubeapp/spec';
+/** GET /api/files/gateways.yaml, parsed; no file (404) is no tags. */
+export async function gatewayTags(api: AgentKubeApp): Promise<GatewaysFile> {
+  try {
+    const r = await R.getFile<{ content?: string }>(api.client, GATEWAYS_FILE);
+    return parseGatewaysFile(typeof r?.content === 'string' ? r.content : '');
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return {};
+    throw e;
+  }
+}
+/** PUT /api/files/gateways.yaml (the console's Save in Edit tags; the files route's own gate: write on Agents). */
+export function saveGatewayTags(api: AgentKubeApp, file: GatewaysFile, message: string): Promise<unknown> {
+  return R.putFile(api.client, GATEWAYS_FILE, { content: serializeGatewaysFile(file), message });
+}
+
+/** Where a tool runs (Settings › MCP › a gateway tool's "Runs on"): AgentKubeApp (hosted) or the customer's gateway; GET
+ *  /api/connector's `placement`: the default and each tool's own choice. Both are the shared API layer's. */
+export type { GatewayPlacement, ToolPlace } from './http/index.js';
 /** A tool's place: its own, else the default (the console's `placeOf`). */
 export const placeOf = (p: GatewayPlacement, tool: string): ToolPlace => p.tools?.[tool] ?? p.default;
 /** PUT /api/connector/placement: the console's Runs on (the whole placement, one tool changed). The server checks write on
  *  Deploy and refuses with the console's faded title ("Runs on · needs write on Deploy (you are …)"). */
 export function gatewayPlacement(api: AgentKubeApp, placement: GatewayPlacement): Promise<{ ok: boolean; placement: GatewayPlacement }> {
-  return api.client.request('PUT', '/api/connector/placement', placement);
+  return R.gatewayPlacement(api.client, placement);
 }
 
 /** DELETE /api/connector/:id: disconnect one gateway (it stops being paired; its container is left alone). */
 export function gatewayDisconnect(api: AgentKubeApp, id: string): Promise<{ ok: boolean; message?: string }> {
-  return api.client.request<{ ok: boolean; message?: string }>('DELETE', `/api/connector/${encodeURIComponent(id)}`);
+  return R.gatewayDisconnect<{ ok: boolean; message?: string }>(api.client, id);
 }

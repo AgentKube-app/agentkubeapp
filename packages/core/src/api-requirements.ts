@@ -1,6 +1,8 @@
 // A project's requirements (capability 7, Requirements): the console's Project › Requirements document. The same routes on
 // hosted and self-hosted; who may save, and the commit message, are the server's.
 import type { Client } from './client.js';
+import * as R from './http/routes.js';
+import { words } from '@agentkubeapp/spec';
 
 /** GET /api/projects/:slug/requirements. */
 export interface RequirementsView {
@@ -19,8 +21,7 @@ export interface RequirementsView {
   [k: string]: unknown;
 }
 
-const enc = encodeURIComponent;
 /** GET /api/projects/:slug/requirements (read on Requirements). */
-export const projectRequirements = (c: Client, slug: string) => c.request<RequirementsView>('GET', `/api/projects/${enc(slug)}/requirements`);
+export const projectRequirements = (c: Client, slug: string) => R.requirements<RequirementsView>(c, slug);
 /** PUT /api/projects/:slug/requirements: the console's Save, the same body (the whole text, message "Requirements edited"). */
-export const updateRequirements = (c: Client, slug: string, text: string) => c.request<{ ok: boolean; project: string; path: string; mtime: string }>('PUT', `/api/projects/${enc(slug)}/requirements`, { text, message: 'Requirements edited' });
+export const updateRequirements = (c: Client, slug: string, text: string) => R.putRequirements<{ ok: boolean; project: string; path: string; mtime: string }>(c, slug, text, words('requirements.saveMessage', 'sdk'));

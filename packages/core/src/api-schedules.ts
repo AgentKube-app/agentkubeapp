@@ -2,8 +2,8 @@
 // the pill's `state`, `lastAt`), the empty card's text, and who may Pause / Resume with the console's faded title; these
 // only call it, as the console does.
 import type { Client } from './client.js';
+import * as R from './http/routes.js';
 
-const enc = encodeURIComponent;
 export interface ScheduleAllowed { allowed: boolean; title: string }
 /** A scheduled run's outcome. */
 export interface ScheduleRunInfo { slot: string; at: string; session?: string; status: 'running' | 'done' | 'failed'; error?: string; delivered?: { files?: string[]; inbox?: string }; finishedAt?: string; catchUp?: boolean; missedBefore?: number }
@@ -30,7 +30,7 @@ export interface SchedulesView { agent: string; schedules: ScheduleInfo[]; can: 
 export interface SchedulePaused { ok: true; paused: boolean; id: string; changed: boolean; message: string }
 
 /** The Schedules card of an agent. */
-export const agentSchedules = (c: Client, agent: string) => c.request<SchedulesView>('GET', `/api/agents/${enc(agent)}/schedules`);
+export const agentSchedules = (c: Client, agent: string) => R.agentSchedules<SchedulesView>(c, agent);
 /** A row's Pause or Resume (one schedule). */
 export const pauseAgentSchedule = (c: Client, agent: string, id: string, action: 'pause' | 'resume') =>
-  c.request<SchedulePaused>('POST', `/api/agents/${enc(agent)}/schedules/${enc(id)}/${action}`, {});
+  R.setAgentSchedule<SchedulePaused>(c, agent, id, action);

@@ -2,10 +2,10 @@
 // (sign.ts). It only sends requests and reads answers; every decision is made by the API.
 // No Node.js imports here: this module is shared by the Node entry (index.ts) and the edge entry (fetch.ts). Signing with
 // the CLI's key needs node:crypto, so the Node entry hands its signer in (setRequestSigner); the edge entry has none.
-
-export class ApiError extends Error {
-  constructor(readonly status: number, message: string, readonly body?: unknown) { super(message); }
-}
+// ApiError, the error words, the event-stream reader and the routes are the shared API layer's (./http, @agentkubeapp/core/http);
+// a Client is one of its transports (`call`).
+import { ApiError, errorMessage, parseFrame, readBody, readEvents, type CallOptions, type StreamEvent, type Transport } from './http/index.js';
+export { ApiError, parseFrame, type StreamEvent };
 
 /** The CLI's private key (a node:crypto KeyObject on the Node entry), opaque here so this module needs no Node types. */
 export type SigningKey = object;
@@ -28,6 +28,9 @@ export interface ClientOptions {
   session?: SessionStore;
   /** The channel new conversations are marked with: `api` (the default: an app or script using the SDK) or `cli`. */
   channel?: string;
+  /** The organization the token acts in (the CLI's config `org`): members and groups use its account routes
+   *  (`/api/account/orgs/<org>/…`, as the console), falling back to `/api/org/…` when the runtime has none. */
+  org?: string;
 }
 
 /** where a client keeps its session cookie's value between runs (the CLI: its config folder). */
@@ -35,14 +38,13 @@ export interface SessionStore { get(): string | undefined; set(v: string): void 
 /** The web's session cookie (the frontend's ak_session): the CLI receives and returns the same cookie. */
 export const SESSION_COOKIE = 'ak_session';
 
-/** One server-sent event's data, parsed as JSON. */
-export type StreamEvent = { type: string; [k: string]: unknown };
-
-export class Client {
+export class Client implements Transport {
   readonly base: string;
   token?: string;
   privateKey?: SigningKey | null;
   project?: string;
+  /** The organization the token acts in (ClientOptions `org`). */
+  org?: string;
   /** The channel new conversations are marked with (`api` unless the caller says otherwise, e.g. the CLI's `cli`). */
   readonly channel: string;
   private readonly fetchImpl: typeof fetch;
@@ -53,6 +55,7 @@ export class Client {
     this.token = o.token;
     this.privateKey = o.privateKey;
     this.project = o.project;
+    this.org = o.org;
     this.channel = o.channel ?? 'api';
     // called as a plain function: edge runtimes (Cloudflare Workers) refuse the global fetch called on another object
     const f = o.fetch ?? fetch;
@@ -63,7 +66,7 @@ export class Client {
   /** The same client for another project (undefined: no project header, as the console's organization screens that list
    *  every project). */
   withProject(project: string | undefined): Client {
-    return new Client({ base: this.base, token: this.token, privateKey: this.privateKey, project, fetch: this.fetchImpl, session: this.session });
+    return new Client({ base: this.base, token: this.token, privateKey: this.privateKey, project, fetch: this.fetchImpl, session: this.session, org: this.org });
   }
 
   /** The headers of one call: bearer, signature over (method, path, body), project. */
@@ -105,12 +108,31 @@ export class Client {
     return data as T;
   }
 
+  /** The shared routes' call (Transport): `request`, or `requestText` for a text body with `bodyType`. `project` sends that
+   *  project, `allProjects` none (a person in some projects only is then asked again from the current one, as the console). */
+  async call<T = unknown>(method: string, path: string, body?: unknown, o: CallOptions = {}): Promise<T> {
+    const send = (c: Client) => (o.bodyType ? c.requestText<T>(method, path, body as string, o.bodyType, o.signal) : c.request<T>(method, path, body, o.signal));
+    if (o.project) return send(this.withProject(o.project));
+    if (!o.allProjects) return send(this);
+    try { return await send(this.withProject(undefined)); } catch (e) {
+      if (!this.project || method !== 'GET' || !(e instanceof ApiError) || e.status !== 403 || !(e.body && typeof e.body === 'object' && 'need' in e.body)) throw e;
+    }
+    return send(this);
+  }
+
   /** A call with a body that is already text (a multipart upload): `contentType` names it, the signature covers it. */
   async requestText<T = unknown>(method: string, path: string, text: string, contentType: string, signal?: AbortSignal): Promise<T> {
     const res = this.keep(await this.fetchImpl(this.base + path, { method, headers: this.headers(method, path, text, { accept: 'application/json', 'content-type': contentType }), body: text, signal }));
     const data = await readBody(res);
     if (!res.ok) throw apiError(res, data);
     return data as T;
+  }
+
+  /** A call answered with bytes (a file, a zip): the same headers, session cookie and ApiError as `request`. */
+  async requestBytes(method: string, path: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const res = await this.send(method, path, undefined, '*/*', signal);
+    if (!res.ok) throw apiError(res, await readBody(res));
+    return new Uint8Array(await res.arrayBuffer());
   }
 
   /** A call answered with text/event-stream: onEvent per event, until the server ends the stream or `signal` aborts.
@@ -123,46 +145,6 @@ export class Client {
   }
 }
 
-async function readBody(res: Response): Promise<unknown> {
-  const text = await res.text().catch(() => '');
-  if (!text) return null;
-  try { return JSON.parse(text); } catch { return text; }
-}
 function apiError(res: Response, data: unknown): ApiError {
-  const o = data && typeof data === 'object' ? (data as { error?: unknown; message?: unknown }) : {};
-  const msg = typeof o.message === 'string' && o.message ? o.message : typeof o.error === 'string' && o.error ? o.error : typeof data === 'string' && data ? data : `${res.status} ${res.statusText}`;
-  return new ApiError(res.status, msg, data);
-}
-
-/** One SSE frame ("data: …" lines) as an event; null for keep-alives. */
-export function parseFrame(frame: string): StreamEvent | null {
-  const data = frame.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).replace(/^ /, '')).join('\n');
-  if (!data.trim()) return null;
-  try {
-    const ev = JSON.parse(data) as unknown;
-    return ev && typeof ev === 'object' && typeof (ev as StreamEvent).type === 'string' ? (ev as StreamEvent) : null;
-  } catch { return null; }
-}
-
-async function readEvents(res: Response, onEvent: (ev: StreamEvent) => void): Promise<void> {
-  if (!res.body) {
-    for (const f of (await res.text()).split(/\r?\n\r?\n/)) { const ev = parseFrame(f); if (ev) onEvent(ev); }
-    return;
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = '';
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-    let i: number;
-    while ((i = buf.indexOf('\n\n')) >= 0) {
-      const ev = parseFrame(buf.slice(0, i));
-      buf = buf.slice(i + 2);
-      if (ev) onEvent(ev);
-    }
-  }
-  const last = parseFrame(buf);
-  if (last) onEvent(last);
+  return new ApiError(res.status, errorMessage(data, `${res.status} ${res.statusText}`), data);
 }

@@ -2,8 +2,9 @@
 // current project edits, the id of a new team, the checks before saving with the console's texts, the YAML written in
 // place, who may); these only call it, with `?scope=project` and the current project, as the console does.
 import type { Client } from './client.js';
+import * as R from './http/routes.js';
+import { words } from '@agentkubeapp/spec';
 
-const enc = encodeURIComponent;
 export interface HandoffTeam {
   id: string; name: string; members: string[]; channels: Array<'chat' | 'email' | 'teams'>; email?: string; hours?: string; pick: 'queue' | 'round-robin';
   wait?: unknown; project?: string;
@@ -25,15 +26,15 @@ export interface TeamAllowed { allowed: boolean; title: string }
 export interface HandoffTeamWrite { ok: boolean; teams: HandoffTeam[]; diagnostics: TeamsDiagnostic[]; /** S2-108: the notes about this team only. */ notes?: TeamsDiagnostic[]; scope?: string; team: { id: string; name: string }; message: string }
 
 /** Project team › Hand-off teams as the console loads it. */
-export const handoffTeams = (c: Client) => c.request<HandoffTeamsView>('GET', '/api/teams?scope=project&view=1');
+export const handoffTeams = (c: Client) => R.teams<HandoffTeamsView>(c, { scope: 'project', view: true });
 /** The form's Save (New team: `isNew`, the id as typed; Edit team: the team's id). */
 export const saveHandoffTeam = (c: Client, id: string, team: HandoffTeamInput, isNew: boolean) =>
   // S2-108: an empty id is never sent (it went as one space); the server's words, nothing sent
   id.trim()
-    ? c.request<HandoffTeamWrite>('PUT', `/api/teams/${enc(id)}?scope=project`, { team, ...(isNew ? { new: true } : {}) })
-    : Promise.reject(new Error('The team needs an id (letters, digits, dashes)'));
+    ? R.saveTeam<HandoffTeamWrite>(c, id, team, { isNew, scope: 'project' })
+    : Promise.reject(new Error(words('teams.needsId', 'sdk')));
 /** The form's Remove. */
-export const removeHandoffTeam = (c: Client, id: string) => c.request<HandoffTeamWrite>('DELETE', `/api/teams/${enc(id)}?scope=project`);
+export const removeHandoffTeam = (c: Client, id: string) => R.removeTeam<HandoffTeamWrite>(c, id, { scope: 'project' });
 
 // G3: a team's members (also for an `api` key that lists the team) and the directory sync (`members_from: <provider>:<group>`).
 export interface TeamMembers { team: string; name?: string; members: string[]; membersFrom?: string; scope?: string; project?: string }
@@ -41,29 +42,29 @@ export interface TeamMembers { team: string; name?: string; members: string[]; m
 export interface TeamMembersWrite extends TeamMembers { added?: string[]; removed?: string[] }
 export interface TeamSyncAnswer { teams: Array<{ id: string; from: string; project?: string; members?: string[]; added?: string[]; removed?: string[]; error?: string }>; changed?: number; synced?: string; message?: string }
 /** GET /api/teams/<id>/members. */
-export const teamMembers = (c: Client, id: string) => c.request<TeamMembers>('GET', `/api/teams/${enc(id)}/members`);
+export const teamMembers = (c: Client, id: string) => R.teamMembers<TeamMembers>(c, id);
 /** PUT /api/teams/<id>/members: the members become exactly these. */
-export const setTeamMembers = (c: Client, id: string, members: string[]) => c.request<TeamMembersWrite>('PUT', `/api/teams/${enc(id)}/members`, { members });
+export const setTeamMembers = (c: Client, id: string, members: string[]) => R.setTeamMembers<TeamMembersWrite>(c, id, members);
 /** PATCH /api/teams/<id>/members: adds and removes. */
-export const changeTeamMembers = (c: Client, id: string, change: { add?: string[]; remove?: string[] }) => c.request<TeamMembersWrite>('PATCH', `/api/teams/${enc(id)}/members`, change);
+export const changeTeamMembers = (c: Client, id: string, change: { add?: string[]; remove?: string[] }) => R.changeTeamMembers<TeamMembersWrite>(c, id, change);
 /** POST /api/teams/sync: the teams with `members_from` take their members from the directory now. */
-export const syncTeams = (c: Client) => c.request<TeamSyncAnswer>('POST', '/api/teams/sync');
+export const syncTeams = (c: Client) => R.syncTeams<TeamSyncAnswer>(c);
 // G5: a team's channel settings (write-only: the answers say whether each is set, never its value), and the channel plugs'
 // own settings (Settings › Channels' Connect, here for the Microsoft Teams bot).
 /** GET /api/teams/:id/notify: per channel with settings, whether each is set. */
 export interface TeamNotifyView { team: string; channels: Record<string, { name: string; settings: Record<string, { label: string; set: boolean }> }> }
-export const teamNotify = (c: Client, id: string) => c.request<TeamNotifyView>('GET', `/api/teams/${enc(id)}/notify`);
+export const teamNotify = (c: Client, id: string) => R.teamNotify<TeamNotifyView>(c, id);
 /** PUT /api/teams/:id/notify/:channel { settings }. */
 export const setTeamNotify = (c: Client, id: string, channel: string, settings: Record<string, string>) =>
-  c.request<{ team: string; channel: string; saved: string[] }>('PUT', `/api/teams/${enc(id)}/notify/${enc(channel)}`, { settings });
+  R.setTeamNotify<{ team: string; channel: string; saved: string[] }>(c, id, channel, settings);
 /** DELETE /api/teams/:id/notify/:channel: the channel's settings for the team removed. */
 export const removeTeamNotify = (c: Client, id: string, channel: string) =>
-  c.request<{ team: string; channel: string; removed: boolean }>('DELETE', `/api/teams/${enc(id)}/notify/${enc(channel)}`);
+  R.removeTeamNotify<{ team: string; channel: string; removed: boolean }>(c, id, channel);
 /** GET /api/channels/:kind: a channel plug's state (its secrets are never answered). */
 export interface ChannelState { kind: string; connected: boolean; account?: string; detail?: string }
-export const channelState = (c: Client, kind: string) => c.request<ChannelState>('GET', `/api/channels/${enc(kind)}`);
+export const channelState = (c: Client, kind: string) => R.channelState<ChannelState>(c, kind);
 /** POST /api/channels/:kind/connect { settings }. */
 export const connectChannel = (c: Client, kind: string, settings: Record<string, string>) =>
-  c.request<{ kind: string; connected: boolean; account: string }>('POST', `/api/channels/${enc(kind)}/connect`, { settings });
+  R.connectChannel<{ kind: string; connected: boolean; account: string }>(c, kind, settings);
 /** DELETE /api/channels/:kind. */
-export const disconnectChannel = (c: Client, kind: string) => c.request<{ kind: string; connected: boolean }>('DELETE', `/api/channels/${enc(kind)}`);
+export const disconnectChannel = (c: Client, kind: string) => R.disconnectChannel<{ kind: string; connected: boolean }>(c, kind);

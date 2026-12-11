@@ -1,9 +1,19 @@
 // What every command in this folder gets from main(), and the small drawing helpers they share (cli-look-and-feel.md §1).
 import { jsonText } from '../ui/json.js';
-import type { AgentKubeApp, CliConfig, Client } from '@agentkubeapp/core';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { AgentKubeApp, ApiError, configSessionStore, loadKey, type CliConfig, type Client } from '@agentkubeapp/core';
 import type { Flags, Io } from '../cli.js';
 import { padEnd, visibleWidth, type Ui } from '../ui/index.js';
 import { wrapWords } from '../ui/layout.js';
+
+/** A usage mistake: main() prints it and exits 2. */
+export class UsageError extends Error {}
+
+/** The CLI's one way to make the SDK: the saved token, this machine's signing key and the config folder's session. */
+export function cliSdk(o: { dir: string; base: string; cfg: CliConfig; project?: string; fetch?: typeof fetch; org?: string }): AgentKubeApp {
+  return new AgentKubeApp({ channel: 'cli', base: o.base, token: o.cfg.token, privateKey: loadKey(o.dir), project: o.project, fetch: o.fetch, session: configSessionStore(o.dir), org: o.org });
+}
 
 export interface Ctx {
   /** The command words, e.g. ['models', 'test', 'anthropic']. */
@@ -111,3 +121,42 @@ export function noAgent(ctx: Ctx, name: string, names: string[]): Error {
 /** Text on one line (line breaks and runs of spaces become one space). Never cut: a long line wraps on the terminal, so a
  *  person who only uses the CLI reads every word. `_width` is kept for the callers that still pass one. */
 export const oneLine = (s: unknown, _width?: number) => str(s).replace(/\s+/g, ' ').trim();
+
+/** A refused or failed call, as the console's note shows it: the server's text, then its diagnostics (a 422's), each on its
+ *  own line (exit 1). `lineNumbers`: a diagnostic's line first (`Line n: …`, the Hand-off teams form). A signed-out answer,
+ *  or anything that is not the server's answer, goes to main(). */
+export function failed(ctx: Ctx, e: unknown, o: { lineNumbers?: boolean } = {}): number {
+  if (!(e instanceof ApiError) || e.status === 401) throw e;
+  ctx.io.err(`${ctx.ui.fail(e.message)}\n`);
+  const diags = (e.body as { diagnostics?: Array<{ line?: number; message?: string }> } | undefined)?.diagnostics;
+  for (const d of Array.isArray(diags) ? diags : []) ctx.io.err(`  ${ctx.ui.needs(`${o.lineNumbers && d.line ? `Line ${d.line}: ` : ''}${str(d.message)}`)}\n`);
+  return 1;
+}
+
+export interface ConfirmOptions {
+  /** The answer on Enter: true shows `[Y/n]` (default no, `[y/N]`). */
+  default?: boolean;
+  /** The grey text after the question, in place of `[y/N]` / `[Y/n]`. */
+  hint?: string;
+  /** Any answer starting with y counts as yes (with a yes default: any not starting with n), not only y or yes. */
+  loose?: boolean;
+  /** Asked even with --yes: a choice, not a go-ahead. */
+  always?: boolean;
+  /** Printed (grey) when the answer is no, e.g. "Not removed.". */
+  no?: string;
+}
+/** The y/N question (cli-look-and-feel.md §22): true for yes; --yes answers yes without asking. */
+export async function confirm(ctx: Ctx, question: string, o: ConfirmOptions = {}): Promise<boolean> {
+  if (ctx.flags.yes && !o.always) return true;
+  const a = ((await ctx.io.ask(`  ${ctx.ui.needs(question)} ${ctx.ui.grey(o.hint ?? (o.default ? '[Y/n]' : '[y/N]'))} `)) ?? '').trim().toLowerCase();
+  const ok = o.loose ? (o.default ? !/^n/.test(a) : /^y/.test(a)) : a === '' && o.default !== undefined ? o.default : a === 'y' || a === 'yes';
+  if (!ok && o.no !== undefined) ctx.io.out(`  ${ctx.ui.grey(o.no)}\n`);
+  return ok;
+}
+
+/** A local file the person named (`--file` and the like), or a usage mistake (exit 2). `cwd`: read from the person's folder
+ *  (io.cwd); `base64`: the bytes, base64; `message`: the words when it can't be read (default `Cannot read <file>`). */
+export function readLocal(ctx: Ctx, file: string, o: { cwd?: boolean; base64?: boolean; message?: string } = {}): string {
+  const full = o.cwd ? path.resolve(ctx.io.cwd ?? process.cwd(), file) : file;
+  try { return o.base64 ? readFileSync(full).toString('base64') : readFileSync(full, 'utf8'); } catch { throw ctx.usage(o.message ?? `Cannot read ${file}`); }
+}
