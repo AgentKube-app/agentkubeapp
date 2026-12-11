@@ -1,8 +1,7 @@
 // An agent's configuration (capability 9, AgentConfig): the Steps page's view and Save, the Knowledge page's sources and
 // Attach / Detach. Everything is worked out by the server; these only call it.
 import type { Client } from './client.js';
-
-const enc = encodeURIComponent;
+import * as R from './http/routes.js';
 export interface Allowed { allowed: boolean; title: string }
 /** One step card as the console's Steps page draws it. */
 export interface StepCard {
@@ -30,11 +29,11 @@ export interface AgentKnowledgeView {
 }
 
 /** GET /api/agents/:name/steps: the Steps page as the console shows it. */
-export const agentSteps = (c: Client, name: string) => c.request<AgentStepsView>('GET', `/api/agents/${enc(name)}/steps`);
+export const agentSteps = (c: Client, name: string) => R.agentSteps<AgentStepsView>(c, name);
 /** PUT /api/agents/:name/steps: Steps › Save, with the edited file (`{ file }`) or a whole agent file's text (`{ markdown }`). */
-export const saveAgentSteps = (c: Client, name: string, body: { file: Record<string, unknown> } | { markdown: string }) => c.request<AgentConfigWrite>('PUT', `/api/agents/${enc(name)}/steps`, body);
+export const saveAgentSteps = (c: Client, name: string, body: { file: Record<string, unknown> } | { markdown: string }) => R.saveAgentSteps<AgentConfigWrite>(c, name, body);
 /** GET /api/agents/:name/knowledge: the Knowledge page's sources card. */
-export const agentKnowledge = (c: Client, name: string) => c.request<AgentKnowledgeView>('GET', `/api/agents/${enc(name)}/knowledge`);
+export const agentKnowledge = (c: Client, name: string) => R.agentKnowledge<AgentKnowledgeView>(c, name);
 /** POST /api/agents/:name/knowledge/attach|detach: Knowledge › Attach / Detach. */
-export const attachAgentKnowledge = (c: Client, name: string, source: string) => c.request<AgentConfigWrite>('POST', `/api/agents/${enc(name)}/knowledge/attach`, { source });
-export const detachAgentKnowledge = (c: Client, name: string, source: string) => c.request<AgentConfigWrite>('POST', `/api/agents/${enc(name)}/knowledge/detach`, { source });
+export const attachAgentKnowledge = (c: Client, name: string, source: string) => R.attachAgentKnowledge<AgentConfigWrite>(c, name, source);
+export const detachAgentKnowledge = (c: Client, name: string, source: string) => R.detachAgentKnowledge<AgentConfigWrite>(c, name, source);

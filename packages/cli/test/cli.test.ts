@@ -110,6 +110,22 @@ describe('signed calls', () => {
     expect(await main(['agents'], t)).toBe(1);
     expect(t.stderr).toContain('aka login');
   });
+
+  it('a 409 {setup} (workspace not set up yet) prints the server\'s message and the setup address it sent', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ status: 409, json: { error: 'your organization is not set up yet', setup: '/welcome' } });
+    const t = io();
+    expect(await main(['agents', '--plain'], t)).toBe(1);
+    expect(t.stderr).toContain('your organization is not set up yet');
+    expect(t.stderr).toContain(`${new URL(base).origin}/welcome`);
+    expect(t.stderr).not.toContain('Error 409');
+    // an address on another host: the refusal alone, as before
+    routes['GET /api/agents'] = () => ({ status: 409, json: { error: 'busy', setup: '//evil.test/x' } });
+    const u = io();
+    expect(await main(['agents', '--plain'], u)).toBe(1);
+    expect(u.stderr).toContain('busy');
+    expect(u.stderr).not.toContain('evil.test');
+  });
 });
 
 describe('sign-in commands', () => {
@@ -281,10 +297,15 @@ describe('command → operation', () => {
     expect(await main(['golive'], t), t.stderr).toBe(0);
     expect(new URLSearchParams(asked).get('agent')).toBe('faq');
     expect(new URLSearchParams(asked).get('origin')).toBe(new URL(base).origin);
-    for (const s of ['Intranet widget', 'Live · 2 conversations', 'data-agent="faq"', 'Hosted chat page', 'https://c.test/chat/faq', 'On. Visitors here are tagged Public.', 'Widget snippet per environment', '[prod]', 'S-prod', 'Every day at 07:00 · remind them. Runs are tagged Scheduled with the slot.']) expect(t.stdout, s).toContain(s);
+    for (const s of ['Website widget', '0 of 2 environments published', '▸ dev', 'no gateway tagged dev', 'no gateway tagged prod', 'Not published · no golive/dev.yaml yet', 'Embed snippet · dev', 'S-dev', 'Hosted chat page', 'https://dev/chat/faq', 'On. Visitors here are tagged Public.', 'Coming soon', 'Routing by tag', 'Promote an agent', 'aka golive publish dev --agent faq']) expect(t.stdout, s).toContain(s);
+    // the Schedule card is gone (schedules are on the agent's Steps): not printed, not read
+    expect(t.stdout).not.toContain('Schedule');
+    expect(t.stdout).not.toContain('Intranet widget');
+    expect(calls().some((x) => x.endsWith('/schedules'))).toBe(false);
     const dev = io();
-    expect(await main(['agent', 'faq', 'golive', '--env', 'dev'], dev)).toBe(0);
-    expect(dev.stdout).toContain('S-dev');
+    expect(await main(['agent', 'faq', 'golive', '--env', 'prod'], dev)).toBe(0);
+    expect(dev.stdout).toContain('S-prod');
+    expect(dev.stdout).toContain('▸ prod');
     const bad = io();
     expect(await main(['agent', 'faq', 'golive', '--env', 'nope'], bad)).toBe(2);
     expect(bad.stderr).toContain('No environment named nope. Environments: dev, prod.');
@@ -302,18 +323,110 @@ describe('command → operation', () => {
     routes['GET /api/golive'] = () => ({ json: { project: 'default', scope: 'organization', environments: [], channels: [], ignored: [], reachability: { mode: 'cloud', reachable: true }, environmentNames: ['dev', 'prod'], currentEnvironment: 'local', switches, agents: [agentView] } });
     const off = io();
     expect(await main(['agent', 'faq', 'golive', '--env', 'prod'], off), off.stderr).toBe(0);
-    expect(off.stdout).toMatch(/Intranet widget +○ Off · golive\/prod\.yaml/);
+    expect(off.stdout).toMatch(/prod +no gateway tagged prod +Not published · widget: off in golive\/prod\.yaml/);
     expect(off.stdout).toMatch(/Hosted chat page +off \(Off · golive\/prod\.yaml\)/);
     expect(off.stdout).not.toContain('Live · 2 conversations');
     expect(off.stdout).not.toContain('Always on today');
     const on = io();
     expect(await main(['agent', 'faq', 'golive', '--env', 'dev'], on)).toBe(0);
-    expect(on.stdout).toContain('Live · 2 conversations');
+    expect(on.stdout).toContain('Embed snippet · dev');
     expect(on.stdout).toContain('on (Always on today)');
     expect(on.stdout).toContain('On. Visitors here are tagged Public.');
     const j = io();
     expect(await main(['agent', 'faq', 'golive', '--env', 'prod', '--json'], j)).toBe(0);
     expect(JSON.parse(j.stdout).switches).toEqual(switches.prod);
+  });
+
+  it('golive: the rows come from the gateway tags (as the console); none tagged and none defined: today\'s single row and the hint', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    routes['GET /api/environments'] = () => ({ json: { ...ENV_VIEW, defined: null, definedError: 'not here', names: null } });
+    const agentView = { agent: 'faq', state: 'Live', sessions: 2, stateText: 'Live · 2 conversations', base: 'https://c.test', inline: 'INLINE', link: 'https://c.test/chat/faq', snippet: '<script src="https://c.test/w.js" data-agent="faq" data-org="acme"></script>', environments: {}, keyLabel: null };
+    routes['GET /api/golive'] = () => ({ json: { project: 'default', scope: 'organization', environments: [{ name: 'dev', golive: { path: 'golive/dev.yaml', widget: true, hostedPage: true, agents: ['faq'] } }], channels: [], ignored: [], reachability: { mode: 'cloud', reachable: true }, environmentNames: [], agents: [agentView] } });
+    // none tagged: the single row, with the hint
+    const one = io();
+    expect(await main(['golive'], one), one.stderr).toBe(0);
+    for (const s of ['Intranet widget', 'Live · 2 conversations', 'https://c.test/chat/faq', 'Tag a gateway with environment: <name> in Settings › Execution & Gateway to get one row per environment.']) expect(one.stdout, s).toContain(s);
+    expect(one.stdout).not.toContain('Website widget');
+    // e2e-gw tagged environment: dev → a dev row, published (its golive/dev.yaml), with its gateway
+    routes['GET /api/connector'] = () => ({ json: { available: true, connectors: [{ id: 'e2e-gw', label: 'e2e-gw', state: 'online', version: 'v1', created: '', lastSeen: '' }] } });
+    routes['GET /api/files/gateways.yaml'] = () => ({ json: { path: 'gateways.yaml', mtime: '', content: 'gateways:\n  e2e-gw:\n    tags:\n      environment: dev\n' } });
+    const t = io();
+    expect(await main(['golive'], t), t.stderr).toBe(0);
+    expect(t.stdout).toContain('1 of 1 environment published');
+    expect(t.stdout).toMatch(/▸ dev +e2e-gw +Published · widget on · hosted page on/);
+    expect(t.stdout).toContain('src="https://c.test/w.js" data-agent="faq" data-org="acme"');
+    const j = io();
+    expect(await main(['golive', '--json'], j)).toBe(0);
+    expect(JSON.parse(j.stdout).environments).toEqual([{ name: 'dev', gateway: 'e2e-gw', approval: false, published: true, state: 'Published · widget on · hosted page on', file: 'golive/dev.yaml' }]);
+  });
+
+  it('golive publish | unpublish <env>: the project\'s golive/<env>.yaml through the files route, as the console\'s Publish / Update / Unpublish', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }, { name: 'intake' }] });
+    routes['GET /api/environments'] = () => ({ json: ENV_VIEW });
+    routes['GET /api/golive'] = () => ({ json: { project: 'cli-a', scope: 'project', environments: [], channels: [], ignored: [], reachability: { mode: 'cloud', reachable: true }, environmentNames: ['dev', 'prod'], agents: [] } });
+    const files: Record<string, string> = {};
+    const puts: Array<{ path: string; content: string; message: string }> = [];
+    for (const env of ['dev', 'prod']) {
+      const p = `/api/files/projects/cli-a/golive/${env}.yaml`;
+      routes[`GET ${p}`] = () => (files[env] === undefined ? { status: 404, json: { error: 'not found' } } : { json: { path: p, content: files[env], mtime: '' } });
+      routes[`PUT ${p}`] = (b) => { const x = b as { content: string; message: string }; files[env] = x.content; puts.push({ path: p, ...x }); return { json: { path: p, mtime: '', diagnostics: [] } }; };
+    }
+    // Publish: the file is made, widget on, the agent
+    const pub = io();
+    expect(await main(['golive', 'publish', 'dev', '--agent', 'faq'], pub), pub.stderr).toBe(0);
+    expect(files.dev).toBe('# what cli-a has live in dev (read by the dev runtime)\nwidget: on\nhosted_page: on\nagents: [faq]\n');
+    expect(puts[0]!.message).toBe('Go live: publish dev');
+    expect(pub.stdout).toContain('Published in dev');
+    expect(pub.stdout).toContain('projects/cli-a/golive/dev.yaml');
+    // Update: the hosted page off, the agent kept
+    const upd = io();
+    expect(await main(['golive', 'publish', 'dev', '--hosted-page', 'off', '--json'], upd), upd.stderr).toBe(0);
+    expect(JSON.parse(upd.stdout)).toMatchObject({ environment: 'dev', published: true, settings: { widget: true, hostedPage: false, agents: ['faq'] } });
+    expect(puts[1]!.message).toBe('Go live: update dev');
+    // Unpublish: both off, the file stays; again: nothing to do, nothing written
+    const un = io();
+    expect(await main(['golive', 'unpublish', 'dev'], un), un.stderr).toBe(0);
+    expect(files.dev).toBe('# what cli-a has live in dev (read by the dev runtime)\nwidget: off\nhosted_page: off\nagents: [faq]\n');
+    const again = io();
+    expect(await main(['golive', 'unpublish', 'dev'], again)).toBe(0);
+    expect(again.stdout).toContain('Not published');
+    expect(puts).toHaveLength(3);
+    // an environment that is not defined, an agent that is not there, a bad switch
+    const bad = io();
+    expect(await main(['golive', 'publish', 'qa'], bad)).toBe(2);
+    expect(bad.stderr).toContain('No environment named qa. Environments: dev, prod.');
+    const ghost = io();
+    expect(await main(['golive', 'publish', 'dev', '--agent', 'ghost'], ghost)).toBe(1);
+    const sw = io();
+    expect(await main(['golive', 'publish', 'dev', '--hosted-page', 'maybe'], sw)).toBe(2);
+    // the old form stays refused with the new one
+    const old = io();
+    expect(await main(['golive', 'faq'], old)).toBe(2);
+    expect(old.stderr).toContain('aka agent faq golive');
+    expect(puts).toHaveLength(3);
+  });
+
+  it('golive publish: an environment whose gateway is tagged approval: yes is not published (Request approval is coming soon)', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    routes['GET /api/environments'] = () => ({ json: ENV_VIEW });
+    routes['GET /api/golive'] = () => ({ json: { project: 'default', scope: 'organization', environments: [], channels: [], ignored: [], reachability: { mode: 'cloud', reachable: true }, environmentNames: ['dev', 'prod'], agents: [] } });
+    routes['GET /api/connector'] = () => ({ json: { available: true, connectors: [{ id: 'gw-prod', label: 'h', state: 'online', version: 'v1', created: '', lastSeen: '' }] } });
+    routes['GET /api/files/gateways.yaml'] = () => ({ json: { path: 'gateways.yaml', mtime: '', content: 'gateways:\n  gw-prod:\n    name: prod-gw\n    tags:\n      environment: prod\n      approval: yes\n' } });
+    let wrote = false;
+    routes['PUT /api/files/golive/prod.yaml'] = () => { wrote = true; return { json: {} }; };
+    routes['PUT /api/files/golive/dev.yaml'] = () => { wrote = true; return { json: { path: 'golive/dev.yaml', mtime: '', diagnostics: [] } }; };
+    const t = io();
+    expect(await main(['golive', 'publish', 'prod'], t)).toBe(1);
+    expect(t.stderr).toContain('Request approval: coming soon');
+    expect(t.stderr).toContain('prod-gw');
+    expect(wrote).toBe(false);
+    // dev's gateway asks for none: published (the default project's golive/dev.yaml)
+    const d = io();
+    expect(await main(['golive', 'publish', 'dev'], d), d.stderr).toBe(0);
+    expect(wrote).toBe(true);
   });
 
   it('step 2 (S2-75, S2-78): deploy prints the server\'s "turned off"; env define names a production environment\'s refusal as the server does', async () => {

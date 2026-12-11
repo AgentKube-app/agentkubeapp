@@ -350,7 +350,7 @@ describe('help', () => {
   it('a Gallery group; cloud-accounts under Release; each command’s usage', async () => {
     const t = io(); expect(await main(['help'], t)).toBe(0);
     expect(t.stdout).toMatch(/Gallery +gallery · gallery <template> · gallery create <template> · gallery download <template> · gallery import <file.zip> · gallery unpublish <template> · gallery hide <template> · gallery show <template> · agent <name> publish/);
-    expect(t.stdout).toMatch(/Release +env · env define <name> · cloud-accounts · agent <name> deploy <env> · golive · agent <name> promote <env> · agent <name> rollback <env>/);
+    expect(t.stdout).toMatch(/Release +env · env define <name> · env delete <name> · env names · env runtimes · cloud-accounts · agent <name> deploy <env> · golive · golive publish <env> · golive unpublish <env> · agent <name> promote <env> · agent <name> rollback <env>/);
     const h = io(); expect(await main(['help', 'gallery'], h)).toBe(0);
     for (const u of ['aka gallery [--kind all|agents|tools]', 'aka gallery <template> [--json]', 'aka gallery create <template>', 'aka gallery download <template>', 'aka gallery import <file.zip>']) expect(h.stdout).toContain(u);
     const p = io(); expect(await main(['help', 'publish'], p)).toBe(0);

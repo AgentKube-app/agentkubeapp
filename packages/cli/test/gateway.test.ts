@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkCliRequest, loadOrCreateKey, updateConfig } from '@agentkubeapp/core';
 import { main } from '../src/cli.js';
 import { COMMANDS } from '../src/commands.js';
-import { runArgs, type DockerResult, type GatewayIo } from '../src/commands/gateway.js';
+import { gateway, runArgs, type DockerResult, type GatewayIo } from '../src/commands/gateway.js';
+import { AREA_COMMANDS } from '../src/commands/registry.js';
 
 type Reply = { status?: number; json?: unknown };
 let server: Server; let base: string; let home: string; let publicKey: string;
@@ -370,7 +371,7 @@ describe('aka gateway, the rest', () => {
     const h = io(fakeDocker().docker);
     expect(await main(['help'], h)).toBe(0);
     expect(h.stdout).toContain('gateway install');
-    expect(COMMANDS.filter((c) => c.name.startsWith('gateway ')).map((c) => c.name)).toEqual(['gateway install', 'gateway status', 'gateway start', 'gateway stop', 'gateway logs', 'gateway update', 'gateway secrets', 'gateway disconnect', 'gateway switch', 'gateway packages']);
+    expect(COMMANDS.filter((c) => c.name.startsWith('gateway ')).map((c) => c.name)).toEqual(['gateway install', 'gateway status', 'gateway start', 'gateway stop', 'gateway logs', 'gateway update', 'gateway secrets', 'gateway disconnect', 'gateway switch', 'gateway packages', 'gateway tag', 'gateway sandbox']);
     const g = io(fakeDocker().docker);
     expect(await main(['gateway'], g)).toBe(0);
     expect(g.stdout).toContain('aka gateway update');
@@ -442,6 +443,73 @@ describe('aka gateway, the rest', () => {
     expect(t.stdout).not.toContain('Engine and gateway');
     expect(t.stdout).toMatch(/Gateway +dev-gw \(gw_3f2a…\)/);
     expect(t.stdout).toMatch(/Gateway +prod-gw \(gw_77aa…\)/);
+    // a name from gateways.yaml (aka gateway tag) is shown in place of the label
+    routes['GET /api/files/gateways.yaml'] = () => ({ json: { path: 'gateways.yaml', content: 'gateways:\n  gw_3f2a9c1d:\n    name: cli-dev-gw\n', mtime: now() } });
+    const n = io(fakeDocker().docker);
+    expect(await main(['gateway', 'packages'], n)).toBe(0);
+    expect(n.stdout).toMatch(/Gateway +cli-dev-gw \(gw_3f2a…\)/);
+    expect(n.stdout).toMatch(/Gateway +prod-gw \(gw_77aa…\)/);
+  });
+
+  describe('tag: the repository\'s gateways.yaml, as Settings › Execution & Gateway › Edit tags saves it', () => {
+    const CONN = () => ({ json: { available: true, max: 3, connectors: [{ ...gw({ id: 'gw_3f2a9c1d' }), label: 'mac-studio' }, { ...gw({ id: 'gw_77aa0011', state: 'offline' }), label: 'prod-box' }], placement: { default: 'hosted', tools: {} } } });
+    let file: string | null;
+    beforeEach(() => {
+      file = 'gateways:\n  gw_3f2a9c1d:\n    name: cli-dev-gw\n    tags:\n      environment: dev\n      team: payments\n';
+      routes['GET /api/connector'] = CONN;
+      routes['GET /api/files/gateways.yaml'] = () => (file === null ? { status: 404, json: { error: 'not found' } } : { json: { path: 'gateways.yaml', content: file, mtime: now() } });
+      routes['PUT /api/files/gateways.yaml'] = (b) => { file = (b as { content: string }).content; return { json: { path: 'gateways.yaml', mtime: now(), diagnostics: [] } }; };
+    });
+
+    it('lists every paired gateway with its name and tags (--json too)', async () => {
+      signIn();
+      const t = io(fakeDocker().docker);
+      expect(await main(['gateway', 'tag'], t)).toBe(0);
+      expect(t.stdout).toMatch(/cli-dev-gw +gw_3f2a9c1d +online/);
+      expect(t.stdout).toMatch(/Tags +environment=dev team=payments/);
+      expect(t.stdout).toMatch(/prod-box +gw_77aa0011 +offline/);
+      expect(t.stdout).toMatch(/Tags +none/);
+      expect(t.stdout).toContain('Push to the gateway: coming soon');
+      const j = io(fakeDocker().docker);
+      expect(await main(['gateway', 'tag', '--json'], j)).toBe(0);
+      expect(JSON.parse(j.stdout).gateways.map((g: { id: string; name: string; tags: unknown }) => [g.id, g.name, g.tags])).toEqual([['gw_3f2a9c1d', 'cli-dev-gw', { environment: 'dev', team: 'payments' }], ['gw_77aa0011', 'prod-box', {}]]);
+      expect(seen.some((s) => s.key.startsWith('PUT'))).toBe(false);
+    });
+
+    it('sets tags on a gateway by name or id, through PUT /api/files/gateways.yaml, keeping the others', async () => {
+      signIn();
+      const t = io(fakeDocker().docker);
+      expect(await main(['gateway', 'tag', 'cli-dev-gw', 'project=cli-a', 'region=eu-west'], t)).toBe(0);
+      expect(t.stdout).toContain('Tags saved for cli-dev-gw');
+      expect(t.stdout).toMatch(/Tags +environment=dev project=cli-a region=eu-west team=payments/);
+      const put = seen.find((s) => s.key === 'PUT /api/files/gateways.yaml')!;
+      expect(put.signed).toBe(true);
+      expect(put.body).toMatchObject({ message: 'Gateway tags: cli-dev-gw' });
+      expect(file).toContain('gw_3f2a9c1d:\n    name: cli-dev-gw\n    tags:\n      environment: dev\n      project: cli-a\n');
+      // a new entry by id (the file absent: created), and name= names it
+      file = null;
+      const n = io(fakeDocker().docker);
+      expect(await main(['gateway', 'tag', 'gw_77aa0011', 'environment=prod', 'name=prod-gw'], n)).toBe(0);
+      expect(n.stdout).toContain('Tags saved for prod-gw');
+      expect(file).toContain('gw_77aa0011:\n    name: prod-gw\n    tags:\n      environment: prod\n');
+    });
+
+    it('--remove takes keys away; bad pairs and unknown gateways are refused without a write', async () => {
+      signIn();
+      const t = io(fakeDocker().docker);
+      expect(await main(['gateway', 'tag', 'gw_3f2a9c1d', '--remove', 'team'], t)).toBe(0);
+      expect(t.stdout).toMatch(/Tags +environment=dev\n/);
+      expect(file).not.toContain('team');
+      const before = seen.filter((s) => s.key.startsWith('PUT')).length;
+      const bad = io(fakeDocker().docker);
+      expect(await main(['gateway', 'tag', 'cli-dev-gw', 'team'], bad)).toBe(2);
+      expect(bad.stderr).toContain('"team": write key=value.');
+      const none = io(fakeDocker().docker);
+      expect(await main(['gateway', 'tag', 'nope', 'team=x'], none)).toBe(1);
+      expect(none.stderr).toContain('No paired gateway nope.');
+      expect(await main(['gateway', 'tag', '--remove', 'team'], io(fakeDocker().docker))).toBe(2);
+      expect(seen.filter((s) => s.key.startsWith('PUT')).length).toBe(before);
+    });
   });
 
   it('secrets: the console\'s gateway line and rows (the server\'s words), the hint for a missing value; the states exit 1', async () => {
@@ -596,5 +664,42 @@ describe('2-5 part 2: install order, Re-pair, status, secrets and switch', () =>
     expect(saved.again).toBeUndefined();
     expect(y.stdout).toContain('online');
     expect(await main(['gateway', 'switch', 'dev', '--yes'], io(fakeDocker().docker))).toBe(0); // already: nothing to do
+  });
+});
+
+// Step 1 H: `aka gateway` is on main()'s path (parseArgs, the command Ctx, registry.ts), with its own options and help.
+describe('aka gateway on the normal command path', () => {
+  const noDocker: GatewayIo['docker'] = async () => ({ code: 127, out: '', err: 'no docker' });
+  it('its help entries are in registry.ts, in the order aka gateway lists them', async () => {
+    expect(AREA_COMMANDS.filter((c) => c.name.startsWith('gateway ')).map((c) => c.name)).toEqual(['gateway install', 'gateway status', 'gateway start', 'gateway stop', 'gateway logs', 'gateway update', 'gateway secrets', 'gateway disconnect', 'gateway switch', 'gateway packages', 'gateway tag', 'gateway sandbox']);
+    const o = io(noDocker);
+    expect(await main(['gateway'], o)).toBe(0);
+    expect(o.stdout.split('\n').filter((l) => l.startsWith('aka gateway ')).map((l) => l.split(' ')[2])).toEqual(['install', 'status', 'start', 'stop', 'logs', 'update', 'secrets', 'disconnect', 'packages', 'switch', 'tag', 'sandbox']);
+  });
+  it('takes only its own options: another is refused before anything runs (exit 2)', async () => {
+    for (const argv of [['gateway', 'status', '--agent', 'x'], ['gateway', '--version'], ['gateway', 'status', '--image']]) {
+      const o = io(noDocker);
+      expect(await main(argv, o)).toBe(2);
+      expect(o.stderr).toMatch(/unknown option --(agent|version)|--image needs a value/);
+      expect(o.stdout).toBe('');
+    }
+  });
+  it('a subcommand\'s --help is its own entry with its examples; an unknown one lists them all (exit 2)', async () => {
+    const h = io(noDocker);
+    expect(await main(['gateway', 'logs', '--help'], h)).toBe(0);
+    expect(h.stdout).toBe(`${COMMANDS.find((c) => c.name === 'gateway logs')!.usage}\n  the gateway container's log\n  Examples:\n    aka gateway logs\n    aka gateway logs --tail 100 --follow\n`);
+    const u = io(noDocker);
+    expect(await main(['gateway', 'pair'], u)).toBe(2);
+    expect(u.stderr).toBe('✗ Unknown command: gateway pair\n');
+  });
+  it('options before the word go with it; signed out is main()\'s line (exit 2)', async () => {
+    const o = io(noDocker);
+    expect(await main(['--project', 'p', 'gateway', 'status'], o)).toBe(2);
+    expect(o.stderr).toBe("✗ You're signed out. Run aka login\n");
+  });
+  it('gateway(argv, io) still runs it', async () => {
+    const o = io(noDocker);
+    expect(await gateway(['stop'], o)).toBe(1);
+    expect(o.stderr).toMatch(/Docker isn't installed/);
   });
 });

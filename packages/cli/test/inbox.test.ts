@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadOrCreateKey, updateConfig } from '@agentkubeapp/core';
-import { main, type Io } from '../src/cli.js';
+import { appHeaderInfo, main, type Io } from '../src/cli.js';
 
 type Reply = { status?: number; json?: unknown };
 let server: Server; let base: string; let home: string;
@@ -211,6 +211,28 @@ describe('aka inbox (capability 14)', () => {
     const t = io();
     expect(await main(['status'], t)).toBe(0);
     expect(t.stdout).toMatch(/Waiting on you 1 · aka inbox/);
+    // Step 1 G: the same organization-wide Inbox call as `aka inbox` (api-inbox.ts inboxList)
+    expect(seen.find((s) => s.path === '/api/inbox')?.query).toBe('?as=a%40acme.test&projects=all');
+  });
+  it('Step 1 G: the app header counts the same waiting number from the same Inbox call', async () => {
+    routes['GET /api/projects'] = () => ({ json: { projects: [{ slug: 'desk' }], default: 'desk' } });
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    routes['GET /api/inbox'] = () => ({ json: { items: [{ state: 'todo' }, { state: 'done' }], counts: { ...COUNTS, waiting: 2 } } });
+    const info = await appHeaderInfo({ env: { AGENTKUBEAPP_HOME: home } as NodeJS.ProcessEnv });
+    expect(info).toMatchObject({ kind: 'welcome', project: 'desk', agents: 1, waiting: 2 });
+    expect(seen.find((s) => s.path === '/api/inbox')?.query).toBe('?as=a%40acme.test&projects=all');
+  });
+  it('Step 1 G: aka inbox pick takes the item over (POST /pick with `as`)', async () => {
+    routes['POST /api/inbox/i1/pick'] = () => ({ json: { item: ITEM } });
+    const t = io();
+    expect(await main(['inbox', 'pick', 'i1'], t)).toBe(0);
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(['POST /api/inbox/i1/pick']);
+    expect(seen[0].body).toEqual({ as: 'a@acme.test' });
+    expect(t.stdout).toBe('Picked i1.\n');
+    routes['POST /api/inbox/i1/pick'] = () => ({ status: 409, json: { error: 'picked by Jo', pickedBy: 'jo@acme.test' } });
+    const t2 = io();
+    expect(await main(['inbox', 'pick', 'i1'], t2)).toBe(1);
+    expect(t2.stderr).toContain('Jo took this over');
   });
   it('a tool run\'s approval (packages held for an advisory) in the Inbox: the title and facts as the console; Approve / Request changes with a note; a non-Owner gets the console\'s refusal words', async () => {
     const pkg = { ...ITEM, id: 'h9', team: 'unassigned', teamName: 'unassigned', type: 'approval', decisions: true, read: true,

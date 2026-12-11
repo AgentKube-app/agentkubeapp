@@ -1,9 +1,11 @@
 // The operations the SDK calls, each one existing route of api-operations.md (Cloud mode). Thin wrappers: the API runs every
 // turn, step, routing decision, builder proposal and role check; the SDK sends and collects.
 import { ApiError, Client, type ClientOptions, type StreamEvent } from './client.js';
-
-const enc = encodeURIComponent;
-const encPath = (p: string) => p.split('/').map(enc).join('/');
+import { decideInboxItem, inboxList, pickInboxItem } from './api-inbox.js';
+import { agentSchedules, pauseAgentSchedule } from './api-schedules.js';
+import { indexKnowledgeSource, knowledgeSources } from './api-knowledge.js';
+import { createWidgetToken } from './api-account.js';
+import * as R from './http/routes.js';
 
 export interface FileRef { name: string; [k: string]: unknown }
 export interface PendingApproval { id: string; kind: string; step: number; items: Array<{ skill: string; args: Record<string, string>; packages?: string[] }>; text?: string;
@@ -84,37 +86,37 @@ export class AgentKubeApp {
   private get c() { return this.client; }
 
   /** `GET /api/health`: whether the runtime answers, and whether its builder agents are installed. */
-  health() { return this.c.request<{ ok: boolean; builder?: boolean; builderSource?: { installed: boolean; error?: string } }>('GET', '/api/health'); }
+  health() { return R.health<{ ok: boolean; builder?: boolean; builderSource?: { installed: boolean; error?: string } }>(this.c); }
 
   // ---- sign-in and identity (1) ----
-  me() { return this.c.request<Record<string, unknown>>('GET', '/api/auth/me'); }
+  me() { return R.authMe<Record<string, unknown>>(this.c); }
   /** Revoke this CLI's token (P2 auth contract). */
-  revokeToken() { return this.c.request<unknown>('DELETE', '/api/cli/token'); }
+  revokeToken() { return R.revokeCliToken<unknown>(this.c); }
 
   // ---- projects (3) ----
-  projects() { return this.c.request<{ projects: Array<Record<string, unknown>>; default?: string }>('GET', '/api/projects'); }
-  project(slug: string) { return this.c.request<{ project: Record<string, unknown> }>('GET', `/api/projects/${enc(slug)}`); }
+  projects() { return R.projects<{ projects: Array<Record<string, unknown>>; default?: string }>(this.c); }
+  project(slug: string) { return R.project<{ project: Record<string, unknown> }>(this.c, slug); }
   /** S2-110: `agentFile: false` names the first agent without writing its skeleton file; the builder makes it (New agent). */
-  createProject(body: { name: string; type: string; agent?: string; agentFile?: boolean; start?: 'empty' | 'example'; requireApproval?: boolean }) { return this.c.request<{ project: Record<string, unknown>; files: string[]; agent?: string }>('POST', '/api/projects', body); }
+  createProject(body: { name: string; type: string; agent?: string; agentFile?: boolean; start?: 'empty' | 'example'; requireApproval?: boolean }) { return R.createProject<{ project: Record<string, unknown>; files: string[]; agent?: string }>(this.c, body); }
 
   // ---- agents (4) ----
-  agents() { return this.c.request<Array<Record<string, unknown>>>('GET', '/api/agents'); }
-  schedules(agent: string) { return this.c.request<{ schedules?: Array<{ id: string; [k: string]: unknown }> }>('GET', `/api/agents/${enc(agent)}/schedules`); }
-  setSchedule(agent: string, id: string, action: 'pause' | 'resume') { return this.c.request<{ ok: boolean; paused: boolean }>('POST', `/api/agents/${enc(agent)}/schedules/${enc(id)}/${action}`, {}); }
-  putFile(path: string, content: string, opts: { message?: string; builderSession?: string } = {}) { return this.c.request<{ diagnostics?: unknown[] }>('PUT', `/api/files/${encPath(path)}`, { content, ...opts }); }
-  applyFile(body: { path: string; diff: string; message?: string; builderSession?: string }) { return this.c.request<{ diagnostics?: unknown[] }>('POST', '/api/files/apply', body); }
+  agents() { return R.agents<Array<Record<string, unknown>>>(this.c); }
+  schedules(agent: string): Promise<{ schedules?: Array<{ id: string; [k: string]: unknown }> }> { return agentSchedules(this.c, agent) as unknown as Promise<{ schedules?: Array<{ id: string; [k: string]: unknown }> }>; }
+  setSchedule(agent: string, id: string, action: 'pause' | 'resume'): Promise<{ ok: boolean; paused: boolean }> { return pauseAgentSchedule(this.c, agent, id, action); }
+  putFile(path: string, content: string, opts: { message?: string; builderSession?: string } = {}) { return R.putFile<{ diagnostics?: unknown[] }>(this.c, path, { content, ...opts }); }
+  applyFile(body: { path: string; diff: string; message?: string; builderSession?: string }) { return R.applyFile<{ diagnostics?: unknown[] }>(this.c, body); }
 
   // ---- runs and conversations (6) ----
   /** A new conversation, marked with the client's channel (`api` for an app using the SDK, `cli` for the CLI), so the
    *  console shows where it came from. */
-  createSession(agent: string) { return this.c.request<{ id: string }>('POST', '/api/sessions', { agent, source: 'use', channel: this.c.channel }); }
+  createSession(agent: string) { return R.createSession<{ id: string }>(this.c, { agent, source: 'use', channel: this.c.channel }); }
   /** `files`: attachments (name, type, base64 data) sent with the message; none sends `{ text }` alone, as before. */
-  sendMessage(session: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, files?: Array<{ name: string; type: string; data: string }>) { return this.c.stream('POST', `/api/sessions/${enc(session)}/messages`, files ? { text, files } : { text }, onEvent, signal); }
+  sendMessage(session: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, files?: Array<{ name: string; type: string; data: string }>) { return this.c.stream('POST', R.sessionMessagesPath(session), files ? { text, files } : { text }, onEvent, signal); }
   /** Answer the tool approval a turn waits for; the rest of the turn streams back. */
   answerApproval(session: string, id: string, approve: boolean, onEvent: (ev: StreamEvent) => void, note?: string, signal?: AbortSignal) {
-    return this.c.stream('POST', `/api/sessions/${enc(session)}/approval`, { id, approve, ...(note ? { note } : {}) }, onEvent, signal);
+    return this.c.stream('POST', R.sessionApprovalPath(session), { id, approve, ...(note ? { note } : {}) }, onEvent, signal);
   }
-  stop(session: string) { return this.c.request<{ ok: boolean; wasRunning: boolean }>('POST', `/api/sessions/${enc(session)}/stop`); }
+  stop(session: string) { return R.stopSession<{ ok: boolean; wasRunning: boolean }>(this.c, session); }
 
   /** One message to an agent: a new conversation, the answer and its files (open-source-cli.md §3, `.run()`). */
   async run(agent: string, message: string, opts: RunOptions = {}): Promise<TurnResult> {
@@ -158,12 +160,12 @@ export class AgentKubeApp {
 
   // ---- builder (5) ----
   /** 2-1b: `surface: 'cli'` tells the builder it speaks to the CLI (aka commands, never the console's tabs and clicks). */
-  createBuilderSession(agent?: string, opts: { surface?: 'cli' } = {}) { return this.c.request<{ id: string }>('POST', '/api/builder/sessions', { ...(agent ? { agent } : {}), ...(opts.surface ? { surface: opts.surface } : {}) }); }
+  createBuilderSession(agent?: string, opts: { surface?: 'cli' } = {}) { return R.createBuilderSession<{ id: string }>(this.c, { ...(agent ? { agent } : {}), ...(opts.surface ? { surface: opts.surface } : {}) }); }
   /** 2-1b (C10): a builder conversation again: its transcript, and the proposals not applied yet (`pending`). */
-  builderSession(id: string) { return this.c.request<BuilderSessionInfo>('GET', `/api/builder/sessions/${enc(id)}`); }
-  builderSend(id: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) { return this.c.stream('POST', `/api/builder/sessions/${enc(id)}/messages`, { text }, onEvent, signal); }
-  builderStop(id: string) { return this.c.request<{ ok: boolean; wasRunning: boolean }>('POST', `/api/builder/sessions/${enc(id)}/stop`); }
-  builderReject(id: string, body: { blockType: string; path?: string; reason?: string }) { return this.c.request<{ ok: boolean }>('POST', `/api/builder/sessions/${enc(id)}/reject`, body); }
+  builderSession(id: string) { return R.builderSession<BuilderSessionInfo>(this.c, id); }
+  builderSend(id: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) { return this.c.stream('POST', R.builderMessagesPath(id), { text }, onEvent, signal); }
+  builderStop(id: string) { return R.stopBuilderSession<{ ok: boolean; wasRunning: boolean }>(this.c, id); }
+  builderReject(id: string, body: { blockType: string; path?: string; reason?: string }) { return R.rejectProposal<{ ok: boolean }>(this.c, id, body); }
   /** Capability 10: apply what the builder proposed, as the console's Apply all, through the server's Proposals interface
    *  (POST /api/builder/sessions/:id/apply), which keeps the one set of rules (non-agent files before agent files, files
    *  with errors not written and named, an agent waiting for the tools and skills it lists, changes applied after the
@@ -180,7 +182,7 @@ export class AgentKubeApp {
       ...(diffs.length ? { diffs: diffs.map((d) => ({ path: d.path, diff: d.diff, ...(typeof d.text === 'string' ? { text: d.text } : {}), ...(d.applies === false ? { applies: false } : {}) })) } : {}),
       ...(proposals.length ? { proposal: { files: proposals.flatMap((p) => p.files.map((f) => ({ path: f.path, content: f.content }))), agents: proposals.flatMap((p) => p.agents.map((a) => ({ name: a.name, path: a.path, content: a.content }))) } } : {}),
     };
-    const r = await this.c.request<AppliedAnswer>('POST', `/api/builder/sessions/${enc(builderSession)}/apply`, body);
+    const r = await R.applyProposals<AppliedAnswer>(this.c, builderSession, body);
     if (r.stopped) {
       const o = r.stopped.body && typeof r.stopped.body === 'object' ? (r.stopped.body as { error?: unknown; message?: unknown }) : {};
       throw new ApiError(r.stopped.status, typeof o.message === 'string' && o.message ? o.message : r.stopped.error, r.stopped.body);
@@ -204,23 +206,23 @@ export class AgentKubeApp {
   /** `POST /api/widget/tokens`: a short-lived (5–15 minutes) signed token for the user signed in on your site. Call it from
    *  your server with an `api` key, never from the browser; the page passes the token to the widget (`data-token`, or
    *  `AgentKube.identify(token)` before it expires). Signed in as a person (not a key), for your own email only. */
-  widgetToken(body: { email: string; agents?: string[]; ttl?: number }) { return this.c.request<{ token: string; email: string; agents: string[]; expires: string; ttl: number }>('POST', '/api/widget/tokens', body); }
+  widgetToken(body: { email: string; agents?: string[]; ttl?: number }): Promise<{ token: string; email: string; agents: string[]; expires: string; ttl: number }> { return createWidgetToken(this.c, body); }
 
   // ---- inbox and decisions (8): `as` is the signed-in person's email ----
   // R2 (2-4): the organization-wide Inbox (every project the person sees), as the console's badge counts it
-  inbox(as: string) { return this.c.request<{ items: Array<Record<string, unknown>>; counts?: { waiting: number } }>('GET', `/api/inbox?as=${enc(as)}&projects=all`); }
-  pick(id: string, as: string) { return this.c.request<{ item: Record<string, unknown> }>('POST', `/api/inbox/${enc(id)}/pick`, { as }); }
-  decide(id: string, as: string, decision: 'approved' | 'changes', note?: string) { return this.c.request<{ item: Record<string, unknown> }>('POST', `/api/inbox/${enc(id)}/decision`, { as, decision, ...(note ? { note } : {}) }); }
+  inbox(as: string): Promise<{ items: Array<Record<string, unknown>>; counts?: { waiting: number } }> { return inboxList(this.c, as); }
+  pick(id: string, as: string): Promise<{ item: Record<string, unknown> }> { return pickInboxItem(this.c, id, as); }
+  decide(id: string, as: string, decision: 'approved' | 'changes', note?: string): Promise<{ item: Record<string, unknown> }> { return decideInboxItem(this.c, id, as, decision, note); }
 
   // ---- knowledge (10) ----
-  knowledge() { return this.c.request<{ sources?: Array<{ id: string; name?: string; [k: string]: unknown }> }>('GET', '/api/knowledge'); }
-  indexSource(id: string) { return this.c.request<{ job: Record<string, unknown> }>('POST', `/api/knowledge/sources/${enc(id)}/index`); }
+  knowledge(): Promise<{ sources?: Array<{ id: string; name?: string; [k: string]: unknown }> }> { return knowledgeSources(this.c); }
+  indexSource(id: string): Promise<{ job: Record<string, unknown> }> { return indexKnowledgeSource(this.c, id); }
 
   // ---- environments (12) ----
   /** Capability 23: the definitions the console shows (GET /api/environments?view=1: the control plane's self-hosted, the
    *  repository's environments/*.yaml hosted, a project's own); throws the reason when they cannot be read. */
   async environments(): Promise<{ environments: Array<{ name: string; [k: string]: unknown }> }> {
-    const v = await this.c.request<{ defined: { environments: Array<{ name: string; [k: string]: unknown }> } | null; definedError?: string }>('GET', '/api/environments?view=1');
+    const v = await R.environments<{ defined: { environments: Array<{ name: string; [k: string]: unknown }> } | null; definedError?: string }>(this.c, { view: true });
     if (!v.defined) throw new Error(v.definedError ?? 'environments could not be read');
     return { environments: v.defined.environments };
   }

@@ -12,47 +12,34 @@
 //   aka webhooks delivery <id>                                 one delivery and its attempts
 //   aka webhooks redeliver <delivery-id>                       the same event (same id) again
 import {
-  ApiError, addWebhook, redeliverWebhook, removeWebhook, rotateWebhookSecret, testWebhook, updateWebhook, webhookDeliveries, webhookDelivery, webhooks as webhooksView,
-  type WebhookDeliveryInfo, type WebhookEndpointInfo,
+  addWebhook, redeliverWebhook, removeWebhook, rotateWebhookSecret, testWebhook, updateWebhook, webhookDeliveries, webhookDelivery, webhooks as webhooksView,
+  words, type WebhookDeliveryInfo, type WebhookEndpointInfo,
 } from '@agentkubeapp/core';
 import { usageOf } from '../commands.js';
-import { client, json, when, type Ctx } from './context.js';
+import { client, confirm, failed, json, plural, when, type Ctx } from './context.js';
 
 const USAGE = usageOf('webhooks', 'webhooks add', 'webhooks update', 'webhooks enable', 'webhooks remove', 'webhooks rotate', 'webhooks test', 'webhooks deliveries', 'webhooks delivery', 'webhooks redeliver');
 const listOf = (v: string) => Array.from(new Set(v.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean)));
 
-/** A refused or failed call: the server's text (exit 1); a signed-out answer goes to the usual handler. */
-function failed(ctx: Ctx, e: unknown): number {
-  if (!(e instanceof ApiError) || e.status === 401) throw e;
-  ctx.io.err(`${ctx.ui.fail(e.message)}\n`);
-  return 1;
-}
-
 function endpointLines(ctx: Ctx, e: WebhookEndpointInfo): string {
   const { ui } = ctx;
-  const state = e.enabled ? ui.green('enabled') : ui.grey('disabled');
-  return `  ${ui.white(e.id)}  ${state}\n    ${e.url}\n    ${ui.grey('Events')} ${e.events.includes('*') ? 'all' : e.events.join(', ')}${e.description ? `\n    ${ui.grey(e.description)}` : ''}${e.previousSecretUntil ? `\n    ${ui.amber(`The previous secret also signs until ${e.previousSecretUntil}`)}` : ''}\n`;
+  const state = e.enabled ? ui.green(words('webhooks.state.enabled', 'cli')) : ui.grey(words('webhooks.state.disabled', 'cli'));
+  return `  ${ui.white(e.id)}  ${state}\n    ${e.url}\n    ${ui.grey('Events')} ${e.events.includes('*') ? words('webhooks.allEvents', 'cli') : e.events.join(', ')}${e.description ? `\n    ${ui.grey(e.description)}` : ''}${e.previousSecretUntil ? `\n    ${ui.amber(words('webhooks.previousSecret', 'cli', { until: e.previousSecretUntil }))}` : ''}\n`;
 }
 
 function deliveryLine(ctx: Ctx, d: WebhookDeliveryInfo): string {
   const { ui } = ctx;
   const last = d.attempts[d.attempts.length - 1];
   const state = d.state === 'delivered' ? ui.green(d.state) : d.state === 'failed' ? ui.amber(d.state) : ui.grey(d.state);
-  const tail = [last?.status ? `HTTP ${last.status}` : '', last?.error && !last.status ? last.error : '', `${d.attempts.length} attempt${d.attempts.length === 1 ? '' : 's'}`, d.nextAt ? `next ${when(d.nextAt)}` : ''].filter(Boolean).join(' · ');
-  return `  ${ui.white(d.id)}  ${d.event.type}  ${state}  ${ui.grey(`${when(d.created)} · ${d.endpoint} · ${tail}`)}\n`;
+  const tail = [last?.status ? `HTTP ${last.status}` : '', last?.error && !last.status ? last.error : '', plural(d.attempts.length, 'attempt'), d.nextAt ? `next ${when(d.nextAt)}` : ''].filter(Boolean).join(' · ');
+  // the server marks a delivery whose endpoint is gone (it refuses redeliver for it)
+  const removed = d.endpointRemoved ? `  ${ui.grey(`[${words('webhooks.endpointRemoved', 'cli')}]`)}` : '';
+  return `  ${ui.white(d.id)}  ${d.event.type}  ${state}  ${ui.grey(`${when(d.created)} · ${d.endpoint} · ${tail}`)}${removed}\n`;
 }
 
 /** The secret, printed once with the server's note. */
 function secretLines(ctx: Ctx, secret: string, note: string): string {
   return `  ${ctx.ui.grey('Secret')}  ${secret}\n  ${ctx.ui.needs(note)}\n`;
-}
-
-async function confirm(ctx: Ctx, q: string): Promise<boolean> {
-  if (ctx.flags.yes) return true;
-  const a = ((await ctx.io.ask(`  ${ctx.ui.needs(q)} ${ctx.ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-  if (a === 'y' || a === 'yes') return true;
-  ctx.io.out(`  ${ctx.ui.grey('Nothing changed.')}\n`);
-  return false;
 }
 
 export async function webhooks(ctx: Ctx): Promise<number> {
@@ -64,7 +51,7 @@ export async function webhooks(ctx: Ctx): Promise<number> {
     if (!sub) {
       const v = await webhooksView(c);
       if (json(ctx, v)) return 0;
-      io.out(v.endpoints.length ? v.endpoints.map((e) => endpointLines(ctx, e)).join('\n') : `  No webhook endpoints yet.\n  ${ui.grey('Add one: aka webhooks add https://example.com/hooks --events session.waiting_human,inbox.decided')}\n`);
+      io.out(v.endpoints.length ? v.endpoints.map((e) => endpointLines(ctx, e)).join('\n') : `  ${words('webhooks.noEndpoints', 'cli')}\n  ${ui.grey('Add one: aka webhooks add https://example.com/hooks --events session.waiting_human,inbox.decided')}\n`);
       io.out(`\n  ${ui.grey('Events:')}\n${v.events.map((e) => `    ${e.type.padEnd(22)} ${ui.grey(e.text)}`).join('\n')}\n`);
       return 0;
     }
@@ -72,38 +59,38 @@ export async function webhooks(ctx: Ctx): Promise<number> {
       if (!arg || extra.length) throw ctx.usage(usageOf('webhooks add'));
       const r = await addWebhook(c, { url: arg, ...(events ? { events } : {}), ...(flags.description !== undefined ? { description: flags.description } : {}) });
       if (json(ctx, r)) return 0;
-      io.out(`  ${ui.ok(`Endpoint ${r.endpoint.id} added`)}\n${endpointLines(ctx, r.endpoint)}${secretLines(ctx, r.secret, r.note)}`);
+      io.out(`  ${ui.ok(words('webhooks.added', 'cli', { id: r.endpoint.id }))}\n${endpointLines(ctx, r.endpoint)}${secretLines(ctx, r.secret, r.note)}`);
       return 0;
     }
     if (sub === 'update') {
       if (!arg || extra.length || (flags.url === undefined && !events && flags.description === undefined)) throw ctx.usage(usageOf('webhooks update'));
       const r = await updateWebhook(c, arg, { ...(flags.url !== undefined ? { url: flags.url } : {}), ...(events ? { events } : {}), ...(flags.description !== undefined ? { description: flags.description } : {}) });
       if (json(ctx, r)) return 0;
-      io.out(`  ${ui.ok(`Endpoint ${r.endpoint.id} saved`)}\n${endpointLines(ctx, r.endpoint)}`);
+      io.out(`  ${ui.ok(words('webhooks.saved', 'cli', { id: r.endpoint.id }))}\n${endpointLines(ctx, r.endpoint)}`);
       return 0;
     }
     if (sub === 'enable' || sub === 'disable') {
       if (!arg || extra.length) throw ctx.usage(usageOf('webhooks enable'));
       const r = await updateWebhook(c, arg, { enabled: sub === 'enable' });
       if (json(ctx, r)) return 0;
-      io.out(`  ${ui.ok(`Endpoint ${r.endpoint.id} ${sub}d`)}\n`);
+      io.out(`  ${ui.ok(words(sub === 'enable' ? 'webhooks.enabledDone' : 'webhooks.disabledDone', 'cli', { id: r.endpoint.id }))}\n`);
       return 0;
     }
     if (sub === 'remove') {
       if (!arg || extra.length) throw ctx.usage(usageOf('webhooks remove'));
-      if (!(await confirm(ctx, `Remove the webhook endpoint ${arg}? It gets no more events; its waiting deliveries end.`))) return 1;
+      if (!(await confirm(ctx, words('webhooks.removeQuestion', 'cli', { id: arg }), { no: words('webhooks.nothingChanged', 'cli') }))) return 1;
       const r = await removeWebhook(c, arg);
       if (json(ctx, r)) return 0;
-      io.out(`  ${ui.ok(`Endpoint ${r.removed} removed`)}\n`);
+      io.out(`  ${ui.ok(words('webhooks.removed', 'cli', { id: r.removed }))}\n`);
       return 0;
     }
     if (sub === 'rotate') {
       if (!arg || extra.length) throw ctx.usage(usageOf('webhooks rotate'));
-      const q = flags.now ? `Make a new secret for ${arg} and stop the old one now? Deliveries fail verification until your receiver has the new one.` : `Make a new secret for ${arg}? The old one also signs for 24 hours.`;
-      if (!(await confirm(ctx, q))) return 1;
+      const q = words(flags.now ? 'webhooks.rotateNowQuestion' : 'webhooks.rotateQuestion', 'cli', { id: arg });
+      if (!(await confirm(ctx, q, { no: words('webhooks.nothingChanged', 'cli') }))) return 1;
       const r = await rotateWebhookSecret(c, arg, { now: !!flags.now });
       if (json(ctx, r)) return 0;
-      io.out(`  ${ui.ok(`New secret for ${r.endpoint.id}`)}\n${secretLines(ctx, r.secret, r.note)}`);
+      io.out(`  ${ui.ok(words('webhooks.newSecret', 'cli', { id: r.endpoint.id }))}\n${secretLines(ctx, r.secret, r.note)}`);
       return 0;
     }
     if (sub === 'test') {
@@ -119,7 +106,7 @@ export async function webhooks(ctx: Ctx): Promise<number> {
       if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) throw ctx.usage('--limit is a whole number above 0');
       const r = await webhookDeliveries(c, { ...(flags.endpoint ? { endpoint: flags.endpoint } : {}), ...(flags.state ? { state: flags.state } : {}), ...(flags.event ? { event: flags.event } : {}), ...(limit ? { limit } : {}) });
       if (json(ctx, r)) return 0;
-      io.out(r.deliveries.length ? r.deliveries.map((d) => deliveryLine(ctx, d)).join('') : `  ${ui.grey('No deliveries.')}\n`);
+      io.out(r.deliveries.length ? r.deliveries.map((d) => deliveryLine(ctx, d)).join('') : `  ${ui.grey(words('webhooks.noDeliveries', 'cli'))}\n`);
       return 0;
     }
     if (sub === 'delivery') {

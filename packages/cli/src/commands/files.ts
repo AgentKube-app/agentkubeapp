@@ -11,9 +11,8 @@
 // (GET /api/folder?view=org, GET /api/files/<path>?view=1, GET /api/files/<path>?preview=1, PUT /api/files/<path>); nothing
 // is worked out here.
 import { form } from '../grammar.js';
-import { readFileSync } from 'node:fs';
-import { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, type RepoFile, type RepoFolder } from '@agentkubeapp/core';
-import { client, json, type Ctx } from './context.js';
+import { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, words, type RepoFile, type RepoFolder } from '@agentkubeapp/core';
+import { client, confirm, json, readLocal, type Ctx } from './context.js';
 import { showView } from './conversation-files.js';
 
 const USAGE = 'Usage: aka files [path] [--json] | aka files show|history <path> [--json] | aka files view <path> [--path <file in a zip>] [--open] [--json] | aka files save <path> --file <local> [--yes] | aka files delete <path> [--yes]';
@@ -46,7 +45,7 @@ async function tree(ctx: Ctx, dir: string | undefined): Promise<number> {
   const groups = (f.view?.groups ?? []).map((g) => ({ ...g, files: dir ? g.files.filter((p) => under(p, dir)) : g.files })).filter((g) => g.files.length);
   if (json(ctx, dir && f.view ? { ...f, view: { ...f.view, groups } } : f)) return 0;
   io.out(`  ${ui.white('Repository')} ${ui.grey(`· ${dir ? dir : 'the whole organization'}`)}\n\n`);
-  if (!groups.length) { io.out(`  ${ui.grey('Nothing here yet.')}\n`); return 0; }
+  if (!groups.length) { io.out(`  ${ui.grey(words('repository.nothingHere', 'cli'))}\n`); return 0; }
   for (const g of groups) {
     io.out(`  ${ui.white(g.label)} ${ui.grey(String(g.files.length))}\n`);
     for (const p of g.files) io.out(`    ${p}${f.view?.binary.includes(p) ? ` ${ui.grey('· no text view')}` : ''}\n`);
@@ -101,7 +100,7 @@ async function save(ctx: Ctx, path: string): Promise<number> {
   const file = ctx.flags.file;
   if (!file) throw ctx.usage(SAVE_USAGE);
   let text: string;
-  try { text = readFileSync(file, 'utf8'); } catch { throw ctx.usage(`Cannot read ${file}`); }
+  text = readLocal(ctx, file);
   const c = client(ctx);
   const f = await repositoryFile(c, path);
   const v = f.view;
@@ -112,12 +111,9 @@ async function save(ctx: Ctx, path: string): Promise<number> {
   if (!v.save.allowed) { io.err(`${ui.fail(v.save.title)}\n`); return 1; }
   const diff = lineDiff(f.content ?? '', text);
   // the console's Save is off while nothing changed ("No changes")
-  if (!diff.length) { io.out(`  ${ui.grey(`Nothing to save: the text is the same as ${f.path}.`)}\n`); return 0; }
+  if (!diff.length) { io.out(`  ${ui.grey(words('repository.nothingToSave', 'cli', { path: f.path }))}\n`); return 0; }
   io.out(`  ${ui.white(`Save ${f.path}`)}\n${diff.map((d) => `  ${d.kind === 'del' ? ui.red(d.t) : ui.green(d.t)}\n`).join('')}  ${ui.grey('Message:')} ${v.save.message}\n`);
-  if (!ctx.flags.yes) {
-    const a = ((await io.ask(`  ${ui.needs(`Save ${f.path}?`)} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-    if (a !== 'y' && a !== 'yes') { io.out(`  ${ui.grey('Not saved.')}\n`); return 1; }
-  }
+  if (!(await confirm(ctx, `Save ${f.path}?`, { no: 'Not saved.' }))) return 1;
   const w = await saveRepositoryFile(c, f.path, text, v.save.message);
   if (json(ctx, w)) return 0;
   io.out(`  ${ui.ok(`Saved ${ui.white(w.path)}`)} ${ui.grey('· just now')}\n`);

@@ -9,7 +9,7 @@
 // viewer's (its `runTime`).
 import { usageOf } from '../commands.js';
 import { form } from '../grammar.js';
-import { agentSchedules, pauseAgentSchedule, type ScheduleInfo, type SchedulesView } from '@agentkubeapp/core';
+import { agentSchedules, pauseAgentSchedule, words, type ScheduleInfo, type SchedulesView } from '@agentkubeapp/core';
 import type { Ui } from '../ui/index.js';
 import { padEnd } from '../ui/index.js';
 import { client, json, noAgent, type Ctx } from './context.js';
@@ -43,7 +43,7 @@ export function scheduleRows(ui: Ui, v: SchedulesView): string {
   const pad = ' '.repeat(w + 2);
   return v.schedules.map((s: ScheduleInfo) => {
     const pill = s.paused ? ui.grey(s.state) : ui.green(s.state);
-    const next = `next ${s.paused ? '—' : s.next ? runTime(s.next) : 'none'}${s.last ? ` · last ${runTime(s.lastAt)} ${s.last.status}` : ''}${s.lastNote ? ` · ${s.lastNote}` : ''}`;
+    const next = `${words('schedules.next', 'cli', { when: s.paused ? '—' : s.next ? runTime(s.next) : words('schedules.noNext', 'cli') })}${s.last ? ` · ${words('schedules.last', 'cli', { when: runTime(s.lastAt), status: s.last.status })}` : ''}${s.lastNote ? ` · ${s.lastNote}` : ''}`;
     // S2-39: the console's "Open conversation" link, as the command that opens it; the failed run's error
     const open = s.conversation ? ` ${ui.grey('·')} ${ui.grey(`${s.conversation.label}:`)} ${ui.blue(`aka conversation ${s.conversation.id}`)}` : '';
     const error = s.lastError ? `${pad}${ui.amber(s.lastError)}\n` : '';

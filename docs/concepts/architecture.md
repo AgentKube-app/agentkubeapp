@@ -41,8 +41,10 @@ console, the widget, the hosted turn engine, AgentKube.app's accounts service an
 - **Platform API**: sign-in, organizations, environments, licences, check-in. The contract is public:
   [`packages/api/openapi.yaml`](../../packages/api/openapi.yaml).
 - **Turn engine**: runs each conversation turn. It reads the agent's steps, calls the model, and asks the gateway to
-  run tools. Agents run on the AgentKubeApp runtime (`agentkubeapp`). A Claude runtime (`claude`) is in a pilot behind
-  the `engine.agentRuntime` flag; see [Feature flags](feature-flags.md).
+  run tools. Agents run on the Claude runtime (`claude`) by default when it is available: the engine has it, an
+  Anthropic provider has a key, and the agent's model is a Claude model. Otherwise they run on the AgentKubeApp runtime
+  (`agentkubeapp`). An agent file's `runtime:` or runtime.yaml's `agent_runtime:` picks one; turning the
+  `engine.agentRuntime` flag off runs every agent on AgentKubeApp. See [Feature flags](feature-flags.md).
 - **Agent building**: you describe an agent in a conversation and AgentKubeApp writes the agent file.
 - **Model router**: calls the model through the provider adapters (Anthropic, OpenAI and OpenAI-compatible, Gemini,
   Bedrock), with prompt caching set up for each provider.

@@ -1,7 +1,8 @@
 // Capability 13: a conversation's files as the console's Files panel lists them, and its Save to repository.
 import type { Client } from './client.js';
-
-const enc = encodeURIComponent;
+import { getBytes, type ReadOptions } from './api-chat.js';
+import * as R from './http/routes.js';
+import type { ViewAnswer } from './http/index.js';
 
 /** One row of the Files panel (the server's spec-cloud ConversationFileEntry). */
 export interface ConversationFileEntry {
@@ -16,26 +17,19 @@ export interface ConversationFileEntry {
 export interface DeleteUnsavedView { offered: boolean; names: string[]; question: string; allowed: boolean; title: string; need: { area: string; op: string } }
 
 /** GET /api/sessions/:id/files: every file of the conversation, newest first, and Delete unsaved files. */
-export const conversationFileList = (c: Client, id: string) => c.request<{ files: ConversationFileEntry[]; deleteUnsaved?: DeleteUnsavedView }>('GET', `/api/sessions/${enc(id)}/files`);
+export const conversationFileList = (c: Client, id: string) => R.sessionFiles<{ files: ConversationFileEntry[]; deleteUnsaved?: DeleteUnsavedView }>(c, id);
 /** POST /api/sessions/:id/files/delete-unsaved: the console's Delete unsaved files. */
-export const deleteUnsavedFiles = (c: Client, id: string) => c.request<{ deleted: string[] }>('POST', `/api/sessions/${enc(id)}/files/delete-unsaved`, {});
-/** 2-3b, Previews: the server's one answer to "how do I show this file?" (the console's Viewer reads the same). */
-export interface ViewAnswer {
-  name: string;
-  kind: 'text' | 'markdown' | 'table' | 'image' | 'pdf' | 'video' | 'audio' | 'html' | 'tree' | 'site' | 'download';
-  /** What to fetch to show it (an API path), or a site's preview link (http…). */
-  link: string;
-  note: string; type: string; renderer: string; mode: string; size: number;
-  /** The original bytes (an API path). */
-  download: string;
-  language?: string; encoding?: string; frontMatter?: boolean; cached?: boolean;
-  entries?: Array<{ name: string; size: number; dir: boolean; view?: string }>;
-  skipped?: Array<{ renderer: string; why: string }>;
-}
+export const deleteUnsavedFiles = (c: Client, id: string) => R.deleteUnsavedFiles<{ deleted: string[] }>(c, id);
+/** GET /api/sessions/:id/files.zip: Download all (.zip), made on the spot from the conversation's files, folders kept (the
+ *  console's `filesZipUrl`). */
+export const conversationZip = (c: Client, id: string, o: ReadOptions = {}) => getBytes(c, R.sessionFilesZipPath(id), o);
+/** 2-3b, Previews: the server's one answer to "how do I show this file?" (the console's Viewer reads the same: one shape in
+ *  the shared API layer). */
+export type { ViewAnswer } from './http/index.js';
 /** GET /api/sessions/:id/files/:name/view[?entry=]: how the file is shown. */
 export const viewConversationFile = (c: Client, id: string, name: string, entry?: string) =>
-  c.request<ViewAnswer>('GET', `/api/sessions/${enc(id)}/files/${enc(name)}/view${entry ? `?entry=${enc(entry)}` : ''}`);
+  R.viewSessionFile<ViewAnswer>(c, id, name, entry);
 
 /** POST /api/sessions/:id/files/:name/save: the console's Save to repository (`path`: else files/<agent>/<name>). */
 export const saveConversationFile = (c: Client, id: string, name: string, path?: string) =>
-  c.request<{ path: string }>('POST', `/api/sessions/${enc(id)}/files/${enc(name)}/save`, path ? { path } : {});
+  R.saveSessionFile<{ path: string }>(c, id, name, path);

@@ -1,5 +1,6 @@
 // Models and providers (api-operations.md §11). Keys are set in the browser, never through the CLI.
 import type { Client } from './client.js';
+import * as R from './http/routes.js';
 export {
   MODEL_ROLES, MODEL_ROLE_LABELS, CARD_STATE_WORDS, removeProviderQuestion, providerRemovalRefusal, effectiveBuilder, roleChoices, isModelRef, cardState, keyRejected,
   vendorLabel, settingsProblems, modelChips, keyEnv, roleClearRefusal, type ModelRole, type CardState, type ProviderSettingsSchema, type ProviderSettingField,
@@ -22,20 +23,20 @@ export interface RegistryEntryInfo { id: string; name: string; protocol: string;
 export interface ProviderWrite { ok: boolean; message?: string; warnings?: string[]; diagnostics?: Array<{ level: string; message: string }> }
 
 /** GET /api/providers: the default, builder and embedding models, and each provider with its models. */
-export const providers = (c: Client) => c.request<ProvidersInfo>('GET', '/api/providers');
+export const providers = (c: Client) => R.providers<ProvidersInfo>(c);
 /** Capability 21: GET /api/providers?view=1 (+ the builder the console shows, Also available, who may use each control). */
-export const providersView = (c: Client) => c.request<ProvidersView>('GET', '/api/providers?view=1');
+export const providersView = (c: Client) => R.providers<ProvidersView>(c, { view: true });
 /** POST /api/providers/test: one tiny call to `<provider>/<model>` (the default when none is given). */
-export const testProvider = (c: Client, model?: string) => c.request<ProviderTest>('POST', '/api/providers/test', model ? { model } : {});
+export const testProvider = (c: Client, model?: string) => R.testProvider<ProviderTest>(c, model);
 /** Capability 21: Test connection on a provider: the server picks the model (the console card's first chip) and names it. */
-export const testProviderOf = (c: Client, provider: string) => c.request<ProviderTest>('POST', '/api/providers/test', { provider });
+export const testProviderOf = (c: Client, provider: string) => R.testProviderOf<ProviderTest>(c, provider);
 /** GET /api/providers/:id/models: the provider's live model list (the console card's check). */
-export const liveModels = (c: Client, id: string) => c.request<{ provider: string; models: Array<{ id: string }>; cached?: boolean }>('GET', `/api/providers/${encodeURIComponent(id)}/models`);
+export const liveModels = (c: Client, id: string) => R.providerModels<{ provider: string; models: Array<{ id: string }>; cached?: boolean }>(c, id);
 /** GET /api/providers/registry: the vendors Add a provider offers. */
-export const providerRegistry = (c: Client) => c.request<{ entries: RegistryEntryInfo[] }>('GET', '/api/providers/registry');
+export const providerRegistry = (c: Client) => R.providerRegistry<{ entries: RegistryEntryInfo[] }>(c);
 /** Capability 21: GET /api/providers/schemas: each vendor plug's settings schema. */
-export const providerSchemas = (c: Client) => c.request<{ schemas: import('@agentkubeapp/spec').ProviderSettingsSchema[] }>('GET', '/api/providers/schemas');
+export const providerSchemas = (c: Client) => R.providerSchemas<{ schemas: import('@agentkubeapp/spec').ProviderSettingsSchema[] }>(c);
 /** Capability 21: PUT /api/providers/roles: set (a ref) or clear (null) the default / builder / embedding model. */
-export const setProviderRoles = (c: Client, roles: Partial<Record<'default' | 'builder' | 'embedding', string | null>>) => c.request<ProviderWrite>('PUT', '/api/providers/roles', roles);
+export const setProviderRoles = (c: Client, roles: Partial<Record<'default' | 'builder' | 'embedding', string | null>>) => R.setProviderRoles<ProviderWrite>(c, roles);
 /** Capability 21: DELETE /api/providers/:id: Remove provider. */
-export const removeProvider = (c: Client, id: string) => c.request<ProviderWrite>('DELETE', `/api/providers/${encodeURIComponent(id)}`);
+export const removeProvider = (c: Client, id: string) => R.removeProvider<ProviderWrite>(c, id);

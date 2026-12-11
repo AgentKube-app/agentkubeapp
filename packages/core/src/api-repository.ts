@@ -2,6 +2,7 @@
 // GitHub for this project and Disconnect. The same routes on hosted and self-hosted; every check, refusal and word is the
 // server's (`line`, `organization`).
 import type { Client } from './client.js';
+import * as R from './http/routes.js';
 
 /** The project's line, in the console's words (worked out by the server). */
 export interface ProjectRepoLine {
@@ -36,12 +37,11 @@ export interface RepoChoice { id: string; label: string; owner?: string; repo?: 
 /** PUT/DELETE answers (with the move). */
 export interface ProjectRepoMoved { ok: boolean; project: string; stored: 'own' | 'organization'; label?: string; removed?: boolean; moved?: { direction: 'in' | 'out'; files: number; agents: string[]; skills: string[]; tools: string[]; knowledge: string[]; teams: string[] }; commits?: { project: string | null; organization: string | null }; [k: string]: unknown }
 
-const enc = encodeURIComponent;
 /** GET /api/projects/:slug/repo (any member who sees the project). */
-export const projectRepo = (c: Client, slug: string) => c.request<ProjectRepoStatus>('GET', `/api/projects/${enc(slug)}/repo`);
+export const projectRepo = (c: Client, slug: string) => R.projectRepo<ProjectRepoStatus>(c, slug);
 /** GET /api/projects/:slug/repo/choices (a Project manager or Developer of the project, or an Owner or Admin). */
-export const projectRepoChoices = (c: Client, slug: string) => c.request<{ project: string; choices: RepoChoice[] }>('GET', `/api/projects/${enc(slug)}/repo/choices`);
+export const projectRepoChoices = (c: Client, slug: string) => R.projectRepoChoices<{ project: string; choices: RepoChoice[] }>(c, slug);
 /** PUT /api/projects/:slug/repo with `move: true`: the console's Connect (the files move into the repository). */
-export const connectProjectRepo = (c: Client, slug: string, body: { github?: { owner: string; repo: string; branch?: string }; dir?: string }) => c.request<ProjectRepoMoved>('PUT', `/api/projects/${enc(slug)}/repo`, { ...body, move: true });
+export const connectProjectRepo = (c: Client, slug: string, body: { github?: { owner: string; repo: string; branch?: string }; dir?: string }) => R.connectProjectRepo<ProjectRepoMoved>(c, slug, body);
 /** DELETE /api/projects/:slug/repo?move=1: the console's Disconnect (the files move back). */
-export const disconnectProjectRepo = (c: Client, slug: string) => c.request<ProjectRepoMoved>('DELETE', `/api/projects/${enc(slug)}/repo?move=1`);
+export const disconnectProjectRepo = (c: Client, slug: string) => R.disconnectProjectRepo<ProjectRepoMoved>(c, slug);

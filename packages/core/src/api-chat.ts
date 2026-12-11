@@ -3,18 +3,15 @@
 // API; every function takes the SDK (or its client) and only sends and collects.
 import { AgentKubeApp, type RunOptions, type TurnResult } from './api.js';
 import { ApiError, Client, type StreamEvent } from './client.js';
+import { FOLLOW_RETRY_MS, follow, type ContextClear, type ContextUsageCounts, type ModelChoice, type SessionSettings, type Upload } from './http/index.js';
+// the shapes the console reads too (one definition, in the shared API layer)
+export type { ContextClear, ContextUsageCounts, ModelChoice, SessionSettings, Upload } from './http/index.js';
+import * as R from './http/routes.js';
 
-const enc = encodeURIComponent;
 const clientOf = (api: AgentKubeApp | Client): Client => (api instanceof Client ? api : api.client);
 
-/** A conversation's settings (PATCH /api/sessions/:id/settings): unset means the agent's own. */
-export interface SessionSettings { model?: string; effort?: 'low' | 'standard' | 'high'; mode?: 'auto' | 'manual' | 'plan'; folder?: string }
 /** What PATCH takes: a value sets a setting, null (or '') clears it. */
 export type SettingsPatch = { [K in keyof SessionSettings]?: SessionSettings[K] | null };
-/** A model in providers.yaml, as `provider/model`. */
-export interface ModelChoice { id: string; provider: string; model: string }
-/** `tokens` (capability 12): all of them together, from the server (input + cache read + cache write + output). */
-export interface ContextUsageCounts { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number; cost?: number; noCache?: number; unpriced?: number; tokens?: number }
 /** What a conversation carries into each model call, and what it cost so far (GET /api/sessions/:id/context). */
 export interface ContextReport {
   agent: string;
@@ -24,75 +21,79 @@ export interface ContextReport {
   /** `saved`, `savedRate` (capability 26): what caching saved on the priced calls, and its share of the no-cache cost. */
   usage?: { totals: ContextUsageCounts; cacheHitRate: number; saved?: number; savedRate?: number; turns: Array<ContextUsageCounts & { started: string; models: string[] }>; pricesAsOf: string };
 }
-export type ContextClear = 'results' | 'files' | 'transcript' | 'all';
 /** One conversation as GET /api/sessions/:id returns it (the fields the chat screen reads). */
 export interface SessionView { id: string; agent: string; status?: string; test?: boolean; settings?: SessionSettings; [k: string]: unknown }
-/** A file sent with a message: the name, its type and the bytes in base64. */
-export interface Upload { name: string; type: string; data: string }
 
 /** A new conversation in the agent chat (the console's Use tab), marked with the client's channel (`api`, or `cli` from
  *  the CLI): `test` keeps it out of the counts. */
 export function createConversation(api: AgentKubeApp | Client, agent: string, o: { test?: boolean; settings?: SessionSettings } = {}) {
   const settings = o.settings && Object.keys(o.settings).length ? o.settings : undefined;
-  return clientOf(api).request<{ id: string; test?: boolean; settings?: SessionSettings; /** capability 12: the row's tags ("Members · CLI"). */ tagLine?: string }>('POST', '/api/sessions', { agent, source: 'use', channel: clientOf(api).channel, ...(o.test ? { test: true } : {}), ...(settings ? { settings } : {}) });
+  return R.createSession<{ id: string; test?: boolean; settings?: SessionSettings; /** capability 12: the row's tags ("Members · CLI"). */ tagLine?: string }>(clientOf(api), { agent, source: 'use', channel: clientOf(api).channel, ...(o.test ? { test: true } : {}), ...(settings ? { settings } : {}) });
 }
-export function getConversation(api: AgentKubeApp | Client, id: string) { return clientOf(api).request<SessionView>('GET', `/api/sessions/${enc(id)}`); }
-export function patchSettings(api: AgentKubeApp | Client, id: string, patch: SettingsPatch) { return clientOf(api).request<{ settings: SessionSettings }>('PATCH', `/api/sessions/${enc(id)}/settings`, patch); }
-export function listModels(api: AgentKubeApp | Client) { return clientOf(api).request<{ default: string | null; models: ModelChoice[] }>('GET', '/api/models'); }
-export function getContext(api: AgentKubeApp | Client, id: string) { return clientOf(api).request<ContextReport>('GET', `/api/sessions/${enc(id)}/context`); }
-export function clearContext(api: AgentKubeApp | Client, id: string, what: ContextClear) { return clientOf(api).request<ContextReport>('POST', `/api/sessions/${enc(id)}/context/clear`, { what }); }
+export function getConversation(api: AgentKubeApp | Client, id: string) { return R.session<SessionView>(clientOf(api), id); }
+export function patchSettings(api: AgentKubeApp | Client, id: string, patch: SettingsPatch) { return R.sessionSettings<{ settings: SessionSettings }>(clientOf(api), id, patch); }
+export function listModels(api: AgentKubeApp | Client) { return R.models<{ default: string | null; models: ModelChoice[] }>(clientOf(api)); }
+export function getContext(api: AgentKubeApp | Client, id: string) { return R.sessionContext<ContextReport>(clientOf(api), id); }
+export function clearContext(api: AgentKubeApp | Client, id: string, what: ContextClear) { return R.clearSessionContext<ContextReport>(clientOf(api), id, what); }
+/** The console's New conversation on Build: the builder chat's transcript is kept in .agentkubeapp/chats/<id>.json on the
+ *  runtime (POST /api/builder/sessions/:id/archive) before the next chat starts. `path`: where it was kept. */
+export function archiveBuilderSession(api: AgentKubeApp | Client, id: string) { return R.archiveBuilderSession<{ ok: boolean; path: string }>(clientOf(api), id); }
 
-/** One file of a conversation, as bytes (GET /api/sessions/:id/files/:name). */
-export async function getFile(api: AgentKubeApp | Client, id: string, name: string): Promise<Uint8Array> {
-  return getBytes(api, `/api/sessions/${enc(id)}/files/${enc(name)}`);
+/** One file of a conversation, as bytes (GET /api/sessions/:id/files/:name). `whenReady`: retried while the file or the
+ *  gateway is not ready yet, as the console reads it (see `readWhenReady`). */
+export async function getFile(api: AgentKubeApp | Client, id: string, name: string, o: ReadOptions = {}): Promise<Uint8Array> {
+  return getBytes(api, R.sessionFilePath(id, name), o);
 }
 
-/** 2-3b: the bytes of any API path (a file, a view answer's link). */
-export async function getBytes(api: AgentKubeApp | Client, path: string): Promise<Uint8Array> {
+/** 2-3b: the bytes of any API path (a file, a view answer's link), through the client's `requestBytes`. `whenReady`:
+ *  retried as `readWhenReady` says. */
+export async function getBytes(api: AgentKubeApp | Client, path: string, o: ReadOptions = {}): Promise<Uint8Array> {
   const c = clientOf(api);
-  // The client's own fetch (the one the SDK was given), so a test's or a proxy's fetch is used here too.
-  const f = (c as unknown as { fetchImpl: typeof fetch }).fetchImpl ?? fetch;
-  const res = await f(c.base + path, { method: 'GET', headers: c.headers('GET', path, '', { accept: '*/*' }) });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    let msg = `${res.status} ${res.statusText}`;
-    try { const j = JSON.parse(text) as { error?: string; message?: string }; msg = j.message || j.error || msg; } catch { if (text) msg = text; }
-    throw new ApiError(res.status, msg);
+  const read = () => c.requestBytes('GET', path, o.signal);
+  if (!o.whenReady) return read();
+  return readWhenReady(read, { ...(o.whenReady === true ? {} : o.whenReady), signal: o.signal });
+}
+
+/** How a file is read: `whenReady` retries it while the file or the gateway is not ready yet (true: the console's waits). */
+export interface ReadOptions { whenReady?: boolean | WhenReady; signal?: AbortSignal }
+/** The retries of a read: how many tries in all, and the wait after try i (from 0). */
+export interface WhenReady { tries?: number; wait?: (i: number) => number }
+/** The console's file reads (harness Files.tsx `fetchWhenReady`): 8 tries, waits growing from 400 ms to 4 s. */
+export const FILE_READ_TRIES = 8;
+export const fileReadWait = (i: number) => Math.min(400 * 2 ** i, 4000);
+
+/** A file the agent just made can be asked for before the engine has recorded it (a 404), while the file store has not got
+ *  the bytes yet (a 5xx), or while the connection drops as the gateway starts: retry a 404, any 5xx and a network error up
+ *  to `tries` times with a growing wait, as the console does. Any other answer is final, and so is the gateway being off
+ *  (503 `{offline: true}`): the file comes back with the gateway. */
+export async function readWhenReady<T>(read: () => Promise<T>, o: WhenReady & { signal?: AbortSignal } = {}): Promise<T> {
+  const tries = o.tries ?? FILE_READ_TRIES;
+  const wait = o.wait ?? fileReadWait;
+  for (let i = 0; ; i++) {
+    try {
+      return await read();
+    } catch (e) {
+      if (o.signal?.aborted || i >= tries - 1 || !retryable(e)) throw e;
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait(Math.min(i, tries - 1))));
   }
-  return new Uint8Array(await res.arrayBuffer());
+}
+function retryable(e: unknown): boolean {
+  if (!(e instanceof ApiError)) return true;
+  const offline = e.status === 503 && !!e.body && typeof e.body === 'object' && (e.body as { offline?: unknown }).offline === true;
+  return !offline && (e.status === 404 || e.status >= 500);
 }
 
 /** The waits before subscribing again after the conversation's event stream ended or broke (the last one repeats). */
-export const EVENTS_RETRY_MS = [1000, 2000, 5000, 10_000, 15_000];
+export const EVENTS_RETRY_MS = FOLLOW_RETRY_MS;
 
 /** The conversation's live events (GET /api/sessions/:id/events): a person's replies, the hand back, an Inbox decision and
  *  the turn it resumes. Runs until `signal` aborts. The server never ends this stream by itself, so an end or a break means
  *  the connection was lost (the server restarted, the network): it subscribes again after a short wait, and once the new
  *  stream is open `onReconnect` runs, so the caller reads the conversation again for what happened in between. A refusal
- *  (401, 403, 404) ends it with that error. */
+ *  (401, 403, 404) ends it with that error. The loop is the shared one (http/events.ts `follow`), the console's too. */
 export async function conversationEvents(api: AgentKubeApp | Client, id: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, o: { onReconnect?: () => void; retryMs?: number[] } = {}): Promise<void> {
-  const waits = o.retryMs?.length ? o.retryMs : EVENTS_RETRY_MS;
-  let tries = 0;
-  let lost = false;
-  while (!signal?.aborted) {
-    const opened = Date.now();
-    try {
-      await clientOf(api).stream('GET', `/api/sessions/${enc(id)}/events`, undefined, onEvent, signal, () => { if (lost) o.onReconnect?.(); });
-    } catch (e) {
-      if (signal?.aborted) return;
-      if (e instanceof ApiError && [401, 403, 404].includes(e.status)) throw e;
-    }
-    if (signal?.aborted) return;
-    lost = true;
-    // a stream that stayed open a while was a working one: start the waits again
-    if (Date.now() - opened > 30_000) tries = 0;
-    const ms = waits[Math.min(tries++, waits.length - 1)];
-    await new Promise<void>((resolve) => {
-      const t = setTimeout(done, ms);
-      function done() { clearTimeout(t); signal?.removeEventListener('abort', done); resolve(); }
-      signal?.addEventListener('abort', done);
-    });
-  }
+  return follow((onOpen) => clientOf(api).stream('GET', R.sessionEventsPath(id), undefined, onEvent, signal, onOpen), signal, o);
 }
 
 /** One message with files attached: the same turn collection as `chat(id).send` (capability 12: one path; the duplicate

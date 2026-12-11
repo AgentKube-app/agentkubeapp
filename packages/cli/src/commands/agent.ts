@@ -7,7 +7,7 @@
 import { usageOf } from '../commands.js';
 import { form } from '../grammar.js';
 import { AGENT_ACCESS_LABELS, AGENT_ACCESS_MEANING, agentAccessText, agentDetail, agentPackages, agentSteps, deleteAgent, removeAgentPackages } from '@agentkubeapp/core';
-import { client, fields, json, lastChangeText, noAgent, plural, str, type Ctx } from './context.js';
+import { client, confirm, fields, json, lastChangeText, noAgent, plural, str, type Ctx } from './context.js';
 import { card } from './agent-config.js';
 import { heading, nextLine } from '../ui/layout.js';
 
@@ -91,8 +91,7 @@ export async function remove(ctx: Ctx): Promise<number> {
     const said = keepMemory;
     if (del) io.out(`  ${ui.grey(keepMemory ? del.text.keepMemory : del.text.everything)}\n`);
     if (answered === undefined) {
-      const a = ((await io.ask(`  ${ui.needs(`${del?.keepMemoryLabel ?? "Keep this agent's memory"}?`)} ${ui.grey(boxDefault ? '[Y/n]' : '[y/N]')} `)) ?? '').trim().toLowerCase();
-      keepMemory = a === '' ? boxDefault : a === 'y' || a === 'yes';
+      keepMemory = await confirm(ctx, `${del?.keepMemoryLabel ?? "Keep this agent's memory"}?`, { default: boxDefault });
     }
     if (del && keepMemory !== said) io.out(`  ${ui.grey(keepMemory ? del.text.keepMemory : del.text.everything)}\n`);
     const button = del ? (keepMemory ? del.confirm.keepMemory : del.confirm.everything) : 'Delete';
