@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { updateConfig } from '@agentkubeapp/core';
-import { HEADER_WIDTH, LOGO, box, colorLevel, header, headerLine, isPlain, makeUi, paint, runApp, splitLine, stripAnsi, to256, visibleWidth, type HeaderInfo } from '../src/ui/index.js';
+import { HEADER_WIDTH, LOGO, box, colorLevel, header, headerLine, isPlain, makeUi, paint, runApp, splitLine, stripAnsi, to256, visibleWidth, type HeaderInfo, type SlashItem } from '../src/ui/index.js';
 import { main, type Io } from '../src/cli.js';
 
 const TTY = { tty: true, env: { COLORTERM: 'truecolor' } as NodeJS.ProcessEnv };
@@ -243,13 +243,14 @@ describe('the aka app', () => {
     expect(await a.done).toBe(0);
   });
 
-  it('restores the terminal on exit: raw mode off, the whole screen scrolls again, the cursor shown', async () => {
+  it('restores the terminal on exit: raw mode off, the whole screen scrolls again, the cursor shown, the shell screen back', async () => {
     const a = start(async () => 0);
     await tick();
     a.input.write('\x04');
     await a.done;
     expect(a.input.raw).toEqual([true, false]);
-    expect(a.raw().endsWith('\x1b[r\x1b8\x1b[J\x1b[0m\x1b[?25h')).toBe(true);
+    expect(a.raw().startsWith('\x1b[?1049h\x1b[?2004h')).toBe(true);
+    expect(a.raw().endsWith('\x1b[r\x1b8\x1b[J\x1b[0m\x1b[?25h\x1b[?1049l')).toBe(true);
   });
 
   it('a closed input restores the terminal too', async () => {
@@ -326,5 +327,196 @@ describe('the aka app', () => {
     expect(splitLine('hours-bot run "Are you open?"')).toEqual(['hours-bot', 'run', 'Are you open?']);
     expect(splitLine("build x 'a b' c")).toEqual(['build', 'x', 'a b', 'c']);
     expect(splitLine('  agents  ')).toEqual(['agents']);
+  });
+});
+
+describe('the aka app: the slash menu and Tab', () => {
+  const info: HeaderInfo = { kind: 'welcome', version: '0.1.0', name: 'tari', workspace: 'your-workspace', project: 'my-first-project', agents: 2, waiting: 0 };
+  const STATUS = 'Cloud mode · your-workspace · / for commands';
+  const item = (words: string, does: string, rest = '', extra: Partial<SlashItem> = {}): SlashItem => ({ words, rest, does, needsArg: !!rest, ...extra });
+  const ITEMS: SlashItem[] = [
+    item('/help', 'list the commands'), item('/login', 'sign in'), item('/logout', 'sign out'), item('/status', 'the connection'),
+    item('/agents', 'list agents'), item('/agent-types', 'the agent types'), item('/agent', 'a conversation', '<name> chat'),
+    item('/inbox', 'the items of my teams'), item('/notify', 'post to a channel', '<target> <text>', { notYet: true }), item('/whoami', 'who you are'),
+    item('/exit', 'leave'),
+  ];
+  type RunFn = Parameters<typeof runApp>[0]['run'];
+  const start = (run: RunFn, extra: Partial<Parameters<typeof runApp>[0]> = { commands: ITEMS }) => {
+    const t = fakeTerminal();
+    const ui = makeUi(TTY);
+    const done = runApp({ term: { input: t.input, output: t.output }, ui, header: (cols) => header(ui, info, cols), status: () => STATUS, run, ...extra });
+    return { ...t, done };
+  };
+  /** The rows under the input's lower rule. */
+  const under = (s: string[]) => { const i = s.lastIndexOf('─'.repeat(80)); return s.slice(i + 1); };
+  const inputLine = (s: string[]) => s[s.lastIndexOf('─'.repeat(80)) - 1];
+
+  it('"/" opens the menu in place of the status bar: /help first, 8 rows and "n more"; Esc closes it keeping the text; the status bar comes back', async () => {
+    const a = start(async () => 0);
+    await tick();
+    a.input.write('/');
+    await tick();
+    let s = a.screen.text();
+    expect(inputLine(s)).toBe('› /');
+    const rows = under(s);
+    expect(rows).toHaveLength(9);
+    expect(rows[0]).toMatch(/^ {2}❯ \/help +list the commands$/);
+    expect(rows[1]).toMatch(/^ {4}\/login +sign in$/);
+    expect(rows[8]).toBe('  3 more');
+    expect(s.join('\n')).not.toContain(STATUS);
+    a.input.write('\x1b');
+    await tick(600);
+    s = a.screen.text();
+    expect(inputLine(s)).toBe('› /');
+    expect(under(s)).toEqual([STATUS]);
+    // the line changes: the menu opens again; Backspace past "/" closes it
+    a.input.write('a');
+    await tick();
+    expect(under(a.screen.text())[0]).toMatch(/❯ \/agents/);
+    a.input.write('\x7f\x7f');
+    await tick();
+    s = a.screen.text();
+    expect(inputLine(s)).toBe('›');
+    expect(under(s)).toEqual([STATUS]);
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('filters as it is typed: the words first, then forms that start with it, then those that contain it; "no matching command" runs as typed', async () => {
+    const ran: string[][] = [];
+    const a = start(async (w) => { ran.push(w); return 0; });
+    await tick();
+    a.input.write('/agent');
+    await tick();
+    expect(under(a.screen.text()).map((l) => l.trim().replace(/^❯ /, '').split(/\s{2,}/)[0])).toEqual(['/agent <name> chat', '/agents', '/agent-types']);
+    a.input.write('\x15/types');
+    await tick();
+    expect(under(a.screen.text())).toHaveLength(1);
+    expect(under(a.screen.text())[0]).toMatch(/❯ \/agent-types/);
+    a.input.write('\x15/nothing here');
+    await tick();
+    expect(under(a.screen.text())).toEqual(['  no matching command']);
+    a.input.write('\r');
+    await tick();
+    expect(ran).toEqual([['nothing', 'here']]);
+    expect(under(a.screen.text())).toEqual([STATUS]);
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('↑ ↓ move round the list and scroll it; Tab fills the words of a row that needs more; Enter fills it too, and runs a row that needs nothing', async () => {
+    const ran: string[][] = [];
+    const a = start(async (w) => { ran.push(w); return 0; });
+    await tick();
+    a.input.write('/');
+    await tick();
+    a.input.write('\x1b[A');
+    await tick();
+    // up from the first row: the last one, the list scrolled to it
+    let rows = under(a.screen.text());
+    expect(rows[7]).toMatch(/❯ \/exit +leave$/);
+    expect(rows[0]).toMatch(/^ {4}\/status/);
+    a.input.write('\x1b[B');
+    await tick();
+    expect(under(a.screen.text())[0]).toMatch(/❯ \/help/);
+    // a row not available yet says so
+    a.input.write('\x15/no');
+    await tick();
+    rows = under(a.screen.text());
+    expect(rows[0]).toMatch(/❯ \/notify <target> <text> +\(not available yet\) post to a channel$/);
+    a.input.write('\t');
+    await tick();
+    a.input.write('x');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› /notify x');
+    a.input.write('\x15/age\x1b[B\x1b[B');
+    await tick();
+    expect(under(a.screen.text())[2]).toMatch(/❯ \/agent <name> chat/);
+    a.input.write('\r');
+    await tick();
+    expect(ran).toEqual([]);
+    expect(inputLine(a.screen.text())).toBe('› /agent');
+    a.input.write('\x15/ag\r');
+    await tick();
+    expect(ran).toEqual([['agents']]);
+    // "/" alone with Enter still lists the commands (help), as before
+    a.input.write('/\r');
+    await tick();
+    expect(ran).toEqual([['agents'], ['help']]);
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('Tab with no menu completes the command words: one match put in, several put in what they share and are listed', async () => {
+    const asked: string[][] = [];
+    const complete = async (w: string[]) => {
+      asked.push(w);
+      const all = w.length === 1 ? ['agent', 'agents', 'agent-types', 'status'] : ['support', 'sales', 'new'];
+      return all.filter((c) => c.startsWith(w[w.length - 1]));
+    };
+    const a = start(async () => 0, { commands: ITEMS, complete });
+    await tick();
+    a.input.write('sta\t');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› status');
+    a.input.write('\x15ag\t');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› agent');
+    expect(a.screen.text().join('\n')).toContain('agent  agents  agent-types');
+    a.input.write('\x15agent s\t');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› agent s');
+    expect(a.screen.text().join('\n')).toContain('support  sales');
+    a.input.write('u\t');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› agent support');
+    expect(asked).toEqual([['sta'], ['ag'], ['agent', 's'], ['agent', 'su']]);
+    // with the menu open and no matching row, Tab completes the words after "/"
+    a.input.write('\x15/agent su\t');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› /agent support');
+    a.input.write('\x15\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('a chat inside the app passes its own list while it asks; the app\'s commands are back when it ends', async () => {
+    const answers: Array<string | null> = [];
+    const a = start(async (_w, io) => {
+      io.setCommands([item('/model', 'choose the model'), item('/attach', 'send a file', '', { needsArg: true }), item('/exit', 'leave')]);
+      for (;;) { const l = await io.ask('you › '); answers.push(l); if (l === null || l === '/exit') return 0; }
+    });
+    await tick();
+    a.input.write('x chat\r');
+    await tick();
+    a.input.write('/');
+    await tick();
+    expect(under(a.screen.text()).map((l) => l.trim())).toEqual(['❯ /model   choose the model', '/attach  send a file', '/exit    leave']);
+    a.input.write('a\r');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› /attach');
+    a.input.write('\x15/m\r');
+    await tick();
+    a.input.write('/ex\r');
+    await tick();
+    expect(answers).toEqual(['/model', '/exit']);
+    a.input.write('/');
+    await tick();
+    expect(under(a.screen.text())[0]).toMatch(/❯ \/help/);
+    a.input.write('\x15\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('by default the menu is the registry\'s (aka help\'s commands) and Tab is the shell completion\'s', async () => {
+    const ran: string[][] = [];
+    const a = start(async (w) => { ran.push(w); return 0; }, {});
+    await tick();
+    a.input.write('/whoa');
+    await tick();
+    expect(under(a.screen.text())[0]).toMatch(/❯ \/whoami +who and where you are/);
+    a.input.write('\x15stat\t');
+    await tick(100);
+    expect(inputLine(a.screen.text())).toBe('› status');
+    a.input.write('\x15\x04');
+    expect(await a.done).toBe(0);
   });
 });

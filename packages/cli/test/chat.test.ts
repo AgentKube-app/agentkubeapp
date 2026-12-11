@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkCliRequest, INBOX_APPROVAL_QUEUED, inboxApprovalWaitText, loadOrCreateKey, updateConfig } from '@agentkubeapp/core';
 import { appStatus, main, type Io } from '../src/cli.js';
 import { settingsBar } from '../src/chat/bar.js';
+import { SLASH } from '../src/chat/chat.js';
 import { contextLines } from '../src/chat/context.js';
 import { defaultModel } from '../src/chat/model.js';
 import { makeUi, stripAnsi } from '../src/ui/index.js';
@@ -163,6 +164,17 @@ describe('slash commands (§9.2)', () => {
     expect(t.stdout).toContain("test mode on or off (test conversations aren't counted)");
     // S2-05: no message, no conversation left behind
     expect(calls()).toEqual([]);
+  });
+
+  it('inside the app the chat gives the app\'s menu its own list (§9.2, in order; /attach needs a file)', async () => {
+    session();
+    const lists: Array<Array<{ words: string; needsArg: boolean; does: string }> | null> = [];
+    const t = Object.assign(io(['/exit'], { tty: true, app: true }), { setCommands: (l: Array<{ words: string; needsArg: boolean; does: string }> | null) => { lists.push(l); } });
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
+    expect(lists).toHaveLength(1);
+    expect(lists[0]!.map((i) => i.words)).toEqual(SLASH.map(([n]) => n));
+    expect(lists[0]!.map((i) => i.does)).toEqual(SLASH.map(([, d]) => d));
+    expect(lists[0]!.filter((i) => i.needsArg).map((i) => i.words)).toEqual(['/attach']);
   });
 
   it('S2-05: settings chosen before the first message leave no empty conversation, and go with the first message', async () => {

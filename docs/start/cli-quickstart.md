@@ -300,10 +300,11 @@ or `--readme "<text>"` (at most 2,000 characters). Hand-off teams are never sent
 
 `aka completion bash|zsh|fish` prints a completion script: Tab completes the commands, their `--flags`, and your agent
 and project names (fetched from your account and kept for a minute; signed out or offline, names are simply left out).
-Install it once:
+The installer offers to turn it on for you (one question, yes by default). To do it by hand, once:
 
-- **bash:** add `source <(aka completion bash)` to `~/.bashrc`
-- **zsh:** `aka completion zsh > ~/.zfunc/_aka`, with `fpath+=(~/.zfunc); autoload -U compinit; compinit` in `~/.zshrc`
+- **bash:** add `source <(aka completion bash)` to `~/.bashrc` (`~/.bash_profile` on macOS)
+- **zsh:** add `source <(aka completion zsh)` to `~/.zshrc`, after `compinit` (the installer adds
+  `(( $+functions[compdef] )) || { autoload -Uz compinit && compinit; }; source <(aka completion zsh)`)
 - **fish:** `aka completion fish > ~/.config/fish/completions/aka.fish`
 
 Open a new shell afterwards.

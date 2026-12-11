@@ -6,7 +6,7 @@
 # 1. Node.js: checks for Node.js 20 or later. It never installs Node.js.
 # 2. AgentKubeApp CLI: installs the published npm package `agentkubeapp` (the latest release, or $AKA_VERSION) into a
 #    user-owned npm prefix ($NPM_PREFIX, else ~/.npm-global). The same files as on npm, with provenance; no build.
-# 3. Ready: adds the prefix's bin folder to your shell profile, once.
+# 3. Ready: adds the prefix's bin folder to your shell profile, once, and offers Tab completion (bash, zsh, fish).
 #
 # Safe to run again: it updates aka to the latest release (or to $AKA_VERSION). An older install that was built from
 # source (~/.agentkubeapp/src) is replaced.
@@ -115,6 +115,38 @@ aka_install() {
   else
     { printf '\n# AgentKubeApp CLI (aka)\n%s\n' "$line"; } >>"$profile" || fail "Cannot write to $(tilde "$profile"). Add this line to your shell profile: $line"
     ok "Added aka to your PATH in $(tilde "$profile") (open a new terminal)"
+  fi
+
+  # Tab completion: asked once, yes by default, only when someone is at a terminal (piped from curl, the question goes
+  # to /dev/tty); with nobody to ask it is skipped. bash and zsh get one line in the same profile; fish reads its own
+  # completions folder, so the script is written there.
+  comp_file=''; comp_line=''
+  case "${SHELL:-}" in
+    */zsh) comp_file=$profile
+      # shellcheck disable=SC2016 # written to the profile as is, for zsh to run there
+      comp_line='(( $+functions[compdef] )) || { autoload -Uz compinit && compinit; }; source <(aka completion zsh)' ;;
+    */bash) comp_file=$profile; comp_line='source <(aka completion bash)' ;;
+    */fish) comp_file="$home/.config/fish/completions/aka.fish" ;;
+  esac
+  if [ -n "$comp_file" ]; then
+    if { [ -n "$comp_line" ] && grep -qF "$comp_line" "$comp_file" 2>/dev/null; } || { [ -z "$comp_line" ] && [ -f "$comp_file" ]; }; then
+      ok "Tab completion is already on in $(tilde "$comp_file")"
+    elif [ -t 1 ] && { : </dev/tty; } 2>/dev/null; then
+      printf '  Turn on Tab completion for aka commands and agent names? [Y/n] '
+      answer=''; read -r answer </dev/tty || answer=n
+      case "$answer" in
+        ''|[Yy]|[Yy][Ee][Ss])
+          if [ -n "$comp_line" ]; then
+            { printf '# AgentKubeApp CLI (aka) Tab completion\n%s\n' "$comp_line"; } >>"$comp_file" \
+              || fail "Cannot write to $(tilde "$comp_file"). Add this line to it: $comp_line"
+          else
+            mkdir -p "${comp_file%/*}" && "$bin/aka" completion fish >"$comp_file" </dev/null \
+              || fail "Cannot write $(tilde "$comp_file"). Run: aka completion fish > $(tilde "$comp_file")"
+          fi
+          ok "Turned on Tab completion in $(tilde "$comp_file") (open a new terminal)" ;;
+        *) ok 'Tab completion skipped (see aka help completion)' ;;
+      esac
+    fi
   fi
   printf '\n  Type %saka%s to start.\n\n' "$B" "$R"
 }

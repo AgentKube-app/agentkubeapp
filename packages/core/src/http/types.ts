@@ -56,6 +56,107 @@ export interface SsoGroupSearch { directory: string | null; groups: Array<{ id: 
 export interface TrustedApp { app: string; added: string; by: string }
 export interface TrustedAppsView { apps: TrustedApp[]; sso: boolean; app?: string }
 
+// ---- block: skills-import ----
+// Skills import: what GET /api/skills/sources, POST /api/skills/browse and POST /api/skills/import
+// answer. The server computes all of it (sources, versions, files, licence, the security check, the limits); every text in
+// these answers is from words.ts ('sdk'), and a surface shows its own wording of the same words from the ids and numbers.
+//
+// Words (one interface; additive): beside each text the answer carries the same message as a WordRef, words.ts's key
+// and its values (a value may itself be a WordRef). A surface shows it with spec's wordOf(ref, 'console' | 'cli'), never
+// mapping kinds, reasons or ids to keys itself: findings (`SkillCheckItem.word`), rows (`SkillCheckRow.word`, `.label`),
+// every refusal (`SkillImportRefusal.word`, beside `error`), the Replace note and button (`replaces.word`, `.buttonWord`),
+// the button (`buttonWord`), browse's notice, counts and empty lists (`noticeWord`, `found`), a too-large folder
+// (`SkillFound.word`), and the sources' headings, lines and footer (`word`, `noteWord`, `officialWord`, `officialNoteWord`,
+// `footerWord`).
+/** A message by words.ts key and values (spec's WordRef): shown with wordOf(ref, surface). */
+export interface WordRef { key: string; vars?: { readonly [name: string]: string | number | WordRef } }
+export type SkillImportKind = 'skill' | 'tool';
+/** `note: 'copilot'`: the line under the repository is words.ts's skillsImport.source.copilot (`noteWord`). Official's
+ *  `noteWord`: "skills and tools". */
+export interface SkillSourceInfo { id: string; name: string; repo: string; kinds: SkillImportKind[]; note?: 'copilot'; noteWord?: WordRef }
+export interface SkillSourcesAnswer {
+  /** AgentKubeApp's own repository (skills and tools); null when the server has none set (`officialNote` says so). */
+  official: SkillSourceInfo | null;
+  /** The Official group's heading. */
+  officialWord?: WordRef;
+  officialNote?: string;
+  officialNoteWord?: WordRef;
+  /** Each group by its id, with its heading (`word`: words.ts's skillsImport.group.<id>). */
+  thirdParty: Array<{ group: 'vendors' | 'thirdParty'; word?: WordRef; sources: SkillSourceInfo[] }>;
+  /** How many sources in all. */
+  count: number;
+  limits: { maxFiles: number; maxBytes: number };
+  noteFile: string;
+  /** The line under the sources: any other public GitHub link works too. */
+  footerWord?: WordRef;
+}
+/** A refused call's body (400, 404, 409, 429, 502): `error` in the SDK's words, `word` the same message, `reason` its id
+ *  ('not a GitHub link', 'tools official only', 'no repository', 'no version', 'no skill', 'no SKILL.md', 'too large',
+ *  'bad name', 'name taken', 'responsibility not accepted', 'github limit', 'github unreachable'). A 409 and a
+ *  'responsibility not accepted' carry the check (SkillImportView) too; 'too large' its files, bytes and limits. */
+export interface SkillImportRefusal { error: string; word?: WordRef; reason: string; files?: number; bytes?: number; limits?: { maxFiles: number; maxBytes: number }; path?: string }
+/** A version: a branch, tag or commit, pinned to its commit. `text`: "main @ a1b2c3d (3 days ago)". */
+export interface SkillVersion { ref?: string; sha: string; short: string; date?: string; text: string; defaultBranch?: true; tag?: true; latest?: boolean }
+export interface SkillBrowseRequest { url: string; kind?: SkillImportKind }
+/** One folder found: its name (the folder's), its SKILL.md name and description, its files and size. */
+/** `tooLarge`: `error` says so, `word` the same message (the skill's or the tool's limits). */
+export interface SkillFound { name: string; title: string; path: string; description: string; files: number; bytes: number; size: string; tooLarge?: true; error?: string; word?: WordRef }
+export interface SkillBrowseAnswer {
+  repo: string; official: boolean; kinds: SkillImportKind[]; url: string; path?: string;
+  versions: { latest: SkillVersion; picked?: SkillVersion; tags: SkillVersion[] };
+  skills?: SkillFound[]; tools?: SkillFound[]; moreSkills?: number; moreTools?: number;
+  /** The link's folder holds no SKILL.md (the repository's skills are listed instead): the one "no SKILL.md" rule. */
+  notice?: string;
+  noticeWord?: WordRef;
+  /** Each list's heading ("Skills found (6)"; the CLI "6 skills", "1 skill"), and the line when it is empty. */
+  found?: { skills?: WordRef; tools?: WordRef; noneSkills?: WordRef; noneTools?: WordRef };
+  truncated?: true;
+  limits: { maxFiles: number; maxBytes: number };
+}
+export interface SkillImportRequest {
+  url: string;
+  /** The folder in the repository (browse's `path`) or its name; absent: the link's folder. */
+  skill?: string;
+  /** A tag, branch or commit; absent: the link's, else the default branch's latest. */
+  version?: string;
+  /** The name to import as (skills/<name>/); absent: the folder's. */
+  name?: string;
+  kind?: SkillImportKind;
+  dryRun?: boolean;
+  /** Third party only: the person reviewed the licence and the check and takes responsibility. */
+  acceptResponsibility?: boolean;
+}
+export type SkillCheckRowId = 'scripts' | 'network' | 'destructive' | 'secrets' | 'decode' | 'hidden';
+/** One finding. `word`: its message, for every kind (a script of the scripts row is its `file` and has none). */
+export interface SkillCheckItem { file: string; line?: number; text: string; word?: WordRef; kind?: string; tool?: string; host?: string; name?: string; command?: string; code?: string; phrase?: string }
+/** One row: `word` its title ("Look closely: 3 scripts", "Network calls: none found"), `label` its label. */
+export interface SkillCheckRow { id: SkillCheckRowId; look: boolean; n: number; title: string; word?: WordRef; label?: WordRef; items: SkillCheckItem[]; more?: number }
+export interface SkillLicence { official?: true; found?: boolean; file?: string; path?: string; where?: 'folder' | 'repository'; text: string; notice?: string; content?: string }
+/** The check (a dry run, a 409 name clash, a 400 without the acceptance): what would be written and what was found. */
+export interface SkillImportView {
+  official: boolean; kind: SkillImportKind; repo: string; path: string; name: string; dir: string; title: string;
+  version: SkillVersion;
+  files: { count: number; bytes: number; text: string; list: Array<{ path: string; bytes: number; binary?: true }> };
+  licence: SkillLicence;
+  check: { title: string; rows: SkillCheckRow[]; look: number; lookText?: string };
+  accept: { needed: boolean; text?: string };
+  /** "Import pdf" or "Replace pdf (a1b2c3d → e4f5g6h)"; `buttonWord` the same message. */
+  button: string;
+  buttonWord?: WordRef;
+  /** The same source again: the Replace note (`text`, `word`) and button (`button`, `buttonWord`). */
+  replaces?: { name: string; from: string; to: string; fromCommit: string; text: string; word?: WordRef; button: string; buttonWord?: WordRef };
+  limits: { maxFiles: number; maxBytes: number };
+}
+/** The source note an import writes beside the skill, as the answer and the Skills list rows carry it. */
+export interface SkillSourceRow { source: 'official' | 'third-party'; repo: string; path: string; commit: string; ref?: string; kind: SkillImportKind; importedBy: string; importedAt: string; short: string; tag: string }
+export interface SkillImportDone {
+  ok: true; name: string; kind: SkillImportKind; dir: string; official: boolean; repo: string; path: string; commit: string; written: string[];
+  source: SkillSourceRow; replaced?: { from: string; to: string }; message: string;
+}
+/** A dry run's answer, or the import's. */
+export type SkillImportAnswer = (SkillImportView & { ok: true; dryRun: true }) | SkillImportDone;
+// ---- end: skills-import ----
+
 // ---- block: s4a-webhooks ----
 // Outbound webhooks (G2): the endpoints (never their secrets) and the delivery log, as GET/POST/PATCH /api/webhooks… answer.
 /** One endpoint. `previousSecretUntil`: while a rotated secret still signs. */

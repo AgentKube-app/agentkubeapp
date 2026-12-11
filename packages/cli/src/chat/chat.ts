@@ -4,7 +4,7 @@ import {
   ApiError, clearContext, conversationEvents, createConversation, getContext, getConversation, inboxApprovalWaitText, listModels, patchSettings, sendWithFiles, words,
   type AgentKubeApp, type ContextClear, type FileRef, type SessionSettings, type SettingsPatch, type StreamEvent, type Upload,
 } from '@agentkubeapp/core';
-import { SYM, markdownAfter, visibleWidth, type Ui } from '../ui/index.js';
+import { SYM, markdownAfter, visibleWidth, type SlashItem, type Ui } from '../ui/index.js';
 import { approvalPrompt, describeApproval, noSuchAgent, printer, workerLine, type Io } from '../cli.js';
 import { barHint, settingsBar, type FilesMode } from './bar.js';
 import { contextLines } from './context.js';
@@ -25,6 +25,8 @@ export const SLASH: Array<[name: string, does: string]> = [
   ['/exit', 'leave'],
 ];
 export const slashList = (ui: Ui) => SLASH.map(([n, d]) => `  ${ui.blue(n.padEnd(14))}${d}`).join('\n');
+/** The same list for the app's slash menu: /attach needs a file after it; the others run as they are. */
+export const chatSlashItems = (): SlashItem[] => SLASH.map(([n, d]) => ({ words: n, rest: '', does: d, needsArg: n === '/attach' }));
 
 /** an approval_needed event's request title ('' when it has none), or undefined for an approval answered in the chat
  *  (Manual / Plan): a tool run's own request is decided in the Inbox. */
@@ -83,6 +85,8 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
   /** The bar shows on a terminal: under the input inside the app, as a line after each turn otherwise. */
   const showBar = !ui.plain;
   let asking = false;
+  // the chat's slash commands, for the app's menu
+  io.setCommands?.(chatSlashItems());
 
   const drawBar = () => {
     if (!showBar) return;
