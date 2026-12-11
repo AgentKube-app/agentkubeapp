@@ -3,9 +3,11 @@
 // (apps/harness shell/data.ts `hostedConnection`, `runtimeConnection`; settings/Engine.tsx `licenceText`, `isNewer`, the
 // Update row).
 
+import { words } from './words.js';
+
 export interface Connection { ok: boolean; label: string }
 /** what each service state is called, in the console's Services panel and in `aka status`. */
-export const SERVICE_STATE_LABEL: Readonly<Record<'active' | 'unavailable' | 'setup', string>> = { active: 'Active', unavailable: 'Unavailable', setup: 'Not set up' };
+export const SERVICE_STATE_LABEL: Readonly<Record<'active' | 'unavailable' | 'setup', string>> = { active: words('health.service.active', 'console'), unavailable: words('health.service.unavailable', 'console'), setup: words('health.service.setup', 'console') };
 /** the services that need attention (not active), in the report's order: what `aka status` lists under Connection. */
 export function servicesNeedingAttention<T extends { state: string }>(report: { services: ReadonlyArray<T> } | null | undefined): T[] {
   return (report?.services ?? []).filter((x) => x.state !== 'active');
@@ -63,8 +65,8 @@ export function isNewer(latest: string | null | undefined, current: string | und
 /** The Update row: "up to date · 0.1.0", "0.2.0 available", or why there is no version. `version` null: the runtime did
  *  not answer one. */
 export function updateText(version: string | null | undefined, latest: string | null | undefined): string {
-  if (!version) return 'this runtime does not report a version';
-  return isNewer(latest, version) ? `${latest} available` : `up to date · ${version}`;
+  if (!version) return words('health.noVersion', 'console');
+  return isNewer(latest, version) ? words('gateway.latestAvailable', 'console', { latest: latest! }) : words('health.upToDate', 'console', { version });
 }
 
 /** Where the console runs, as `aka status` names it. */

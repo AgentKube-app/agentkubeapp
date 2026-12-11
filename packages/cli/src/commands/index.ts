@@ -23,15 +23,18 @@ import { schedule, schedules } from './schedules.js';
 import { deploy, env, golive } from './release.js';
 import { gallery, publish } from './gallery.js';
 import { cloudAccountsCommand } from './cloud-accounts.js';
+import { org } from './org.js';
 import { agentTypes, engine } from './engine.js';
 import { webhooks } from './webhooks.js';
+import { features } from './features.js';
+import { gatewayCommand } from './gateway.js';
 import type { Ctx } from './context.js';
 
 export type { Ctx } from './context.js';
 export { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit } from './messages.js';
 
 type Run = (ctx: Ctx) => Promise<number>;
-const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, test, knowledge, memory: memoryAll, tools, skills, mcp, members, groups, roles, keys, policy, files, teams, sso, copies, inbox, pick, approve: decide, changes: decide, schedule, env, deploy, golive, gallery, publish, 'cloud-accounts': cloudAccountsCommand, monitor, 'agent-types': agentTypes, engine, webhooks };
+const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, test, knowledge, memory: memoryAll, tools, skills, mcp, members, groups, roles, keys, policy, files, teams, sso, copies, inbox, pick, approve: decide, changes: decide, schedule, env, deploy, golive, gallery, publish, 'cloud-accounts': cloudAccountsCommand, org, monitor, 'agent-types': agentTypes, engine, webhooks, gateway: gatewayCommand, features };
 /** `aka agent <name> <word>`. */
 const AGENT: Record<string, Run> = { show, delete: remove, memory, packages, steps, knowledge: agentKnowledge, schedules };
 

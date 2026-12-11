@@ -10,25 +10,18 @@
 //                                      Add the demo MCP (the server makes the .mcp.json entry and writes it), then reconnect
 // Who may write is the server's: the `?view=1` answers say it per control with the console's faded title, and a person who
 // may not is refused with it before anything is sent.
-import { table } from '../ui/layout.js';
+import { nextLine, table } from '../ui/layout.js';
 import { form } from '../grammar.js';
-import { ApiError, addMcpServer, gatewayPlacement, gatewayStatus, mcpView, placeOf, reconnectMcp, saveTool, skillsView, testTool, toolsView, type GatewayPlacement, type McpServer, type ToolForm, type ToolPlace, type ToolsAllowed } from '@agentkubeapp/core';
+import { usageOf } from '../commands.js';
+import { addMcpServer, addSkill,gatewayPlacement, gatewayStatus, mcpView, placeOf, reconnectMcp, saveTool, skillsView, testTool, toolsView, words, type GatewayPlacement, type McpServer, type ToolForm, type ToolPlace, type ToolsAllowed } from '@agentkubeapp/core';
 import { SYM, type Ui } from '../ui/index.js';
-import { client, json, oneLine, plural, rows, seconds, str, when, type Ctx } from './context.js';
+import { client, failed, json, oneLine, plural, rows, seconds, str, when, type Ctx } from './context.js';
 import { gatewayOffline, isGatewayOffline } from './messages.js';
 
 const usedBy = (v: string[] | undefined) => (v?.length ? `used by ${v.join(', ')}` : 'not used yet');
 /** The console's project label: "in <project>" for a project's item (the organization's carry none). */
 const inProject = (p: unknown) => (typeof p === 'string' && p ? `in ${p}` : '');
 
-/** A refused or failed write, as the console's note shows it (the server's text, then the 422's diagnostics); a signed-out
- *  answer goes to the usual handler. */
-function failed(ctx: Ctx, e: unknown): number {
-  if (!(e instanceof ApiError) || e.status === 401) throw e;
-  ctx.io.err(`${ctx.ui.fail(e.message)}\n`);
-  for (const d of ((e.body as { diagnostics?: Array<{ message?: string }> } | undefined)?.diagnostics ?? [])) ctx.io.err(`  ${ctx.ui.needs(str(d.message))}\n`);
-  return 1;
-}
 /** Who may not use a control: the console's faded title, nothing sent. */
 function refused(ctx: Ctx, may: ToolsAllowed | undefined): boolean {
   if (!may || may.allowed) return false;
@@ -87,7 +80,7 @@ export async function tools(ctx: Ctx): Promise<number> {
   if (json(ctx, r)) return 0;
   const { ui, io } = ctx;
   const list = r.tools ?? [];
-  if (!list.length) { io.out('  No tools yet.\n'); return 0; }
+  if (!list.length) { io.out(`  ${words('tools.none', 'cli')}\n`); return 0; }
   io.out(`${table(ui, [{ head: 'TOOL', style: ui.white }, { head: 'KIND', style: ui.grey }, { head: 'WHAT IT DOES · USED BY' }], list.map((t) => {
     const needs = t.tool?.needs?.length ? `needs ${t.tool.needs.join(', ')}` : '';
     return [t.name, str(t.tool?.kind) || 'unknown', [oneLine(t.tool?.description), ui.grey([needs, usedBy(t.usedBy), inProject(t.inProject)].filter(Boolean).join(' · '))].filter((x) => x).join(' · ')];
@@ -111,7 +104,7 @@ async function test(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
   if (!r.ok && isGatewayOffline(str(r.error))) { io.err(`${gatewayOffline(ui, name)}\n`); return 1; }
   const head = `  ${ui.blue(SYM.tool)} ${name} ${SYM.working}`;
-  if (!r.ok) { io.out(`${head} ${ui.red(`${SYM.fail} failed`)} ${ui.grey(oneLine(r.error, 100))}\n`); return 1; }
+  if (!r.ok) { io.out(`${head} ${ui.red(`${SYM.fail} ${words('tools.testFailed', 'cli')}`)} ${ui.grey(oneLine(r.error, 100))}\n`); return 1; }
   const result = r.result === undefined ? '' : typeof r.result === 'string' ? r.result : JSON.stringify(r.result);
   io.out(`${head} ${ui.green(`${SYM.ok} ${seconds(r.ms)}`)}${result ? ` ${ui.grey(`${SYM.result} ${oneLine(result, 90)}`)}` : ''}\n`);
   return 0;
@@ -156,13 +149,14 @@ async function save(ctx: Ctx): Promise<number> {
 }
 
 export async function skills(ctx: Ctx): Promise<number> {
+  if (ctx.words[1] === 'add') return await addSkillCommand(ctx);
   if (ctx.words.length > 1) throw ctx.usage('Usage: aka skills');
   const r = await skillsView(client(ctx));
   const list = r.skills ?? [];
   if (json(ctx, { skills: list.map(({ body: _body, ...s }) => s) })) return 0;
   const { ui, io } = ctx;
   // S2-14 (2-10): the CLI's words for the console's "+ New skill opens the Build chat"
-  if (!list.length) { io.out(`  No skills yet. ${ui.grey(`Ask the builder for one: ${form.editAgent('<name>', '"add a skill that …"')}; it writes the SKILL.md.`)}\n`); return 0; }
+  if (!list.length) { io.out(`  ${words('skills.none', 'cli')} ${ui.grey(`Ask the builder for one: ${form.editAgent('<name>', '"add a skill that …"')}; it writes the SKILL.md.`)}\n`); return 0; }
   // the console's columns: Skill (and its project), What it is for (or the file's error), Used by, Changed
   io.out(`${table(ui, [{ head: 'SKILL', style: ui.white }, { head: 'USED BY', style: ui.grey }, { head: 'CHANGED', style: ui.grey }, { head: 'WHAT IT IS FOR' }], list.map((s) => {
     const bad = (s.diagnostics ?? []).find((d) => d.level === 'error');
@@ -220,7 +214,7 @@ export async function mcp(ctx: Ctx): Promise<number> {
   const r = await mcpView(client(ctx));
   if (json(ctx, r)) return 0;
   const list = r.servers ?? [];
-  if (!list.length) { io.out('  No MCP servers yet.\n'); return 0; }
+  if (!list.length) { io.out(`  ${words('mcp.none', 'cli')}\n`); return 0; }
   io.out(serverRows(ui, list));
   const offline = list.filter((s) => isGatewayOffline(str(s.error)));
   if (offline.length) io.out(`\n${gatewayOffline(ui, `${offline.map((s) => s.name).join(', ')}'s tools`)}\n`);
@@ -248,5 +242,20 @@ async function add(ctx: Ctx): Promise<number> {
   const r = await reconnectMcp(c);
   if (json(ctx, { ...w, servers: r.servers ?? [] })) return 0;
   io.out(`  ${ui.ok(w.message)}\n${r.message ? `  ${ui.ok(r.message)}\n` : ''}${serverRows(ui, r.servers ?? [])}`);
+  return 0;
+}
+
+/** Step 3B: `aka skills add <name> --description <text>`, Settings › Skills › + New skill › Create skill. The form's two
+ *  fields are needed (the console's Create skill waits for both); the server makes skills/<name>/SKILL.md with a starter
+ *  body and keeps the refusals (the name's letters, an existing skill), shown in its words. */
+async function addSkillCommand(ctx: Ctx): Promise<number> {
+  const [, , name, ...extra] = ctx.words;
+  const description = str(ctx.flags.description).trim();
+  if (!name?.trim() || !description || extra.length) throw ctx.usage(`${usageOf('skills add')}\n  ${words('skills.add.hint', 'cli')}`);
+  let r;
+  try { r = await addSkill(client(ctx), { name, description }); } catch (e) { return failed(ctx, e); }
+  if (json(ctx, r)) return 0;
+  const { ui, io } = ctx;
+  io.out(`  ${ui.ok(words('skills.created', 'cli', { path: r.path }))}\n\n${nextLine(ui, ['Open it', `aka files show ${r.path}`])}\n`);
   return 0;
 }

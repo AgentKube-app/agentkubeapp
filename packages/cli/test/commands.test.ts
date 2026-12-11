@@ -736,6 +736,14 @@ describe('§13 conversation files (capability 13: the Files panel and its Save t
     t = await inDir(['conversation', 's_1', 'files', 'download'], 2);
     expect(t.stderr).toContain('Name a file, or --all');
   });
+  it('files download: a file not ready yet (404 while the gateway starts) is read again, as the console does', async () => {
+    let n = 0;
+    routes['GET /api/sessions/s_1/files/late.txt'] = () => (++n < 2 ? { status: 404, json: { error: 'not found' } } : { json: 'LATE' });
+    const t = await inDir(['conversation', 's_1', 'files', 'download', 'late.txt', '--out', 'got']);
+    expect(n).toBe(2);
+    expect(t.stdout).toContain('✓ late.txt → got/late.txt');
+    expect(readFileSync(path.join(home, 'got', 'late.txt'), 'utf8')).toBe('"LATE"');
+  });
 });
 
 describe('§12.1 tests', () => {
@@ -1137,6 +1145,12 @@ describe('§14 memory', () => {
     expect(t.stdout).toContain('p_12  "Acme prefers PDF only"  · from conversation s_mwzx');
     expect(await runJson(['agent', 'invoice-final', 'memory'])).toEqual(M);
   });
+  it('no proposal waiting is said in the console\'s words', async () => {
+    route({ 'GET /api/memory/invoice-final': { ...M, proposed: [] } });
+    const t = await run(['agent', 'invoice-final', 'memory'], ['GET /api/memory/invoice-final']);
+    expect(t.stdout).toContain('  Facts  (1)\n    • Acme Ltd\'s billing contact is billing@acme.example\n\n  Nothing proposed. Memories are proposed from real conversations (Test mode off).\n');
+    expect(t.stdout).not.toContain('waiting');
+  });
   it('accept and dismiss a proposal', async () => {
     route({ 'POST /api/memory/invoice-final/proposals/p_12': { ok: true } });
     const t = await run(['agent', 'invoice-final', 'memory', 'accept', 'p_12'], ['POST /api/memory/invoice-final/proposals/p_12']);
@@ -1285,20 +1299,33 @@ describe('§15 tools, skills, mcp', () => {
 describe('§21 members and keys', () => {
   it('members and invitations', async () => {
     const R = { members: [{ email: 'you@example.com', role: 'owner', labels: ['Owner'] }, { email: 'sam@acme.example', role: 'builder', labels: ['Builder'] }], invites: [{ email: 'pat@acme.example', role: 'qa', labels: ['QA'] }] };
-    route({ 'GET /api/org/members': R });
-    const t = await run(['members'], ['GET /api/org/members']);
+    route({ 'GET /api/account/orgs/acme/members': R });
+    const t = await run(['members'], ['GET /api/account/orgs/acme/members']);
     expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/you@example\.com Owner member/);
     expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/pat@acme\.example QA invited/);
     expect(await runJson(['members'])).toEqual(R);
   });
   it('members: the API error passes through (exit 1)', async () => {
-    routes['GET /api/org/members'] = () => ({ status: 400, json: { error: 'no control plane configured' } });
-    const t = await run(['members'], ['GET /api/org/members'], { code: 1 });
+    routes['GET /api/account/orgs/acme/members'] = () => ({ status: 400, json: { error: 'no control plane configured' } });
+    const t = await run(['members'], ['GET /api/account/orgs/acme/members'], { code: 1 });
     expect(t.stderr).toContain('Error 400: no control plane configured');
   });
+  it('members and groups: a runtime without the account API (404) answers on /api/org/…, as the console falls back', async () => {
+    const R = { members: [{ email: 'you@example.com', role: 'owner', labels: ['Owner'] }], invites: [] };
+    route({ 'GET /api/org/members': R, 'GET /api/org/groups': { groups: [] }, 'POST /api/org/members': { ok: true } });
+    let t = await run(['members'], ['GET /api/account/orgs/acme/members', 'GET /api/org/members']);
+    expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/you@example\.com Owner member/);
+    seen = [];
+    t = await run(['groups'], ['GET /api/account/orgs/acme/groups', 'GET /api/org/groups']);
+    expect(t.stdout).toContain('No groups yet.');
+    seen = [];
+    t = await run(['members', 'invite', 'pat@acme.example', '--role', 'qa'], ['POST /api/account/orgs/acme/members', 'POST /api/org/members']);
+    expect(seen[1].body).toEqual({ email: 'pat@acme.example', role: 'qa' });
+    expect(t.stdout).toContain('✓ Invited pat@acme.example as qa');
+  });
   it('members invite needs --role', async () => {
-    route({ 'POST /api/org/members': { ok: true } });
-    const t = await run(['members', 'invite', 'pat@acme.example', '--role', 'qa'], ['POST /api/org/members']);
+    route({ 'POST /api/account/orgs/acme/members': { ok: true } });
+    const t = await run(['members', 'invite', 'pat@acme.example', '--role', 'qa'], ['POST /api/account/orgs/acme/members']);
     expect(seen[0].body).toEqual({ email: 'pat@acme.example', role: 'qa' });
     expect(t.stdout).toContain('✓ Invited pat@acme.example as qa');
     seen = [];
@@ -1306,10 +1333,10 @@ describe('§21 members and keys', () => {
     expect(seen).toHaveLength(0);
   });
   it('members invite --file invites a list (Excel cells or CSV), one by one, and says what was not invited', async () => {
-    routes['POST /api/org/members'] = (b) => ((b as { email: string }).email === 'no@acme.example' ? { status: 400, json: { error: 'unknown role boss' } } : { json: { ok: true } });
+    routes['POST /api/account/orgs/acme/members'] = (b) => ((b as { email: string }).email === 'no@acme.example' ? { status: 400, json: { error: 'unknown role boss' } } : { json: { ok: true } });
     const list = path.join(home, 'people.csv');
     writeFileSync(list, 'Email\tRole\nana@acme.example\tdeveloper\nbo@acme.example\nnot-an-email\tqa\nno@acme.example\tboss\n');
-    const t = await run(['members', 'invite', '--file', list, '--role', 'viewer'], ['POST /api/org/members', 'POST /api/org/members', 'POST /api/org/members'], { code: 1 });
+    const t = await run(['members', 'invite', '--file', list, '--role', 'viewer'], ['POST /api/account/orgs/acme/members', 'POST /api/account/orgs/acme/members', 'POST /api/account/orgs/acme/members'], { code: 1 });
     expect(seen.map((s) => s.body)).toEqual([{ email: 'ana@acme.example', role: 'developer' }, { email: 'bo@acme.example', role: 'viewer' }, { email: 'no@acme.example', role: 'boss' }]);
     expect(t.stdout).toContain('✓ Invited ana@acme.example as developer');
     expect(t.stdout).toContain('✓ Invited bo@acme.example as viewer');
@@ -1317,7 +1344,7 @@ describe('§21 members and keys', () => {
     expect(t.stderr).toContain('Line 4: "not-an-email" is not an email address');
     writeFileSync(list, 'cy@acme.example,qa\n');
     seen = [];
-    expect((await run(['members', 'invite', '--file', list], ['POST /api/org/members'])).stdout).toContain('1 invited');
+    expect((await run(['members', 'invite', '--file', list], ['POST /api/account/orgs/acme/members'])).stdout).toContain('1 invited');
     seen = [];
     expect(await main(['members', 'invite', 'pat@acme.example', '--file', list], io())).toBe(2);
     expect(seen).toHaveLength(0);
@@ -1640,6 +1667,7 @@ describe('capability 22: aka keys create|revoke and aka keys origins, as Setting
     seen = [];
     t = await run(['keys', 'embed', 'rotate', '--yes'], [V, 'POST /api/access/embed/rotate']);
     expect(t.stdout).toContain('New public key made; the old one no longer works.');
+    expect(t.stdout).toContain('Update your pages: aka keys embed snippet');
     expect(t.stdout).toContain(PK2);
     routes['POST /api/access/embed/rotate'] = () => ({ status: 403, json: { error: 'forbidden', message: 'Rotating the builder\'s public key needs the Owner role.' } });
     seen = [];
@@ -1678,6 +1706,12 @@ describe('capability 22: aka keys create|revoke and aka keys origins, as Setting
     expect(await main(['keys', 'token', 'dana@acme.com', '--audience', 'builder', '--agent', 'x'], io())).toBe(2);
     expect(seen).toHaveLength(0);
   });
+  it('step 4B: aka keys token prints the widget token with the lines the console\'s "Test the widget as yourself" shows (words s4b)', async () => {
+    routes['POST /api/widget/tokens'] = () => ({ json: { token: 'awt_x', email: 'dana@acme.com', agents: [], expires: '2026-12-08T10:15:00Z', ttl: 10 } });
+    const t = await run(['keys', 'token', 'dana@acme.com'], ['POST /api/widget/tokens']);
+    expect(t.stdout).toContain('Widget token for dana@acme.com · shown once');
+    expect(t.stdout).toContain('Expires 2026-12-08T10:15:00Z (10 min) · all agents. Pass it to the widget: data-token="…" or AgentKube.identify(token).');
+  });
   it('a person who may not read Settings gets the server\'s labelled refusal as it is (no "Error 403:"); help lists the commands', async () => {
     const NO_READ = 'API keys · needs read on Settings (you are Viewer)';
     routes[V] = () => ({ status: 403, json: { error: 'forbidden', message: NO_READ } });
@@ -1705,61 +1739,61 @@ describe('capability 3: members, groups and roles on the one route shape', () =>
   };
   const GROUP = { id: 'qa-team', name: 'QA team', source: 'local', externalId: null, members: ['vi@acme.test'], roles: ['developer'], labels: ['Developer'] };
   it('members remove: asks as the console does, then removes; --yes skips the question; an invitation is withdrawn', async () => {
-    route({ 'GET /api/org/members': MEMBERS, 'DELETE /api/org/members/vi%40acme.test': { ok: true, removed: 'member' }, 'DELETE /api/org/members/new%40acme.test': { ok: true, removed: 'invite' } });
-    let t = await run(['members', 'remove', 'vi@acme.test'], ['GET /api/org/members', 'DELETE /api/org/members/vi%40acme.test'], { answers: ['y'] });
+    route({ 'GET /api/account/orgs/acme/members': MEMBERS, 'DELETE /api/account/orgs/acme/members/vi%40acme.test': { ok: true, removed: 'member' }, 'DELETE /api/account/orgs/acme/members/new%40acme.test': { ok: true, removed: 'invite' } });
+    let t = await run(['members', 'remove', 'vi@acme.test'], ['GET /api/account/orgs/acme/members', 'DELETE /api/account/orgs/acme/members/vi%40acme.test'], { answers: ['y'] });
     expect(t.stdout).toContain('✓ Removed vi@acme.test');
     seen = [];
-    t = await run(['members', 'remove', 'vi@acme.test'], ['GET /api/org/members'], { code: 1, answers: ['n'] });
+    t = await run(['members', 'remove', 'vi@acme.test'], ['GET /api/account/orgs/acme/members'], { code: 1, answers: ['n'] });
     expect(t.stdout).toContain('Not removed.');
     seen = [];
-    t = await run(['members', 'remove', 'new@acme.test', '--yes'], ['GET /api/org/members', 'DELETE /api/org/members/new%40acme.test']);
+    t = await run(['members', 'remove', 'new@acme.test', '--yes'], ['GET /api/account/orgs/acme/members', 'DELETE /api/account/orgs/acme/members/new%40acme.test']);
     expect(t.stdout).toContain('✓ Withdrew new@acme.test');
     seen = [];
-    t = await run(['members', 'remove', 'nobody@acme.test', '--yes'], ['GET /api/org/members'], { code: 1 });
+    t = await run(['members', 'remove', 'nobody@acme.test', '--yes'], ['GET /api/account/orgs/acme/members'], { code: 1 });
     expect(t.stderr).toContain('nobody@acme.test is not a member or invited.');
     expect(await main(['members', 'remove'], io())).toBe(2);
   });
   it('members role: PATCH { roles } as the console\'s Edit roles; the server\'s refusal passes through (exit 1)', async () => {
-    route({ 'PATCH /api/org/members/vi%40acme.test': { ok: true, member: { ...MEMBERS.members[1], roles: ['qa', 'viewer'], labels: ['QA', 'Viewer'] } } });
-    const t = await run(['members', 'role', 'vi@acme.test', 'qa,viewer'], ['PATCH /api/org/members/vi%40acme.test']);
+    route({ 'PATCH /api/account/orgs/acme/members/vi%40acme.test': { ok: true, member: { ...MEMBERS.members[1], roles: ['qa', 'viewer'], labels: ['QA', 'Viewer'] } } });
+    const t = await run(['members', 'role', 'vi@acme.test', 'qa,viewer'], ['PATCH /api/account/orgs/acme/members/vi%40acme.test']);
     expect(seen[0].body).toEqual({ roles: ['qa', 'viewer'] });
     expect(t.stdout).toContain('✓ Saved the roles of vi@acme.test · QA, Viewer');
-    routes['PATCH /api/org/members/boss%40acme.test'] = () => ({ status: 403, json: { error: 'forbidden', message: 'Edit roles · nobody changes their own roles or grants' } });
+    routes['PATCH /api/account/orgs/acme/members/boss%40acme.test'] = () => ({ status: 403, json: { error: 'forbidden', message: 'Edit roles · nobody changes their own roles or grants' } });
     seen = [];
-    const r = await run(['members', 'role', 'boss@acme.test', 'viewer'], ['PATCH /api/org/members/boss%40acme.test'], { code: 1 });
+    const r = await run(['members', 'role', 'boss@acme.test', 'viewer'], ['PATCH /api/account/orgs/acme/members/boss%40acme.test'], { code: 1 });
     expect(r.stderr).toContain('nobody changes their own roles');
     expect(await main(['members', 'role', 'vi@acme.test'], io())).toBe(2);
   });
-  it('groups: list, create, add, remove, delete, each on /api/org/groups as the console', async () => {
-    route({ 'GET /api/org/groups': { groups: [GROUP] }, 'GET /api/org/groups/qa-team': { group: GROUP }, 'POST /api/org/groups': { ok: true, group: { ...GROUP, id: 'ops', name: 'Ops team', members: ['a@acme.test', 'b@acme.test'], roles: ['viewer', 'qa'], labels: ['Viewer', 'QA'] } }, 'DELETE /api/org/groups/qa-team': { ok: true } });
-    routes['PATCH /api/org/groups/qa-team'] = (body) => ({ json: { ok: true, group: { ...GROUP, members: (body as { members: string[] }).members } } });
-    let t = await run(['groups'], ['GET /api/org/groups']);
+  it('groups: list, create, add, remove, delete, each on /api/account/orgs/acme/groups as the console', async () => {
+    route({ 'GET /api/account/orgs/acme/groups': { groups: [GROUP] }, 'GET /api/account/orgs/acme/groups/qa-team': { group: GROUP }, 'POST /api/account/orgs/acme/groups': { ok: true, group: { ...GROUP, id: 'ops', name: 'Ops team', members: ['a@acme.test', 'b@acme.test'], roles: ['viewer', 'qa'], labels: ['Viewer', 'QA'] } }, 'DELETE /api/account/orgs/acme/groups/qa-team': { ok: true } });
+    routes['PATCH /api/account/orgs/acme/groups/qa-team'] = (body) => ({ json: { ok: true, group: { ...GROUP, members: (body as { members: string[] }).members } } });
+    let t = await run(['groups'], ['GET /api/account/orgs/acme/groups']);
     expect(t.stdout.replace(/\s+/g, ' ')).toMatch(/QA team qa-team 1 Developer/);
     expect(await runJson(['groups'])).toEqual({ groups: [GROUP] });
     seen = [];
-    t = await run(['groups', 'create', 'Ops', 'team', '--role', 'viewer,qa', '--members', 'a@acme.test, b@acme.test'], ['POST /api/org/groups']);
+    t = await run(['groups', 'create', 'Ops', 'team', '--role', 'viewer,qa', '--members', 'a@acme.test, b@acme.test'], ['POST /api/account/orgs/acme/groups']);
     expect(seen[0].body).toEqual({ name: 'Ops team', source: 'local', members: ['a@acme.test', 'b@acme.test'], roles: ['viewer', 'qa'] });
     expect(t.stdout).toContain('✓ Created Ops team · ops · 2 members · Viewer, QA');
     seen = [];
-    t = await run(['groups', 'add', 'qa-team', 'new@acme.test'], ['GET /api/org/groups/qa-team', 'PATCH /api/org/groups/qa-team']);
+    t = await run(['groups', 'add', 'qa-team', 'new@acme.test'], ['GET /api/account/orgs/acme/groups/qa-team', 'PATCH /api/account/orgs/acme/groups/qa-team']);
     expect(seen[1].body).toEqual({ members: ['vi@acme.test', 'new@acme.test'] });
     expect(t.stdout).toContain('✓ Saved QA team · 2 members');
     seen = [];
-    t = await run(['groups', 'remove', 'qa-team', 'VI@acme.test'], ['GET /api/org/groups/qa-team', 'PATCH /api/org/groups/qa-team']);
+    t = await run(['groups', 'remove', 'qa-team', 'VI@acme.test'], ['GET /api/account/orgs/acme/groups/qa-team', 'PATCH /api/account/orgs/acme/groups/qa-team']);
     expect(seen[1].body).toEqual({ members: [] });
     seen = [];
-    t = await run(['groups', 'remove', 'qa-team', 'x@acme.test'], ['GET /api/org/groups/qa-team'], { code: 1 });
+    t = await run(['groups', 'remove', 'qa-team', 'x@acme.test'], ['GET /api/account/orgs/acme/groups/qa-team'], { code: 1 });
     expect(t.stderr).toContain('x@acme.test is not in QA team.');
     seen = [];
-    t = await run(['groups', 'delete', 'qa-team'], ['GET /api/org/groups/qa-team', 'DELETE /api/org/groups/qa-team'], { answers: ['yes'] });
+    t = await run(['groups', 'delete', 'qa-team'], ['GET /api/account/orgs/acme/groups/qa-team', 'DELETE /api/account/orgs/acme/groups/qa-team'], { answers: ['yes'] });
     expect(t.stdout).toContain('✓ Deleted QA team');
     seen = [];
-    await run(['groups', 'delete', 'qa-team'], ['GET /api/org/groups/qa-team'], { code: 1, answers: [''] });
+    await run(['groups', 'delete', 'qa-team'], ['GET /api/account/orgs/acme/groups/qa-team'], { code: 1, answers: [''] });
     for (const argv of [['groups', 'create', 'X'], ['groups', 'delete'], ['groups', 'add', 'qa-team'], ['groups', 'nope']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
   });
   it('roles: the roles table as the Roles and permissions screen; roles <email>: that person\'s roles as the server merged them', async () => {
     const TABLE = { sections: ['Requirements', 'Agents'], roles: [{ id: 'owner', label: 'Owner', description: 'all', cells: ['rwd', 'rwd'] }, { id: 'viewer', label: 'Viewer', description: 'read', cells: ['r--', '---'] }] };
-    route({ 'GET /api/access/roles-table': TABLE, 'GET /api/org/members': MEMBERS });
+    route({ 'GET /api/access/roles-table': TABLE, 'GET /api/account/orgs/acme/members': MEMBERS });
     let t = await run(['roles'], ['GET /api/access/roles-table']);
     expect(t.stdout).toMatch(/Role +Req Age\n/);
     expect(t.stdout).toMatch(/Owner +rwd rwd\n/);
@@ -1767,17 +1801,17 @@ describe('capability 3: members, groups and roles on the one route shape', () =>
     expect(t.stdout).toContain('Columns: Requirements · Agents.');
     expect(await runJson(['roles'])).toEqual(TABLE);
     seen = [];
-    t = await run(['roles', 'vi@acme.test'], ['GET /api/org/members']);
+    t = await run(['roles', 'vi@acme.test'], ['GET /api/account/orgs/acme/members']);
     expect(t.stdout).toMatch(/Organization +Viewer\n/);
     expect(t.stdout).toMatch(/Project default +Release manager\n/);
     expect(t.stdout).toMatch(/Through groups +Developer, QA from QA team\n/);
     expect(t.stdout).toMatch(/In default +Viewer, Release manager\n/);
     expect(await runJson(['roles', 'vi@acme.test'])).toEqual(MEMBERS.members[1]);
     seen = [];
-    t = await run(['roles', 'new@acme.test'], ['GET /api/org/members']);
+    t = await run(['roles', 'new@acme.test'], ['GET /api/account/orgs/acme/members']);
     expect(t.stdout).toMatch(/Invited +QA\n/);
     seen = [];
-    t = await run(['roles', 'nobody@acme.test'], ['GET /api/org/members'], { code: 1 });
+    t = await run(['roles', 'nobody@acme.test'], ['GET /api/account/orgs/acme/members'], { code: 1 });
     expect(t.stderr).toContain('nobody@acme.test is not a member or invited.');
   });
   it('help lists groups and roles under Team; signed out they say so and call nothing', async () => {
@@ -2768,6 +2802,13 @@ describe('G3: aka sso, aka teams members|sync, aka keys create --team, aka login
     seen = [];
     expect((await run(['sso'], ['GET /api/org/sso'])).stdout).toContain('Single sign-on is not set up.');
   });
+  it('W5: New people and a group search with no match read the words file, in the CLI\'s words', async () => {
+    route({ 'GET /api/org/sso': SSO });
+    expect((await run(['sso'], ['GET /api/org/sso'])).stdout).toContain('join as viewer unless a claim mapping gives roles');
+    route({ 'GET /api/org/sso/groups/search': { directory: 'entra', groups: [] } });
+    seen = [];
+    expect((await run(['sso', 'groups', 'search', 'nobody'], ['GET /api/org/sso/groups/search'])).stdout).toBe('  No entra security groups match "nobody".\n');
+  });
   it('aka sso set: only the flags named; the secret from a file or the environment, never a flag value', async () => {
     let body: unknown;
     routes['PUT /api/org/sso'] = (b) => { body = b; return { json: SSO }; };
@@ -2855,11 +2896,11 @@ describe('G3: aka sso, aka teams members|sync, aka keys create --team, aka login
     expect(o.stderr).toContain('No set-up steps for okta. Providers with steps: entra');
   });
   it('members invite says whether the invitation was emailed', async () => {
-    route({ 'POST /api/org/members': { ok: true, emailed: true } });
-    expect((await run(['members', 'invite', 'pat@acme.example', '--role', 'qa'], ['POST /api/org/members'])).stdout).toContain('invitation emailed');
-    route({ 'POST /api/org/members': { ok: true, emailed: false } });
+    route({ 'POST /api/account/orgs/acme/members': { ok: true, emailed: true } });
+    expect((await run(['members', 'invite', 'pat@acme.example', '--role', 'qa'], ['POST /api/account/orgs/acme/members'])).stdout).toContain('invitation emailed');
+    route({ 'POST /api/account/orgs/acme/members': { ok: true, emailed: false } });
     seen = [];
-    expect((await run(['members', 'invite', 'pat@acme.example', '--role', 'qa'], ['POST /api/org/members'])).stdout).toContain('no email sent');
+    expect((await run(['members', 'invite', 'pat@acme.example', '--role', 'qa'], ['POST /api/account/orgs/acme/members'])).stdout).toContain('no email sent');
   });
   it('aka sso groups: the Owner\'s list of syncable directory groups; add and remove; the refusal is the server\'s', async () => {
     const G = '99999999-8888-7777-6666-555555555555';

@@ -13,11 +13,11 @@
 import { table } from '../ui/layout.js';
 import {
   ApiError, CARD_STATE_WORDS, MODEL_ROLES, cardState, effectiveBuilder, keyEnv, liveModels, modelChips, providerRegistry, providerRemovalRefusal, providerSchemas, providersView,
-  removeProvider, removeProviderQuestion, roleChoices, roleClearRefusal, setProviderRoles, settingsProblems, testProvider, testProviderOf,
+  removeProvider, removeProviderQuestion, roleChoices, roleClearRefusal, setProviderRoles, settingsProblems, testProvider, testProviderOf, words,
   type CardState, type Client, type ModelRole, type ModelsAllowed, type ProvidersView,
 } from '@agentkubeapp/core';
 import { SYM, padEnd, type Ui } from '../ui/index.js';
-import { client, fields, json, oneLine, rows, seconds, str, type Ctx } from './context.js';
+import { client, confirm, failed, fields, json, oneLine, rows, seconds, str, type Ctx } from './context.js';
 
 const USAGE = 'Usage: aka models [test <provider>[/<model>] | set-role default|builder|embedding <provider>/<model>|none | remove <provider> [--yes] | registry | add <provider>]';
 
@@ -34,13 +34,6 @@ function refused(ctx: Ctx, may: ModelsAllowed | undefined): boolean {
   if (!may || may.allowed) return false;
   ctx.io.err(`${ctx.ui.fail(may.title)}\n`);
   return true;
-}
-/** A refused or failed write: the server's text. */
-function failed(ctx: Ctx, e: unknown): number {
-  if (!(e instanceof ApiError) || e.status === 401) throw e;
-  ctx.io.err(`${ctx.ui.fail(e.message)}\n`);
-  for (const d of ((e.body as { diagnostics?: Array<{ message?: string }> } | undefined)?.diagnostics ?? [])) ctx.io.err(`  ${ctx.ui.needs(str(d.message))}\n`);
-  return 1;
 }
 /** Each keyed provider's live check (the console card's GET …/<id>/models): its state, the error, the live models. */
 async function checks(c: Client, v: ProvidersView): Promise<Record<string, { state: CardState; error?: string; models: string[] }>> {
@@ -74,8 +67,8 @@ export async function models(ctx: Ctx): Promise<number> {
   if (json(ctx, { ...p, checks: live })) return 0;
   io.out(`${ui.white('Models and providers')} ${ui.grey(`· ${ctx.cfg.org ?? '?'}`)}\n\n`);
   // the pickers' values as the console shows them ("not set"); the Builder picker shows the builder model, else the default
-  const notSet = ui.grey('not set');
-  io.out(fields(ui, [['Default', str(p.default) || notSet], ['Builder', str(p.effective?.builder ?? effectiveBuilder(p)) || notSet], ['Embedding', str(p.embedding) || notSet]]));
+  const notSet = ui.grey(words('models.notSet', 'cli'));
+  io.out(fields(ui, [[words('models.role.default', 'cli'), str(p.default) || notSet], [words('models.role.builder', 'cli'), str(p.effective?.builder ?? effectiveBuilder(p)) || notSet], [words('models.role.embedding', 'cli'), str(p.embedding) || notSet]]));
   const list = p.providers ?? [];
   io.out('\n');
   if (!list.length) io.out(`  ${ui.grey('No providers yet.')}\n`);
@@ -88,11 +81,11 @@ export async function models(ctx: Ctx): Promise<number> {
       const chips = modelChips(x, p).map((m) => (m.def ? ui.blue(m.l) : m.l)).join('  ');
       io.out(`  ${padEnd(ui.white(x.id), nw)}${stateText(ui, s)}${' '.repeat(sw - CARD_STATE_WORDS[s].length - 2 + 3)}${chips}`.trimEnd() + '\n');
       const env = p.keyVars?.[x.id] ?? keyEnv(x, undefined);
-      io.out(`  ${' '.repeat(nw)}${ui.grey(`key \${ ${env} } ·`)} ${x.hasKey ? ui.green('set') : ui.amber('missing')}\n`);
+      io.out(`  ${' '.repeat(nw)}${ui.grey(`key \${ ${env} } ·`)} ${x.hasKey ? ui.green(words('models.keySet', 'cli')) : ui.amber(words('models.keyMissing', 'cli'))}\n`);
       if (live[x.id]?.error) io.out(`  ${' '.repeat(nw)}${ui.amber(oneLine(live[x.id]!.error, 90))}\n`);
     }
   }
-  if (p.also?.length) io.out(`\n  ${ui.grey('Also available')}  ${p.also.map((a) => a.name).join(ui.grey(' · '))}\n`);
+  if (p.also?.length) io.out(`\n  ${ui.grey(words('models.alsoAvailable', 'cli'))}  ${p.also.map((a) => a.name).join(ui.grey(' · '))}\n`);
   // "Test one" names the default's provider (the card the console marks "· default"), else the first
   const first = str(p.default).split('/')[0] && list.some((x) => x.id === str(p.default).split('/')[0]) ? str(p.default).split('/')[0] : list[0]?.id;
   io.out(`\n  ${ui.grey(`Add a key: aka connect models · Test one: aka models test ${first ?? '<provider>'}`)}\n`);
@@ -112,7 +105,7 @@ async function test(ctx: Ctx, which: string | undefined): Promise<number> {
   const model = which.includes('/') ? which : `${which}${r.model ? `/${r.model}` : ''}`;
   if (json(ctx, { ...r, model })) return r.ok ? 0 : 1;
   if (r.ok) io.out(`  ${ui.blue(SYM.tool)} ${model} ${SYM.working} ${ui.green(`${SYM.ok} replied in ${seconds(r.latencyMs)}`)}\n`);
-  else io.out(`  ${ui.blue(SYM.tool)} ${model} ${SYM.working} ${ui.red(`${SYM.fail} failed`)} ${ui.grey(str(r.error))}\n`);
+  else io.out(`  ${ui.blue(SYM.tool)} ${model} ${SYM.working} ${ui.red(`${SYM.fail} ${words('models.testFailed', 'cli')}`)} ${ui.grey(str(r.error))}\n`);
   return r.ok ? 0 : 1;
 }
 
@@ -136,7 +129,7 @@ async function setRole(ctx: Ctx): Promise<number> {
   // S2-58: the server's refusal and words (spec), checked first so nothing is sent
   const noClear = none ? roleClearRefusal(k, { [k]: current }) : null;
   if (noClear) { io.err(`${ui.fail(noClear)} ${ui.grey('(aka models)')}\n`); return 1; }
-  if ((none ? null : ref) === (current || null)) { io.out(`  ${ui.grey(`${role === 'default' ? 'Default' : role === 'builder' ? 'Builder' : 'Embedding'} model is already ${current ?? 'not set'}.`)}\n`); return 0; }
+  if ((none ? null : ref) === (current || null)) { io.out(`  ${ui.grey(`${words(`models.role.${k}`, 'cli')} model is already ${current ?? words('models.notSet', 'cli')}.`)}\n`); return 0; }
   if (!none) {
     const live = await checks(c, v);
     const offered = roleChoices(v.providers ?? [], Object.fromEntries(Object.entries(live).map(([id, x]) => [id, x.models])));
@@ -162,8 +155,7 @@ async function remove(ctx: Ctx): Promise<number> {
   if (!ctx.flags.yes) {
     // the console's confirm, as y/N
     io.out(`  ${removeProviderQuestion(id)}\n`);
-    const a = ((await io.ask(`  ${ui.needs('Remove?')} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-    if (a !== 'y' && a !== 'yes') { io.out(`  ${ui.grey('Not removed.')}\n`); return 1; }
+    if (!(await confirm(ctx, 'Remove?', { no: 'Not removed.' }))) return 1;
   }
   let w;
   try { w = await removeProvider(c, id); } catch (e) { return failed(ctx, e); }

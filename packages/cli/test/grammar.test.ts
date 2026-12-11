@@ -57,6 +57,8 @@ describe('the grammar', () => {
     expect(t('inbox approve 42')).toEqual(['approve', '42']);
     expect(t('deploy all production')).toEqual(['deploy', 'all', 'production']);
     expect(t('golive')).toEqual(['golive']);
+    expect(t('golive publish dev')).toEqual(['golive', 'publish', 'dev']);
+    expect(t('golive unpublish dev')).toEqual(['golive', 'unpublish', 'dev']);
   });
 
   it('refuses the old forms with the new one', () => {

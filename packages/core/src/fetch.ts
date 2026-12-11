@@ -8,7 +8,7 @@ export { AgentKubeApp, type FileRef, type PendingApproval, type RunOptions, type
 // conversations: start, read (transcript), list, follow; their files
 export { createConversation, getConversation, getFile, getBytes, conversationEvents, EVENTS_RETRY_MS, sendWithFiles, type SessionView, type SessionSettings, type Upload } from './api-chat.js';
 export { conversation, conversations, type ConversationSummary, type ConversationView, type ConversationDerived, type ConversationRow, type ConversationPerson } from './api-conversations.js';
-export { conversationFileList, type ConversationFileEntry, type DeleteUnsavedView } from './api-conversation-files.js';
+export { conversationFileList, conversationZip, type ConversationFileEntry, type DeleteUnsavedView } from './api-conversation-files.js';
 // the Inbox (`as`: the deciding person's email); deciding is AgentKubeApp.decide
 export { inboxList, inboxItem, INBOX_FILTERS, isInboxFilter, type InboxFilter, type InboxItemInfo, type InboxItemDetail, type InboxListInfo, type InboxCountsInfo, type InboxThreadInfo, type InboxFileInfo } from './api-inbox.js';
 // agents: AgentKubeApp.agents lists them; one agent's parsed file

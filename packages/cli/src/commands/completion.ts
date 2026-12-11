@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import nodePath from 'node:path';
-import { AgentKubeApp, configDir, configSessionStore, loadKey, readConfig, resolveBase } from '@agentkubeapp/core';
+import { configDir, readConfig, resolveBase } from '@agentkubeapp/core';
+import { cliSdk } from './context.js';
 import { COMMANDS, type CommandInfo } from '../commands.js';
 import type { Io } from '../cli.js';
 import type { Ui } from '../ui/index.js';
@@ -150,7 +151,7 @@ export function liveLookup(io: Pick<Io, 'env' | 'fetch'>, words: string[], now =
         const c = JSON.parse(readFileSync(file, 'utf8')) as { at: number; names: string[] };
         if (now() - c.at < CACHE_MS && Array.isArray(c.names)) return c.names;
       } catch { /* none yet */ }
-      const api = new AgentKubeApp({ channel: 'cli', base, token: cfg.token, privateKey: loadKey(dir), project, fetch: io.fetch, session: configSessionStore(dir) });
+      const api = cliSdk({ dir, base, cfg, project, fetch: io.fetch });
       const call = kind === 'agent'
         ? api.agents().then((l) => l.map((a) => String(a.name ?? '')))
         : api.projects().then((r) => (r.projects ?? []).map((p) => String(p.slug ?? p.name ?? '')));

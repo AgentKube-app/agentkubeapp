@@ -9,7 +9,7 @@
 // Every check, refusal and word is the server's (`line`, `organization` on GET /api/projects/:slug/repo); the CLI asks the
 // console's question before a move and sends the console's requests.
 import { connectProjectRepo, disconnectProjectRepo, projectRepo, projectRepoChoices, type OrgGitHubLine, type ProjectRepoStatus, type RepoChoice } from '@agentkubeapp/core';
-import { client, fields, json, str, type Ctx } from './context.js';
+import { client, confirm, fields, json, str, type Ctx } from './context.js';
 
 /** The console's page for a project's repository (the default project keeps today's URLs). */
 export const projectRepoPage = (base: string, slug: string) => `${base}${slug === 'default' ? '' : `/p/${encodeURIComponent(slug)}`}/project-repository`;
@@ -34,13 +34,6 @@ function statusText(ctx: Ctx, slug: string, s: ProjectRepoStatus): string {
     ...(s.organization ? [['Organization', orgText(s.organization)] as [string, string]] : []),
   ]);
   return out;
-}
-
-/** Answered y/yes, or --yes. */
-async function confirmed(ctx: Ctx, question: string): Promise<boolean> {
-  if (ctx.flags.yes) return true;
-  const a = ((await ctx.io.ask(`  ${ctx.ui.needs(question)} ${ctx.ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-  return a === 'y' || a === 'yes';
 }
 
 export async function projectRepository(ctx: Ctx, slug: string, sub: string, args: string[]): Promise<number> {
@@ -101,7 +94,7 @@ export async function projectRepository(ctx: Ctx, slug: string, sub: string, arg
     }
     const branch = (ctx.flags.branch ?? '').trim() || pick.branch || 'main';
     io.out(`  ${ui.grey("The project's agents, skills, tools, knowledge, tests and files move into the repository in one commit; the organization repository keeps a pointer.")}\n`);
-    if (!(await confirmed(ctx, `Connect ${pick.owner}/${pick.repo}@${branch} and move the files?`))) { io.out(`  ${ui.grey('Not connected.')}\n`); return 1; }
+    if (!(await confirm(ctx, `Connect ${pick.owner}/${pick.repo}@${branch} and move the files?`, { no: 'Not connected.' }))) return 1;
     const r = await connectProjectRepo(c, s.project, { github: { owner: str(pick.owner), repo: str(pick.repo), branch } });
     if (json(ctx, r)) return 0;
     io.out(`  ${ui.ok(`Connected ${ui.white(str(r.label))}`)}${r.moved ? ` ${ui.grey(`· ${r.moved.files} files moved`)}` : ''}\n`);
@@ -117,7 +110,7 @@ export async function projectRepository(ctx: Ctx, slug: string, sub: string, arg
     if (s.line?.disconnect && !s.line.disconnect.allowed) { io.err(`${ui.fail(s.line.disconnect.title)}\n`); return 1; }
     const q = s.line?.disconnect?.question;
     // the console's question (Disconnect); a pointer set by configuration has no Disconnect: the server says where to change it
-    if (q && !(await confirmed(ctx, q))) { io.out(`  ${ui.grey('Not disconnected.')}\n`); return 1; }
+    if (q && !(await confirm(ctx, q, { no: 'Not disconnected.' }))) return 1;
     const r = await disconnectProjectRepo(c, s.project);
     if (json(ctx, r)) return 0;
     io.out(`  ${ui.ok(`Disconnected ${ui.white(str(s.label))}`)}${r.moved ? ` ${ui.grey(`· ${r.moved.files} files moved back`)}` : ''}\n`);
@@ -165,10 +158,10 @@ async function connectRepository(ctx: Ctx, slug: string, target: string | undefi
     if (!pick) throw ctx.usage(`No folder ${target ?? ''} in the list.`.replace('  ', ' '));
     body = { dir: pick.dir ?? pick.id };
     io.out(`  ${ui.grey("The project's agents, skills, tools, knowledge, tests and files move into the repository in one commit; the organization repository keeps a pointer.")}\n`);
-    if (!(await confirmed(ctx, `Connect ${pick.label} and move the files?`))) { io.out(`  ${ui.grey('Not connected.')}\n`); return 1; }
+    if (!(await confirm(ctx, `Connect ${pick.label} and move the files?`, { no: 'Not connected.' }))) return 1;
   } else {
     if (target) throw ctx.usage('Usage: aka project <name> connect repository [--yes] (this deployment keeps the folder itself)');
-    if (!(await confirmed(ctx, `${label}?`))) { io.out(`  ${ui.grey('Not connected.')}\n`); return 1; }
+    if (!(await confirm(ctx, `${label}?`, { no: 'Not connected.' }))) return 1;
   }
   const r = await connectProjectRepo(c, s.project, body);
   if (json(ctx, r)) return 0;

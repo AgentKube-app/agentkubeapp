@@ -2,6 +2,7 @@
 // one place, so the console and the `aka gallery` / `aka publish` commands say the same things. The rules (signatures,
 // roles, names, who approves) stay the server's; nothing here decides anything.
 import { parseAgent } from './parse.js';
+import { words } from './words.js';
 
 /** Who sees a published template (spec-cloud's CATALOG_SCOPE_LABELS reads these). */
 export type GalleryScope = 'org' | 'global';
@@ -80,7 +81,7 @@ export const galleryCreateTitle = (title: string) => `Create “${title}” in t
 export const galleryUseTitle = (agent: string) => `Create this agent · copies ${agent} and its tools into this project`;
 export const galleryBindsText = (tool: string) => `binds to this workspace’s own tool ${tool}: check it does what the template expects`;
 export const GALLERY_NOT_HERE = 'not in this workspace';
-export const GALLERY_SECRET_NOT_CHECKED = 'not checked (no gateway connected)';
+export const GALLERY_SECRET_NOT_CHECKED = words('gallery.secretNotChecked', 'console');
 export const GALLERY_TEAMS_NOTE = '(add these teams in Inbox › Teams)';
 
 // ---- hand-offs and setup notes (template format v2) ----------------------------------------------------------------------

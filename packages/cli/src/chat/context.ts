@@ -1,6 +1,7 @@
 // `/context` (cli-look-and-feel.md §9.6): what the model sees, by section, and what the conversation cost so far.
-import { NO_PRICE, costText, hitText, savedText, type ContextReport } from '@agentkubeapp/core';
+import { NO_PRICE, costText, hitText, savedText, words, type ContextReport } from '@agentkubeapp/core';
 import { padEnd, truncate, type Ui } from '../ui/index.js';
+import { plural } from '../commands/context.js';
 
 /** `1.7k` above 999 characters. */
 export const chars = (n: number) => (n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`);
@@ -16,7 +17,7 @@ export function contextLines(ui: Ui, r: ContextReport): string[] {
     .filter((s) => s.items > 0 || s.name === 'Transcript')
     .map((s) => {
       const noun = NOUNS[s.name];
-      const what = noun ? `${s.items} ${s.items === 1 ? noun[0] : noun[1]}` : (s.detail ?? []).filter(Boolean).join(', ') || `${s.items} item${s.items === 1 ? '' : 's'}`;
+      const what = noun ? plural(s.items, noun[0], noun[1]) : (s.detail ?? []).filter(Boolean).join(', ') || plural(s.items, 'item');
       return { label: s.name, what: truncate(what, 40), size: `${chars(s.chars)} chars` };
     });
   const wl = Math.max(11, ...rows.map((x) => x.label.length)) + 2;
@@ -30,8 +31,8 @@ export function contextLines(ui: Ui, r: ContextReport): string[] {
   const x = t ? { ...t, hitRate: u!.cacheHitRate || 0, saved: u!.saved ?? Math.max(0, (t.noCache ?? 0) - (t.cost ?? 0)), savedRate: u!.savedRate ?? ((t.noCache ?? 0) > 0 ? Math.max(0, (t.noCache ?? 0) - (t.cost ?? 0)) / (t.noCache ?? 0) : 0) } : null;
   const cost = t && t.calls && x
     // capability 12: the total is the server's (`totals.tokens`); a runtime from before it gets the same sum here
-    ? `${t.calls} call${t.calls === 1 ? '' : 's'} · ${(t.tokens ?? t.input + t.cacheRead + t.cacheWrite + t.output).toLocaleString('en-US')} tokens (${t.cacheRead.toLocaleString('en-US')} cached) · ${costText(x)} · cache ${hitText(x)}${costText(x) === NO_PRICE ? '' : ` · saved ${savedText(x)}`}`
-    : 'no model calls yet';
-  out.push(`  ${padEnd(ui.grey('Cost so far'), wl)}${cost}`);
+    ? `${plural(t.calls, 'call')} · ${(t.tokens ?? t.input + t.cacheRead + t.cacheWrite + t.output).toLocaleString('en-US')} tokens (${t.cacheRead.toLocaleString('en-US')} cached) · ${costText(x)} · cache ${hitText(x)}${costText(x) === NO_PRICE ? '' : ` · saved ${savedText(x)}`}`
+    : words('chat.costNone', 'cli');
+  out.push(`  ${padEnd(ui.grey(words('chat.costLabel', 'cli')), wl)}${cost}`);
   return out;
 }

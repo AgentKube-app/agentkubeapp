@@ -3,6 +3,9 @@ import { nextLine, table, titleLine } from '../ui/layout.js';
 import { form } from '../grammar.js';
 import type { Ui } from '../ui/index.js';
 import { fields, json, plural, rows, str, when, type Ctx } from './context.js';
+import { updateProject, words, type ProjectPatch } from '@agentkubeapp/core';
+import { usageOf } from '../commands.js';
+import { client, failed } from './context.js';
 
 /** Capability 6: where a project's files are kept, from the server's pointers (`repository`), not the project.yaml `repo:`
  *  text. Empty: kept in the organization repository (or an older server that does not say). */
@@ -35,5 +38,32 @@ export async function projects(ctx: Ctx): Promise<number> {
   ctx.io.out(`${titleLine(ui, 'Projects', r.projects.length)}\n\n${table(ui, [{ head: 'PROJECT', style: ui.white }, { head: 'AGENTS', style: ui.grey }, { head: 'TYPE', style: ui.grey }, { head: 'WHERE FILES ARE KEPT' }],
     r.projects.map((p) => [`${str(p.slug ?? p.name)}${p.slug === r.default || p.default === true ? ' (default)' : ''}`, Array.isArray(p.agents) ? String(p.agents.length) : '', str(p.type), ownRepo(p) ? `repo ${ownRepo(p)}` : 'your workspace'])).join('\n')}\n`);
   ctx.io.out(`\n${nextLine(ui, ['Open one', 'aka project <name>'], ['New', form.newProject()])}\n`);
+  return 0;
+}
+
+// ---- step 3C: `aka project <name> set` (PATCH /api/projects/:slug, as the console's client sends it) ----------------
+/** `a,b` → ['a', 'b']; `none` → []. */
+const listOf = (v: string) => (v.trim().toLowerCase() === 'none' ? [] : v.split(',').map((x) => x.trim()).filter(Boolean));
+
+/** A project's settings: only what the flags name changes; every check and refusal is the server's (Team write on the
+ *  project, the project types, an agent another project lists). */
+export async function projectSetCommand(ctx: Ctx, slug: string, args: string[]): Promise<number> {
+  const USAGE = usageOf('project set');
+  if (args.length) throw ctx.usage(USAGE);
+  const f = ctx.flags;
+  if (f.approval !== undefined && f.approval !== 'on' && f.approval !== 'off') throw ctx.usage(`${words('projectEdit.approvalOnOff', 'cli')} ${USAGE}`);
+  const patch: ProjectPatch = {
+    ...(f.name !== undefined ? { name: f.name.trim() } : {}),
+    ...(f.type !== undefined ? { type: f.type.trim() } : {}),
+    ...(f.approval !== undefined ? { requireApproval: f.approval === 'on' } : {}),
+    ...(f.environments !== undefined ? { environments: listOf(f.environments) } : {}),
+    ...(f.agents !== undefined ? { agents: listOf(f.agents) } : {}),
+  };
+  if (!Object.keys(patch).length) throw ctx.usage(`${words('projectEdit.nothing', 'cli')} ${USAGE}`);
+  let r;
+  try { r = await updateProject(client(ctx), slug, patch); } catch (e) { return failed(ctx, e); }
+  if (json(ctx, r)) return 0;
+  const p = r.project ?? {};
+  ctx.io.out(`  ${ctx.ui.ok(words('projectEdit.saved', 'cli', { slug: str(p.slug) || slug }))}\n${projectSummary(ctx.ui, p)}`);
   return 0;
 }

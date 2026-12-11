@@ -16,6 +16,9 @@ export {
   gatewayPackages, gatewayPackageRemove, gatewayDependencies, gatewaySbom,
   DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, installedAlertText, installedAlertTextFor, gatewayNameText,
   heldRowText, heldWhat, type HeldAdvisory,
+  gatewayTags, saveGatewayTags, GATEWAYS_FILE, ENVIRONMENT_TAG, PROJECT_TAG, GATEWAY_TAGS_WORDS, parseGatewaysFile, serializeGatewaysFile, changeGatewayTags, parseTagArgs, tagsLine, gatewayDisplayName,
+  environmentGateway, taggedEnvironments, APPROVAL_TAG, needsApproval,
+  type GatewaysFile, type GatewayTagEntry,
   type GatewayInstalled, type GatewayInstalledRow, type GatewayInstalledPackage,
   type GatewayPairImage, type GatewayPairing, type GatewaySandbox, type GatewayStatus, type GatewayTool, type GatewayView,
   type GatewayInstall, type GatewayInstallOption, type GatewayAllowed, type GatewayPairParams, type GatewaySecrets, type GatewaySecretKey,
@@ -25,6 +28,8 @@ export * from './api-chat.js';
 export { APP_PREVIEW_WORDS, appPreviewRunArgs, conversationAppPreview, latestAppPreview, type AppPreview } from '@agentkubeapp/spec';
 // Download all (.zip): made on the spot from the conversation's files, folders kept; never saved
 export { DOWNLOAD_ALL_ZIP, conversationZipName } from '@agentkubeapp/spec';
+// W2 (agents, chat, files): the words the CLI shows as the console does
+export { DELETED_CONVERSATION, CONVERSATION_DATE_WORDS } from '@agentkubeapp/spec';
 // the service state words and the needs-attention rule, the same the console's Services panel uses
 export { SERVICE_STATE_LABEL, servicesNeedingAttention } from '@agentkubeapp/spec';
 // the gateway's names (image, container, volume, words), one source for the CLI and the console
@@ -66,7 +71,7 @@ export {
 export { agentDetail, deleteAgent, agentPackages, removeAgentPackages, type AgentAccess, AGENT_ACCESS_DEFAULT, AGENT_ACCESS_LABELS, agentAccessOf, AGENT_ACCESS_VALUES, AGENT_ACCESS_MEANING, type AgentAccessRule, agentAccessRuleOf, agentAccessText, type AgentDetail, type AgentTarget, type AgentLastChange, type AgentDeleteView, type AgentDeleted, type AgentToolPackages, type AgentPackagesView } from './api-agents.js';
 export { agentSteps, saveAgentSteps, agentKnowledge, attachAgentKnowledge, detachAgentKnowledge, type AgentStepsView, type StepCard, type AgentConfigWrite, type KnowledgeRow, type AgentKnowledgeView } from './api-agent-config.js';
 export { conversation, conversations, conversationRows, deleteConversation, type ConversationSummary, type ConversationView, type ConversationRow, type ConversationPerson, type ConversationDerived, type ConversationFilters, type ConversationRowsView } from './api-conversations.js';
-export { conversationFileList, deleteUnsavedFiles, saveConversationFile, viewConversationFile, type ConversationFileEntry, type DeleteUnsavedView, type ViewAnswer } from './api-conversation-files.js';
+export { conversationFileList, conversationZip, deleteUnsavedFiles, saveConversationFile, viewConversationFile, type ConversationFileEntry, type DeleteUnsavedView, type ViewAnswer } from './api-conversation-files.js';
 export { handoffTeams, saveHandoffTeam, removeHandoffTeam, type HandoffTeam, type HandoffTeamInput, type HandoffTeamsView, type HandoffTeamWrite, type TeamsDiagnostic } from './api-teams.js';
 export { teamMembers, setTeamMembers, changeTeamMembers, syncTeams, type TeamMembers, type TeamMembersWrite, type TeamSyncAnswer } from './api-teams.js';
 export { ssoSettings, setSso, removeSso, testSso, ssoGroups, addSsoGroup, removeSsoGroup, searchSsoGroups, type SsoGroupSearch, type SsoView, type SsoInput, type SsoTest, type SsoGroups } from './api-account.js';
@@ -79,7 +84,10 @@ export {
 export {
   monitorSummary, monitorOrganization, healthView, servicesReport, MONITOR_COSTS_NOTE, MONITOR_TITLE, MONITOR_ORG_TITLE, MONITOR_WINDOWS, MONITOR_WINDOW_ERROR, DEFAULT_MONITOR_WINDOW, parseMonitorWindow, monitorWindowLabel, monitorCostsNote, monitorTitle, type MonitorWindow, COST_ESTIMATE_NOTE, BUILDER_ROW_KEY, popoverCostLines, costText, hitText, savedText, NO_PRICE, allUnpriced, SAVED_LABEL,
   type MonitorSummaryInfo, type MonitorModelRowInfo, type MonitorOrgInfo, type HealthViewInfo, type ServiceInfo,
+  monitorStats, environmentStats, type AgentStatsInfo, type EnvironmentStatsInfo,
 } from './api-monitor.js';
+export { featureFlags, featureRows, type FeaturesInfo } from './api-features.js';
+export { money } from '@agentkubeapp/spec'; // Monitor's dollars to the cent, one place
 export {
   knowledgeJob, knowledgeSources, testKnowledge, uploadKnowledge, addKnowledgeSource, updateKnowledgeSource, removeKnowledgeSource, indexKnowledgeSource, indexAllKnowledge, knowledgeCheck,
   type IndexJob, type KnowledgeSourceInfo, type Passage, type KnowledgeList, type KnowledgeCheckRow,
@@ -87,17 +95,18 @@ export {
 export { agentMemory, memoryProposal, memoryOverview, decideMemoryProposals, type MemoryView, type MemoryOverview, type MemoryDecideAll } from './api-memory.js';
 export { agentSchedules, pauseAgentSchedule, type ScheduleAllowed, type ScheduleInfo, type ScheduleRunInfo, type SchedulesView, type SchedulePaused } from './api-schedules.js';
 export {
-  INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, INBOX_APPROVAL_WAIT, inboxApprovalWaitText, INBOX_APPROVAL_QUEUED, inboxList, inboxItem, readInboxItem, pickInboxItem, replyInboxItem, handBackInboxItem, closeInboxItem,
+  INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, INBOX_APPROVAL_WAIT, inboxApprovalWaitText, INBOX_APPROVAL_QUEUED, inboxList, inboxItem, readInboxItem, pickInboxItem, replyInboxItem, handBackInboxItem, closeInboxItem, decideInboxItem,
   type InboxFilter, type InboxItemInfo, type InboxCountsInfo, type InboxListInfo, type InboxThreadInfo, type InboxFileInfo, type InboxItemDetail,
 } from './api-inbox.js';
 export {
-  environmentsView, defineEnvironment, deployTargets, deployLatest, deployComponents, renderDeploy, goLiveView,
+  environmentsView, defineEnvironment, orgEnvironmentNames, definedEnvironments, orgRuntimes, deleteEnvironment, deployTargets, deployLatest, deployComponents, renderDeploy, goLiveView,
+  readGoLiveText, saveGoLiveText, goLivePath, readGoLiveSettings, goLivePublished, publishGoLive, unpublishGoLive, goLiveCommitMessage, goLiveCliLines, goLiveEnvProblem, GOLIVE_FILE_WORDS, GOLIVE_COMING_SOON, widgetSnippet, hostedPage, snippetAccess, type GoLiveSettings,
   GOLIVE_OFF_ANSWER, goLiveOffText, goLiveSwitchesFor, isProdEnvironment, DEPLOY_OFF_TEXT, type GoLiveSwitchesInfo,
   imageFor, targetCards, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, NO_ENVIRONMENTS_YET_CLI, DEPLOY_FILES_NOTE, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE, slugEnv,
   goLiveFile, WIDGET_CARD_NOTE, HOSTED_PAGE_NOTE, HOSTED_PAGE_ALWAYS_ON, ALLOWED_ORIGINS_NOTE, NO_SNIPPET_ENVIRONMENTS, noSchedulesText, scheduleLine, defaultSnippetEnvironment, hostOf,
   CHANNEL_VENDORS, channelVendor, unknownChannelText,
   type EnvironmentsViewInfo, type EnvAllowed, type EnvAllowedReason, type DeployRenderedInfo, type GoLiveViewInfo, type DeployTargetInfo, type EnvRow, type TargetCard, type GoLiveAgentView,
-  type DefinedEnvironments, type EnvironmentDefinition,
+  type DefinedEnvironments, type EnvironmentDefinition, type RuntimeInfo,
 } from './api-deploy.js';
 export {
   galleryTemplates, gallerySnapshot, galleryCreate, gallerySubmit, galleryReplaces, galleryUnpublish, galleryHide, galleryShow, galleryPackage, galleryImport, type GalleryImportView,
@@ -125,6 +134,23 @@ import { configSessionStore, loadKey, readConfig, resolveBase } from './config.j
 /** The SDK signed in as the CLI is: the token, key and base from ~/.agentkubeapp/ (or AGENTKUBEAPP_HOME). */
 export function fromConfig(o: { base?: string; project?: string; dir?: string } = {}): AgentKubeApp {
   const cfg = o.dir ? readConfig(o.dir) : readConfig();
-  return new AgentKubeApp({ base: resolveBase({ flag: o.base, config: cfg }), token: cfg.token, privateKey: o.dir ? loadKey(o.dir) : loadKey(), project: o.project, session: o.dir ? configSessionStore(o.dir) : configSessionStore() });
+  return new AgentKubeApp({ base: resolveBase({ flag: o.base, config: cfg }), token: cfg.token, privateKey: o.dir ? loadKey(o.dir) : loadKey(), project: o.project, session: o.dir ? configSessionStore(o.dir) : configSessionStore(), org: cfg.org });
 }
 export { setupSteps, providersWithSteps, ssoRedirectUri, SSO_SETUP_STEPS, SSO_PROVIDER_NAMES, type SetupStep, type SsoProviderId } from '@agentkubeapp/spec';
+// The words file: every message, read with words(key, 'sdk' | 'cli', vars?), so the CLI and the SDK say what
+// the console says from one place.
+export { words, wordPlaceholders, WORDS, WORD_SECTIONS, type WordEntry, type WordKey, type WordSurface, type WordVars } from '@agentkubeapp/spec';
+// Step 3B: conversation reset, Inbox item files, add a skill (archiveBuilderSession is api-chat.ts's, exported above)
+export { resetConversation } from './api-conversations.js';
+export { inboxFiles } from './api-inbox.js';
+export { addSkill } from './api-tools.js';
+// ---- block: s3c ----
+// Step 3C: owner recovery, organization settings, file keep days, project edit, the sandbox settings, cloud accounts add and
+// remove, Gallery submissions review.
+export { recoverOwner, endRecovery, recoveryContacts, setRecoveryContacts } from './api-policy.js';
+export { saveOrg, setFilesKeepDays } from './api-account.js';
+export { updateProject, type ProjectPatch } from './api-projects.js';
+export { setGatewaySandbox, type GatewaySandboxConfig } from './api-gateway.js';
+export { addCloudAccount, removeCloudAccount, type CloudAccountInput } from './api-cloud-accounts.js';
+export { gallerySubmissions, gallerySubmission, decideGallerySubmission, type GallerySubmissionView, type GalleryFileDiff } from './api-gallery.js';
+// ---- end: s3c ----

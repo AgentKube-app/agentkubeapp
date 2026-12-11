@@ -8,16 +8,16 @@
 //   aka copies take <kind> <name> [--resolve <file>#<n>=org|project,…]   Take org update (conflicts picked first)
 //   aka copies keep <kind> <name>                              Keep mine
 // <kind> is skill, tool or step. Everything is the server's (GET /api/shared, /api/shared/<kind>/<name>/…).
-import { ApiError, COPY_KINDS, copyChanges, copyIntoProject, keepMyCopy, listCopies, takeOrgUpdate, type CopyInfo, type CopyKind, type CopyResolutions } from '@agentkubeapp/core';
-import { client, json, type Ctx } from './context.js';
+import { COPY_KINDS, copyChanges, copyIntoProject, keepMyCopy, listCopies, takeOrgUpdate, type CopyInfo, type CopyKind, type CopyResolutions, words } from '@agentkubeapp/core';
+import { client, failed, json, plural, type Ctx } from './context.js';
 
 const USAGE = 'Usage: aka copies [--agent <agent>] | copies copy|changes|keep <skill|tool|step> <name> | copies take <skill|tool|step> <name> [--resolve <file>#<n>=org|project,…]';
 const SIGN: Record<string, string> = { same: ' ', 'org-add': '+', 'org-del': '-', project: '~', 'conflict-project': '<', 'conflict-org': '>' };
 
 /** The CopyLine's words. */
 export function copyLine(c: CopyInfo): string {
-  const from = c.origin?.short ? `Copied from org · commit ${c.origin.short}` : c.origin ? 'Copied from org' : 'Copy of the org\'s (origin not recorded)';
-  return [from, c.edited ? 'edited in this project' : 'up to date', ...(c.behind ? ['Update available'] : []), ...(c.orgGone ? ['removed from org'] : [])].join(' · ');
+  const from = c.origin?.short ? words('copies.fromCommit', 'cli', { commit: c.origin.short }) : c.origin ? words('copies.from', 'cli') : words('copies.originUnknown', 'cli');
+  return [from, words(c.edited ? 'copies.edited' : 'copies.upToDate', 'cli'), ...(c.behind ? [words('copies.updateAvailable', 'cli')] : []), ...(c.orgGone ? [words('copies.removedFromOrg', 'cli')] : [])].join(' · ');
 }
 
 /** `--resolve a.md#0=org,b.md#1=project`: the conflicts' choices (the panel's Keep this project's / Use the org's). */
@@ -29,12 +29,6 @@ function resolutionsOf(v: string | undefined): CopyResolutions | null {
     (out[m[1]] ??= {})[m[2]] = m[3] as 'org' | 'project';
   }
   return out;
-}
-
-function failed(ctx: Ctx, e: unknown): number {
-  if (!(e instanceof ApiError) || e.status === 401) throw e;
-  ctx.io.err(`${ctx.ui.fail(e.message)}\n`);
-  return 1;
 }
 
 export async function copies(ctx: Ctx): Promise<number> {
@@ -62,7 +56,7 @@ export async function copies(ctx: Ctx): Promise<number> {
     if (sub === 'changes') {
       const r = await copyChanges(c, k, name);
       if (json(ctx, r)) return 0;
-      io.out(`  ${ui.white(`${k} ${name}`)}  ${ui.grey(`${r.mode} · ${r.conflicts} conflict${r.conflicts === 1 ? '' : 's'}`)}\n`);
+      io.out(`  ${ui.white(`${k} ${name}`)}  ${ui.grey(`${r.mode} · ${plural(r.conflicts, 'conflict')}`)}\n`);
       if (r.note) io.out(`  ${ui.needs(r.note)}\n`);
       for (const f of r.files) {
         if (f.status === 'same') continue;

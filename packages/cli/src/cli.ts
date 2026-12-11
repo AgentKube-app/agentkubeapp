@@ -6,16 +6,20 @@ import { nextLine, table, titleLine, type TableColumn } from './ui/layout.js';
 import { readFileSync, statSync } from 'node:fs';
 import nodePath from 'node:path';
 import {
-  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, callbackListenOf, builderSessionKey, channelVendor, clearToken, configDir, configSessionStore, healthView, servicesReport, SERVICE_STATE_LABEL, servicesNeedingAttention, inboxApprovalWaitText, loadKey, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig,
+  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, callbackListenOf, builderSessionKey, channelVendor, clearToken, configDir, healthView, inboxList, servicesReport, SERVICE_STATE_LABEL, servicesNeedingAttention, inboxApprovalWaitText, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig, words,
   type BuilderBlock, type BuilderSessionInfo, type PendingApproval, type StreamEvent,
+  // the words file (words.ts) under another name: `words` here is the command's words
+  words as wordText,
+  // step 3B: the builder's New conversation (`edit --new`, `/new`) keeps the last chat on the runtime first
+  archiveBuilderSession,
 } from '@agentkubeapp/core';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command, exampleLines, helpLabel, usageOf } from './commands.js';
-import { gateway } from './commands/gateway.js';
-import { projectSummary } from './commands/projects.js';
+import { GATEWAY_FLAGS } from './commands/gateway.js';
+import { projectSetCommand, projectSummary } from './commands/projects.js';
 import { connectGitHub, projectRepository } from './commands/repository.js';
 import { projectRequirementsCommand } from './commands/requirements.js';
 import { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit, runAreaCommand } from './commands/index.js';
-import { lastChangeText } from './commands/context.js';
+import { UsageError, cliSdk, lastChangeText, nearest, plural } from './commands/context.js';
 import { deliverFiles } from './chat/files.js';
 import { SYM, cliVersion, header, headerLine, lineWrapper, makeUi, markdownStream, padEnd, renderMarkdown, spinner, visibleWidth, wordWrap, type HeaderInfo, type MarkdownStream, type Ui, type WordWrap } from './ui/index.js';
 import { chatScreen } from './chat/chat.js';
@@ -104,6 +108,8 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   unverified?: boolean; 'accept-unverified'?: boolean;
   /** capability 26: `aka monitor` (the organization's view; the By project and By model tables). */
   org?: boolean; 'by-project'?: boolean; 'by-model'?: boolean;
+  /** step 3A: `aka monitor --by-environment` (per environment) and `aka monitor --stats` (counted conversations per agent). */
+  'by-environment'?: boolean; stats?: boolean;
   /** S2-110: `aka new project --no-agent` (the console's First agent unticked). */
   'no-agent'?: boolean;
   /** step 2 (S2-86): `aka monitor --window 7d|30d|90d|all`. */
@@ -122,13 +128,24 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   sso?: string; provider?: string; tenant?: string; issuer?: string; 'client-id'?: string; 'client-secret-file'?: string; domains?: string;
   require?: string; join?: string; 'default-role'?: string; 'groups-claim'?: string; team?: string;
   /** G5: `aka teams bot set --app-id <guid> [--tenant <guid>]` (the Teams bot's settings; its password is asked). */
-  'app-id'?: string }
+  'app-id'?: string;
+  /** Go live's rows: `aka golive publish <env> --hosted-page on|off` (the row's Hosted chat page switch). */
+  'hosted-page'?: string;
+  /** `aka gateway …` (commands/gateway.ts): install's image, local image, container, volume and network; logs' --tail and
+   *  --follow; tag's --remove; install's seccomp sandbox; packages' SBOM. */
+  image?: string; 'image-tag'?: string; volume?: string; network?: string; tail?: string; remove?: string; follow?: boolean;
+  sandbox?: boolean; 'no-sandbox'?: boolean; sbom?: boolean;
+  /** Step 3B: `aka agent <name> edit --new` (the console's New conversation on Build). */
+  new?: boolean;
+  /** Step 3C: `aka gallery approve|reject --note`; `aka project <name> set --approval on|off --environments --agents`;
+   *  `aka cloud-accounts add --region --secret-ref` (its --status is the one above). */
+  note?: string; approval?: string; environments?: string; agents?: string; region?: string; 'secret-ref'?: string }
 const VALUE_FLAGS = new Set(['sso', 'provider', 'tenant', 'issuer', 'client-id', 'client-secret-file', 'domains', 'require', 'join', 'default-role', 'groups-claim', 'team', 'base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
   'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'expires', 'ttl', 'audience', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve', 'readme', 'readme-file',
-  'events', 'endpoint', 'state', 'event', 'limit', 'app-id']);
-const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now']);
+  'events', 'endpoint', 'state', 'event', 'limit', 'app-id', 'hosted-page', 'note', 'approval', 'environments', 'agents', 'region', 'secret-ref']);
+const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats']);
 
-export function parseArgs(argv: string[]): { words: string[]; flags: Flags } {
+export function parseArgs(argv: string[], known: { value: ReadonlySet<string>; bool: ReadonlySet<string> } = { value: VALUE_FLAGS, bool: BOOL_FLAGS }): { words: string[]; flags: Flags } {
   const words: string[] = []; const flags: Flags = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -138,19 +155,18 @@ export function parseArgs(argv: string[]): { words: string[]; flags: Flags } {
     const m = /^--([a-z-]+)(?:=(.*))?$/.exec(a);
     if (!m) { words.push(a); continue; }
     const [, name, inline] = m;
-    if (VALUE_FLAGS.has(name)) {
+    if (known.value.has(name)) {
       const v = inline ?? argv[++i];
       if (v === undefined) throw new UsageError(`--${name} needs a value`);
       (flags as Record<string, unknown>)[name] = v;
-    } else if (BOOL_FLAGS.has(name)) (flags as Record<string, unknown>)[name] = true;
+    } else if (known.bool.has(name)) (flags as Record<string, unknown>)[name] = true;
     else throw new UsageError(`unknown option --${name}`);
   }
   return { words, flags };
 }
 
-class UsageError extends Error {}
 /** Signed out (§22). */
-const signedOut = (ui: Ui) => `You're signed out. Run ${ui.blue('aka login')}`;
+const signedOut = (ui: Ui) => wordText('account.signedOutRun', 'cli', { login: ui.blue('aka login') });
 
 /** `aka help` (§4.3): the commands by group. */
 export function helpText(ui: Ui, inApp = false): string {
@@ -181,15 +197,16 @@ export async function main(argv: string[], io0: Io): Promise<number> {
   // 2-10: `aka --project p gateway status` is `aka gateway status --project p` (the options before the command go with it)
   let at = 0;
   while (at < argv.length && argv[at].startsWith('-')) at += /^--[a-z-]+$/.test(argv[at]) && VALUE_FLAGS.has(argv[at].slice(2)) ? 2 : 1;
-  if (argv[at] === 'gateway') return gateway([...argv.slice(at + 1), ...argv.slice(0, at)], io);
+  // `aka gateway …` takes its own options (the rest are refused), and --sbom prints plain
+  const gatewayLine = argv[at] === 'gateway';
   // the shell completion scripts' hidden helper: candidates for the last word, one per line (never in `aka help`)
   if (argv[0] === '__complete') return completeCommand(argv.slice(1), io0);
   let parsed: ReturnType<typeof parseArgs>;
   const dir = configDir(io.env);
   const cfg = readConfig(dir);
   // `aka config colour off` works as NO_COLOR.
-  const ui0 = makeUi({ tty: io.tty === true, env: cfg.colour === 'off' ? { ...io.env, NO_COLOR: '1' } : io.env, plain: argv.includes('--plain') || argv.includes('--json'), columns: io.columns });
-  try { parsed = parseArgs(argv); } catch (e) { io.err(`${ui0.fail((e as Error).message)}\n`); return 2; }
+  const ui0 = makeUi({ tty: io.tty === true, env: cfg.colour === 'off' ? { ...io.env, NO_COLOR: '1' } : io.env, plain: argv.includes('--plain') || argv.includes('--json') || (gatewayLine && argv.includes('--sbom')), columns: io.columns });
+  try { parsed = gatewayLine ? parseArgs(['gateway', ...argv.slice(at + 1), ...argv.slice(0, at)], GATEWAY_FLAGS) : parseArgs(argv); } catch (e) { io.err(`${ui0.fail((e as Error).message)}\n`); return 2; }
   const { flags } = parsed;
   // `aka --version`: the version alone, for people and scripts (the header shows it too)
   if (flags.version && !parsed.words.length) { io.out(`${cliVersion()}\n`); return 0; }
@@ -198,16 +215,18 @@ export async function main(argv: string[], io0: Io): Promise<number> {
   try { words = translate(parsed.words, FIRST_WORDS); } catch (e) { if (e instanceof GrammarError) { io.err(`${ui0.fail(e.message)}\n`); return 2; } throw e; }
   const ui = ui0;
   const base = resolveBase({ flag: flags.base, env: io.env, config: cfg });
-  const sdk = () => new AgentKubeApp({ channel: 'cli', base, token: cfg.token, privateKey: loadKey(dir), project: flags.project ?? cfg.project, fetch: io.fetch, session: configSessionStore(dir) });
+  const sdk = () => cliSdk({ dir, base, cfg, project: flags.project ?? cfg.project, fetch: io.fetch, org: cfg.org });
   const needSignIn = () => { if (!cfg.token) throw new UsageError(signedOut(ui)); };
   const notYet = (name: string) => { io.err(`${ui.grey(`aka ${name}: ${NOT_AVAILABLE}`)}\n`); return EXIT_NOT_AVAILABLE; };
   const [w0, w1, ...rest] = words;
 
   // A command run from the shell on a terminal starts with the one-line header (§1a); help, signup and login have their own.
-  if (!ui.plain && !io.inApp && w0 && !flags.help && w0 !== 'help' && w0 !== 'signup' && w0 !== 'login') io.out(`${headerLine(ui, cliVersion(), cfg.token ? cfg.org : undefined)}\n\n`);
+  // `aka gateway` alone is its help.
+  if (!ui.plain && !io.inApp && w0 && !flags.help && w0 !== 'help' && w0 !== 'signup' && w0 !== 'login' && !(w0 === 'gateway' && !w1)) io.out(`${headerLine(ui, cliVersion(), cfg.token ? cfg.org : undefined)}\n\n`);
 
   try {
-    if (!w0 || w0 === 'help' || flags.help) {
+    // `aka gateway <sub> --help` is the gateway's own (commands/gateway.ts)
+    if (!w0 || w0 === 'help' || (flags.help && w0 !== 'gateway')) {
       const asked = w0 === 'help' ? [w1, ...rest].filter(Boolean) : words;
       io.out(`${(asked.length && commandHelp(ui, asked)) || helpText(ui, io.inApp === true)}\n`);
       return 0;
@@ -231,7 +250,7 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         const minutes = Math.max(1, Math.round((io.signinTimeoutMs ?? SIGNIN_TIMEOUT_MS) / 60_000));
         const onUrl = (u: string) => {
           io.out(`  ${ui.grey(`If it doesn't open: ${u}`)}\n`);
-          io.out(`  ${ui.grey(`Finish signing ${signup ? 'up' : 'in'} there. Waiting up to ${minutes} minute${minutes > 1 ? 's' : ''}…`)}\n`);
+          io.out(`  ${ui.grey(`Finish signing ${signup ? 'up' : 'in'} there. Waiting up to ${plural(minutes, 'minute')}…`)}\n`);
           // S2-95: said as a condition; the person has not signed up yet, and the browser shows the approval page if it applies
           if (signup) io.out(`\n  ${ui.needs('If your new account waits for approval, the browser says so.')}\n  ${ui.amber(`${SYM.needs} Then run`)} ${ui.blue('aka login')} ${ui.amber("once it's approved. You'll get an email.")}\n`);
         };
@@ -242,7 +261,7 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         return 0;
       }
       case 'logout': {
-        if (!cfg.token) { io.out('  Not signed in.\n'); return 0; }
+        if (!cfg.token) { io.out(`  ${wordText('account.logoutNotSignedIn', 'cli')}\n`); return 0; }
         let revoked = true;
         try { await sdk().revokeToken(); } catch (e) { revoked = false; io.err(`  ${ui.fail(`Could not revoke the token on the server: ${(e as Error).message}`)}\n`); }
         clearToken(dir);
@@ -292,6 +311,8 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         if (rest[0] === 'team') return notYet('project team');
         // capability 6: the project's repository (the console's Project › Project repository)
         if (rest[0] === 'repo' || rest[0] === 'connect' || rest[0] === 'disconnect') return await projectRepository(areaCtx(), w1, rest[0], rest.slice(1));
+        // step 3C: the project's settings (PATCH /api/projects/:slug)
+        if (rest[0] === 'set') return await projectSetCommand(areaCtx(), w1, rest.slice(1));
         if (rest.length) throw new UsageError(`Usage: ${command('project')!.usage}`);
         needSignIn();
         const { project } = await sdk().project(w1);
@@ -349,6 +370,10 @@ export async function main(argv: string[], io0: Io): Promise<number> {
     if (e instanceof UsageError) { io.err(`${ui.fail(e.message)}\n`); return 2; }
     if (e instanceof ApiError && isPlanLimit(e.message, e.body)) { io.err(`${planLimit(ui, e.message)}\n`); return 1; }
     if (e instanceof ApiError && isGatewayOffline(e.message)) { io.err(`${gatewayOffline(ui)}\n`); return 1; }
+    // hosted: an organization without its workspace yet (409 {setup} on GET /api/agents): the server's message, then the
+    // setup address it sent (the console goes there)
+    const setup = e instanceof ApiError && e.status === 409 ? setupAddress(e.body, base) : undefined;
+    if (e instanceof ApiError && setup) { io.err(`${ui.fail(plainMessage(ui, e.message))}\n  ${ui.blue(setup)}\n`); return 1; }
     if (e instanceof ApiError) {
       // 2-10: a refusal (403, 409, 422) is the server's message alone, as the console shows it; other errors keep their status
       io.err(`${ui.fail(e.status === 401 ? signedOut(ui) : isRefusal(e.status) ? plainMessage(ui, e.message) : `Error ${e.status}: ${plainMessage(ui, e.message)}`)}\n`);
@@ -357,6 +382,13 @@ export async function main(argv: string[], io0: Io): Promise<number> {
     io.err(`${ui.fail(plainMessage(ui, (e as Error).message))}\n`);
     return 1;
   }
+}
+
+/** The full setup address of a 409 `{setup: '/welcome'}` answer (a path on the server, as the console follows it). */
+export function setupAddress(body: unknown, base: string): string | undefined {
+  const setup = body && typeof body === 'object' ? (body as { setup?: unknown }).setup : undefined;
+  if (typeof setup !== 'string' || !setup.startsWith('/')) return undefined;
+  try { const u = new URL(setup, base); return u.origin === new URL(base).origin ? u.toString() : undefined; } catch { return undefined; }
 }
 
 /** S2-112 (2-10): on a terminal, a whole printed line longer than its width is broken at spaces (indented as it starts),
@@ -432,7 +464,7 @@ async function status(api: AgentKubeApp, cfg: ReturnType<typeof readConfig>, ui:
   try { row('Environments', (await api.environments()).environments.map((e) => e.name).join(', ') || ui.grey('none')); } catch { row('Environments', ui.grey(NOT_AVAILABLE)); }
   await line('Waiting on you', async () => {
     // capability 14: the server's waiting count (to do only, the console's badge); an older server: as before
-    const l = await api.inbox(cfg.email ?? '');
+    const l = await inboxList(api.client, cfg.email ?? '');
     const n = l.counts?.waiting ?? l.items.filter((i) => i.state !== 'done').length;
     return n ? `${ui.amber(String(n))} ${ui.grey('· aka inbox')}` : ui.grey('0');
   });
@@ -453,7 +485,7 @@ export function describeApproval(ui: Ui, agent: string, a: PendingApproval): str
     ui.needs(`${agent} wants to run ${skills.join(', ') || 'a step'}${a.text ? `: ${a.text}` : ''}`),
     ...a.items.map((i) => {
       const args = Object.entries(i.args ?? {}).map(([k, v]) => `${k}: ${v}`).join(' · ');
-      const extra = i.packages?.length ? `${args ? ' ' : ''}(installs ${i.packages.join(', ')})` : '';
+      const extra = i.packages?.length ? `${args ? ' ' : ''}${words('chat.usesPackages', 'cli', { packages: i.packages.join(', ') })}` : '';
       return args || extra ? ui.needs(`  ${args}${extra}`) : '';
     }).filter(Boolean),
   ];
@@ -475,7 +507,7 @@ export function workerLine(ui: Ui, ev: StreamEvent, names: Map<string, string>):
     const who = names.get(id) ?? 'worker';
     return ev.ok === true ? `${ui.grey(`  ${SYM.tool} worker ${who}`)} ${ui.green(`${SYM.ok} done`)}` : `${ui.grey(`  ${SYM.tool} worker ${who}`)} ${ui.red(`${SYM.fail} failed`)} ${ui.grey(typeof ev.error === 'string' ? ev.error : '')}`;
   }
-  if (ev.type === 'collect' && typeof ev.into === 'string') return ui.grey(`  ${SYM.result} collected ${typeof ev.count === 'number' ? `${ev.count} result${ev.count === 1 ? '' : 's'}` : 'results'} into ${ev.into}`);
+  if (ev.type === 'collect' && typeof ev.into === 'string') return ui.grey(`  ${SYM.result} collected ${typeof ev.count === 'number' ? plural(ev.count, 'result') : 'results'} into ${ev.into}`);
   return '';
 }
 
@@ -546,7 +578,7 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
       // P11 (2-3b): a tool whose own result says it failed ({ ok: false }) is a failure too, and a traceback is cut to its
       // last line (the exception), as the console's tool row does
       const err = actionError(ev);
-      io.out(`${ui.grey(`  ${SYM.tool} ${ev.skill}`)} ${err !== null ? `${ui.red(`${SYM.fail} failed`)}${err ? ` ${ui.grey(err)}` : ''}` : ui.green(SYM.ok)}\n`);
+      io.out(`${ui.grey(`  ${SYM.tool} ${wordText('chat.toolRan', 'cli', { skill: ev.skill })}`)} ${err !== null ? `${ui.red(`${SYM.fail} ${wordText('chat.toolFailed', 'cli')}`)}${err ? ` ${ui.grey(err)}` : ''}` : ui.green(SYM.ok)}\n`);
     } else if (ev.type === 'memory_proposed' && o.memory && typeof ev.id === 'string' && typeof ev.text === 'string') {
       // capability 17 (M3): the console's proposal card ("Wants to remember: …" with Accept / Dismiss) as a line with the
       // two commands; the chat goes on (nothing waits for an answer)
@@ -558,7 +590,7 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
       settle(); endText();
       const line = workerLine(ui, ev, workers);
       if (line) io.out(`${line}\n`);
-    } else if (ev.type === 'stopped') { settle(); endText(); io.out(`${ui.grey('[stopped]')}\n`); }
+    } else if (ev.type === 'stopped') { settle(); endText(); io.out(`${ui.grey(words('chat.stopped', 'cli'))}\n`); }
     else if (ev.type === 'approval_needed' || ev.type === 'done') { settle(); endText(); }
   };
   return Object.assign(fn, { end: () => { settle(); endText(); } });
@@ -567,18 +599,8 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
 /** §22: `No agent called "x". Did you mean y?  (aka agents)`. */
 export async function noSuchAgent(api: AgentKubeApp, ui: Ui, io: Io, name: string): Promise<void> {
   let near: string | undefined;
-  try { near = closest(name, (await api.agents()).map((a) => String(a.name))); } catch { /* the line without a suggestion */ }
+  try { near = nearest(name, (await api.agents()).map((a) => String(a.name))); } catch { /* the line without a suggestion */ }
   io.err(`${ui.fail(`No agent called "${name}".${near ? ` Did you mean ${ui.white(near)}?` : ''}`)}  ${ui.grey('(aka agents)')}\n`);
-}
-function closest(word: string, names: string[]): string | undefined {
-  const d = (a: string, b: string) => {
-    const m = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)] as number[]);
-    for (let j = 1; j <= b.length; j++) m[0][j] = j;
-    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    return m[a.length][b.length];
-  };
-  const best = names.map((n) => ({ n, d: d(word, n) })).sort((x, y) => x.d - y.d)[0];
-  return best && best.d <= Math.max(2, Math.floor(word.length / 3)) ? best.n : undefined;
 }
 
 async function runOnce(api: AgentKubeApp, agent: string, message: string, flags: Flags, ui: Ui, io: Io): Promise<number> {
@@ -670,8 +692,15 @@ function attachedMessage(file: string, ask: string | undefined, cwd: string, ui:
   const name = nodePath.basename(full);
   const text = readFileSync(full, 'utf8').replace(/\r\n/g, '\n');
   const n = text.split('\n').length;
-  io.out(`  ${ui.ok(`Attached ${name} (${n} line${n === 1 ? '' : 's'})`)}\n`);
+  io.out(`  ${ui.ok(`Attached ${name} (${plural(n, 'line')})`)}\n`);
   return `${ask?.trim() || `Build an agent from ${name}.`}\n\n${name}:\n${text}`;
+}
+
+/** Step 3B: the console's New conversation keeps the last builder chat on the runtime (.agentkubeapp/chats/<id>.json) before
+ *  the next starts; best effort, as the console's (a runtime that cannot keep it starts the next one all the same). */
+async function keepBuilderChat(api: AgentKubeApp, id: string, ui: Ui, io: Io): Promise<void> {
+  const r = await archiveBuilderSession(api, id).catch(() => null);
+  if (r?.path) io.out(`  ${ui.grey(wordText('builder.archived', 'cli', { path: r.path }))}\n`);
 }
 
 async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, description: string, flags: Flags, ui: Ui, io: Io, needSignIn: () => void, cmd: 'build' | 'build agent' = 'build'): Promise<number> {
@@ -697,7 +726,10 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
   const memo = builderSessionKey(cfg.org, flags.project ?? cfg.project, name);
   let resumed: BuilderSessionInfo | null = null;
   const savedId = cfg.builderSessions?.[memo];
-  if (savedId) resumed = await api.builderSession(savedId).catch(() => null);
+  // step 3B: `--new`, the console's New conversation: the kept chat is archived on the runtime (best effort, as the
+  // console's), then a new one starts
+  if (savedId && flags.new) await keepBuilderChat(api, savedId, ui, io);
+  else if (savedId) resumed = await api.builderSession(savedId).catch(() => null);
   const id = resumed ? resumed.id : (await api.createBuilderSession(exists ? name : undefined, { surface: 'cli' })).id;
   if (!resumed || savedId !== id) updateConfig({ builderSessions: { ...(cfg.builderSessions ?? {}), [memo]: id } }, dir);
   // A conversation that has spoken before is no longer "new": the agent's name was given in its first message.
@@ -793,9 +825,9 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
     // 2-4 (C6): an organization tool or skill other projects use was copied into this project, not changed: the console's note
     for (const n of r.notices ?? []) if (/ is also used by /.test(n.text)) io.out(`  ${ui.needs(n.text)}\n`);
     if (r.failed.length) io.out(`  ${ui.fail(`Not applied: ${r.failed.join('; ')}.`)} ${ui.grey('Everything else was applied.')}\n`);
-    for (const h of r.held) io.out(`  ${ui.fail(`Not created: ${h.path}`)} ${ui.grey(`· waits for ${h.waitsFor.join(', ')}`)}\n`);
+    for (const h of r.held) io.out(`  ${ui.fail(words('build.notCreated', 'cli', { items: h.path }))} ${ui.grey(`· waits for ${h.waitsFor.join(', ')}`)}\n`);
     if (r.skipped.length) {
-      for (const s of r.skipped) io.out(`  ${ui.fail(`Not created: ${s.path}`)} ${ui.grey(`· ${s.reason}`)}\n`);
+      for (const s of r.skipped) io.out(`  ${ui.fail(words('build.notCreated', 'cli', { items: s.path }))} ${ui.grey(`· ${s.reason}`)}\n`);
       io.out(`  ${ui.grey('The builder was told and is fixing it…')}\n`);
       after = r.followUp ?? null;
     } else if (r.written.length) after = r.carryOn ?? null;
@@ -816,10 +848,11 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
   while (next && next.trim()) {
     // C10: /new starts the builder conversation of this agent over (the console's New conversation)
     if (next.trim() === '/new') {
+      await keepBuilderChat(api, id, ui, io);
       const fresh = (await api.createBuilderSession(exists ? name : undefined, { surface: 'cli' })).id;
       updateConfig({ builderSessions: { ...(readConfig(dir).builderSessions ?? {}), [memo]: fresh } }, dir);
       io.out(`  ${ui.grey('A new builder conversation.')}\n\n`);
-      return build(sdk, name, '', flags, ui, io, () => undefined, cmd);
+      return build(sdk, name, '', { ...flags, new: false }, ui, io, () => undefined, cmd);
     }
     const blocks: BuilderBlock[] = [];
     /** Capability 10: the text of the builder message each block came in (a change's commit message is its first line, as in the console). */
@@ -849,13 +882,13 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
           // The builder's summary of what it will build, played back for confirmation before any file is written.
           const pb = ev.block as { summary?: string; structure?: string; guardrails?: Array<{ text: string; required: boolean }> };
           p.end();
-          if (!spoke) { io.out(`${builderSays}Here's what I'll build:\n`); spoke = true; }
+          if (!spoke) { io.out(`${builderSays}${words('build.planHeading', 'cli')}\n`); spoke = true; }
           io.out(playbackLines(ui, pb));
           // C1/P4: the console's ticks: required ones always kept; suggestions kept by number with the go-ahead
           rails = (pb.guardrails ?? []).filter((g) => g && typeof g.text === 'string' && g.text.trim());
           const sug = rails.filter((g) => !g.required);
           if (rails.length) {
-            io.out(`\n  ${ui.white('Guardrails')}\n${rails.map((g) => (g.required ? `    ${ui.ok(g.text)} ${ui.grey('(required, always kept)')}` : `    ${ui.blue(String(sug.indexOf(g) + 1))} ${g.text}`)).join('\n')}\n`);
+            io.out(`\n  ${ui.white('Guardrails')}\n${rails.map((g) => (g.required ? `    ${ui.ok(g.text)} ${ui.grey(words('build.guardrailRequired', 'cli'))}` : `    ${ui.blue(String(sug.indexOf(g) + 1))} ${g.text}`)).join('\n')}\n`);
           }
           io.out(`\n  ${ui.needs(sug.length ? 'Reply "go ahead" (add the numbers of the guardrails to keep, e.g. go ahead 1 2), or say what to change.' : 'Reply to confirm, or say what to change.')}\n`);
         }
@@ -878,9 +911,9 @@ export async function appHeaderInfo(io: Pick<Io, 'env' | 'fetch'>): Promise<Head
   const dir = configDir(io.env);
   const cfg = readConfig(dir);
   if (!cfg.token) return { kind: 'signed-out', version };
-  const api = new AgentKubeApp({ channel: 'cli', base: resolveBase({ env: io.env, config: cfg }), token: cfg.token, privateKey: loadKey(dir), fetch: io.fetch, session: configSessionStore(dir) });
+  const api = cliSdk({ dir, base: resolveBase({ env: io.env, config: cfg }), cfg, fetch: io.fetch });
   const info: HeaderInfo = { kind: 'welcome', version, name: (cfg.email ?? '').split('@')[0] || 'you', workspace: cfg.org ?? '?' };
-  const [projects, agents, inbox] = await Promise.allSettled([api.projects(), api.agents(), api.inbox(cfg.email ?? '')]);
+  const [projects, agents, inbox] = await Promise.allSettled([api.projects(), api.agents(), inboxList(api.client, cfg.email ?? '')]);
   if (projects.status === 'fulfilled') info.project = projects.value.default ?? String(projects.value.projects[0]?.slug ?? '–');
   if (agents.status === 'fulfilled') info.agents = agents.value.length;
   // capability 14: the server's waiting count (to do only), the same number as the console's badge and aka status
@@ -895,7 +928,7 @@ export function appHeader(ui: Ui, info: HeaderInfo, columns: number): string[] {
 export function appStatus(io: Pick<Io, 'env'>, model?: string): string {
   const cfg = readConfig(configDir(io.env));
   // S2-111 (2-10): the fixed "Cloud mode" goes, as it went from aka status (capability 29)
-  return `${cfg.token ? cfg.org ?? '?' : 'not signed in'}${model ? ` · ${model}` : ''} · / for commands`;
+  return `${cfg.token ? cfg.org ?? '?' : wordText('account.notSignedIn', 'cli')}${model ? ` · ${model}` : ''} · / for commands`;
 }
 
 /** Commands after which the app reads its header again. */

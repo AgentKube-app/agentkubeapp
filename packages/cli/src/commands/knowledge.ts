@@ -2,14 +2,13 @@
 // (Add source), `remove`, `refresh <source>` (a source's Refresh) and `refresh --all` (Index now), `refresh-schedule`
 // (a source's Refresh choice), `test "<question>"` and `check` (Check the setup). Every rule and word comes from the server.
 import { table } from '../ui/layout.js';
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  addKnowledgeSource, indexAllKnowledge, indexKnowledgeSource, knowledgeCheck, knowledgeJob, knowledgeSources, removeKnowledgeSource, testKnowledge, updateKnowledgeSource, uploadKnowledge,
+  addKnowledgeSource, indexAllKnowledge, indexKnowledgeSource, knowledgeCheck, knowledgeJob, knowledgeSources, removeKnowledgeSource, testKnowledge, updateKnowledgeSource, uploadKnowledge, words,
   type Client, type IndexJob, type KnowledgeList, type KnowledgeSourceInfo,
 } from '@agentkubeapp/core';
 import { SYM } from '../ui/index.js';
-import { ago, client, json, plural, rows, str, type Ctx } from './context.js';
+import { ago, client, confirm, json, plural, readLocal, rows, str, type Ctx } from './context.js';
 
 /** How long `knowledge add` waits for the index job, and how often it asks. */
 export const INDEX_WAIT = { totalMs: 120_000, everyMs: 1000 };
@@ -35,14 +34,14 @@ export async function knowledge(ctx: Ctx): Promise<number> {
   if (r.embeddings && r.embeddings.state !== 'ready') io.out(`  ${ui.needs(r.embeddings.message)}\n\n`);
   if (r.embeddingChange?.message) io.out(`  ${ui.needs(r.embeddingChange.message)}\n\n`);
   const list = r.sources ?? [];
-  if (!list.length) { io.out(`  No knowledge sources yet. ${ui.grey('aka knowledge add <file> · aka knowledge add-source <url|folder>')}\n`); return 0; }
+  if (!list.length) { io.out(`  ${words('knowledge.noSources', 'cli')} ${ui.grey('aka knowledge add <file> · aka knowledge add-source <url|folder>')}\n`); return 0; }
   io.out(`${table(ui, [{ head: 'SOURCE', style: ui.white }, { head: 'STATE' }, { head: 'WHAT AND WHERE' }], list.map((s) => {
     const where = s.kind === 'website' ? `${str(s.url).replace(/^https?:\/\//, '').replace(/\/$/, '')}${s.include && s.include !== '/' ? s.include : ''}` : str(s.path);
     const count = s.documents ? plural(Number(s.documents), s.kind === 'website' ? 'page' : 'file') : '';
     const indexed = s.lastIndexed ? `indexed ${ago(s.lastIndexed)}` : '';
     const project = s.inProject ? `project ${s.inProject}` : '';
     const meta = [s.kind, where, count, s.refresh, indexed, project].filter(Boolean).join(' · ');
-    const state = s.status === 'indexed' ? ui.green(SYM.ok) : s.status === 'failed' ? ui.red(`${SYM.fail} failed`) : s.status === 'indexing' ? ui.grey(`indexing${SYM.working}`) : s.status === 'stale' ? ui.amber('needs re-index') : ui.grey(s.status === 'new' ? 'not indexed' : str(s.status));
+    const state = s.status === 'indexed' ? ui.green(SYM.ok) : s.status === 'failed' ? ui.red(`${SYM.fail} ${words('knowledge.failed', 'cli')}`) : s.status === 'indexing' ? ui.grey(`indexing${SYM.working}`) : s.status === 'stale' ? ui.amber(words('knowledge.stale', 'cli')) : ui.grey(s.status === 'new' ? 'not indexed' : str(s.status));
     return [str(s.name ?? s.id), state, ui.grey(meta)];
   })).join('\n')}\n`);
   return 0;
@@ -71,7 +70,7 @@ async function add(ctx: Ctx): Promise<number> {
   const names = ctx.words.slice(2);
   if (!names.length) throw ctx.usage('Usage: aka knowledge add <file>…');
   const files = names.map((f) => {
-    try { return { name: path.basename(f), content: readFileSync(f, 'utf8') }; } catch { throw ctx.usage(`Can't read ${f}.`); }
+    return { name: path.basename(f), content: readLocal(ctx, f, { message: `Can't read ${f}.` }) };
   });
   const c = client(ctx);
   const { ui, io } = ctx;
@@ -82,7 +81,7 @@ async function add(ctx: Ctx): Promise<number> {
   // D3: why a file was skipped is the server's text (its one upload rule)
   for (const s of r.skipped ?? []) io.out(`  ${ui.fail(`Not added: ${s}`)}${r.skippedReason ? ` ${ui.grey(`· ${r.skippedReason}`)}` : ''}\n`);
   if (!r.files?.length) return 1;
-  const done = !job ? '' : job.status === 'done' ? ` ${ui.green(`${SYM.ok} done in ${Math.max(1, Math.round((Date.now() - started) / 1000))}s`)}` : job.status === 'failed' ? ` ${ui.red(`${SYM.fail} ${str(job.error) || 'indexing failed'}`)}` : ` ${ui.grey('still indexing; aka knowledge shows when it is done')}`;
+  const done = !job ? '' : job.status === 'done' ? ` ${ui.green(`${SYM.ok} done in ${Math.max(1, Math.round((Date.now() - started) / 1000))}s`)}` : job.status === 'failed' ? ` ${ui.red(`${SYM.fail} ${str(job.error) || words('knowledge.indexingFailed', 'cli')}`)}` : ` ${ui.grey('still indexing; aka knowledge shows when it is done')}`;
   io.out(`  ${ui.ok(`Uploaded ${r.files.map((f) => path.basename(f)).join(', ')}`)} ${ui.grey(`· ${str(r.source)} · indexing${SYM.working}`)}${done}\n`);
   return job?.status === 'failed' ? 1 : 0;
 }
@@ -121,9 +120,8 @@ async function remove(ctx: Ctx): Promise<number> {
   if (list.can?.remove && !list.can.remove.allowed) { io.err(`${ui.fail(list.can.remove.title ?? 'Remove · not allowed')}\n`); return 1; }
   if (!ctx.flags.yes) {
     // the console's confirm, as y/N
-    io.out(`  Remove ${name} from knowledge.yaml?\n`);
-    const a = ((await io.ask(`  ${ui.needs('Remove?')} ${ui.grey('[y/N]')} `)) ?? '').trim().toLowerCase();
-    if (a !== 'y' && a !== 'yes') { io.out(`  ${ui.grey('Not removed.')}\n`); return 1; }
+    io.out(`  ${words('knowledge.removeQuestion', 'cli', { name })}\n`);
+    if (!(await confirm(ctx, 'Remove?', { no: 'Not removed.' }))) return 1;
   }
   const r = await removeKnowledgeSource(c, s.id);
   if (json(ctx, r)) return 0;
@@ -148,7 +146,7 @@ async function refresh(ctx: Ctx): Promise<number> {
   // a failed source's button is the console's Retry: the call says so (the refusal then names Retry, as the console's title)
   const { job } = await indexKnowledgeSource(c, s.id, { retry: s.status === 'failed' });
   if (json(ctx, { job })) return 0;
-  io.out(`Re-indexing ${str(s.name ?? s.id)}${job?.id ? ` (job ${String(job.id)})` : ''}.\n`);
+  io.out(`${words('knowledge.indexingName', 'cli', { name: str(s.name ?? s.id), job: job?.id ? ` (job ${String(job.id)})` : '' })}\n`);
   return 0;
 }
 
@@ -181,7 +179,7 @@ async function passagesFound(ctx: Ctx, r: Awaited<ReturnType<typeof testKnowledg
   if (json(ctx, r)) return 0;
   const { ui, io } = ctx;
   const ps = r.passages ?? [];
-  if (!ps.length) { io.out(`  ${ui.fail('No passages found.')} ${ui.grey('· aka knowledge lists the sources')}\n`); return 1; }
+  if (!ps.length) { io.out(`  ${ui.fail(words('knowledge.noPassage', 'cli'))} ${ui.grey('· aka knowledge lists the sources')}\n`); return 1; }
   const where = (p: { source: string; path?: string }) => { const rel = str(p.path).replace(/^\/+|\/+$/g, ''); return rel ? `${p.source}/${rel}` : p.source; };
   const top = ps.slice(0, 3).map((p) => `${where(p)}${typeof p.score === 'number' ? ` (${p.score.toFixed(2)})` : ''}`);
   io.out(`  ${ui.ok(plural(ps.length, 'passage'))} ${ui.grey(`· ${top.join(', ')}${ps.length > 3 ? ', …' : ''}`)}\n`);
@@ -195,6 +193,6 @@ async function check(ctx: Ctx): Promise<number> {
   const bad = r.checks.some((x) => !x.ok);
   if (json(ctx, r)) return bad ? 1 : 0;
   const { ui, io } = ctx;
-  io.out(rows(ui, r.checks.map((x): [string, string] => [`${x.ok ? ui.green(SYM.ok) : ui.red(SYM.fail)} ${x.label ?? x.id}`, x.ok ? ui.grey(x.detail) : ui.red(x.fix ? `Fix: ${x.fix}` : x.detail)])));
+  io.out(rows(ui, r.checks.map((x): [string, string] => [`${x.ok ? ui.green(SYM.ok) : ui.red(SYM.fail)} ${x.label ?? x.id}`, x.ok ? ui.grey(x.detail) : ui.red(x.fix ? words('knowledge.fix', 'cli', { fix: x.fix }) : x.detail)])));
   return bad ? 1 : 0;
 }

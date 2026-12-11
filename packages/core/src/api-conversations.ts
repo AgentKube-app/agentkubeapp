@@ -1,5 +1,6 @@
 // Past conversations (api-operations.md §6).
 import type { Client } from './client.js';
+import * as R from './http/routes.js';
 
 export interface ConversationSummary { id: string; agent?: string; created?: string; updated?: string; preview?: string; title?: string; test?: boolean; channel?: string; tag?: string; environment?: string; row?: ConversationRow; [k: string]: unknown }
 export interface ConversationView {
@@ -50,16 +51,19 @@ export interface ConversationFilters { src?: string; agent?: string; from?: stri
 /** GET /api/sessions: one source at a time (`use`, the default here, or `schedule`). */
 export const conversations = (c: Client, o: { agent?: string; source?: string } = {}) => {
   const q = new URLSearchParams({ source: o.source ?? 'use', ...(o.agent ? { agent: o.agent } : {}) });
-  return c.request<{ sessions?: ConversationSummary[] }>('GET', `/api/sessions?${q.toString()}`);
+  return R.sessions<{ sessions?: ConversationSummary[] }>(c, q);
 };
 /** Capability 12: GET /api/sessions?view=1: the console's Conversations list (both sources merged, each with its row), only
  *  the rows the filters keep. */
 export const conversationRows = (c: Client, f: ConversationFilters = {}) => {
   const q = new URLSearchParams({ view: '1' });
   for (const [k, v] of Object.entries(f)) if (typeof v === 'string' && v) q.set(k, v);
-  return c.request<{ sessions?: ConversationSummary[]; view?: ConversationRowsView }>('GET', `/api/sessions?${q.toString()}`);
+  return R.sessions<{ sessions?: ConversationSummary[]; view?: ConversationRowsView }>(c, q);
 };
 /** GET /api/sessions/:id: the transcript, status and files; `view` adds the derived view (capability 12). */
-export const conversation = (c: Client, id: string, o: { view?: boolean } = {}) => c.request<ConversationView>('GET', `/api/sessions/${encodeURIComponent(id)}${o.view ? '?view=1' : ''}`);
+export const conversation = (c: Client, id: string, o: { view?: boolean } = {}) => R.session<ConversationView>(c, id, { view: o.view });
 /** Step 2 (S2-05): DELETE /api/sessions/:id, the console's Delete conversation. */
-export const deleteConversation = (c: Client, id: string) => c.request<{ ok: boolean; deleted: string }>('DELETE', `/api/sessions/${encodeURIComponent(id)}`);
+export const deleteConversation = (c: Client, id: string) => R.deleteSession<{ ok: boolean; deleted: string }>(c, id);
+/** POST /api/sessions/:id/reset, the console's Reset: the conversation starts again at `step` (else 1); its messages, what
+ *  it captured and its files are cleared. The answer is the conversation as it is now. */
+export const resetConversation = (c: Client, id: string, o: { step?: number } = {}) => R.resetSession<ConversationView & { step?: number }>(c, id, { step: o.step });
