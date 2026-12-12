@@ -3,7 +3,7 @@
 # run it on their own machine; it calls out to AgentKubeApp over HTTPS and listens on no port.
 # Build from the repository root: docker build -f containers/gateway/Containerfile.slim . (Containerfile.slim.dockerignore beside
 # it decides what enters the build; Podman: add --ignorefile containers/gateway/Containerfile.slim.dockerignore).
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json* ./
 COPY packages/spec/package.json packages/spec/
@@ -21,7 +21,7 @@ RUN npm run bundle -w @agentkubeapp/connector \
  && mkdir /out && cp packages/connector/bundle/connector.mjs /out/ \
  && node packages/connector/scripts/no-ip-check.mjs /out
 
-FROM node:24-alpine
+FROM node:25-alpine
 WORKDIR /app
 ENV NODE_ENV=production AGENTKUBEAPP_DATA=/data AGENTKUBEAPP_FLAVOUR=slim
 # The bundle only: no source, no node_modules, no maps.
