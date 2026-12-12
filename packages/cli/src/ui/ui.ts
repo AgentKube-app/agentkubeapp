@@ -1,5 +1,5 @@
 // One object per run with everything a command needs to draw: the colours, plain mode and the terminal width.
-import { colorLevel, isPlain, paint, type Paint } from './color.js';
+import { backgroundOf, colorLevel, isPlain, paint, type Paint } from './color.js';
 import { SYM } from './box.js';
 
 export interface Ui extends Paint {
@@ -15,7 +15,7 @@ export interface Ui extends Paint {
 }
 
 export function makeUi(o: { tty: boolean; env: NodeJS.ProcessEnv; plain?: boolean; columns?: number }): Ui {
-  const p = paint(colorLevel(o));
+  const p = paint(colorLevel(o), backgroundOf(o.env));
   return {
     ...p,
     plain: isPlain(o),
@@ -27,13 +27,14 @@ export function makeUi(o: { tty: boolean; env: NodeJS.ProcessEnv; plain?: boolea
 }
 
 const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-/** A spinner on the current line until `stop()` (which clears it); nothing in plain mode. */
-export function spinner(ui: Ui, write: (s: string) => void, everyMs = 80): { stop: () => void } {
-  if (ui.plain) return { stop: () => undefined };
+/** A spinner on the current line until `stop()` (which clears it); nothing in plain mode. `label` is read at every frame,
+ *  so the line can say what is happening ("app-maker is reviewing · 4s", "app-preview-write ×3 · 2s"). */
+export function spinner(ui: Ui, write: (s: string) => void, everyMs = 80, label: () => string = () => SYM.working): { stop: () => void; draw: () => void } {
+  if (ui.plain) return { stop: () => undefined, draw: () => undefined };
   let i = 0; let on = true;
-  const draw = () => write(`\r${ui.grey(`${FRAMES[i++ % FRAMES.length]} ${SYM.working}`)}`);
+  const draw = () => write(`\r\x1b[K${ui.grey(`${FRAMES[i++ % FRAMES.length]} ${label()}`)}`);
   draw();
   const t = setInterval(draw, everyMs);
   t.unref?.();
-  return { stop: () => { if (!on) return; on = false; clearInterval(t); write('\r\x1b[K'); } };
+  return { stop: () => { if (!on) return; on = false; clearInterval(t); write('\r\x1b[K'); }, draw: () => { if (on) draw(); } };
 }

@@ -1,5 +1,6 @@
 // The CLI's drawing helpers, in one place for every command (cli-look-and-feel.md §1, §1a, §4.1).
-export { BRAND, GRADIENT, RESET, colorLevel, fg, isPlain, paint, sweep, to256, type ColorEnv, type ColorLevel, type Paint, type Rgb } from './color.js';
+export { BRAND, GRADIENT, RESET, TEXT, backgroundOf, colorLevel, contrast, fg, isPlain, luminance, paint, sweep, to256, type Background, type ColorEnv, type ColorLevel, type Paint, type Rgb } from './color.js';
+export { parseBackground, queryBackground } from './background.js';
 export { SYM, box, padEnd, rule, stripAnsi, truncate, visibleWidth, type BoxOptions } from './box.js';
 export { HEADER_WIDTH, LOGO, TAGLINE, header, headerLine, logoRow, type HeaderInfo } from './header.js';
 export { makeUi, spinner, type Ui } from './ui.js';

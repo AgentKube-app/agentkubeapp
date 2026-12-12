@@ -126,6 +126,12 @@ export function runApp(o: AppOptions): Promise<number> {
   let chatItems: SlashItem[] | null = null;
   /** The line the menu was closed on with Esc (or a paste): it stays closed until the line changes. */
   let dismissed: string | null = null;
+  /** the lines sent in this session (commands and chat messages), for ↑ and ↓; `hpos` is where ↑/↓ stand
+   *  (hist.length: the line being typed, kept in `draft`). */
+  const hist: string[] = []; let hpos = 0; let draft = '';
+  const remember = (line: string) => { if (line.trim() && hist[hist.length - 1] !== line) hist.push(line); hpos = hist.length; draft = ''; };
+  /** Shows a remembered line; the slash menu stays closed on it, so ↑ keeps going back. */
+  const recall = (line: string) => { buf = [...line]; cur = buf.length; dismissed = line.startsWith('/') ? line : null; };
   /** The menu's rows: at most MENU_ROWS, fewer on a short terminal so the results keep a few lines. */
   const menuMax = () => Math.max(1, Math.min(MENU_ROWS, size().rows - headerLines.length - INPUT_ROWS - 4));
   const menuRows = () => { const n = menu!.matches.length; const max = menuMax(); return n ? Math.min(max, n) + (n > max ? 1 : 0) : 1; };
@@ -160,9 +166,9 @@ export function runApp(o: AppOptions): Promise<number> {
     const shown = buf.slice(start, start + room).join('').replace(/\n/g, '⏎');
     const status = menu ? menuLines(cols) : statusLines ?? [ui.grey(truncate(o.status(), cols - 1))];
     const input = rows - status.length - 1;
-    out(`\x1b[${input - 1};1H\x1b[2K${ui.grey(rule(cols))}`);
+    out(`\x1b[${input - 1};1H\x1b[2K${ui.blue(rule(cols))}`);
     out(`\x1b[${input};1H\x1b[2K${ui.blue(SYM.prompt)} ${shown}`);
-    out(`\x1b[${input + 1};1H\x1b[2K${ui.grey(rule(cols))}`);
+    out(`\x1b[${input + 1};1H\x1b[2K${ui.blue(rule(cols))}`);
     status.forEach((l, i) => out(`\x1b[${input + 2 + i};1H\x1b[2K${visibleWidth(l) < cols ? l : ui.grey(truncate(stripAnsi(l), cols - 1))}`));
     out(`\x1b[${input};${3 + cur - start}H`);
   };
@@ -359,7 +365,14 @@ export function runApp(o: AppOptions): Promise<number> {
     } else if (name === 'return' || name === 'enter') {
       const line = buf.join('');
       // S2-112: the answer is echoed once after its prompt, wrapped on word boundaries at the terminal's width
-      if (asking) { buf = []; cur = 0; const ls = line.split('\n'); write(`${wrapLine(ls[0], size().cols, promptCol)}${ls.length > 1 ? ui.grey(` (+${ls.length - 1} lines)`) : ''}\n`); asking(line); } else if (!running) { buf = []; cur = 0; syncMenu(); void submit(line); return; }
+      if (asking) { buf = []; cur = 0; const ls = line.split('\n'); write(`${wrapLine(ls[0], size().cols, promptCol)}${ls.length > 1 ? ui.grey(` (+${ls.length - 1} lines)`) : ''}\n`); remember(line); asking(line); } else if (!running) { remember(line); buf = []; cur = 0; syncMenu(); void submit(line); return; }
+    } else if (name === 'up' && !key.ctrl && !key.meta) {
+      if (!hpos) return;
+      if (hpos === hist.length) draft = buf.join('');
+      recall(hist[--hpos]);
+    } else if (name === 'down' && !key.ctrl && !key.meta) {
+      if (hpos >= hist.length) return;
+      recall(++hpos === hist.length ? draft : hist[hpos]);
     } else if (name === 'backspace') { if (cur > 0) { buf.splice(cur - 1, 1); cur--; } }
     else if (name === 'delete') buf.splice(cur, 1);
     else if (name === 'left') cur = Math.max(0, cur - 1);

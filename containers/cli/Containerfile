@@ -1,11 +1,11 @@
 # agentkubeapp/cli: the `aka` command line in a container, for people who would rather not install Node.js. Shipped:
 # people run it on their own machine; it calls out to AgentKubeApp over HTTPS. The only port it opens is the one-time
 # sign-in listener of `aka login`, inside the container.
-# Build from the agentkubeapp folder: docker build -f containers/cli/Containerfile -t agentkubeapp/cli:0.2.0 .
+# Build from the agentkubeapp folder: docker build -f containers/cli/Containerfile -t agentkubeapp/cli:0.2.1 .
 # (Containerfile.dockerignore beside it decides what enters the build; Podman: add
 # --ignorefile containers/cli/Containerfile.dockerignore).
-# Run:      docker run --rm -it -v aka-home:/home/aka -v "$PWD:/work" agentkubeapp/cli:0.2.0 help
-# Wrapper:  docker run --rm --entrypoint cat agentkubeapp/cli:0.2.0 /usr/local/share/aka/aka > ~/.local/bin/aka
+# Run:      docker run --rm -it -v aka-home:/home/aka -v "$PWD:/work" agentkubeapp/cli:0.2.1 help
+# Wrapper:  docker run --rm --entrypoint cat agentkubeapp/cli:0.2.1 /usr/local/share/aka/aka > ~/.local/bin/aka
 FROM node:24-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json* ./
@@ -34,7 +34,7 @@ RUN npm run build -w @agentkubeapp/spec \
  && if find /opt/aka \( -name '*.map' -o -name '*.test.*' \) | grep -q .; then echo 'maps or tests in the runtime tree' >&2; exit 1; fi
 
 FROM node:24-slim
-ARG VERSION=0.2.0
+ARG VERSION=0.2.1
 LABEL org.opencontainers.image.title="agentkubeapp/cli" \
       org.opencontainers.image.description="The AgentKubeApp command line (aka) in a container." \
       org.opencontainers.image.source="https://github.com/AgentKube-app/agentkubeapp" \

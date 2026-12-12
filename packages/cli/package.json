@@ -1,6 +1,6 @@
 {
   "name": "agentkubeapp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "The AgentKubeApp command line (aka): sign up, build and chat with agents from the terminal, on AgentKubeApp's API.",
   "license": "Apache-2.0",
@@ -33,7 +33,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@agentkubeapp/core": "^0.2.0"
+    "@agentkubeapp/core": "^0.2.1"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
