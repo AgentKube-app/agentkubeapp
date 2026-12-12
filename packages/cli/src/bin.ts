@@ -6,7 +6,7 @@ import { FIRST_WORDS, appHeader, appHeaderInfo, appStatus, main, refreshesHeader
 import { opensChatApp } from './grammar.js';
 import { lineReader } from './lines.js';
 import { defaultModel } from './chat/model.js';
-import { makeUi, runApp } from './ui/index.js';
+import { makeUi, queryBackground, runApp } from './ui/index.js';
 
 function openBrowser(url: string): void {
   const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
@@ -17,6 +17,11 @@ function openBrowser(url: string): void {
 
 const argv = process.argv.slice(2);
 const tty = process.stdout.isTTY === true;
+// The terminal's background, asked once, so the colours fit a dark or a light terminal (kept in AKA_BACKGROUND for this run).
+if (tty && process.stdin.isTTY === true && !process.env.AKA_BACKGROUND && !process.env.COLORFGBG && !process.env.NO_COLOR) {
+  const bg = await queryBackground(process.stdin, process.stdout);
+  if (bg) process.env.AKA_BACKGROUND = bg;
+}
 const ui = makeUi({ tty, env: process.env, columns: process.stdout.columns });
 
 // `aka agent <name> chat` on a terminal opens the app too, with the chat running in it (§9).

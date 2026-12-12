@@ -544,8 +544,29 @@ export function actionError(ev: { error?: unknown; result?: unknown; [k: string]
 export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix?: string; tools?: boolean; missing?: { agent?: string }; memory?: { agent: string } } = {}) {
   const failed = o.failed ?? { errors: 0 };
   let inText = false;
-  let wait: { stop: () => void } | null = spinner(ui, io.out);
+  // The moving line while the agent works (the console's status line): "<agent> is reviewing · 4s" (the builder thinks),
+  // or the tool it runs. Repeated runs of one tool are one line that counts up and stays when something else comes.
+  const who = o.prefix && o.prefix !== 'Builder' ? `${o.prefix} is reviewing` : `${o.prefix ?? 'Builder'} is thinking`;
+  let since = Date.now();
+  const secs = () => `${Math.max(0, Math.floor((Date.now() - since) / 1000))}s`;
+  type ToolRun = { skill: string; ok: number; failed: number; err: string | null; running: boolean };
+  let tool: ToolRun | null = null;
+  const times = (n: number) => (n > 1 ? ` ×${n}` : '');
+  const label = () => {
+    if (!tool) return `${who} · ${secs()}`;
+    if (tool.running) return `${SYM.tool} ${tool.skill}${times(tool.ok + tool.failed + 1)} · ${secs()}`;
+    return `${SYM.tool} ${tool.skill} ${SYM.ok}${times(tool.ok + tool.failed)} · ${who} · ${secs()}`;
+  };
+  let wait: { stop: () => void; draw: () => void } | null = spinner(ui, io.out, 80, label);
   const settle = () => { wait?.stop(); wait = null; };
+  const busy = () => { if (wait) wait.draw(); else if (!inText) wait = spinner(ui, io.out, 80, label); };
+  /** The tool's one line, kept: "◆ app-preview-write ✓ ×8", "✓ ×7 ✗ ×1 <the last error>". */
+  const toolLine = (t: ToolRun) => {
+    const ok = t.ok ? ui.green(`${SYM.ok}${t.failed ? ` ×${t.ok}` : times(t.ok)}`) : '';
+    const bad = t.failed ? `${ui.red(`${SYM.fail} ${t.ok || t.failed > 1 ? `×${t.failed}` : wordText('chat.toolFailed', 'cli')}`)}${t.err ? ` ${ui.grey(t.err)}` : ''}` : '';
+    return `${ui.grey(`  ${SYM.tool} ${wordText('chat.toolRan', 'cli', { skill: t.skill })}`)} ${[ok, bad].filter(Boolean).join(' ')}`;
+  };
+  const flushTool = () => { if (!tool) return; settle(); if (tool.ok || tool.failed) io.out(`${toolLine(tool)}\n`); tool = null; };
   /** On a terminal the reply wraps on word boundaries at its width; piped, it passes through. C18 (2-10): on a terminal
    *  its Markdown is drawn (bold, lists, tables, code); plain output (--plain, --json, piped, NO_COLOR) keeps the raw text. */
   const width = io.tty && io.columns ? io.columns : 0;
@@ -559,7 +580,7 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
   const workers = new Map<string, string>();
   const fn = (ev: StreamEvent) => {
     if (ev.type === 'text' && typeof ev.delta === 'string') {
-      settle();
+      flushTool(); settle();
       if (!inText) {
         const prefix = o.prefix ? `${ui.white(`${o.prefix} ${SYM.prompt}`)} ` : '';
         if (prefix) io.out(prefix);
@@ -568,40 +589,54 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
       }
       const text = wrap.push(ev.delta);
       if (text) io.out(text);
+    } else if (ev.type === 'status') {
+      if (!tool?.running) since = Date.now();
+    } else if (ev.type === 'action_start' && typeof ev.skill === 'string' && o.tools) {
+      endText();
+      if (tool && tool.skill !== ev.skill) flushTool();
+      tool ??= { skill: ev.skill, ok: 0, failed: 0, err: null, running: false };
+      tool.running = true; since = Date.now(); busy();
     } else if (ev.type === 'error' && typeof ev.message === 'string') {
-      settle(); failed.errors++;
+      flushTool(); settle(); failed.errors++;
       const nf = /^agent "(.+)" not found$/.exec(ev.message);
       if (nf && o.missing) { o.missing.agent = nf[1]; return; }
       endText(); io.err(`${ui.fail(plainMessage(ui, ev.message))}\n`);
     } else if (ev.type === 'runtime') {
       // 2-12: the console's notice (the server's warning when ours runs instead of Claude) or its "runs on Claude" line
-      settle(); endText();
+      flushTool(); settle(); endText();
       if (typeof ev.warning === 'string' && ev.warning) io.out(`${ui.amber(`  ! ${ev.warning}`)}\n`);
       else if (ev.runtime === 'claude') io.out(`${ui.grey('  runs on Claude')}\n`);
+      busy();
     } else if (ev.type === 'files' && Array.isArray(ev.files)) {
-      settle(); endText();
+      flushTool(); settle(); endText();
       io.out(`${ui.grey(`  ${SYM.result} files`)} ${(ev.files as Array<{ name: string }>).map((f) => f.name).join(', ')}\n`);
+      busy();
     } else if (ev.type === 'action' && typeof ev.skill === 'string' && o.tools) {
-      settle(); endText();
+      endText();
       // P11 (2-3b): a tool whose own result says it failed ({ ok: false }) is a failure too, and a traceback is cut to its
-      // last line (the exception), as the console's tool row does
+      // last line (the exception), as the console's tool row does. the same tool again counts on its one line.
       const err = actionError(ev);
-      io.out(`${ui.grey(`  ${SYM.tool} ${wordText('chat.toolRan', 'cli', { skill: ev.skill })}`)} ${err !== null ? `${ui.red(`${SYM.fail} ${wordText('chat.toolFailed', 'cli')}`)}${err ? ` ${ui.grey(err)}` : ''}` : ui.green(SYM.ok)}\n`);
+      if (tool && tool.skill !== ev.skill) flushTool();
+      tool ??= { skill: ev.skill, ok: 0, failed: 0, err: null, running: false };
+      tool.running = false; since = Date.now();
+      if (err !== null) { tool.failed++; tool.err = err || null; } else tool.ok++;
+      busy();
     } else if (ev.type === 'memory_proposed' && o.memory && typeof ev.id === 'string' && typeof ev.text === 'string') {
       // capability 17 (M3): the console's proposal card ("Wants to remember: …" with Accept / Dismiss) as a line with the
       // two commands; the chat goes on (nothing waits for an answer)
-      settle(); endText();
+      flushTool(); settle(); endText();
       const a = o.memory.agent;
       io.out(`${ui.grey(`  ${SYM.result}`)} Wants to remember: ${ui.white(ev.text)}\n${ui.grey(`    ${form.agent(a, 'memory', 'accept', ev.id)} · ${form.agent(a, 'memory', 'dismiss', ev.id)}`)}\n`);
     } else if (o.tools && (ev.type === 'worker_start' || ev.type === 'worker_end' || ev.type === 'collect')) {
       // C4 c (step 2-2): the workers' progress, as the console's run row shows it (who, which item, n of m, done or failed)
-      settle(); endText();
+      flushTool(); settle(); endText();
       const line = workerLine(ui, ev, workers);
       if (line) io.out(`${line}\n`);
-    } else if (ev.type === 'stopped') { settle(); endText(); io.out(`${ui.grey(words('chat.stopped', 'cli'))}\n`); }
-    else if (ev.type === 'approval_needed' || ev.type === 'done') { settle(); endText(); }
+      busy();
+    } else if (ev.type === 'stopped') { flushTool(); settle(); endText(); io.out(`${ui.grey(words('chat.stopped', 'cli'))}\n`); }
+    else if (ev.type === 'approval_needed' || ev.type === 'done') { flushTool(); settle(); endText(); }
   };
-  return Object.assign(fn, { end: () => { settle(); endText(); } });
+  return Object.assign(fn, { end: () => { flushTool(); settle(); endText(); } });
 }
 
 /** §22: `No agent called "x". Did you mean y?  (aka agents)`. */

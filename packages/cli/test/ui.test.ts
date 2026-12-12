@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { updateConfig } from '@agentkubeapp/core';
-import { HEADER_WIDTH, LOGO, box, colorLevel, header, headerLine, isPlain, makeUi, paint, runApp, splitLine, stripAnsi, to256, visibleWidth, type HeaderInfo, type SlashItem } from '../src/ui/index.js';
+import { HEADER_WIDTH, LOGO, TEXT, backgroundOf, contrast, parseBackground, queryBackground, type Background, type Rgb, box, colorLevel, header, headerLine, isPlain, makeUi, paint, runApp, splitLine, stripAnsi, to256, visibleWidth, type HeaderInfo, type SlashItem } from '../src/ui/index.js';
 import { main, type Io } from '../src/cli.js';
 import { readFileSync } from 'node:fs';
 
@@ -73,7 +73,46 @@ describe('colour levels', () => {
     expect(tc).toContain('\x1b[38;2;127;156;240m');
     expect(tc).toContain('\x1b[38;2;244;114;182m');
     const basic = header(paint(1), { kind: 'install', version: '0.1.0' })[2];
-    expect(new Set(basic.match(/\x1b\[(?!0m)[0-9;]+m/g))).toEqual(new Set(['\x1b[94m', '\x1b[90m']));
+    expect(new Set(basic.match(/\x1b\[(?!0m)[0-9;]+m/g))).toEqual(new Set(['\x1b[94m', '\x1b[37m']));
+  });
+  it('every text colour is easy to read: contrast 4.5:1 or more on dark and on light terminals', () => {
+    const backs: Record<Background, Rgb[]> = { dark: [[0, 0, 0], [0x1e, 0x1e, 0x1e], [0x2b, 0x2b, 0x2b]], light: [[0xff, 0xff, 0xff], [0xf5, 0xf5, 0xf5]] };
+    for (const bg of ['dark', 'light'] as const) {
+      for (const [name, rgb] of Object.entries(TEXT[bg])) {
+        for (const back of backs[bg]) expect({ bg, name, ratio: contrast(rgb, back) >= 4.5 }).toEqual({ bg, name, ratio: true });
+      }
+    }
+  });
+  it('the brand blue on dark terminals, a deeper shade of it on light ones; names bold in the terminal\'s own colour', () => {
+    expect(paint(3, 'dark').blue('x')).toBe('\x1b[38;2;127;156;240mx\x1b[0m');
+    expect(paint(3, 'light').blue('x')).toBe('\x1b[38;2;63;99;204mx\x1b[0m');
+    expect(paint(3, 'dark').grey('x')).toBe('\x1b[38;2;208;212;218mx\x1b[0m');
+    expect(paint(3, 'light').grey('x')).toBe('\x1b[38;2;74;79;87mx\x1b[0m');
+    expect(paint(3).white('x')).toBe('\x1b[1mx\x1b[0m');
+    expect(makeUi({ tty: true, env: { COLORTERM: 'truecolor', AKA_BACKGROUND: 'light' } }).blue('x')).toContain('38;2;63;99;204');
+  });
+  it('the background: AKA_BACKGROUND, then COLORFGBG, else dark; the terminal\'s OSC 11 answer read as dark or light', () => {
+    expect(backgroundOf({})).toBe('dark');
+    expect(backgroundOf({ AKA_BACKGROUND: 'light' })).toBe('light');
+    expect(backgroundOf({ COLORFGBG: '0;15' })).toBe('light');
+    expect(backgroundOf({ COLORFGBG: '15;0' })).toBe('dark');
+    expect(parseBackground('\x1b]11;rgb:ffff/ffff/ffff\x07')).toBe('light');
+    expect(parseBackground('\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\')).toBe('dark');
+    expect(parseBackground('nothing')).toBeUndefined();
+  });
+  it('asks the terminal once and gives up quietly when it does not answer', async () => {
+    const { EventEmitter } = await import('node:events');
+    const make = (answer?: string) => {
+      const input = Object.assign(new EventEmitter(), { isRaw: false, setRawMode: () => undefined, resume: () => undefined, pause: () => undefined });
+      const sent: string[] = [];
+      const output = { write: (t: string) => { sent.push(t); if (answer) setTimeout(() => input.emit('data', Buffer.from(answer)), 1); } };
+      return { input, output, sent };
+    };
+    const yes = make('\x1b]11;rgb:ffff/ffff/ffff\x07');
+    expect(await queryBackground(yes.input, yes.output, 200)).toBe('light');
+    expect(yes.sent).toEqual(['\x1b]11;?\x07']);
+    const no = make();
+    expect(await queryBackground(no.input, no.output, 20)).toBeUndefined();
   });
 });
 
@@ -404,6 +443,36 @@ describe('the aka app: the slash menu and Tab', () => {
     await tick();
     expect(ran).toEqual([['nothing', 'here']]);
     expect(under(a.screen.text())).toEqual([STATUS]);
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('with no menu open, ↑ brings back the lines sent before and ↓ goes forward to the line being typed; a recalled /command keeps the menu closed', async () => {
+    const ran: string[][] = [];
+    const a = start(async (w) => { ran.push(w); return 0; });
+    await tick();
+    for (const l of ['status', 'agents', 'agents', '/whoami']) { a.input.write(`${l}\r`); await tick(); }
+    a.input.write('draf');
+    await tick();
+    a.input.write('\x1b[A');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› /whoami');
+    expect(under(a.screen.text())).toEqual([STATUS]);
+    a.input.write('\x1b[A');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› agents');
+    a.input.write('\x1b[A');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› status');
+    a.input.write('\x1b[A');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› status');
+    a.input.write('\x1b[B\x1b[B\x1b[B');
+    await tick();
+    expect(inputLine(a.screen.text())).toBe('› draf');
+    a.input.write('\x15\x1b[A\r');
+    await tick();
+    expect(ran.at(-1)).toEqual(['whoami']);
     a.input.write('\x04');
     expect(await a.done).toBe(0);
   });
