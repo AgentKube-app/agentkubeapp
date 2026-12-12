@@ -271,8 +271,8 @@ describe('aka skills browse <url>', () => {
     const t = { ...io(), tty: true, columns: 100 } as Io & { stdout: string; stderr: string };
     t.out = (s: string) => { t.stdout += s; }; t.err = (s: string) => { t.stderr += s; };
     expect(await main(['skills', 'browse', 'anthropics/skills'], t), t.stderr).toBe(0);
-    // 16 colours (no TERM / COLORTERM): white is bold bright white, grey is bright black
-    const marked = t.stdout.replaceAll('\x1b[1;97m', '[white]').replaceAll('\x1b[90m', '[grey]').replaceAll('\x1b[0m', '[/]');
+    // 16 colours (no TERM / COLORTERM), dark terminal: white is bold in the terminal's own colour, grey is light grey
+    const marked = t.stdout.replaceAll('\x1b[1m', '[white]').replaceAll('\x1b[37m', '[grey]').replaceAll('\x1b[0m', '[/]');
     expect(marked.split('\n')).toContain('  [white]anthropics/skills[/] [grey]·[/] [white]2[/] [grey]skills[/]');
   });
 
@@ -316,7 +316,7 @@ describe('aka skills browse <url>', () => {
     const t = { ...io(), tty: true, columns: 100 } as Io & { stdout: string; stderr: string };
     t.out = (s: string) => { t.stdout += s; }; t.err = (s: string) => { t.stderr += s; };
     expect(await main(['skills', 'browse', 'anthropics/skills', '--search', 'WORD'], t), t.stderr).toBe(0);
-    const marked = t.stdout.replaceAll('\x1b[1;97m', '[white]').replaceAll('\x1b[90m', '[grey]').replaceAll('\x1b[0m', '[/]');
+    const marked = t.stdout.replaceAll('\x1b[1m', '[white]').replaceAll('\x1b[37m', '[grey]').replaceAll('\x1b[0m', '[/]');
     expect(marked.split('\n')).toContain('  [white]anthropics/skills[/] [grey]·[/] [white]1[/] [grey]skill[/]');
   });
 
