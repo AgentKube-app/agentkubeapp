@@ -19,7 +19,7 @@
 # everything else is third-party open source, listed in THIRD-PARTY-NOTICES.md inside the image.
 
 # ---- build: the bundle and the no-IP check (same as the slim tag) ------------------------------------------------------
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json* ./
 COPY packages/spec/package.json packages/spec/
@@ -37,14 +37,14 @@ RUN npm run bundle -w @agentkubeapp/connector \
  && node packages/connector/scripts/no-ip-check.mjs /out
 
 # ---- akc-drop: the one helper that switches to the tools user (item 6a), built from its 30-line source ----------------
-FROM node:24-trixie-slim AS drop
+FROM node:25-trixie-slim AS drop
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY containers/gateway/akc-drop.c /src/akc-drop.c
 RUN cc -O2 -Wall -Werror -o /out-akc-drop /src/akc-drop.c && strip /out-akc-drop
 
 # ---- the libraries tools may use, installed once, read-only at run time ------------------------------------------------
-FROM node:24-trixie-slim AS standard
+FROM node:25-trixie-slim AS standard
 ARG DEBIAN_FRONTEND=noninteractive
 # Debian 13 (trixie), glibc: the Python wheels and Chromium need it (D2); newer system libraries than Debian 12, with far
 # fewer open security issues. Every RUN upgrades the base packages to the latest security fixes.

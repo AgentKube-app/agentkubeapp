@@ -9,8 +9,8 @@
 ARG BASE=agentkubeapp/gateway:latest
 # .NET 8 SDK from Microsoft's own image: the same files on Intel (amd64) and ARM (arm64); Microsoft's Debian package
 # repository has no ARM build.
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS dotnet
-FROM node:24-trixie-slim AS node
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS dotnet
+FROM node:25-trixie-slim AS node
 FROM ${BASE}
 USER root
 # Build steps keep their caches in root's home, never in /data (the connector's own volume, owned by user 1001).
