@@ -1,13 +1,13 @@
 #!/bin/sh
 # aka, run in a container. Put this file on your PATH as `aka`:
-#   docker run --rm --entrypoint cat agentkubeapp/cli:0.1.0 /usr/local/share/aka/aka > ~/.local/bin/aka
+#   docker run --rm --entrypoint cat agentkubeapp/cli:0.2.0 /usr/local/share/aka/aka > ~/.local/bin/aka
 #   chmod +x ~/.local/bin/aka
 # Each run starts a fresh container with docker (or podman when docker is absent): the sign-in is kept in the named
 # volume aka-home, the current folder is mounted at /work, and every argument is passed to aka.
 # AKA_IMAGE picks another image; AGENTKUBEAPP_BASE, when set, is passed through. `aka login` and `aka signup` publish
 # the sign-in port (47100, or AKA_LOGIN_PORT) on 127.0.0.1 while they wait.
 set -e
-image="${AKA_IMAGE:-agentkubeapp/cli:0.1.0}"
+image="${AKA_IMAGE:-agentkubeapp/cli:0.2.0}"
 if command -v docker >/dev/null 2>&1; then engine=docker
 elif command -v podman >/dev/null 2>&1; then engine=podman
 else echo "aka: this needs docker or podman" >&2; exit 127
