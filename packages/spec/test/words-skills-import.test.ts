@@ -45,6 +45,14 @@ describe('words: section skills-import', () => {
     expect([words('skillsImport.cmd.pickSkill', 'cli'), words('skillsImport.cmd.pickTool', 'cli')]).toEqual(['<skill>', '<tool>']);
   });
 
+  it('Go back, the search over the skills found, the Official empty note (console and CLI alike)', () => {
+    expect(both('skillsImport.change')).toEqual(['Go back', 'Go back']);
+    expect(both('skillsImport.search')).toEqual(['Search skills', 'Search skills']);
+    expect(both('skillsImport.search.none', { query: 'zzz' })).toEqual(['No skills match "zzz".', 'No skills match "zzz".']);
+    expect(both('skillsImport.official.notSet')).toEqual(['No official repository for AgentKube.app yet.', 'No official repository for AgentKube.app yet.']);
+    expect(isWordKey('skillsImport.check')).toBe(false);
+  });
+
   it('the check (sk-05..sk-07, CLI 3-5): files, licence, notice, the rows, the tick box', () => {
     expect(words('skillsImport.licence.found', 'console', { file: 'LICENSE.txt' })).toBe('Licence file found: LICENSE.txt.');
     expect(words('skillsImport.licence.none', 'console')).toBe('No licence file found in this repository.');

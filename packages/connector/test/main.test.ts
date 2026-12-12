@@ -7,6 +7,7 @@ import path from 'node:path';
 import { backoffMs, BACKOFF, main, type MainOptions } from '../src/main.js';
 import { newKeyPair, signWork } from '../src/wire.js';
 import { FakeAgentKube, TOOL } from './fake-agentkube.js';
+import { VERSION } from '../src/version.js';
 
 const echoTool = TOOL('echo', '```sh\nnode -e "process.stdin.pipe(process.stdout)"\n```', 'kind: command\nargs:\n  word: { type: string, description: A word }\n');
 const tokenTool = TOOL('ping', '```sh\necho \'{"pong":"${PING_TOKEN}"}\'\n```', 'kind: command\n');
@@ -86,7 +87,7 @@ describe('main', () => {
     expect(ak.answers).toHaveLength(3);
     expect(byId[a.id]).toEqual({ id: a.id, result: { word: 'hi' } });
     expect(byId[b.id]).toMatchObject({ result: [{ id: 'p-1001', name: 'Dana Whitfield' }] });
-    expect(byId[c.id]).toMatchObject({ result: { version: '0.1.0', wire: 2, tools: 7, demo: true } });
+    expect(byId[c.id]).toMatchObject({ result: { version: VERSION, wire: 2, tools: 7, demo: true } });
     expect(byId['w-forged']).toBeUndefined();
     expect(run.logs.join('\n')).toMatch(/refused work item w-forged: bad signature/);
 

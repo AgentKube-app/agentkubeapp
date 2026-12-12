@@ -7,6 +7,10 @@ import { describe, expect, it } from 'vitest';
 import { updateConfig } from '@agentkubeapp/core';
 import { HEADER_WIDTH, LOGO, box, colorLevel, header, headerLine, isPlain, makeUi, paint, runApp, splitLine, stripAnsi, to256, visibleWidth, type HeaderInfo, type SlashItem } from '../src/ui/index.js';
 import { main, type Io } from '../src/cli.js';
+import { readFileSync } from 'node:fs';
+
+// The CLI's own version (the release sets it in package.json), so a version bump does not break the header tests
+const CLI_VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 const TTY = { tty: true, env: { COLORTERM: 'truecolor' } as NodeJS.ProcessEnv };
 
@@ -38,7 +42,7 @@ describe('plain mode', () => {
       expect(piped.err).toBe('aka promote: not available yet\n');
       const tty = await run({ tty: true }, ['agent', 'x', 'promote', 'y']);
       expect(tty.code).toBe(2);
-      expect(stripAnsi(tty.out)).toBe('▲ AgentKubeApp v0.1.0 · acme\n\n');
+      expect(stripAnsi(tty.out)).toBe(`▲ AgentKubeApp v${CLI_VERSION} · acme\n\n`);
       expect(tty.err).toMatch(/\x1b\[38;2;/);
       const plainFlag = await run({ tty: true }, ['promote', 'x', 'y', '--plain']);
       expect(plainFlag.out).toBe('');

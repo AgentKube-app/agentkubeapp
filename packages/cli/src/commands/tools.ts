@@ -9,7 +9,7 @@
 //   aka mcp add <name> --url … [--header …] | --command "…"  |  aka mcp add --demo     + Add server › Add and connect, or
 //                                      Add the demo MCP (the server makes the .mcp.json entry and writes it), then reconnect
 //   aka skills sources [--json]        Skills import: the known sources, Official first
-//   aka skills browse <url> [--json]   a public GitHub link's skills (Official: and tools) and versions
+//   aka skills browse <url> [--search <text>] [--json]   a public GitHub link's skills (Official: and tools) and versions
 //   aka skills import <url> [--skill <name>] [--version <v>] [--name <name>] [--accept-responsibility] [--json]
 //                                      the server's check (a dry run), then the import: a third-party skill only with
 //                                      --accept-responsibility (--yes never counts), an Official one with no flag
@@ -20,8 +20,8 @@
 import { nextLine, table, wrapWords } from '../ui/layout.js';
 import { form } from '../grammar.js';
 import { usageOf } from '../commands.js';
-import { addMcpServer, addSkill,gatewayPlacement, gatewayStatus, mcpView, placeOf, reconnectMcp, saveTool, skillsView, testTool, toolsView, wordOf, words, type GatewayPlacement, type McpServer, type ToolForm, type ToolPlace, type ToolsAllowed, type WordKey, type WordRef } from '@agentkubeapp/core';
-import { ApiError, routes as R, type SkillCheckItem, type SkillCheckRow, type SkillFound, type SkillImportDone, type SkillImportKind, type SkillImportRefusal, type SkillImportRequest, type SkillImportView, type SkillSourceInfo, type SkillSourceRow } from '@agentkubeapp/core/http';
+import { addMcpServer, addSkill,gatewayPlacement, gatewayStatus, mcpView, placeOf, reconnectMcp, saveTool, skillImportFoundWord, skillsView, testTool, toolsView, wordOf, words, type GatewayPlacement, type McpServer, type ToolForm, type ToolPlace, type ToolsAllowed, type WordKey, type WordRef } from '@agentkubeapp/core';
+import { ApiError, routes as R, skillSearch, type SkillCheckItem, type SkillCheckRow, type SkillFound, type SkillImportDone, type SkillImportKind, type SkillImportRefusal, type SkillImportRequest, type SkillImportView, type SkillSourceInfo, type SkillSourceRow } from '@agentkubeapp/core/http';
 import { SYM, padEnd, visibleWidth, type Ui } from '../ui/index.js';
 import { client, failed, json, oneLine, plural, rows, seconds, str, when, type Ctx } from './context.js';
 import { gatewayOffline, isGatewayOffline } from './messages.js';
@@ -313,7 +313,8 @@ function refusal(ctx: Ctx, e: unknown, url: string): number {
   return 1;
 }
 
-/** `aka skills sources`: Official (our own repository, skills and tools) first, then the third-party groups. */
+/** `aka skills sources`: Official (our own repository, skills and tools) first, then Vendors and Third party. With no
+ *  official repository, the server's note under Official (its officialNoteWord: words.ts's "no official repository" line). */
 async function sourcesCommand(ctx: Ctx): Promise<number> {
   if (ctx.words.length > 2) throw ctx.usage(usageOf('skills sources'));
   let r;
@@ -348,9 +349,12 @@ async function browseCommand(ctx: Ctx): Promise<number> {
   if (!url || extra.length) throw ctx.usage(usageOf('skills browse'));
   let r;
   try { r = await R.skillBrowse(client(ctx), { url }); } catch (e) { return refusal(ctx, e, url); }
-  if (json(ctx, r)) return 0;
+  // --search filters the skills found with the SDK's one search (skillSearch: name, title and description, case
+  // ignored), the console's search box on the same answer; the count is the filtered one. --json gets the same filter.
+  const search = typeof ctx.flags.search === 'string' ? ctx.flags.search.trim() : '';
+  const skills = search ? skillSearch(r.skills, search) : r.skills ?? [];
+  if (json(ctx, search ? { ...r, skills } : r)) return 0;
   const { ui, io } = ctx;
-  const skills = r.skills ?? [];
   const tools = r.tools ?? [];
   // "[white]6[/] [grey]skills[/]" ("1 skill"): the server's count, the number white, the words around it grey (the spaces
   // between left plain)
@@ -362,11 +366,15 @@ async function browseCommand(ctx: Ctx): Promise<number> {
       .map((part) => part.replace(/^(\s*)(.*?)(\s*)$/, (_, a: string, t: string, b: string) => `${a}${ui.grey(t)}${b}`))
       .join(ui.white(String(n)));
   };
-  const counts = [r.skills ? counted(r.found?.skills) : '', r.tools ? counted(r.found?.tools) : ''].filter(Boolean);
+  // the count is the server's (its WordRef); with --search the filtered one, worded by the server's own rule through the SDK
+  // (skillImportFoundWord: "1 skill", "6 skills"), as the console's search shows it
+  const skillsCount = search ? skillImportFoundWord(skills.length, 'skill') : r.found?.skills;
+  const counts = [r.skills ? counted(skillsCount) : '', r.tools ? counted(r.found?.tools) : ''].filter(Boolean);
   let out = `  ${ui.white(r.repo)} ${ui.grey('·')} ${counts.join(` ${ui.grey('·')} `)}\n`;
   const notice = said(r.noticeWord, str(r.notice));
   if (notice) out += `\n  ${ui.amber(notice)}\n`;
   const list = (items: SkillFound[], kind: SkillImportKind, more: number | undefined) => {
+    if (!items.length && kind === 'skill' && search && r.skills?.length) return `\n  ${ui.grey(sw('skillsImport.search.none', { query: search }))}\n`;
     if (!items.length) { const none = said(kind === 'tool' ? r.found?.noneTools : r.found?.noneSkills); return none ? `\n  ${ui.grey(none)}\n` : ''; }
     const lines = table(ui, [{ head: sw(kind === 'tool' ? 'skillsImport.col.tool' : 'skillsImport.col.skill'), style: ui.white }, { head: sw('skillsImport.col.for') }],
       items.map((s) => [s.name, [oneLine(s.description), s.tooLarge ? ui.amber(sw('skillsImport.tooLargeBadge')) : ''].filter(Boolean).join(' · ')]));
