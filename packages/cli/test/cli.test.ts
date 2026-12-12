@@ -897,6 +897,21 @@ describe('2-1b C10: aka agent new X again continues the conversation', () => {
     expect(readConfig(home).builderSessions?.['acme/-/faq']).toBe('r2');
   });
 
+  it('inside the app the builder gives the menu its list (/attach /new /exit); /exit leaves without sending anything', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'faq' }] });
+    routes['POST /api/builder/sessions'] = () => ({ json: { id: 'x1' } });
+    const lists: Array<Array<{ words: string; needsArg: boolean; does: string }> | null> = [];
+    const t = Object.assign(io(['/exit', 'never sent']), { setCommands: (l: Array<{ words: string; needsArg: boolean; does: string }> | null) => { lists.push(l); } });
+    expect(await main(['agent', 'faq', 'edit'], t), t.stderr).toBe(0);
+    expect(lists).toEqual([[
+      { words: '/attach', rest: '', does: 'send a text file to the builder', needsArg: true },
+      { words: '/new', rest: '', does: 'start the builder conversation over', needsArg: false },
+      { words: '/exit', rest: '', does: 'leave', needsArg: false },
+    ]]);
+    expect(calls().filter((c) => c.endsWith('/messages'))).toEqual([]);
+  });
+
   it('a session the server no longer has starts a new one', async () => {
     signIn();
     updateConfig({ builderSessions: { 'acme/-/faq': 'gone' } }, home);

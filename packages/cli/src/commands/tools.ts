@@ -8,13 +8,21 @@
 //   aka mcp reconnect [server]         Reconnect all (every server; a name only picks the one to report)
 //   aka mcp add <name> --url … [--header …] | --command "…"  |  aka mcp add --demo     + Add server › Add and connect, or
 //                                      Add the demo MCP (the server makes the .mcp.json entry and writes it), then reconnect
+//   aka skills sources [--json]        Skills import: the known sources, Official first
+//   aka skills browse <url> [--json]   a public GitHub link's skills (Official: and tools) and versions
+//   aka skills import <url> [--skill <name>] [--version <v>] [--name <name>] [--accept-responsibility] [--json]
+//                                      the server's check (a dry run), then the import: a third-party skill only with
+//                                      --accept-responsibility (--yes never counts), an Official one with no flag
+//   aka tools import <url> [--tool <name>] [--version <v>] [--name <name>] [--json]   an Official tool, the same way
 // Who may write is the server's: the `?view=1` answers say it per control with the console's faded title, and a person who
-// may not is refused with it before anything is sent.
-import { nextLine, table } from '../ui/layout.js';
+// may not is refused with it before anything is sent. Skills import is the server's one capability: these commands call
+// only the SDK's skillSources, skillBrowse and skillImport, and every text is words.ts's ('cli') or the server's answer.
+import { nextLine, table, wrapWords } from '../ui/layout.js';
 import { form } from '../grammar.js';
 import { usageOf } from '../commands.js';
-import { addMcpServer, addSkill,gatewayPlacement, gatewayStatus, mcpView, placeOf, reconnectMcp, saveTool, skillsView, testTool, toolsView, words, type GatewayPlacement, type McpServer, type ToolForm, type ToolPlace, type ToolsAllowed } from '@agentkubeapp/core';
-import { SYM, type Ui } from '../ui/index.js';
+import { addMcpServer, addSkill,gatewayPlacement, gatewayStatus, mcpView, placeOf, reconnectMcp, saveTool, skillsView, testTool, toolsView, wordOf, words, type GatewayPlacement, type McpServer, type ToolForm, type ToolPlace, type ToolsAllowed, type WordKey, type WordRef } from '@agentkubeapp/core';
+import { ApiError, routes as R, type SkillCheckItem, type SkillCheckRow, type SkillFound, type SkillImportDone, type SkillImportKind, type SkillImportRefusal, type SkillImportRequest, type SkillImportView, type SkillSourceInfo, type SkillSourceRow } from '@agentkubeapp/core/http';
+import { SYM, padEnd, visibleWidth, type Ui } from '../ui/index.js';
 import { client, failed, json, oneLine, plural, rows, seconds, str, when, type Ctx } from './context.js';
 import { gatewayOffline, isGatewayOffline } from './messages.js';
 
@@ -75,7 +83,8 @@ export async function tools(ctx: Ctx): Promise<number> {
   if (ctx.words[1] === 'test') return await test(ctx);
   if (ctx.words[1] === 'save') return await save(ctx);
   if (ctx.words[1] === 'runs-on') return await runsOn(ctx);
-  if (ctx.words.length > 1) throw ctx.usage('Usage: aka tools [test <tool> [--args \'{"name":"value"}\'] | save <name> --description <text> … | runs-on [<tool> agentkubeapp|my-server]]');
+  if (ctx.words[1] === 'import') return await importCommand(ctx, 'tool');
+  if (ctx.words.length > 1) throw ctx.usage('Usage: aka tools [test <tool> [--args \'{"name":"value"}\'] | save <name> --description <text> … | runs-on [<tool> agentkubeapp|my-server] | import <url> …]');
   const r = await toolsView(client(ctx));
   if (json(ctx, r)) return 0;
   const { ui, io } = ctx;
@@ -83,7 +92,7 @@ export async function tools(ctx: Ctx): Promise<number> {
   if (!list.length) { io.out(`  ${words('tools.none', 'cli')}\n`); return 0; }
   io.out(`${table(ui, [{ head: 'TOOL', style: ui.white }, { head: 'KIND', style: ui.grey }, { head: 'WHAT IT DOES · USED BY' }], list.map((t) => {
     const needs = t.tool?.needs?.length ? `needs ${t.tool.needs.join(', ')}` : '';
-    return [t.name, str(t.tool?.kind) || 'unknown', [oneLine(t.tool?.description), ui.grey([needs, usedBy(t.usedBy), inProject(t.inProject)].filter(Boolean).join(' · '))].filter((x) => x).join(' · ')];
+    return [t.name, str(t.tool?.kind) || 'unknown', [oneLine(t.tool?.description), ui.grey([needs, usedBy(t.usedBy), inProject(t.inProject), sourceTag(t.source)].filter(Boolean).join(' · '))].filter((x) => x).join(' · ')];
   })).join('\n')}\n`);
   return 0;
 }
@@ -150,7 +159,10 @@ async function save(ctx: Ctx): Promise<number> {
 
 export async function skills(ctx: Ctx): Promise<number> {
   if (ctx.words[1] === 'add') return await addSkillCommand(ctx);
-  if (ctx.words.length > 1) throw ctx.usage('Usage: aka skills');
+  if (ctx.words[1] === 'sources') return await sourcesCommand(ctx);
+  if (ctx.words[1] === 'browse') return await browseCommand(ctx);
+  if (ctx.words[1] === 'import') return await importCommand(ctx, 'skill');
+  if (ctx.words.length > 1) throw ctx.usage(usageOf('skills', 'skills add', 'skills sources', 'skills browse', 'skills import'));
   const r = await skillsView(client(ctx));
   const list = r.skills ?? [];
   if (json(ctx, { skills: list.map(({ body: _body, ...s }) => s) })) return 0;
@@ -161,7 +173,9 @@ export async function skills(ctx: Ctx): Promise<number> {
   io.out(`${table(ui, [{ head: 'SKILL', style: ui.white }, { head: 'USED BY', style: ui.grey }, { head: 'CHANGED', style: ui.grey }, { head: 'WHAT IT IS FOR' }], list.map((s) => {
     const bad = (s.diagnostics ?? []).find((d) => d.level === 'error');
     const what = bad ? ui.amber(str(bad.message)) : s.description || ui.grey('No description in SKILL.md');
-    return [s.name, s.usedBy?.length ? s.usedBy.join(', ') : 'unused', s.changed ? when(s.changed) : '', [what, inProject(s.inProject)].filter(Boolean).join(' · ')];
+    // Skills import: an imported row's tag after what it is for (grey), "Imported · owner/repo @ a1b2c3d" or "Official · @ a1b2c3d"
+    const tag = sourceTag(s.source);
+    return [s.name, s.usedBy?.length ? s.usedBy.join(', ') : 'unused', s.changed ? when(s.changed) : '', [what, inProject(s.inProject), tag ? ui.grey(tag) : ''].filter(Boolean).join(' · ')];
   })).join('\n')}\n`);
   return 0;
 }
@@ -257,5 +271,203 @@ async function addSkillCommand(ctx: Ctx): Promise<number> {
   if (json(ctx, r)) return 0;
   const { ui, io } = ctx;
   io.out(`  ${ui.ok(words('skills.created', 'cli', { path: r.path }))}\n\n${nextLine(ui, ['Open it', `aka files show ${r.path}`])}\n`);
+  return 0;
+}
+
+// ---- Skills import (approved, one interface; docs/design/skills-import-cli.txt) ----------------------
+// The server's one capability computes everything (sources, versions, files, licence, the check, the limits, import or
+// Replace); these commands only call the SDK's skillSources, skillBrowse and skillImport and draw the answers. Every text is
+// words.ts's skills-import section in the CLI's wording: the server's messages from the WordRef its answer carries (// rows, findings, refusals, the Replace note, browse's counts and notices, the sources' headings and footer), never mapped
+// from kinds, reasons or ids here; the CLI's own lines (labels, "what next") by key.
+
+/** A skills-import word, in the CLI's wording. */
+const sw = (key: string, vars?: Record<string, string | number>) => words(key as WordKey, 'cli', vars);
+/** A message the server's answer carries (its WordRef), in the CLI's wording; `fallback` (the server's own text) when the
+ *  answer has none. */
+const said = (ref: WordRef | undefined, fallback = '') => wordOf(ref, 'cli', fallback);
+/** A "what next" label for nextLine(), which adds the colon itself. */
+const label = (key: string) => sw(key).replace(/:$/, '');
+
+/** An imported row's tag, from the source the server lists beside it ("Imported · owner/repo @ a1b2c3d", "Official · @
+ *  a1b2c3d"); '' for a row that was not imported. */
+function sourceTag(source: unknown): string {
+  const s = source as Partial<SkillSourceRow> | undefined;
+  if (!s || typeof s !== 'object' || !s.short) return '';
+  return s.source === 'official' ? sw('skillsImport.tag.official', { sha: s.short }) : sw('skillsImport.tag.imported', { repo: str(s.repo), sha: s.short });
+}
+
+/** The repository of a pasted link, for the browse hint (only shown; the server reads the link). */
+const repoLink = (url: string) => url.replace(/\/(?:tree|blob)\/.*$/, '').replace(/\/+$/, '');
+
+/** A refused browse or import, as every refused call is printed (failed()): the server's message (its `word`, in the CLI's
+ *  wording), with the CLI's hint where the design gives one (a name clash: --name; no SKILL.md or no such skill: browse the
+ *  repository). */
+function refusal(ctx: Ctx, e: unknown, url: string): number {
+  if (!(e instanceof ApiError) || e.status === 401) return failed(ctx, e);
+  const b = (e.body && typeof e.body === 'object' ? e.body : {}) as Partial<SkillImportRefusal>;
+  const hint = b.reason === 'name taken' ? sw('skillsImport.cmd.name')
+    : b.reason === 'no SKILL.md' || b.reason === 'no skill' ? sw('skillsImport.cmd.browse').replace('<github link>', repoLink(url))
+      : '';
+  const text = said(b.word, e.message);
+  ctx.io.err(`${ctx.ui.fail(text)}${hint ? ` ${ctx.ui.grey(`(${hint})`)}` : ''}\n`);
+  return 1;
+}
+
+/** `aka skills sources`: Official (our own repository, skills and tools) first, then the third-party groups. */
+async function sourcesCommand(ctx: Ctx): Promise<number> {
+  if (ctx.words.length > 2) throw ctx.usage(usageOf('skills sources'));
+  let r;
+  try { r = await R.skillSources(client(ctx)); } catch (e) { return failed(ctx, e); }
+  if (json(ctx, r)) return 0;
+  const { ui, io } = ctx;
+  const row = (s: SkillSourceInfo, rest: string): [string, string] => [s.name, rest];
+  // each heading, a source's line under its repository and the footer: the server's messages
+  const line = (s: SkillSourceInfo) => row(s, s.noteWord ? `${s.repo} · ${said(s.noteWord)}` : s.repo);
+  const groups: Array<{ head: string; rows: Array<[string, string]>; note?: string }> = [
+    r.official
+      ? { head: said(r.officialWord), rows: [line(r.official)] }
+      : { head: said(r.officialWord), rows: [], note: said(r.officialNoteWord, str(r.officialNote)) },
+    ...r.thirdParty.map((g) => ({ head: said(g.word), rows: g.sources.map(line) })),
+  ];
+  const w = Math.max(0, ...groups.flatMap((g) => g.rows.map(([n]) => visibleWidth(n)))) + 3;
+  let out = `  ${ui.white(sw('skillsImport.sources.title'))} ${ui.grey('·')} ${ui.white(String(r.count))}\n`;
+  for (const g of groups) {
+    out += `\n  ${ui.grey(g.head)}\n`;
+    if (g.note) out += `  ${ui.grey(g.note)}\n`;
+    for (const [n, rest] of g.rows) out += `  ${padEnd(n, w)}${ui.grey(rest)}\n`;
+  }
+  out += `\n${wrapWords(said(r.footerWord), ui.columns - 3).map((l) => `  ${ui.grey(l)}\n`).join('')}`;
+  out += `\n${nextLine(ui, [label('skillsImport.next.browse'), sw('skillsImport.cmd.browse')], [label('skillsImport.next.import'), sw('skillsImport.cmd.import')])}\n`;
+  io.out(out);
+  return 0;
+}
+
+/** `aka skills browse <url>`: the skills found (Official: and its tools), each with what it is for, and the versions. */
+async function browseCommand(ctx: Ctx): Promise<number> {
+  const [, , url, ...extra] = ctx.words;
+  if (!url || extra.length) throw ctx.usage(usageOf('skills browse'));
+  let r;
+  try { r = await R.skillBrowse(client(ctx), { url }); } catch (e) { return refusal(ctx, e, url); }
+  if (json(ctx, r)) return 0;
+  const { ui, io } = ctx;
+  const skills = r.skills ?? [];
+  const tools = r.tools ?? [];
+  // "[white]6[/] [grey]skills[/]" ("1 skill"): the server's count, the number white, the words around it grey (the spaces
+  // between left plain)
+  const counted = (ref: WordRef | undefined) => {
+    if (!ref) return '';
+    const n = ref.vars?.n;
+    if (n === undefined || typeof n === 'object') return ui.grey(said(ref));
+    return said({ ...ref, vars: { ...ref.vars, n: '\u0000' } }).split('\u0000')
+      .map((part) => part.replace(/^(\s*)(.*?)(\s*)$/, (_, a: string, t: string, b: string) => `${a}${ui.grey(t)}${b}`))
+      .join(ui.white(String(n)));
+  };
+  const counts = [r.skills ? counted(r.found?.skills) : '', r.tools ? counted(r.found?.tools) : ''].filter(Boolean);
+  let out = `  ${ui.white(r.repo)} ${ui.grey('·')} ${counts.join(` ${ui.grey('·')} `)}\n`;
+  const notice = said(r.noticeWord, str(r.notice));
+  if (notice) out += `\n  ${ui.amber(notice)}\n`;
+  const list = (items: SkillFound[], kind: SkillImportKind, more: number | undefined) => {
+    if (!items.length) { const none = said(kind === 'tool' ? r.found?.noneTools : r.found?.noneSkills); return none ? `\n  ${ui.grey(none)}\n` : ''; }
+    const lines = table(ui, [{ head: sw(kind === 'tool' ? 'skillsImport.col.tool' : 'skillsImport.col.skill'), style: ui.white }, { head: sw('skillsImport.col.for') }],
+      items.map((s) => [s.name, [oneLine(s.description), s.tooLarge ? ui.amber(sw('skillsImport.tooLargeBadge')) : ''].filter(Boolean).join(' · ')]));
+    return `\n${lines.join('\n')}\n${more ? `  ${ui.grey(sw('skillsImport.item.more', { n: more }))}\n` : ''}`;
+  };
+  if (r.skills) out += list(skills, 'skill', r.moreSkills);
+  if (r.tools) out += list(tools, 'tool', r.moreTools);
+  // the versions: the default branch's latest commit, then the tags
+  const latestLabel = sw('skillsImport.version.latest');
+  const tagsLabel = sw('skillsImport.version.tags');
+  const lw = Math.max(latestLabel.length, r.versions.tags.length ? tagsLabel.length : 0);
+  out += `\n  ${ui.grey(sw('skillsImport.versions'))}\n  ${ui.grey(latestLabel.padEnd(lw))}  ${r.versions.latest.text}\n`;
+  r.versions.tags.forEach((t, i) => { out += `  ${i ? ' '.repeat(lw) : ui.grey(tagsLabel.padEnd(lw))}  ${t.text}\n`; });
+  // what next: import one (the link to a folder, at the latest), and how to pick a tag or commit. The folder is where the
+  // skills found really are: their parent folder, the one most of them share when they sit in several
+  // (anthropics/skills: .../tree/main/skills/<skill>).
+  const at = r.versions.latest.ref ?? r.versions.latest.short;
+  const oneOf = (items: SkillFound[], placeholder: string) => {
+    const parents = new Map<string, number>();
+    for (const s of items) { const p = s.path.replace(/\/+$/, '').split('/').slice(0, -1).join('/'); parents.set(p, (parents.get(p) ?? 0) + 1); }
+    const parent = [...parents].reduce<[string, number]>((best, cur) => (cur[1] > best[1] ? cur : best), ['', 0])[0];
+    return `${r.url}/tree/${at}/${parent ? `${parent}/` : ''}${placeholder}`;
+  };
+  const next: string[] = [];
+  if (skills.length) next.push(nextLine(ui, [label('skillsImport.next.importOne'), sw('skillsImport.cmd.importOne', { url: oneOf(skills, sw('skillsImport.cmd.pickSkill')) })]));
+  // an Official tool is imported with `aka tools import` (the same server call, kind tool)
+  if (tools.length) next.push(nextLine(ui, [label('skillsImport.next.importOne'), sw('skillsImport.cmd.importTool', { url: oneOf(tools, sw('skillsImport.cmd.pickTool')) })]));
+  if (next.length) next.push(`  ${ui.grey(sw('skillsImport.next.version'))} ${ui.blue(sw('skillsImport.cmd.version'))} ${ui.grey(sw('skillsImport.next.versionDefault'))}`);
+  if (next.length) out += `\n${next.join('\n')}\n`;
+  io.out(out);
+  return 0;
+}
+
+/** A row of the security check: "✓ <label>: none found", or "┃ Look closely: 3 scripts" with each finding as a file (and
+ *  line) under it, the findings' texts in one column across the check (`w`). The row's title and each finding's text are the
+ *  server's messages (`word`), in the CLI's wording; a script is its file. */
+const findingAt = (i: SkillCheckItem) => (i.line ? `${i.file}:${i.line}` : i.file);
+function checkRow(ui: Ui, row: SkillCheckRow, w: number): string {
+  const title = said(row.word, row.title);
+  if (!row.look) return `    ${ui.ok(title)}\n`;
+  return `    ${ui.needs(title)}\n${row.items.map((it) => `        ${row.id === 'scripts' ? it.file : `${findingAt(it).padEnd(w)}  ${said(it.word, it.text)}`}\n`).join('')}${row.more ? `        ${ui.grey(sw('skillsImport.item.more', { n: row.more }))}\n` : ''}`;
+}
+
+/** The check, shown before anything is written: the version (and what it replaces), the files, the licence (third party: the
+ *  notice), the security check. Its head is the console's button, the server's `buttonWord` ("Import pdf", or "Replace pdf
+ *  (a1b2c3d → e4f5g6h)"); a Replace also shows the console's note (`replaces.word`) under the fields. */
+function checkLines(ui: Ui, v: SkillImportView): string {
+  const where = [v.repo, v.path].filter(Boolean).join(' · ');
+  let out = `  ${ui.white(said(v.buttonWord, v.button))} ${ui.grey(`· ${where}`)}\n  ${ui.grey(sw('skillsImport.checkedBefore'))}\n\n`;
+  const labels = { version: sw('skillsImport.version'), replaces: sw('skillsImport.replaces'), files: sw('skillsImport.files'), licence: sw('skillsImport.licence') };
+  const w = Math.max(...Object.values(labels).map((l) => l.length));
+  const field = (l: string, value: string) => `  ${ui.grey(l.padEnd(w))}  ${value}\n`;
+  out += field(labels.version, `${v.version.text}${v.version.latest ? ` ${ui.grey(`· ${sw('skillsImport.version.latestMark')}`)}` : ''}`);
+  if (v.replaces) out += field(labels.replaces, ui.amber(sw('skillsImport.version.at', { ref: v.replaces.name, sha: v.replaces.from })));
+  out += field(labels.files, v.files.text);
+  out += field(labels.licence, v.licence.official ? sw('skillsImport.licence.official') : v.licence.found && v.licence.file ? v.licence.file : sw('skillsImport.licence.none'));
+  // the same source again: the console's Replace note
+  if (v.replaces) {
+    const note = said(v.replaces.word, v.replaces.text);
+    if (note) out += `\n${wrapWords(note, ui.columns - 3).map((l) => `  ${ui.amber(l)}\n`).join('')}`;
+  }
+  // Third party only: the licence is the person's to check; Official is our own licence, no notice
+  if (!v.official) {
+    const [first, ...rest] = sw('skillsImport.licence.notice').split(/(?<=\.) /);
+    const lines = [v.licence.found && v.licence.file ? `${sw('skillsImport.licence.found', { file: v.licence.file })} ${first}` : first, rest.join(' ')].filter(Boolean);
+    out += `\n${lines.map((l) => `  ${ui.amber(l)}\n`).join('')}`;
+  }
+  const fw = Math.max(0, ...v.check.rows.filter((r) => r.id !== 'scripts').flatMap((r) => r.items.map((i) => findingAt(i).length)));
+  out += `\n  ${ui.white(sw('skillsImport.check.title'))}\n${v.check.rows.map((r) => checkRow(ui, r, fw)).join('')}\n`;
+  return out;
+}
+
+/** `aka skills import <url>` / `aka tools import <url>`: the server's check (a dry run, nothing written) printed first; then
+ *  the import. A third-party skill needs --accept-responsibility (--yes never counts: it is not the person's acceptance);
+ *  without it the command stops after the check. An Official skill or tool needs no flag. */
+async function importCommand(ctx: Ctx, kind: SkillImportKind): Promise<number> {
+  const [, , url, ...extra] = ctx.words;
+  const f = ctx.flags;
+  const usage = usageOf(kind === 'tool' ? 'tools import' : 'skills import');
+  if (!url || extra.length || f.version === true) throw ctx.usage(usage);
+  if (kind === 'tool' ? f.skill !== undefined || f['accept-responsibility'] : f.tool !== undefined) throw ctx.usage(usage);
+  const pick = kind === 'tool' ? f.tool : f.skill;
+  const version = typeof f.version === 'string' && f.version.trim() ? f.version.trim() : undefined;
+  const req: SkillImportRequest = { url, ...(pick ? { skill: pick } : {}), ...(version ? { version } : {}), ...(f.name ? { name: f.name } : {}), ...(kind === 'tool' ? { kind } : {}) };
+  const c = client(ctx);
+  let view: SkillImportView;
+  try { view = (await R.skillImport(c, { ...req, dryRun: true })) as SkillImportView; } catch (e) { return refusal(ctx, e, url); }
+  const { ui, io } = ctx;
+  if (!f.json) io.out(checkLines(ui, view));
+  if (view.accept.needed && f['accept-responsibility'] !== true) {
+    json(ctx, view);
+    io.err(`${ui.fail(sw('skillsImport.notAccepted'))} ${ui.grey(`(${sw('skillsImport.cmd.rerun', { sha: view.version.short })})`)}\n`);
+    return 1;
+  }
+  // the import, of the commit that was checked when no version was named (the branch may move in between)
+  let done: SkillImportDone;
+  try { done = (await R.skillImport(c, { ...req, ...(version ? {} : { version: view.version.sha }), ...(view.accept.needed ? { acceptResponsibility: true } : {}) })) as SkillImportDone; } catch (e) { return refusal(ctx, e, url); }
+  if (json(ctx, done)) return 0;
+  const text = done.replaced
+    ? sw('skillsImport.replaced', { name: done.name, from: done.replaced.from, to: done.replaced.to, dir: done.dir, repo: done.repo })
+    : sw('skillsImport.imported', { name: done.name, dir: done.dir, repo: done.repo, sha: done.source.short });
+  io.out(`  ${ui.ok(text)}\n\n${nextLine(ui, [label('skillsImport.next.open'), sw('skillsImport.cmd.open', { path: `${done.dir}${kind === 'tool' ? 'TOOL.md' : 'SKILL.md'}` })])}\n`);
   return 0;
 }

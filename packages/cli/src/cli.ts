@@ -21,7 +21,7 @@ import { projectRequirementsCommand } from './commands/requirements.js';
 import { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit, runAreaCommand } from './commands/index.js';
 import { UsageError, cliSdk, lastChangeText, nearest, plural } from './commands/context.js';
 import { deliverFiles } from './chat/files.js';
-import { SYM, cliVersion, header, headerLine, lineWrapper, makeUi, markdownStream, padEnd, renderMarkdown, spinner, visibleWidth, wordWrap, type HeaderInfo, type MarkdownStream, type Ui, type WordWrap } from './ui/index.js';
+import { SYM, cliVersion, header, headerLine, lineWrapper, makeUi, markdownStream, padEnd, renderMarkdown, spinner, visibleWidth, wordWrap, type HeaderInfo, type MarkdownStream, type SlashItem, type Ui, type WordWrap } from './ui/index.js';
 import { chatScreen } from './chat/chat.js';
 import { runJson } from './chat/run-json.js';
 import { translate, GrammarError, RESERVED_AGENT_NAMES, form } from './grammar.js';
@@ -55,6 +55,8 @@ export interface Io {
   setStatus?: (lines: string[] | null) => void;
   /** Inside the app: a list chosen with ↑ ↓ and Enter. */
   pick?: (count: number, render: (i: number, selected: boolean) => string, initial?: number) => Promise<number | null>;
+  /** Inside the app: a chat's own slash commands for the menu (AppIo.setCommands); null: none. */
+  setCommands?: (list: SlashItem[] | null) => void;
   /** Where ./out/ and /attach paths are; default the process's folder. */
   cwd?: string;
   /** 2-1b (P7): the lines that came with the last answer (a paste into a terminal), taken off the input; none when piped. */
@@ -74,7 +76,7 @@ export const isRefusal = (status: number) => status === 403 || status === 409 ||
 /** Exit code of a "not available yet" command, so a script can tell it did nothing. */
 export const EXIT_NOT_AVAILABLE = 2;
 
-export interface Flags { base?: string; project?: string; file?: string; filter?: string; step?: string; type?: string; agent?: string; role?: string; args?: string; members?: string; example?: boolean; 'require-approval'?: boolean; 'keep-memory'?: boolean; 'remove-memory'?: boolean; branch?: string; yes?: boolean; help?: boolean; version?: boolean; plain?: boolean; json?: boolean;
+export interface Flags { base?: string; project?: string; file?: string; filter?: string; step?: string; type?: string; agent?: string; role?: string; args?: string; members?: string; example?: boolean; 'require-approval'?: boolean; 'keep-memory'?: boolean; 'remove-memory'?: boolean; branch?: string; yes?: boolean; help?: boolean; plain?: boolean; json?: boolean;
   /** capability 12: `aka conversations` filters (the console's Conversations list). */
   source?: string; channel?: string; status?: string; search?: string; date?: string; environment?: string;
   /** capability 13: where `aka conversation <id> files save` keeps a file in the repository. */
@@ -139,11 +141,17 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   new?: boolean;
   /** Step 3C: `aka gallery approve|reject --note`; `aka project <name> set --approval on|off --environments --agents`;
    *  `aka cloud-accounts add --region --secret-ref` (its --status is the one above). */
-  note?: string; approval?: string; environments?: string; agents?: string; region?: string; 'secret-ref'?: string }
+  note?: string; approval?: string; environments?: string; agents?: string; region?: string; 'secret-ref'?: string;
+  /** Skills import: `aka skills import <url> --accept-responsibility` (the person's acceptance of a third-party skill: `--yes`
+   *  never gives it); `--version <tag or commit>` after `skills import` / `tools import` is the version picked (a string
+   *  there; elsewhere `--version` is the CLI's own version: `aka --version`, true). */
+  'accept-responsibility'?: boolean; version?: boolean | string }
 const VALUE_FLAGS = new Set(['sso', 'provider', 'tenant', 'issuer', 'client-id', 'client-secret-file', 'domains', 'require', 'join', 'default-role', 'groups-claim', 'team', 'base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
   'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'expires', 'ttl', 'audience', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve', 'readme', 'readme-file',
   'events', 'endpoint', 'state', 'event', 'limit', 'app-id', 'hosted-page', 'note', 'approval', 'environments', 'agents', 'region', 'secret-ref']);
-const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats']);
+const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats', 'accept-responsibility']);
+/** Skills import: after `skills import` or `tools import`, `--version` takes the version picked (a tag, branch or commit). */
+const takesVersion = (words: string[]) => (words[0] === 'skills' || words[0] === 'tools') && words[1] === 'import';
 
 export function parseArgs(argv: string[], known: { value: ReadonlySet<string>; bool: ReadonlySet<string> } = { value: VALUE_FLAGS, bool: BOOL_FLAGS }): { words: string[]; flags: Flags } {
   const words: string[] = []; const flags: Flags = {};
@@ -155,7 +163,7 @@ export function parseArgs(argv: string[], known: { value: ReadonlySet<string>; b
     const m = /^--([a-z-]+)(?:=(.*))?$/.exec(a);
     if (!m) { words.push(a); continue; }
     const [, name, inline] = m;
-    if (known.value.has(name)) {
+    if (known.value.has(name) || (name === 'version' && takesVersion(words))) {
       const v = inline ?? argv[++i];
       if (v === undefined) throw new UsageError(`--${name} needs a value`);
       (flags as Record<string, unknown>)[name] = v;
@@ -678,6 +686,13 @@ export function playbackLines(ui: Ui, pb: { summary?: string; structure?: string
   return `${structure ? `  ${ui.grey('Structure')}  ${structure}\n` : ''}${rest.map(line).join('')}`;
 }
 
+/** The builder chat's slash commands, as the app's menu shows them while it asks for the next message. */
+export const BUILDER_SLASH = (): SlashItem[] => [
+  { words: '/attach', rest: '', does: wordText('cliMenu.builder.attach', 'cli'), needsArg: true },
+  { words: '/new', rest: '', does: wordText('cliMenu.builder.new', 'cli'), needsArg: false },
+  { words: '/exit', rest: '', does: wordText('cliMenu.exit', 'cli'), needsArg: false },
+];
+
 /** Text files /attach sends in the builder chat (an agent definition, notes, requirements). */
 const ATTACH_TEXT = /\.(?:md|markdown|txt|ya?ml|json|csv|prompt|instructions)$/i;
 /** The most /attach sends in one message. */
@@ -736,6 +751,8 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
   const continuing = !!resumed && resumed.transcript.length > 0;
   io.out(`${ui.blue(`${SYM.brand} Builder`)}  ${exists ? 'Changing' : 'Creating'} ${ui.white(name)}  ${ui.grey(`· ${continuing ? 'continuing your conversation · /new starts over · ' : ''}paste or /attach a file · empty line or Ctrl-D ends`)}\n\n`);
   if (!exists && !continuing && description) description = `Create a new agent named ${name}. ${description}`;
+  // the builder chat's own slash commands, for the app's menu
+  io.setCommands?.(BUILDER_SLASH());
   const failed = { errors: 0 };
   /** The options of the builder's last question: a bare number answers with that option (§8.2). */
   let options: string[] = [];
@@ -765,6 +782,8 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
         try { return attachedMessage(attach[1], attach[2], io.cwd ?? process.cwd(), ui, io); } catch (e) { io.err(`  ${ui.fail((e as Error).message)}\n`); continue; }
       }
       if (/^\/new\s*$/.test(text.trim())) return '/new';
+      // /exit leaves, as an empty line does (the menu offers it)
+      if (/^\/exit\s*$/.test(text.trim())) return null;
       if (/^\/attach\b/.test(text.trim())) { io.err(`  ${ui.fail('Usage: /attach <file> [what to do with it]')}\n`); continue; }
       // the playback's guardrails: "go ahead 1 3" (or y 1 3, or just 1 3) keeps those suggestions, as ticking them
       if (rails.length) {

@@ -1,8 +1,9 @@
 // The CLI's commands (open-source-cli.md §5b): the channel commands (api-operations.md, "Commands from channels"),
 // each wired to its operation. `operation: null` marks one whose operation is "new" (not built) in api-operations.md: the
 // command says "not available yet" and does nothing else.
+import { words } from '@agentkubeapp/core';
 import { AREA_COMMANDS } from './commands/registry.js';
-import type { Ui } from './ui/index.js';
+import type { SlashItem, Ui } from './ui/index.js';
 
 export interface CommandInfo {
   /** The words that select it, e.g. ['schedule']. */
@@ -74,6 +75,29 @@ export const command = (name: string) => COMMANDS.find((c) => c.name === name);
 /** A command's short form for the `aka help` list: its usage without `aka`, up to the first option. */
 export const helpLabel = (c: CommandInfo): string => { const w: string[] = []; for (const x of c.usage.split(' | ')[0].split(' ').slice(1)) { if (x.startsWith('[') || x.startsWith('--')) break; w.push(x); } return w.join(' '); };
 
+/** A command as a row of the app's slash menu: its help label (helpLabel) split into the fixed words (up to the first
+ *  <placeholder>, choice or quoted text) and the rest; it needs more typed when there is a rest or a required option. */
+export const slashItemOf = (c: CommandInfo): SlashItem => {
+  const label = helpLabel(c).split(' ').filter(Boolean);
+  const n = label.findIndex((t) => !/^[a-z0-9][a-z0-9-]*$/i.test(t));
+  const fixed = n < 0 ? label : label.slice(0, n);
+  const rest = n < 0 ? [] : label.slice(n);
+  const next = c.usage.split(' | ')[0].split(' ').filter(Boolean).slice(1)[label.length];
+  return { words: `/${fixed.join(' ')}`, rest: rest.join(' '), does: c.does, needsArg: rest.length > 0 || (!!next && !next.startsWith('[')), ...(c.operation === null ? { notYet: true } : {}) };
+};
+
+/** The app's slash menu: the commands of `aka help`, in its order and with its labels (one registry, so the menu
+ *  never drifts from help), /help first and /exit last. */
+export function slashItems(): SlashItem[] {
+  const out: SlashItem[] = [];
+  const seen = new Set<string>();
+  const add = (i: SlashItem) => { const k = `${i.words} ${i.rest}`; if (!seen.has(k)) { seen.add(k); out.push(i); } };
+  add(slashItemOf(command('help')!));
+  for (const g of HELP_GROUPS) for (const [name] of g.items) { const c = command(name); if (c) add(slashItemOf(c)); }
+  add({ words: '/exit', rest: '', does: words('cliMenu.exit', 'cli'), needsArg: false });
+  return out;
+}
+
 /** "Usage: …" for a usage error, from the commands' own entries above (the one place a usage line lives). */
 export const usageOf = (...names: string[]): string => `Usage: ${names.map((n) => { const c = command(n); if (!c) throw new Error(`usageOf: no command "${n}"`); return c.usage; }).join(' | ')}`;
 
@@ -91,7 +115,7 @@ export const HELP_GROUPS: Array<{ title: string; items: Array<[name: string, lab
   { title: 'Agents', items: [['agents', 'agents'], ['agent-types', 'agent-types [<type>]'],['build agent'], ['show'], ['build'], ['build new', 'agent <name> edit --new'], ['chat'], ['run', 'agent <name> run "…"'], ['delete'], ['packages'], ['packages remove'], ['steps'], ['steps set', 'agent <name> steps set --file'], ['agent knowledge'], ['agent knowledge attach', 'agent <name> knowledge attach|detach'], ['agent knowledge test', 'agent <name> knowledge test "…"']] },
   { title: 'Work', items: [['inbox', 'inbox'], ['inbox item', 'inbox <id>'], ['inbox reply', 'inbox reply'], ['inbox handback', 'inbox handback'], ['inbox close', 'inbox close'], ['pick'], ['approve'], ['changes'], ['inbox files', 'inbox files <id>'], ['conversations', 'conversations'], ['conversation reset', 'conversation <id> reset'], ['notify', 'notify']] },
   { title: 'Gallery', items: [['gallery', 'gallery'], ['gallery preview', 'gallery <template>'], ['gallery create', 'gallery create <template>'], ['gallery download', 'gallery download <template>'], ['gallery import', 'gallery import <file.zip>'], ['gallery unpublish', 'gallery unpublish <template>'], ['gallery hide', 'gallery hide <template>'], ['gallery show', 'gallery show <template>'], ['publish'], ['gallery submissions', 'gallery submissions'], ['gallery review', 'gallery review <submission>'], ['gallery approve', 'gallery approve|reject <submission>']] },
-  { title: 'Agent parts', items: [['knowledge', 'knowledge'], ['memory', 'memory'], ['tools', 'tools'], ['tools runs-on', 'tools runs-on'], ['skills', 'skills'], ['mcp', 'mcp'], ['schedules'], ['schedule', 'agent <name> schedules pause|resume']] },
+  { title: 'Agent parts', items: [['knowledge', 'knowledge'], ['memory', 'memory'], ['tools', 'tools'], ['tools runs-on', 'tools runs-on'], ['skills', 'skills'], ['mcp', 'mcp'], ['schedules'], ['schedule', 'agent <name> schedules pause|resume'], ['skills sources', 'skills sources'], ['skills browse', 'skills browse <url>'], ['skills import', 'skills import <url>'], ['tools import', 'tools import <url>']] },
   { title: 'Quality', items: [['tests', 'tests'], ['tests case', 'tests <case> [<run>]'], ['test'], ['monitor', 'monitor'], ['monitor org', 'monitor --org'], ['monitor environments', 'monitor --by-environment'], ['monitor stats', 'monitor --stats']] },
   { title: 'Gateway', items: [['gateway install', 'gateway install'], ['gateway pair', 'gateway pair'], ['gateway status', 'gateway status'], ['gateway secrets', 'gateway secrets'], ['gateway disconnect', 'gateway disconnect'], ['gateway sandbox', 'gateway sandbox']] },
   { title: 'Release', items: [['env', 'env'], ['env define', 'env define <name>'], ['env delete', 'env delete <name>'], ['env names', 'env names'], ['env runtimes', 'env runtimes'], ['cloud-accounts', 'cloud-accounts'], ['deploy', 'agent <name> deploy <env>'], ['golive'], ['golive publish', 'golive publish <env>'], ['golive unpublish', 'golive unpublish <env>'], ['promote'], ['rollback'], ['cloud-accounts add', 'cloud-accounts add|remove']] },

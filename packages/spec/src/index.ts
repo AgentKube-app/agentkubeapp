@@ -139,3 +139,5 @@ export { setupSteps, providersWithSteps, ssoRedirectUri, SSO_SETUP_STEPS, SSO_PR
 // The words file: every message for the console, the SDK and the CLI (words(), its entries and the constants
 // that alias them, including the ones moved from spec-cloud). Everything words.ts exports, so a new entry needs no line here.
 export * from './words.js';
+// Skills import: the known sources, the limits, the source note and the helpers that show the server's answers.
+export * from './skill-sources.js';

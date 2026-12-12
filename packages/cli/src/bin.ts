@@ -24,9 +24,10 @@ const chatInApp = opensChatApp(argv, FIRST_WORDS);
 if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.plain) {
   // The app: raw keys from the terminal, the screen drawn by runApp. The terminal is restored however it ends.
   let restoreNeeded = true;
-  const putBack = () => { if (restoreNeeded) { restoreNeeded = false; process.stdout.write('\x1b[?2004l\x1b[r\x1b[0m\x1b[?25h'); try { process.stdin.setRawMode?.(false); } catch { /* gone */ } } };
+  const putBack = () => { if (restoreNeeded) { restoreNeeded = false; process.stdout.write('\x1b[?2004l\x1b[r\x1b[0m\x1b[?25h\x1b[?1049l'); try { process.stdin.setRawMode?.(false); } catch { /* gone */ } } };
   process.on('exit', putBack);
-  for (const sig of ['SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { putBack(); process.exit(128 + (sig === 'SIGTERM' ? 15 : 1)); });
+  const sigCodes = { SIGINT: 2, SIGTERM: 15, SIGHUP: 1 } as const;
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { putBack(); process.exit(128 + sigCodes[sig]); });
   process.on('uncaughtException', (e) => { putBack(); process.stderr.write(`${e.message}\n`); process.exit(1); });
   let [info, model] = await Promise.all([appHeaderInfo({ env: process.env }), defaultModel({ env: process.env })]);
   let stale = false;
@@ -38,7 +39,7 @@ if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.pl
     ...(chatInApp ? { start: { words: argv, leave: true } } : {}),
     refreshAfter: (words) => (stale = refreshesHeader(words)),
     run: (words, appIo) => main(words, {
-      out: appIo.out, err: appIo.err, ask: appIo.ask, onInterrupt: appIo.onInterrupt, open: openBrowser, setStatus: appIo.setStatus, pick: appIo.pick,
+      out: appIo.out, err: appIo.err, ask: appIo.ask, onInterrupt: appIo.onInterrupt, open: openBrowser, setStatus: appIo.setStatus, pick: appIo.pick, setCommands: appIo.setCommands,
       env: process.env, interactive: true, tty: true, columns: appIo.columns, inApp: true,
     }),
   });

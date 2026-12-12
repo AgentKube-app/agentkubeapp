@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EMBED_SETTINGS_OWNER_ONLY, NO_ENVIRONMENTS_YET, NO_ENVIRONMENTS_YET_CLI, checkCliRequest, loadOrCreateKey, readConfig, updateConfig, KEY_BUILDER_SIGNIN_OWNER_ONLY } from '@agentkubeapp/core';
 import { main, type Io } from '../src/cli.js';
-import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE } from '../src/commands.js';
+import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command, helpLabel, slashItemOf, slashItems } from '../src/commands.js';
 import { INDEX_WAIT } from '../src/commands/knowledge.js';
 
 type Reply = { status?: number; json?: unknown };
@@ -2980,5 +2980,35 @@ describe('G3: aka sso, aka teams members|sync, aka keys create --team, aka login
     expect(u.searchParams.get('cli')).toMatch(/^\d+$/);
     expect(u.searchParams.get('state')).toBeTruthy();
     expect(await main(['login', '--sso', ' '], io())).toBe(2);
+  });
+});
+
+describe('the app\'s slash menu: one registry with aka help', () => {
+  it('lists /help, every command of aka help in its order with its help label, then /exit; "not available yet" from the registry', () => {
+    const items = slashItems();
+    expect(items[0]).toEqual({ words: '/help', rest: '', does: 'list the commands', needsArg: false });
+    expect(items.at(-1)).toEqual({ words: '/exit', rest: '', does: 'leave', needsArg: false });
+    const labels = items.map((i) => (i.rest ? `${i.words} ${i.rest}` : i.words));
+    const expected = [...new Set(['help', ...HELP_GROUPS.flatMap((g) => g.items.map(([n]) => command(n)).filter((c): c is NonNullable<typeof c> => !!c).map(helpLabel))])].map((l) => `/${l}`);
+    expect(labels).toEqual([...expected, '/exit']);
+    // the words Tab fills never hold a placeholder, a choice or quotes
+    for (const i of items) expect(i.words).toMatch(/^\/[a-z0-9][a-z0-9 -]*$/i);
+    const inHelp = COMMANDS.filter((c) => HELP_GROUPS.some((g) => g.items.some(([n]) => n === c.name)));
+    expect(items.filter((i) => i.notYet).map((i) => (i.rest ? `${i.words} ${i.rest}` : i.words)).sort())
+      .toEqual([...new Set(inHelp.filter((c) => c.operation === null).map((c) => `/${helpLabel(c)}`))].sort());
+    expect(items.filter((i) => i.notYet).length).toBeGreaterThan(0);
+  });
+
+  it('a row needs more typed for a <placeholder>, a choice, a text or a required option; Enter runs the others', () => {
+    const of = (name: string) => slashItemOf(command(name)!);
+    expect(of('agents')).toMatchObject({ words: '/agents', rest: '', needsArg: false });
+    expect(of('status')).toMatchObject({ words: '/status', rest: '', needsArg: false });
+    expect(of('chat')).toMatchObject({ words: '/agent', rest: '<name> chat', needsArg: true });
+    expect(of('run')).toMatchObject({ words: '/agent', rest: '<name> run "message"', needsArg: true });
+    expect(of('new project')).toMatchObject({ words: '/project new', rest: '<name>', needsArg: true });
+    expect(of('completion')).toMatchObject({ words: '/completion', rest: 'bash|zsh|fish', needsArg: true });
+    expect(of('notify')).toMatchObject({ words: '/notify', notYet: true });
+    expect(of('agents').notYet).toBeUndefined();
+    expect(of('org set')).toMatchObject({ words: '/org set', rest: '', needsArg: true });
   });
 });

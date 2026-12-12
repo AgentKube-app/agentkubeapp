@@ -2,6 +2,7 @@
 // both send the same, the body. Each function takes the Transport it is sent through and the answer's type as its type
 // argument; core's api-*.ts and the console's client wrap them with their own types. Fetch only, no Node.js module.
 import { enc, encPath, type CallOptions, type Transport } from './transport.js';
+import type { SkillBrowseAnswer, SkillBrowseRequest, SkillImportAnswer, SkillImportRequest, SkillSourcesAnswer } from './types.js';
 
 // ---- sign-in, access and keys -----------------------------------------------------------------------------------------
 /** GET /api/auth/me: the signed-in person, their role and permissions. */
@@ -295,6 +296,14 @@ export const disconnectChannel = <T = unknown>(t: Transport, kind: string) => t.
 // ---- skills, tools, MCP servers ---------------------------------------------------------------------------------------
 export const skills = <T = unknown>(t: Transport, q: { view?: boolean } = {}, o?: CallOptions) => t.call<T>('GET', `/api/skills${q.view ? '?view=1' : ''}`, undefined, o);
 export const createSkill = <T = unknown>(t: Transport, body: unknown) => t.call<T>('POST', '/api/skills', body);
+// Skills import: the only calls the console and the CLI make for it; the server computes everything.
+/** GET /api/skills/sources: Official (our own repository, when set) and the third-party groups. */
+export const skillSources = <T = SkillSourcesAnswer>(t: Transport, o?: CallOptions) => t.call<T>('GET', '/api/skills/sources', undefined, o);
+/** POST /api/skills/browse: a public GitHub link's skills (Official: and tools) and versions. */
+export const skillBrowse = <T = SkillBrowseAnswer>(t: Transport, body: SkillBrowseRequest, o?: CallOptions) => t.call<T>('POST', '/api/skills/browse', body, o);
+/** POST /api/skills/import: `dryRun` gives the files, licence and check (nothing written); without it the import or
+ *  Replace (a third-party skill needs `acceptResponsibility: true`). */
+export const skillImport = <T = SkillImportAnswer>(t: Transport, body: SkillImportRequest, o?: CallOptions) => t.call<T>('POST', '/api/skills/import', body, o);
 export const tools = <T = unknown>(t: Transport, q: { view?: boolean } = {}, o?: CallOptions) => t.call<T>('GET', `/api/tools${q.view ? '?view=1' : ''}`, undefined, o);
 /** New tool's Save: the server builds TOOL.md from the form. */
 export const saveTool = <T = unknown>(t: Transport, form: unknown) => t.call<T>('POST', '/api/tools', form);

@@ -189,7 +189,7 @@ _aka() {
 complete -o default -F _aka aka agentkubeapp
 `;
   if (shell === 'zsh') return `#compdef aka agentkubeapp
-# aka shell completion for zsh. Install: aka completion zsh > ~/.zfunc/_aka (with fpath+=(~/.zfunc); autoload -U compinit; compinit in ~/.zshrc)
+# aka shell completion for zsh. Install: add  source <(aka completion zsh)  to ~/.zshrc, after compinit
 typeset -g _aka_commands='${first}'
 _aka() {
   local -a cands
