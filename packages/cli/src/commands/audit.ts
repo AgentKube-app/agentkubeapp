@@ -48,7 +48,8 @@ export async function audit(ctx: Ctx): Promise<number> {
 function rowOf(r: AuditRecord): string[] {
   const where = [r.gateway && `gateway ${r.gateway}`, r.environment && `env ${r.environment}`, r.project && `project ${r.project}`].filter(Boolean).join(' · ');
   // 'alm': the provider's own name for it ("{provider}"), from the record's provider id
-  const from = r.surface ? words(`audit.surface.${r.surface}` as Parameters<typeof words>[0], 'cli', { provider: r.provider ?? r.surface }) : words('audit.from.none', 'cli');
+  // 'mcp': the AI app's own name, from its sign-in ("AI app" when the record has none)
+  const from = r.surface === 'mcp' ? r.app || words('audit.from.aiApp', 'cli') : r.surface ? words(`audit.surface.${r.surface}` as Parameters<typeof words>[0], 'cli', { provider: r.provider ?? r.surface }) : words('audit.from.none', 'cli');
   return [r.at.replace('T', ' ').replace(/\.\d+Z$|Z$/, ''), `${r.actor}${r.roles?.length ? ` (${r.roles.join(', ')})` : ''}`, [r.action, r.subject].filter(Boolean).join(' · '), from, where || '—', r.reason ?? ''];
 }
 

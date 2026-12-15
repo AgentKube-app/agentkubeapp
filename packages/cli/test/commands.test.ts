@@ -2421,6 +2421,18 @@ describe('capability 11: aka files (the console\'s Repository)', () => {
     const same = await run(['files', 'save', 'agents/hours-bot.md', '--file', f, '--yes'], ['GET /api/files/agents/hours-bot.md']);
     expect(same.stdout).toContain('Nothing to save: the text is the same as agents/hours-bot.md.');
   });
+  it('save --json: only the JSON (no change preview before it), also when nothing changed', async () => {
+    const saved = { path: 'agents/hours-bot.md', mtime: FILE.mtime, diagnostics: [] };
+    route({ 'GET /api/files/agents/hours-bot.md': FILE, 'PUT /api/files/agents/hours-bot.md': saved });
+    const f = path.join(home, 'bot.md'); writeFileSync(f, FILE.content.replace('Say hi.', 'Say hello.'));
+    const j = await run(['files', 'save', 'agents/hours-bot.md', '--file', f, '--yes', '--json'], ['GET /api/files/agents/hours-bot.md', 'PUT /api/files/agents/hours-bot.md']);
+    expect(JSON.parse(j.stdout)).toEqual(saved);
+    expect(j.stdout).not.toContain('Say hello.');
+    seen = [];
+    writeFileSync(f, FILE.content);
+    const same = await run(['files', 'save', 'agents/hours-bot.md', '--file', f, '--yes', '--json'], ['GET /api/files/agents/hours-bot.md']);
+    expect(JSON.parse(same.stdout)).toEqual({ path: 'agents/hours-bot.md', changed: false });
+  });
   it('save refused: the console\'s faded Save title, or why it offers no Save; nothing sent, exit 1', async () => {
     const f = path.join(home, 'x.md'); writeFileSync(f, 'x');
     route({ 'GET /api/files/AGENTS.md': { path: 'AGENTS.md', content: '# A', mtime: FILE.mtime, view: VIEW('AGENTS.md', { save: { offered: true, allowed: false, title: 'Save · needs write on Repository (you are Viewer)', message: 'Edited in file view' } }) } });

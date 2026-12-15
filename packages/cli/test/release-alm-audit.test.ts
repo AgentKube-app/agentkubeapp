@@ -470,6 +470,17 @@ describe('aka audit', () => {
     expect(words('audit.from.none', 'cli')).toBe('—');
   });
 
+  it('From for an AI app (surface mcp): the app\'s own name; "AI app" when the record has none', async () => {
+    routes['GET /api/audit'] = { records: [
+      { id: 'a7', at: '2026-12-15T09:00:00Z', actor: 'ana@example.test', action: 'agent.saved', surface: 'mcp', app: 'Claude Code' },
+      { id: 'a8', at: '2026-12-15T08:00:00Z', actor: 'ana@example.test', action: 'inbox.decided', surface: 'mcp' },
+    ] };
+    const t = await run(['audit']);
+    expect(t.code).toBe(0);
+    expect(t.stdout.split('\n').find((l) => l.includes('agent.saved'))).toContain('Claude Code');
+    expect(t.stdout.split('\n').find((l) => l.includes('inbox.decided'))).toContain(words('audit.from.aiApp', 'cli'));
+  });
+
   it('a refusal (not Owner or Admin) is the server\'s words, exit 1', async () => {
     routes['GET /api/audit'] = { error: 'Audit log · needs Owner or Admin (you are Builder)' };
     codes['GET /api/audit'] = 403;
