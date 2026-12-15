@@ -150,7 +150,9 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
    *  there; elsewhere `--version` is the CLI's own version: `aka --version`, true). */
   'accept-responsibility'?: boolean; version?: boolean | string;
   /** `aka github unlink --member <email>`: an Owner or Admin removes that member's linked account. */
-  member?: string }
+  member?: string;
+  /** MCP sign-in: `aka org apps allowed on --scopes <scope>,…` (the scopes AI apps may ask for). */
+  scopes?: string }
 const VALUE_FLAGS = new Set(['sso', 'provider', 'tenant', 'issuer', 'client-id', 'client-secret-file', 'domains', 'require', 'join', 'default-role', 'groups-claim', 'team', 'base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
   'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'expires', 'ttl', 'audience', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve', 'readme', 'readme-file',
   'events', 'endpoint', 'state', 'event', 'limit', 'app-id', 'hosted-page', 'note', 'approval', 'environments', 'agents', 'region', 'secret-ref', 'members-from']);
@@ -158,6 +160,8 @@ const VALUE_FLAGS = new Set(['sso', 'provider', 'tenant', 'issuer', 'client-id',
 for (const f of ['from', 'to', 'actor', 'action', 'gateway', 'cursor', 'export']) VALUE_FLAGS.add(f);
 // `aka github unlink --member <email>`
 VALUE_FLAGS.add('member');
+// `aka org apps allowed on --scopes <scope>,…`
+VALUE_FLAGS.add('scopes');
 const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats', 'accept-responsibility']);
 /** Skills import: after `skills import` or `tools import`, `--version` takes the version picked (a tag, branch or commit). */
 const takesVersion = (words: string[]) => (words[0] === 'skills' || words[0] === 'tools') && words[1] === 'import';

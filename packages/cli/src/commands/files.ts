@@ -2,7 +2,9 @@
 //   aka files [path] [--json]                        the tree as the console groups it (only what is under `path`)
 //   aka files show <path> [--json]                   a file as Rendered shows it, with its badge and language line
 //   aka files history <path> [--json]                what the console's History shows for it
-//   aka files save <path> --file <local> [--yes]     the editor's Save: the change, the fixed message, then asks
+//   aka files save <path> --file <local> [--new] [--yes]
+//                                                    the editor's Save: the change, the fixed message, then asks
+//                                                    (--new: a file not there yet, create-only, where the editor is on)
 //   aka files delete <path> [--yes]                  only where the console offers Delete (the Repository offers none)
 //   aka files view <path> [--path <file in a zip>] [--open] [--json]
 //                                                    the Repository's Viewer (files with no text view): the server's
@@ -11,12 +13,12 @@
 // (GET /api/folder?view=org, GET /api/files/<path>?view=1, GET /api/files/<path>?preview=1, PUT /api/files/<path>); nothing
 // is worked out here.
 import { form } from '../grammar.js';
-import { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, words, type RepoFile, type RepoFolder } from '@agentkubeapp/core';
-import { client, confirm, json, readLocal, type Ctx } from './context.js';
+import { ApiError, createRepositoryFile, featureFlags, lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, words, type Client, type FeaturesInfo, type RepoFile, type RepoFolder } from '@agentkubeapp/core';
+import { client, confirm, failed, json, readLocal, type Ctx } from './context.js';
 import { showView } from './conversation-files.js';
 
-const USAGE = 'Usage: aka files [path] [--json] | aka files show|history <path> [--json] | aka files view <path> [--path <file in a zip>] [--open] [--json] | aka files save <path> --file <local> [--yes] | aka files delete <path> [--yes]';
-const SAVE_USAGE = 'Usage: aka files save <path> --file <local> [--yes]';
+const USAGE = 'Usage: aka files [path] [--json] | aka files show|history <path> [--json] | aka files view <path> [--path <file in a zip>] [--open] [--json] | aka files save <path> --file <local> [--new] [--yes] [--json] | aka files delete <path> [--yes]';
+const SAVE_USAGE = 'Usage: aka files save <path> --file <local> [--new] [--yes] [--json]';
 const VIEW_USAGE = 'Usage: aka files view <path> [--path <file in a zip>] [--open] [--json]';
 const SUBS = new Set(['show', 'history', 'save', 'delete', 'view']);
 /** The console's version chip for a file without a host's history: its date, "Nov 30". */
@@ -102,6 +104,7 @@ async function save(ctx: Ctx, path: string): Promise<number> {
   let text: string;
   text = readLocal(ctx, file);
   const c = client(ctx);
+  if (ctx.flags.new) return await saveNew(ctx, c, path, text);
   const f = await repositoryFile(c, path);
   const v = f.view;
   if (!v) throw new Error('This server does not say how the Repository saves this file; update it, or save in the console.');
@@ -117,6 +120,38 @@ async function save(ctx: Ctx, path: string): Promise<number> {
   const w = await saveRepositoryFile(c, f.path, text, v.save.message);
   if (json(ctx, w)) return 0;
   io.out(`  ${ui.ok(`Saved ${ui.white(w.path)}`)} ${ui.grey('· just now')}\n`);
+  for (const d of w.diagnostics ?? []) io.out(`  ${(d.level === 'error' ? ui.fail : ui.amber)(`${d.line ? `Line ${d.line}: ` : ''}${d.message}`)}\n`);
+  return 0;
+}
+
+/** G1: `--new`, a file that is not there yet (an agent, skill, tool or script file), through the same Save route and its
+ *  checks. Only where the Repository editor is on (the console's Save setting); an existing file is refused (save it without
+ *  --new), and the write is create-only, so a file made meanwhile is never overwritten. Who may is the server's. */
+async function saveNew(ctx: Ctx, c: Client, path: string, text: string): Promise<number> {
+  const { ui, io } = ctx;
+  try {
+    await repositoryFile(c, path);
+    io.err(`${ui.fail(words('repository.newExists', 'cli', { path }))}\n`);
+    return 1;
+  } catch (e) { if (!(e instanceof ApiError) || e.status !== 404) throw e; }
+  let f: FeaturesInfo;
+  try { f = await featureFlags(c); } catch (e) {
+    if (e instanceof ApiError && e.status === 404) { io.err(`${ui.fail(words('repository.newNotAvailable', 'cli'))}\n`); return 1; }
+    throw e;
+  }
+  const editor = (f.effective ?? f.features ?? {})['repository.editor'];
+  if (editor !== 'on') { io.err(`${ui.fail(words(editor === 'preview' ? 'repository.newEditorPreview' : 'repository.newEditorOff', 'cli'))}\n`); return 1; }
+  const message = words('repository.saveMessage', 'cli');
+  // --json: the data only (no preview)
+  if (!ctx.flags.json) io.out(`  ${ui.white(`Create ${path}`)}\n${lineDiff('', text).map((d) => `  ${d.kind === 'del' ? ui.red(d.t) : ui.green(d.t)}\n`).join('')}  ${ui.grey('Message:')} ${message}\n`);
+  if (!(await confirm(ctx, words('repository.newAsk', 'cli', { path }), { no: 'Not saved.' }))) return 1;
+  let w;
+  try { w = await createRepositoryFile(c, path, text, message); } catch (e) {
+    if (e instanceof ApiError && e.status === 409) { io.err(`${ui.fail(words('repository.newExists', 'cli', { path }))}\n`); return 1; }
+    return failed(ctx, e);
+  }
+  if (json(ctx, w)) return 0;
+  io.out(`  ${ui.ok(words('repository.created', 'cli', { path: ui.white(w.path) }))} ${ui.grey('· just now')}\n`);
   for (const d of w.diagnostics ?? []) io.out(`  ${(d.level === 'error' ? ui.fail : ui.amber)(`${d.line ? `Line ${d.line}: ` : ''}${d.message}`)}\n`);
   return 0;
 }

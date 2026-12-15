@@ -55,3 +55,6 @@ export const viewRepositoryFile = (c: Client, path: string, entry?: string) =>
 /** The console's Save: the whole text, as the file editor writes it (`replace`), with the message the server's view names. */
 export const saveRepositoryFile = (c: Client, path: string, content: string, message: string) =>
   R.putFile<RepoFileWrite>(c, path, { content, message, replace: true });
+/** G1: the same Save for a file that is not there yet (create only: a file there answers 409 and is never overwritten). */
+export const createRepositoryFile = (c: Client, path: string, content: string, message: string) =>
+  R.putFile<RepoFileWrite>(c, path, { content, message, replace: true, ifAbsent: true });

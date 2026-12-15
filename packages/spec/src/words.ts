@@ -929,7 +929,7 @@ const S4A_WEBHOOKS = {
 // ==== end: s4a-webhooks ====
 
 /** Every message, by key. */
-export const WORDS = { ...MODELS_GATEWAY, ...AGENTS_CHAT_FILES, ...INBOX_POLICY_TESTS_KNOWLEDGE, ...ACCOUNT_KEYS_TEAMS_GALLERY, ...s3aWords(), ...s3bWords(), ...s3cWords(), ...S4A_WEBHOOKS, ...s4bWords(), ...s4cWords(), ...skillsImportWords(), ...cliMenuWords(), ...topPriorityWords() };
+export const WORDS = { ...MODELS_GATEWAY, ...AGENTS_CHAT_FILES, ...INBOX_POLICY_TESTS_KNOWLEDGE, ...ACCOUNT_KEYS_TEAMS_GALLERY, ...s3aWords(), ...s3bWords(), ...s3cWords(), ...S4A_WEBHOOKS, ...s4bWords(), ...s4cWords(), ...skillsImportWords(), ...cliMenuWords(), ...topPriorityWords(), ...mcpOauthWords() };
 /** The four sections, for checks (a key is in one section only). */
 export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, WordEntry>>>> = {
   'models-gateway': MODELS_GATEWAY,
@@ -947,6 +947,8 @@ export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, Word
   'cli-menu': cliMenuWords(),
   // TP11–TP19 (top-priority contract), before s4c too
   'top-priority': topPriorityWords(),
+  // MCP sign-in: Connected apps and the AI apps switch, before s4c too
+  'mcp-oauth': mcpOauthWords(),
   's4c': s4cWords(),
 };
 /** A message's key. */
@@ -1809,3 +1811,57 @@ function topPriorityWords() {
   } satisfies Record<string, WordEntry>;
 }
 // ==== end: top-priority ====
+
+// ==== section: mcp-oauth ====
+// AgentKube.app in Claude and ChatGPT (MCP sign-in): Settings › Connected apps and the organization's "AI apps allowed"
+// switch, the same words in the console, `aka org apps` and the server's refusals (design/console-review/mcp-oauth, W1–W11).
+// Also `aka files save --new` (G1). A function (hoisted), so WORDS above can take it in.
+function mcpOauthWords() {
+  return {
+    'oauthApps.title': { text: 'Connected apps' },
+    'oauthApps.allTitle': { text: 'All connections' },
+    'oauthApps.allowedLabel': { text: 'AI apps allowed' },
+    'oauthApps.on': { text: 'on' },
+    'oauthApps.off': { text: 'off' },
+    'oauthApps.setByOwner': { text: 'set by an Owner' },
+    'oauthApps.you': { text: '(you)' },
+    'oauthApps.none': { text: 'No apps connected. To connect Claude, add {address} as a custom connector, then sign in.' },
+    'oauthApps.offFor': { text: 'AI apps are off for {org}. Ask an Owner to turn them on: {owners}.' },
+    'oauthApps.offHint': { text: 'Let people in {org} connect Claude, Claude Code, ChatGPT and Codex.', cli: 'Let people in {org} connect Claude, Claude Code, ChatGPT and Codex. Turn on: aka org apps allowed on' },
+    'oauthApps.allNeedsAdmin': { text: 'Connected apps · All connections · needs an Owner or Admin (you are {role})' },
+    'oauthApps.ownerOnly': { text: 'AI apps allowed · only an Owner can change this (you are {role})' },
+    'oauthApps.notFound': { text: 'No connected app "{app}".', cli: 'No connected app "{app}". See aka org apps.' },
+    'oauthApps.which': { text: 'More than one connection is {app}: revoke one by its id ({ids}).' },
+    'oauthApps.badScope': { text: 'Unknown scope: {scope}. Scopes: {scopes}.' },
+    'oauthApps.revokeOwn': { text: 'Revoke {app}? {app} stops working in AgentKube.app right away. To use it again, connect from {app} and sign in.' },
+    'oauthApps.revokeOther': { text: 'Revoke {app} for {email}? It stops working in AgentKube.app right away.' },
+    'oauthApps.revoked': { text: 'Revoked {app}.' },
+    'oauthApps.revokedOther': { text: 'Revoked {app} for {email}.' },
+    'oauthApps.notRevoked': { text: 'Not revoked.' },
+    'oauthApps.turnOnQuestion': { text: 'Turn on AI apps for {org}? People can then connect an AI app to their own account. Each app works with that person’s role only, and shows in Audit log by its name.' },
+    'oauthApps.turnOffQuestion': { text: 'Turn off AI apps for {org}? {connections} for {people} stop working right away and are removed.' },
+    'oauthApps.turnedOn': { text: 'AI apps allowed: on · {scopes}' },
+    'oauthApps.turnedOff': { text: 'AI apps allowed: off · {removed} removed' },
+    'oauthApps.alreadyOn': { text: 'AI apps allowed is already on · {scopes}' },
+    'oauthApps.alreadyOff': { text: 'AI apps allowed is already off.' },
+    'oauthApps.notChanged': { text: 'Not changed.' },
+    'oauthApps.notAvailable': { text: 'Connected apps are not available on this server.' },
+    'oauthApps.count': { text: '{connections} · {people}' },
+    // the short scope labels (W5); inbox:read is S1's
+    'oauthScope.short.account:read': { text: 'Who you are' },
+    'oauthScope.short.agents:read': { text: 'See agents' },
+    'oauthScope.short.agents:write': { text: 'Change agents' },
+    'oauthScope.short.inbox:read': { text: 'See Inbox' },
+    'oauthScope.short.inbox:decide': { text: 'Inbox decisions' },
+    // G1: aka files save --new
+    'repository.newExists': { text: '{path} already exists. Save it without --new to change it.' },
+    'repository.newAsk': { text: 'Create {path}?' },
+    'repository.created': { text: 'Created {path}' },
+    'repository.newNotAvailable': { text: 'This server cannot create a new file here; update it, or add the file in the console.' },
+    'repository.newEditorOff': { text: 'The file editor is off here, so the console offers no Save.' },
+    'repository.newEditorPreview': { text: 'The file editor is coming soon here, so the console offers no Save yet.' },
+    // the Repository editor's fixed Save message (the server knows its Save by it)
+    'repository.saveMessage': { text: 'Edited in file view' },
+  } satisfies Record<string, WordEntry>;
+}
+// ==== end: mcp-oauth ====

@@ -144,6 +144,8 @@ export { parseDirectoryRef, directoryRefText, membersFromProblem, DIRECTORY_REF,
 // The words file: every message for the console, the SDK and the CLI (words(), its entries and the constants
 // that alias them, including the ones moved from spec-cloud). Everything words.ts exports, so a new entry needs no line here.
 export * from './words.js';
+// MCP sign-in: the scopes AI apps may ask for
+export * from './oauth-scopes.js';
 // The release contract: install targets, ALM, gateway deploys, audit,
 // protected environments, environment-scoped grants, linked groups, and the route table.
 export * from './release-contract.js';

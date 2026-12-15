@@ -3,7 +3,7 @@
 // to the one route shape `/api/org/…` (the same on hosted and self-hosted) when the runtime has no account API.
 import { ApiError, type Client } from './client.js';
 import * as R from './http/routes.js';
-import type { SsoGroupSearch, SsoGroups, SsoInput, SsoTest, SsoView, TrustedAppsView } from './http/index.js';
+import type { AiAppsChanged, AiAppsView, ConnectedAppRevoked, ConnectedAppsView, SsoGroupSearch, SsoGroups, SsoInput, SsoTest, SsoView, TrustedAppsView } from './http/index.js';
 import type { EnvironmentScope, MemberRolesBody, ProjectRoleBody } from '@agentkubeapp/spec'; // R6: environment-scoped grants; TP15: project roles
 
 export interface Me {
@@ -175,6 +175,17 @@ export const trustedApps = (c: Client) => R.trustedApps<TrustedAppsView>(c);
 export const addTrustedApp = (c: Client, app: string) => R.addTrustedApp<TrustedAppsView>(c, app);
 /** DELETE /api/org/sso/trusted-apps/<app>: an Owner only. */
 export const removeTrustedApp = (c: Client, app: string) => R.removeTrustedApp<TrustedAppsView>(c, app);
+
+// ---- MCP sign-in: Settings › Connected apps and "AI apps allowed" (the console's, `aka org apps`'s and the SDK's calls) ----
+export type { AiAppsChanged, AiAppsView, ConnectedApp, ConnectedAppRevoked, ConnectedAppsView, OAuthScope } from './http/index.js';
+/** GET /api/oauth/apps: your connected apps (`all`: everyone's in the organization, an Owner or Admin). */
+export const connectedApps = (c: Client, o: { all?: boolean } = {}) => R.connectedApps<ConnectedAppsView>(c, o);
+/** DELETE /api/oauth/apps/:id: the app stops working right away (your own; an Owner or Admin: anyone's). */
+export const revokeConnectedApp = (c: Client, id: string) => R.revokeConnectedApp<ConnectedAppRevoked>(c, id);
+/** GET /api/org/ai-apps: whether people may connect AI apps, and the scopes apps may ask for. */
+export const aiAppsAllowed = (c: Client) => R.aiApps<AiAppsView>(c);
+/** PUT /api/org/ai-apps: an Owner turns AI apps on (with the scopes) or off (every connection is revoked). */
+export const setAiAppsAllowed = (c: Client, on: boolean, scopes?: string[]) => R.setAiApps<AiAppsChanged>(c, { on, ...(scopes ? { scopes } : {}) });
 
 // ---- G1: signed user identity in the widget ----
 export {

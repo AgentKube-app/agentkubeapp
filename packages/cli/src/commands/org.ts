@@ -6,6 +6,7 @@
 // Every check and refusal past the console's own (a name; the id fixed once there is an organization) is the server's.
 import { accessView, saveOrg, setFilesKeepDays, words, type Client } from '@agentkubeapp/core';
 import { usageOf } from '../commands.js';
+import { orgApps } from './apps.js';
 import { client, failed, fields, json, str, type Ctx } from './context.js';
 
 type OrgAccess = { org?: { id: string; name: string } | null; files_keep_days?: number };
@@ -32,7 +33,9 @@ export async function org(ctx: Ctx): Promise<number> {
   const [, sub, ...rest] = ctx.words;
   if (sub === 'set') return await orgSet(ctx, rest);
   if (sub === 'keep-days') return await keepDays(ctx, rest);
-  if (sub) throw ctx.usage(usageOf('org', 'org set', 'org keep-days'));
+  // MCP sign-in: Settings › Connected apps (commands/apps.ts)
+  if (sub === 'apps') return await orgApps(ctx, rest);
+  if (sub) throw ctx.usage(usageOf('org', 'org set', 'org keep-days', 'org apps'));
   const v = await read(client(ctx));
   if (json(ctx, { org: v.org ?? null, files_keep_days: v.files_keep_days ?? 0 })) return 0;
   ctx.io.out(orgLines(ctx, v));

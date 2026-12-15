@@ -184,14 +184,16 @@ export async function pick(ctx: Ctx): Promise<number> {
   });
 }
 
-/** `aka inbox approve <id> [note]` · `aka inbox changes <id> [note]`: Approve / Request changes, the comment optional as in the console. */
+/** `aka inbox approve <id> [note] [--json]` · `aka inbox changes <id> [note] [--json]`: Approve / Request changes, the comment
+ *  optional as in the console; --json prints the route's answer. */
 export async function decide(ctx: Ctx): Promise<number> {
   const [w0, id, ...rest] = ctx.words;
   const note = rest.join(' ').trim();
-  if (!id) throw ctx.usage(`Usage: aka ${w0} <id> [note]`);
+  if (!id) throw ctx.usage(`Usage: aka ${w0} <id> [note] [--json]`);
   ctx.needSignIn();
   return acting(ctx, async () => {
-    await decideInboxItem(client(ctx), id, asOf(ctx), w0 === 'approve' ? 'approved' : 'changes', note || undefined);
+    const r = await decideInboxItem(client(ctx), id, asOf(ctx), w0 === 'approve' ? 'approved' : 'changes', note || undefined);
+    if (json(ctx, r ?? {})) return 0;
     ctx.io.out(`${words(w0 === 'approve' ? 'inbox.approved' : 'inbox.changesRequested', 'cli', { id })}\n`);
     return 0;
   });

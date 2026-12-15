@@ -196,8 +196,9 @@ export interface PendingDeployLink {
 export interface ConnectorPendingFields { pending?: PendingDeployLink[] }
 
 // ---- the organization's audit log ------------------------------------------------------------------------------------------
-/** Where an action came from. 'alm': the ALM provider (the record's `provider` names it, e.g. github). */
-export type AuditSurface = 'console' | 'cli' | 'sdk' | 'alm' | 'system';
+/** Where an action came from. 'alm': the ALM provider (the record's `provider` names it, e.g. github). 'mcp': an AI app
+ *  (Claude, ChatGPT…) through the MCP door; the record's `app` names it, from its sign-in (never from what the app sends). */
+export type AuditSurface = 'console' | 'cli' | 'sdk' | 'alm' | 'system' | 'mcp';
 /** The surface an audited call came from, read from its client tag (`x-agentkubeapp-client`, telemetry's
  *  parseTelemetryClient): console, cli and sdk; any other tag, or none, has no surface (the From column shows "—"). */
 export function auditSurfaceOf(tag: string | null | undefined): AuditSurface | undefined {
@@ -208,10 +209,19 @@ export function auditSurfaceOf(tag: string | null | undefined): AuditSurface | u
  *  caller's client tag (auditSurfaceOf), passed to the hosted engine, which passes it on with its audit writes to accounts.
  *  The frontend removes any value a client sent and sets its own; accounts reads it only from the engine (its token). */
 export const AUDIT_SURFACE_HEADER = 'x-agentkubeapp-audit-surface';
-/** A relayed AUDIT_SURFACE_HEADER value: console, cli or sdk; anything else is none. */
-export function relayedAuditSurface(v: string | null | undefined): 'console' | 'cli' | 'sdk' | undefined {
+/** A relayed AUDIT_SURFACE_HEADER value: console, cli, sdk or mcp; anything else is none. */
+export function relayedAuditSurface(v: string | null | undefined): 'console' | 'cli' | 'sdk' | 'mcp' | undefined {
   const s = v?.trim();
-  return s === 'console' || s === 'cli' || s === 'sdk' ? s : undefined;
+  return s === 'console' || s === 'cli' || s === 'sdk' || s === 'mcp' ? s : undefined;
+}
+/** Internal only, beside AUDIT_SURFACE_HEADER when it says `mcp`: the AI app's name, from its sign-in record (accounts set
+ *  it), never from a header the app sent. The frontend removes any value a client sent. */
+export const AUDIT_APP_HEADER = 'x-agentkubeapp-audit-app';
+/** A relayed AUDIT_APP_HEADER value: up to 64 printable characters, trimmed; anything else is none. */
+export function relayedAuditApp(v: string | null | undefined): string | undefined {
+  const s = v?.trim();
+  // eslint-disable-next-line no-control-regex
+  return s && s.length <= 64 && !/[\u0000-\u001f\u007f]/.test(s) ? s : undefined;
 }
 /** One audit row as the list route returns it (the stored event with its fields lifted out of `detail`). */
 export interface AuditRecord {

@@ -2442,7 +2442,7 @@ describe('capability 11: aka files (the console\'s Repository)', () => {
       await run(argv, [], { code: 2 });
     }
     const h = io(); expect(await main(['help', 'files'], h)).toBe(0);
-    for (const u of ['aka files [path] [--json]', 'aka files show <path> [--json]', 'aka files history <path> [--json]', 'aka files save <path> --file <local> [--yes]', 'aka files delete <path> [--yes]']) expect(h.stdout).toContain(u);
+    for (const u of ['aka files [path] [--json]', 'aka files show <path> [--json]', 'aka files history <path> [--json]', 'aka files save <path> --file <local> [--new] [--yes] [--json]', 'aka files delete <path> [--yes]']) expect(h.stdout).toContain(u);
     expect(HELP_GROUPS.find((g) => g.title === 'Repository')?.items.map(([n]) => n)).toEqual(['files', 'files show', 'files view', 'files history', 'files save', 'files delete']);
     expect(h.stdout).toContain('aka files view <path> [--path <file in a zip>] [--open] [--json]');
   });

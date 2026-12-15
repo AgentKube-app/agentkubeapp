@@ -121,6 +121,11 @@ export const TELEMETRY_FEATURES: readonly TelemetryFeature[] = [
   f('sso.trustedApps', 'settings', 'GET', '/api/org/sso/trusted-apps'),
   f('sso.addTrustedApp', 'settings', 'POST', '/api/org/sso/trusted-apps'),
   f('sso.removeTrustedApp', 'settings', 'DELETE', '/api/org/sso/trusted-apps/:app'),
+  // MCP sign-in: Settings › Connected apps and the AI apps allowed switch
+  f('oauth.apps', 'settings', 'GET', '/api/oauth/apps'),
+  f('oauth.revokeApp', 'settings', 'DELETE', '/api/oauth/apps/:id'),
+  f('org.aiApps', 'settings', 'GET', '/api/org/ai-apps'),
+  f('org.setAiApps', 'settings', 'PUT', '/api/org/ai-apps'),
   // the audit log (at /api/audit, and the same under the organization's base)
   f('audit.list', 'audit', 'GET', '/api/audit'),
   f('audit.list', 'audit', 'GET', '/api/org/audit'),
