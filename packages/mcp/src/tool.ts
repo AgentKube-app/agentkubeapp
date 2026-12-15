@@ -43,6 +43,11 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
   yes?: boolean;
   /** Only for a command main() runs itself: the core call it makes (see CoreCall). */
   core?: CoreCall<I>;
+  /** Checked before anything is sent: each problem is a line of the tool's error, and nothing is called. */
+  check?: (input: I) => string[];
+  /** Text the command reads from a local file (its --file): option → the file's name (its kind, e.g. agent.md) and text.
+   *  The adapter writes it to a private temporary folder for the one call, passes that path, then removes it. */
+  files?: (input: I) => Record<string, { name: string; text: string }>;
 }
 
 /** A tool entry, typed by its input. */
