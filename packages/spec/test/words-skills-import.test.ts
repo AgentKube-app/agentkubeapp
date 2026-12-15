@@ -1,4 +1,4 @@
-// Skills import (approved, one interface): the words of the approved screens (sk-03..sk-11) and the CLI
+// Skills import: the words of the approved screens (sk-03..sk-11) and the CLI
 // text (docs/design/skills-import-cli.txt), one entry each, the CLI's own only where the medium differs; the sources list
 // in one place; the helpers that show the server's answers; and the Skills page footer (+ New skill opens the import panel).
 import { describe, expect, it } from 'vitest';

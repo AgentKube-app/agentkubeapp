@@ -12,7 +12,8 @@ export { DEFAULT_BASE, builderSessionKey, clearToken, configDir, configSessionSt
 export { CLI_HEADERS, MAX_CLOCK_SKEW_MS, checkCliRequest, newCliKey, privateKeyFromPem, publicKeyFromRaw, rawPublicKey, requestText, signCliRequest, signText, verifyText } from './sign.js';
 export { agentTypeOf, agentTypeOfFile } from './agent-type.js';
 export {
-  gatewayPairing, gatewaySandbox, gatewayStatus, gatewaySecrets, gatewayDisconnect, gatewayPlacement, placeOf, type GatewayPlacement, type ToolPlace,
+  addGateway, gatewayPairing, gatewaySandbox, gatewayStatus,
+  gatewayDockerCommands, gatewayDockerText, dockerLine, GATEWAY_MANAGE_ACTIONS, gatewayPortOf, GATEWAY_PORT_RANGE, appPreviewLocalUrl, type GatewayManageAction, type GatewayDockerParams, gatewaySecrets, gatewayDisconnect, gatewayPlacement, placeOf, type GatewayPlacement, type ToolPlace,
   gatewayPackages, gatewayPackageRemove, gatewayDependencies, gatewaySbom,
   DEPS_MODE_LABEL, DEPS_SETTING_LABEL, INSTALLED_COLUMNS, INSTALLED_EMPTY, INSTALLED_NEEDS_GATEWAY, INSTALLED_REMOVE_NOTE, INSTALLED_TITLE, installedRowText, isDepsMode, installedAlertText, installedAlertTextFor, gatewayNameText,
   heldRowText, heldWhat, type HeldAdvisory,
@@ -25,7 +26,7 @@ export {
 } from './api-gateway.js';
 export * from './api-chat.js';
 // App preview: the words, the gateway start command's port and how a conversation's results carry the app's local link
-export { APP_PREVIEW_WORDS, appPreviewRunArgs, conversationAppPreview, latestAppPreview, type AppPreview } from '@agentkubeapp/spec';
+export { APP_PREVIEW_PORT, APP_PREVIEW_WORDS, appPreviewRunArgs, conversationAppPreview, latestAppPreview, type AppPreview } from '@agentkubeapp/spec';
 // Download all (.zip): made on the spot from the conversation's files, folders kept; never saved
 export { DOWNLOAD_ALL_ZIP, conversationZipName } from '@agentkubeapp/spec';
 // W2 (agents, chat, files): the words the CLI shows as the console does
@@ -136,11 +137,13 @@ export function fromConfig(o: { base?: string; project?: string; dir?: string } 
   const cfg = o.dir ? readConfig(o.dir) : readConfig();
   return new AgentKubeApp({ base: resolveBase({ flag: o.base, config: cfg }), token: cfg.token, privateKey: o.dir ? loadKey(o.dir) : loadKey(), project: o.project, session: o.dir ? configSessionStore(o.dir) : configSessionStore(), org: cfg.org });
 }
-export { setupSteps, providersWithSteps, ssoRedirectUri, SSO_SETUP_STEPS, SSO_PROVIDER_NAMES, type SetupStep, type SsoProviderId } from '@agentkubeapp/spec';
+export { setupSteps, providersWithSteps, ssoRedirectUri, copySegments, SSO_SETUP_STEPS, SSO_PROVIDER_NAMES, type SetupStep, type CopySegment, type SsoProviderId } from '@agentkubeapp/spec';
+// TP10: a team's directory group (`membersFrom`), checked by the same rule as the team route
+export { parseDirectoryRef, membersFromProblem, MEMBERS_FROM_OFF, type DirectoryRef } from '@agentkubeapp/spec';
 // The words file: every message, read with words(key, 'sdk' | 'cli', vars?), so the CLI and the SDK say what
 // the console says from one place.
 export { words, wordPlaceholders, WORDS, WORD_SECTIONS, type WordEntry, type WordKey, type WordSurface, type WordVars } from '@agentkubeapp/spec';
-// a message as a server's answer carries it (key and values), shown in the surface's own wording
+// A message as a server's answer carries it (key and values), shown in the surface's own wording
 export { wordOf, wordRef, isWordKey, type WordRef } from '@agentkubeapp/spec';
 export { skillImportFoundWord } from '@agentkubeapp/spec'; // "1 skill", "6 skills" for a filtered browse (the server's rule)
 // Step 3B: conversation reset, Inbox item files, add a skill (archiveBuilderSession is api-chat.ts's, exported above)
@@ -154,6 +157,25 @@ export { recoverOwner, endRecovery, recoveryContacts, setRecoveryContacts } from
 export { saveOrg, setFilesKeepDays } from './api-account.js';
 export { updateProject, type ProjectPatch } from './api-projects.js';
 export { setGatewaySandbox, type GatewaySandboxConfig } from './api-gateway.js';
+// TP11: addGateway({ target: 'aci' | 'cloudrun' }) and the text aka gateway add prints for it
+export { cloudTargetText, installTargetOf, INSTALL_TARGETS, type InstallTarget, type CloudTarget, type PairingTargetAnswer, type PairingTargetBody, type GeneratedFile } from './api-gateway.js';
 export { addCloudAccount, removeCloudAccount, type CloudAccountInput } from './api-cloud-accounts.js';
 export { gallerySubmissions, gallerySubmission, decideGallerySubmission, type GallerySubmissionView, type GalleryFileDiff } from './api-gallery.js';
 // ---- end: s3c ----
+// ---- block: TP15 ----
+// Linked groups (an organization group linked to an allowed Entra group) and project roles.
+export { linkGroup, syncGroups, projectRoles, setProjectRole, removeProjectRole, type LinkedGroupSync, type ProjectRoleRow } from './api-account.js';
+// ---- end: TP15 ----
+// ---- block: top-priority ----
+// TP14–TP18, R6, R7, R10: ALM providers, gateway deploys and changes, the audit log, the Protected
+// switch, one function per route of spec RELEASE_ROUTES (core/test/release-parity.test.ts checks every one).
+export { connectProjectRepository } from './api-repository.js';
+export { almProviders, almConnectUrl, almConnect, disconnectAlm, almIdentity, linkAlmIdentity, unlinkAlmIdentity, type AlmIdentity, type AlmIdentityLinkAnswer, type AlmIdentityUnlinkAnswer, type AlmConnectAnswer, type AlmDisconnectAnswer, type AlmPermissions, type AlmProviderInfo, type AlmProvidersAnswer, type AlmWords } from './api-alm.js';
+export {
+  deployGateway, gatewayDeploys, gatewayDeploy, deployFinished, updateGateway, rollbackGateway, DeployRefusedError, deployRefusalOf, DEPLOY_REFUSALS, GATEWAY_DEPLOY_STATUSES,
+  type DeployGatewayOptions, type StartedDeploy, type GatewayChangeOptions, type DeployRefusal, type GatewayChangeAnswer, type GatewayDeploy, type GatewayDeployStatus, type StartDeployBody,
+  type DeployCan, type GatewayRowDeployFields, type GatewayDeployMethod, type UpdatedOutside,
+} from './api-deploys.js';
+export { audit, auditExport, AUDIT_ACTIONS, AUDIT_EXPORT_FORMATS, type AuditAction, type AuditAnswer, type AuditExportFormat, type AuditQuery, type AuditRecord, type AuditSurface } from './api-audit.js';
+export { protectEnvironment, unprotectEnvironment, isProtectedEnvironment, protectedFileHint, type EnvironmentProtectedAnswer, type ProtectableEnvironment } from './api-environments.js';
+// ---- end: top-priority ----

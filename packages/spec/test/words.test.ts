@@ -1,4 +1,4 @@
-// The words file (words.ts): one entry per message, each surface's own wording where it differs, looked up with
+// The words file (words.ts):one entry per message, each surface's own wording where it differs, looked up with
 // words(key, surface, vars?).
 import { describe, expect, it } from 'vitest';
 import { words, wordPlaceholders, WORDS, WORD_SECTIONS, type WordEntry, type WordKey } from '../src/index.js';

@@ -8,9 +8,13 @@ import { words } from '@agentkubeapp/spec';
 export interface HandoffTeam {
   id: string; name: string; members: string[]; channels: Array<'chat' | 'email' | 'teams'>; email?: string; hours?: string; pick: 'queue' | 'round-robin';
   wait?: unknown; project?: string;
+  /** G3: the directory group the team takes its members from (`<directory>:<group id>`; teams.yaml `members_from`). */
+  membersFrom?: string;
 }
-/** The form's fields (no id, no `wait:`). */
-export type HandoffTeamInput = Pick<HandoffTeam, 'name' | 'members' | 'channels' | 'email' | 'hours' | 'pick'>;
+/** The form's fields (no id, no `wait:`). TP10: `membersFrom` links the team to a directory group (`entra:<group id>`):
+ *  its members then come from the group (the typed `members` are not used) at each directory sync; `null` (or '') clears
+ *  the link, and the typed `members` become the team's members again; left out, the link stays as it is. */
+export type HandoffTeamInput = Pick<HandoffTeam, 'name' | 'members' | 'channels' | 'email' | 'hours' | 'pick'> & { membersFrom?: string | null };
 export interface TeamsDiagnostic { level: string; message: string; line?: number }
 /** GET /api/teams?scope=project&view=1: the teams, the file, and the agents handing off to each team. */
 export interface HandoffTeamsView {
@@ -23,7 +27,7 @@ export interface HandoffTeamsView {
 }
 export interface TeamAllowed { allowed: boolean; title: string }
 /** The answer of one team's Save or Remove: the note the console shows, and the file's diagnostics. */
-export interface HandoffTeamWrite { ok: boolean; teams: HandoffTeam[]; diagnostics: TeamsDiagnostic[]; /** S2-108: the notes about this team only. */ notes?: TeamsDiagnostic[]; scope?: string; team: { id: string; name: string }; message: string }
+export interface HandoffTeamWrite { ok: boolean; teams: HandoffTeam[]; diagnostics: TeamsDiagnostic[]; /** S2-108: the notes about this team only. */ notes?: TeamsDiagnostic[]; scope?: string; team: { id: string; name: string; /** TP10 */ membersFrom?: string }; message: string }
 
 /** Project team › Hand-off teams as the console loads it. */
 export const handoffTeams = (c: Client) => R.teams<HandoffTeamsView>(c, { scope: 'project', view: true });

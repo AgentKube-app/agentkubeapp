@@ -25,9 +25,20 @@ export interface DeployTargetInfo { id: string; name: string; note: string; stat
 /** A runtime that checks in (the control plane's record). */
 export interface RuntimeInfo { id: string; name: string; environment: string; host?: string; version?: string; lastHeartbeat: string; lastSeen?: string; counts: { agents?: number }; urls?: Record<string, string>; build?: string | null; bundleVersion?: string }
 /** An environment's definition (the control plane's, or drawn from an environments/<name>.yaml file without runtimes). */
-export interface EnvironmentDefinition { org: string; name: string; tags: Record<string, string>; target: string; components: string[]; image?: string; urls: Record<string, string>; created: string; by: string; updated: string; runtimes: RuntimeInfo[] }
+export interface EnvironmentDefinition { org: string; name: string; tags: Record<string, string>; target: string; components: string[]; image?: string; urls: Record<string, string>; created: string; by: string; updated: string; runtimes: RuntimeInfo[]; /** R7: the Protected switch (absent: isProtectedEnvironment falls back to the production rule). */ protected?: boolean;
+  /** R7: whether the switch is changed here (PUT /api/org/environments/:name/protected). False when it is set in the
+   *  environment's file (hosted): `protectedFile` names the file (words environment.protectFromFile / unprotectFromFile). */
+  protectedEditable?: boolean; protectedFile?: string }
+/** R7: the hint for a Protected switch set in a file: how to turn it to `on` there (`environment.protectFromFile` or
+ *  `environment.unprotectFromFile`); null when the switch is changed in AgentKube. */
+export const protectedFileHint = (e: Pick<EnvironmentDefinition, 'name' | 'protectedEditable' | 'protectedFile'>, on: boolean): { key: 'environment.protectFromFile' | 'environment.unprotectFromFile'; vars: { file: string; environment: string } } | null =>
+  e.protectedEditable === false ? { key: on ? 'environment.protectFromFile' : 'environment.unprotectFromFile', vars: { file: e.protectedFile ?? environmentFilePath(e.name), environment: e.name } } : null;
+/** An organization environment's file, as the repository keeps it. */
+export const environmentFilePath = (name: string) => `environments/${name}.yaml`;
 /** environments/<name>.yaml as the runtime reads it. */
-export interface EnvironmentFileInfo { name: string; path?: string; target?: string; region?: string; components?: string[]; tags?: string[]; version?: string; agents?: Record<string, string>; branch?: string; uses?: string }
+export interface EnvironmentFileInfo { name: string; path?: string; target?: string; region?: string; components?: string[]; tags?: string[]; version?: string; agents?: Record<string, string>; branch?: string; uses?: string;
+  /** R7: `protected: true|false` in the file (hosted: the Protected switch); absent: the production rule. */
+  protected?: boolean }
 export interface DefinedEnvironments { environments: EnvironmentDefinition[]; unassigned: RuntimeInfo[] }
 
 /** The design's "2 · Where" cards (template.html TARGETS): label, kind line and brand icon, by today's target id. A target
@@ -181,8 +192,13 @@ export async function environmentsView(s: EnvironmentSources): Promise<Environme
       if (pe.scope === 'organization') return { environments: all ? all.environments.filter((e) => pe.listed!.includes(e.name)) : defsFromFiles(pe.environments), unassigned: [] };
       return { environments: all ? projectDefs(pe.environments, all.environments) : defsFromFiles(pe.environments), unassigned: [] };
     }
-    if (pe) return { environments: defsFromFiles(pe.environments), unassigned: [] };
-    return { environments: defsFromFiles(await s.files()), unassigned: [] };
+    // R7: hosted, the Protected switch is the file's `protected:` (read-only here)
+    const fromFiles = (files: EnvironmentFileInfo[]) => defsFromFiles(files).map((d) => {
+      const f = files.find((x) => x.name === d.name);
+      return { ...d, ...(typeof f?.protected === 'boolean' ? { protected: f.protected } : {}), protectedEditable: false, protectedFile: f?.path ?? environmentFilePath(d.name) };
+    });
+    if (pe) return { environments: fromFiles(pe.environments), unassigned: [] };
+    return { environments: fromFiles(await s.files()), unassigned: [] };
   };
   const loadNames = async (): Promise<string[]> => {
     if (!s.hosted) {

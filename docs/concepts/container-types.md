@@ -18,7 +18,7 @@ About 4 minutes to read. Every image AgentKubeApp uses, what it is for, who runs
 
 | Image | Open source | Who runs it | Listens on | Volume |
 |---|---|---|---|---|
-| `agentkubeapp/gateway` (standard) | yes, `containers/gateway/Containerfile` | you, for Business and Enterprise | nothing | `/data` |
+| `agentkubeapp/gateway` (standard) | yes, `containers/gateway/Containerfile` | you, on any hosted plan | nothing | `/data` |
 | `agentkubeapp/gateway:dev` | yes, `containers/gateway/Containerfile.dev` | you, when tools build apps or use cloud CLIs | nothing | `/data` |
 | `agentkubeapp/gateway:slim` | yes, `containers/gateway/Containerfile.slim` | you, for Node-only tools | nothing | `/data` |
 | Enterprise runtime | no, licensed | you, self-hosted | `4000` | `/data`, `/var/lib/agentkubeapp` |
@@ -94,7 +94,7 @@ tool secrets.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AGENTKUBEAPP_PAIR` | | The one-time pairing code from **Settings** › **Engine and gateway**. Needed only for the first start, or to pair again. |
+| `AGENTKUBEAPP_PAIR` | | The one-time pairing code from **Settings** › **Execution & Gateway**. Needed only for the first start, or to pair again. |
 | `AGENTKUBEAPP_URL` | `https://agentkube.app` | Where to connect. Must be `https`. |
 | `AGENTKUBEAPP_SANDBOX` | on | `off` turns the conversation sandbox off. Not recommended. |
 | `AGENTKUBEAPP_SANDBOX_SAME_UID` | off | `1` lets tools run as the gateway's own user when it runs under an arbitrary user id. See [OpenShift](#openshift-and-arbitrary-user-ids). |

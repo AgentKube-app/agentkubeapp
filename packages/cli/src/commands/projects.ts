@@ -4,8 +4,10 @@ import { form } from '../grammar.js';
 import type { Ui } from '../ui/index.js';
 import { fields, json, plural, rows, str, when, type Ctx } from './context.js';
 import { updateProject, words, type ProjectPatch } from '@agentkubeapp/core';
+import { projectRoles, removeProjectRole, setProjectRole } from '@agentkubeapp/core';
 import { usageOf } from '../commands.js';
-import { client, failed } from './context.js';
+import { client, confirm, failed } from './context.js';
+import { envLine, envScope } from './account.js';
 
 /** Capability 6: where a project's files are kept, from the server's pointers (`repository`), not the project.yaml `repo:`
  *  text. Empty: kept in the organization repository (or an older server that does not say). */
@@ -66,4 +68,58 @@ export async function projectSetCommand(ctx: Ctx, slug: string, args: string[]):
   const p = r.project ?? {};
   ctx.io.out(`  ${ctx.ui.ok(words('projectEdit.saved', 'cli', { slug: str(p.slug) || slug }))}\n${projectSummary(ctx.ui, p)}`);
   return 0;
+}
+
+// ---- TP15: `aka project <name> team [add|remove]` (the project's people and groups, as the console's Project team) ----
+const TEAM_USAGE = 'Usage: aka project <name> team [add <email|group:<id>|entra:<id>> <role>[,<role>…] [--env <env>,…|all] | remove <email|group:<id>|entra:<id>> [--yes]]';
+/** Who a team line names: an email (a person), `group:<id>` (an organization group) or `entra:<id>` (the group linked to
+ *  that directory group; the server finds it, or makes it when adding). */
+function teamSubject(raw: string): { subjectType: 'person' | 'group'; subject: string } | null {
+  const v = raw.trim();
+  if (/^group:./i.test(v)) return { subjectType: 'group', subject: v.slice(6) };
+  if (/^entra:./i.test(v)) return { subjectType: 'group', subject: v };
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return { subjectType: 'person', subject: v };
+  return null;
+}
+
+/** The project's role holders (GET), a role given (PUT) or taken away (DELETE): one route each, the checks the server's. */
+export async function projectTeamCommand(ctx: Ctx, slug: string, args: string[]): Promise<number> {
+  const [sub, who, roleList, ...extra] = args;
+  const { ui, io } = ctx;
+  ctx.needSignIn();
+  const c = client(ctx);
+  if (!sub) {
+    let r;
+    try { r = await projectRoles(c, slug); } catch (e) { return failed(ctx, e); }
+    if (json(ctx, r)) return 0;
+    if (!r.roles.length) { io.out(`  Nobody holds a role on ${slug} yet. ${ui.grey('aka project <name> team add <email|group:<id>|entra:<id>> <role>')}\n`); return 0; }
+    io.out(`${table(ui, [{ head: 'WHO', style: ui.white }, { head: 'TYPE', style: ui.grey }, { head: 'ROLES' }, { head: 'ENVIRONMENTS', style: ui.grey }],
+      r.roles.map((x) => [x.subject, x.subjectType, (x.labels ?? x.roles).join(', '), x.environments?.length ? x.environments.join(', ') : 'all'])).join('\n')}\n`);
+    return 0;
+  }
+  if (sub === 'add') {
+    const s = who ? teamSubject(who) : null;
+    const roles = (roleList ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (!s || !roles.length || extra.length) throw ctx.usage(TEAM_USAGE);
+    // the environments, one form for every grant: --env <env>,…|all (all: every environment)
+    const scope = envScope(ctx);
+    let r;
+    try { r = await setProjectRole(c, slug, { ...s, roles, ...scope }); } catch (e) { return failed(ctx, e); }
+    if (json(ctx, r)) return 0;
+    const row = r.role;
+    // what the server kept, not what was typed
+    io.out(`  ${ui.ok(`${row.subjectType === 'group' && s.subject !== row.subject ? `${who} (group ${row.subject})` : who}: ${(row.labels ?? row.roles).join(', ')} on ${slug}`)}${ui.grey(envLine(row))}\n`);
+    return 0;
+  }
+  if (sub === 'remove') {
+    const s = who ? teamSubject(who) : null;
+    if (!s || roleList !== undefined) throw ctx.usage(TEAM_USAGE);
+    if (!(await confirm(ctx, `Take ${who}'s roles on ${slug} away?`, { no: 'Not removed.' }))) return 1;
+    let r;
+    try { r = await removeProjectRole(c, slug, s.subjectType, s.subject); } catch (e) { return failed(ctx, e); }
+    if (json(ctx, r)) return 0;
+    io.out(`  ${ui.ok(`${who} holds no role on ${slug} now`)}\n`);
+    return 0;
+  }
+  throw ctx.usage(TEAM_USAGE);
 }

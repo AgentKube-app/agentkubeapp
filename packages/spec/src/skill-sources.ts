@@ -1,11 +1,11 @@
-// Skills import (approved, one interface): the known sources in one place, the size limits, the source
+// Skills import: the known sources in one place, the size limits, the source
 // note an import writes beside the skill, and the small text helpers every surface shows the server's answers with (the
 // words themselves are in words.ts, section skills-import). The server (the gateway's skills-import capability) is the only
 // place that reads GitHub, checks files and writes; the console and the CLI only show its answers.
 //
 // Official is only AgentKubeApp's own public repository, named by the server's setting
-// AGENTKUBEAPP_OFFICIAL_SKILLS_REPO (owner/repo): it offers skills and tools. Every other source (Vendors, Third party:
-//) is third party for the licence and the responsibility tick, and offers skills only.
+// AGENTKUBEAPP_OFFICIAL_SKILLS_REPO (owner/repo): it offers skills and tools. Every other source (Vendors, Third party)
+// is third party for the licence and the responsibility tick, and offers skills only.
 import { wordOf, wordRef, words, type WordKey, type WordRef, type WordSurface } from './words.js';
 import { PRODUCT_NAME } from './brand.js';
 

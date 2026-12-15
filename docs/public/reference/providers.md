@@ -103,7 +103,7 @@ email:
   port: 587                      # 587 uses STARTTLS; 465 connects with TLS; other ports upgrade when the server advertises STARTTLS
   user: ${SMTP_USER}
   password: ${SMTP_PASSWORD}
-  from: AgentKubeApp <handoff@northwind.health>
+  from: AgentKubeApp <handoff@example.com>
 ```
 
 Used only when a handoff goes to a team whose `channels` include `email` (docs/public/reference/agent-file.md "teams.yaml and handoff"). The runtime speaks SMTP itself over `node:net` / `node:tls`: EHLO, STARTTLS, AUTH LOGIN (or PLAIN when LOGIN is not offered), MAIL FROM, RCPT TO, DATA, QUIT. No mail service and no dependency; the packet goes to the customer's own mail server as plain text with the summary, the facts, where the agent stopped, the transcript, and a link to the Inbox item. `host`, `from` are required; `port` defaults to 587; `user` and `password` are optional (no AUTH without them). Without an `email:` block, handoffs to email teams are still queued in the Inbox and the item records `emailed: false` with a notice; a failed send records the error the same way and never blocks the handoff.

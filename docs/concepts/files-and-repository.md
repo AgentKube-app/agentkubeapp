@@ -32,6 +32,24 @@ environments/*.yaml    environments (dev, qa, prod)
 
 `examples/northwind/` in this repository is a complete synthetic example.
 
+### Environment files
+
+`environments/<name>.yaml` describes one environment: its target, region, components, tags and version. On AgentKube.app
+(hosted) it is also where an environment is **protected**:
+
+```yaml
+# environments/prod.yaml
+target: cloudrun
+tags: [prod]
+protected: true      # gateway updates and pairing codes here: Owner, Admin, Release manager only
+```
+
+`protected: true` or `false` sets the environment's Protected switch; left out, an environment named or tagged `prod`,
+`production`, `prd` or `live` is protected and any other is not. On hosted, the console shows the switch read-only and
+`aka env protect` answers with the file to edit. A self-hosted runtime keeps the switch in its own settings instead
+(the console's switch or `aka env protect|unprotect`). See
+[Release actions and protected environments](roles-and-access.md#release-actions-and-protected-environments).
+
 ## The .agentkubeapp folder
 
 Non-secret, verified state that must survive a reinstall:

@@ -2,20 +2,20 @@
 
 <table>
   <tr>
-    <th width="50%">Embed AgentKube</th>
-    <th width="50%">Build with AgentKube</th>
+    <th width="50%">Embed AgentKube.app</th>
+    <th width="50%">Build with AgentKube.app</th>
   </tr>
   <tr>
     <td><em>For applications that support embedded widgets.</em></td>
     <td><em>For fully customized application experiences.</em></td>
   </tr>
   <tr>
-    <td align="center"><img src="../assets/positioning/embed-agentkube.svg" width="320" alt="The AgentKube agent builder embedded inside your application, with a Create agent button"></td>
-    <td align="center"><img src="../assets/positioning/build-with-agentkube.svg" width="320" alt="Your application's custom UI connects through the Runtime API to the AgentKube agent infrastructure"></td>
+    <td align="center"><img src="../assets/positioning/embed-agentkube.svg" width="320" alt="The AgentKube.app agent builder embedded inside your application, with a Create agent button"></td>
+    <td align="center"><img src="../assets/positioning/build-with-agentkube.svg" width="320" alt="Your application's custom UI connects through the Runtime API to the AgentKube.app agent infrastructure"></td>
   </tr>
   <tr>
     <td>Give your users agent-building capabilities inside your existing application.</td>
-    <td>Build your own voice, chat or agent experiences using AgentKube's underlying infrastructure.</td>
+    <td>Build your own voice, chat or agent experiences using AgentKube.app's underlying infrastructure.</td>
   </tr>
 </table>
 

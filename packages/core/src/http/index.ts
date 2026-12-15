@@ -6,3 +6,4 @@ export { FOLLOW_RETRY_MS, follow, parseFrame, parseFrameData, readEvents, type R
 export * from './types.js';
 export * as routes from './routes.js';
 export { skillSearch } from './skill-search.js';
+export { createTelemetryTracker, type TelemetryEvent, type TelemetryEventsBody, type TelemetrySurface, type TelemetryTracker, type TelemetryTrackerOptions } from './telemetry.js';

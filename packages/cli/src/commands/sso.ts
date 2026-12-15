@@ -13,7 +13,7 @@
 // Every check and refusal is the server's (accounts keeps the settings and seals the secret).
 import {
   addSsoGroup, removeSso, removeSsoGroup, searchSsoGroups, type SsoGroupSearch, setSso, ssoGroups, ssoSettings, testSso, type SsoGroups, type SsoInput, type SsoView,
-  setupSteps, providersWithSteps, SSO_PROVIDER_NAMES, type SsoProviderId, ssoRedirectUri, trustedApps, addTrustedApp, removeTrustedApp, TRUSTED_APP_PATTERN, TRUSTED_APP_ERROR, trustedAppAddedText, trustedAppRemovedText, NO_TRUSTED_APPS,
+  setupSteps, providersWithSteps, copySegments, SSO_PROVIDER_NAMES, type SsoProviderId, ssoRedirectUri, trustedApps, addTrustedApp, removeTrustedApp, TRUSTED_APP_PATTERN, TRUSTED_APP_ERROR, trustedAppAddedText, trustedAppRemovedText, NO_TRUSTED_APPS,
   // the words file (words.ts) under another name: `groups` below takes the command's `words`
   words as wordText,
 } from '@agentkubeapp/core';
@@ -42,7 +42,7 @@ function view(ctx: Ctx, v: SsoView): string {
     [wordText('sso.field.clientSecret', 'cli'), v.secret?.set ? `set${v.secret.at ? ui.grey(` · ${str(v.secret.at)}`) : ''}` : ui.amber('not set')],
     [wordText('sso.field.domains', 'cli'), (v.domains ?? []).join(', ')],
     ['Required', v.require ? wordText('sso.requireNote', 'cli') : 'no'],
-    [wordText('sso.field.newPeople', 'cli'), v.join ? wordText('sso.newPeopleJoin', 'cli', { role: str(v.defaultRole) }) : 'only invited members and members already in'],
+    [wordText('sso.field.newPeople', 'cli'), v.join ? (v.defaultRole === 'none' ? wordText('sso.defaultRole.noneNote', 'cli') : wordText('sso.newPeopleJoin', 'cli', { role: str(v.defaultRole) })) : 'only invited members and members already in'],
     [wordText('sso.field.groupsClaim', 'cli'), str(v.groupsClaim)],
     ...(v.directory ? [['Directory', `${str(v.directory)} (teams.yaml members_from: ${str(v.directory)}:<group id>)`] as [string, string]] : []),
     [wordText('sso.field.signinLink', 'cli'), `${ctx.base.replace(/\/+$/, '')}${str(v.signin)}`],
@@ -115,7 +115,8 @@ export async function sso(ctx: Ctx): Promise<number> {
     if (!steps) throw ctx.usage(`No set-up steps for ${provider}. Providers with steps: ${providersWithSteps().join(', ')}. ${STEPS_USAGE}`);
     if (json(ctx, { provider, steps })) return 0;
     io.out(`  ${ui.white(`${SSO_PROVIDER_NAMES[provider as SsoProviderId]}: set-up steps`)}\n`);
-    steps.forEach((s, i) => { io.out(`\n  ${i + 1}. ${ui.white(s.title)}\n`); for (const d of s.detail) io.out(`     ${d}\n`); });
+    // TP6: the values to copy (the redirect URI, the permission's name) in the brand blue; --json carries them as `copy`
+    steps.forEach((s, i) => { io.out(`\n  ${i + 1}. ${ui.white(s.title)}\n`); for (const d of s.detail) io.out(`     ${copySegments(d, s.copy).map((p) => (p.copy ? ui.blue(p.text) : p.text)).join('')}\n`); });
     io.out(`\n  ${ui.grey(`Then: aka sso set --provider ${provider}${provider === 'entra' ? ' --tenant <tenant id>' : ''} --client-id <id> --client-secret-file <path> --domains <domain>; aka sso test`)}\n`);
     return 0;
   }

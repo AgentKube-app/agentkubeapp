@@ -3,6 +3,10 @@
 // argument; core's api-*.ts and the console's client wrap them with their own types. Fetch only, no Node.js module.
 import { enc, encPath, type CallOptions, type Transport } from './transport.js';
 import type { SkillBrowseAnswer, SkillBrowseRequest, SkillImportAnswer, SkillImportRequest, SkillSourcesAnswer } from './types.js';
+import type {
+  AlmConnectAnswer, AlmDisconnectAnswer, AlmIdentity, AlmIdentityLinkAnswer, AlmIdentityUnlinkAnswer, AlmProvidersAnswer, AuditAnswer, AuditExportFormat, AuditQuery, EnvironmentProtectedAnswer, EnvironmentProtectedBody,
+  GatewayChangeAnswer, GatewayChangeBody, GatewayDeployAnswer, GatewayDeploysAnswer, ProjectRoleBody, StartDeployAnswer, StartDeployBody, TelemetryEventsBody,
+} from '@agentkubeapp/spec';
 
 // ---- sign-in, access and keys -----------------------------------------------------------------------------------------
 /** GET /api/auth/me: the signed-in person, their role and permissions. */
@@ -214,6 +218,52 @@ export const removeGatewayPackage = <T = unknown>(t: Transport, id: string) => t
 export const gatewayDependencies = <T = unknown>(t: Transport, mode: string) => t.call<T>('PUT', '/api/connector/packages/policy', { dependencies: mode });
 /** CycloneDX JSON. */
 export const gatewaySbom = <T = unknown>(t: Transport) => t.call<T>('GET', '/api/connector/packages/sbom');
+
+// ---- TP14–TP18: ALM providers, gateway deploys and changes (top-priority contract; spec RELEASE_ROUTES) -----------------
+/** GET /api/alm/providers: every ALM provider the server knows, connected or not (no surface names a provider). */
+export const almProviders = <T = AlmProvidersAnswer>(t: Transport) => t.call<T>('GET', '/api/alm/providers');
+/** POST /api/alm/:provider/connect: the page that installs or consents, to open in a browser. */
+export const almConnect = <T = AlmConnectAnswer>(t: Transport, provider: string, body?: { returnTo?: string }) => t.call<T>('POST', `/api/alm/${enc(provider)}/connect`, body?.returnTo ? { returnTo: body.returnTo } : undefined);
+/** DELETE /api/alm/:provider: disconnect the organization from the provider. */
+export const almDisconnect = <T = AlmDisconnectAnswer>(t: Transport, provider: string) => t.call<T>('DELETE', `/api/alm/${enc(provider)}`);
+/** GET /api/alm/:provider/identity[?member=<email>]: the caller's linked account at the provider (identity only), or
+ *  (Owner, Admin) a member's. */
+export const almIdentity = <T = AlmIdentity>(t: Transport, provider: string, member?: string) => t.call<T>('GET', `/api/alm/${enc(provider)}/identity${member ? `?member=${encodeURIComponent(member)}` : ''}`);
+/** POST /api/alm/:provider/identity: the provider's sign-in page that links the caller's account (one-time, short-lived). */
+export const almIdentityLink = <T = AlmIdentityLinkAnswer>(t: Transport, provider: string) => t.call<T>('POST', `/api/alm/${enc(provider)}/identity`);
+/** DELETE /api/alm/:provider/identity[?member=<email>]: unlink your own account, or (Owner, Admin) remove a member's. */
+export const almIdentityUnlink = <T = AlmIdentityUnlinkAnswer>(t: Transport, provider: string, member?: string) => t.call<T>('DELETE', `/api/alm/${enc(provider)}/identity${member ? `?member=${encodeURIComponent(member)}` : ''}`);
+/** POST /api/connector/:id/deploy: Start deploy (R1–R9; refusal: 403 DeployRefusalAnswer). */
+export const startGatewayDeploy = <T = StartDeployAnswer>(t: Transport, id: string, body: StartDeployBody) => t.call<T>('POST', `/api/connector/${enc(id)}/deploy`, body);
+/** GET /api/connector/:id/deploys: the gateway's deploys, newest first. */
+export const gatewayDeploys = <T = GatewayDeploysAnswer>(t: Transport, id: string) => t.call<T>('GET', `/api/connector/${enc(id)}/deploys`);
+/** GET /api/connector/:id/deploys/:deployId: one deploy (to follow it). */
+export const gatewayDeploy = <T = GatewayDeployAnswer>(t: Transport, id: string, deployId: string) => t.call<T>('GET', `/api/connector/${enc(id)}/deploys/${enc(deployId)}`);
+/** POST /api/connector/:id/change: update (to a version) or roll back, the way the gateway was deployed. */
+export const gatewayChange = <T = GatewayChangeAnswer>(t: Transport, id: string, body: GatewayChangeBody) => t.call<T>('POST', `/api/connector/${enc(id)}/change`, body);
+
+// ---- R10: the organization's audit log ---------------------------------------------------------------------------------
+const auditQuery = (q: AuditQuery = {}) => {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+  const tail = qs.toString();
+  return tail ? `?${tail}` : '';
+};
+/** GET /api/audit: the organization's audit records (Owner, Admin). */
+export const auditLog = <T = AuditAnswer>(t: Transport, q: AuditQuery = {}) => t.call<T>('GET', `/api/audit${auditQuery(q)}`);
+/** GET /api/audit/export: the same records as an Excel file, a binary download: the path, read with the client's
+ *  `requestBytes` (as sessionFilesZipPath). */
+export const auditExportPath = (q: AuditQuery & { format?: AuditExportFormat } = {}) => `/api/audit/export${auditQuery({ format: 'xlsx', ...q } as AuditQuery)}`;
+
+// ---- R7: protected environments; TP15: project roles and linked groups -------------------------------------------------
+/** PUT /api/org/environments/:name/protected: the Protected switch (on: Owner, Admin; off: Owner). */
+export const setEnvironmentProtected = <T = EnvironmentProtectedAnswer>(t: Transport, name: string, on: boolean) => t.call<T>('PUT', `/api/org/environments/${enc(name)}/protected`, { protected: on } satisfies EnvironmentProtectedBody);
+/** Project roles under `prefix` (accountPath(org, '') or ORG_PATH), as members and groups. */
+export const projectRoles = <T = unknown>(t: Transport, prefix: string, project: string) => t.call<T>('GET', `${prefix}/projects/${enc(project)}/roles`);
+export const setProjectRole = <T = unknown>(t: Transport, prefix: string, project: string, body: ProjectRoleBody) => t.call<T>('PUT', `${prefix}/projects/${enc(project)}/roles`, body);
+export const removeProjectRole = <T = unknown>(t: Transport, prefix: string, project: string, type: 'person' | 'group', subject: string) => t.call<T>('DELETE', `${prefix}/projects/${enc(project)}/roles/${enc(type)}/${enc(subject)}`);
+/** POST <prefix>/groups/sync: linked groups take their members from the directory now (`id`: one group). */
+export const syncOrgGroups = <T = unknown>(t: Transport, prefix: string, id?: string) => t.call<T>('POST', `${prefix}/groups/sync`, id ? { id } : {});
 
 // ---- deploy, environments, go live ------------------------------------------------------------------------------------
 export const deployTargets = <T = unknown>(t: Transport) => t.call<T>('GET', '/api/deploy/targets');
@@ -439,3 +489,8 @@ export const environmentStats = <T = unknown>(t: Transport, q: { since?: string;
 /** GET /api/features: the feature flags (`features`: the code's states; `effective`: the flags in force). */
 export const features = <T = unknown>(t: Transport) => t.call<T>('GET', '/api/features');
 // ---- end: s3a ----
+
+// ---- feature telemetry (spec telemetry.ts) ------------------------------------------------------------------------------
+/** POST /api/telemetry: a batch of client-only events (`screen:…`, `cmd:…`); always answered 204. Sent only by the one
+ *  tracker (./telemetry.ts createTelemetryTracker), never called directly by a screen or a command. */
+export const telemetryEvents = <T = null>(t: Transport, body: TelemetryEventsBody) => t.call<T>('POST', '/api/telemetry', body);

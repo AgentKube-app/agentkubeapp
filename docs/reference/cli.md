@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-210 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+230 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -581,16 +581,44 @@ Approve the requirements. *(not available yet)*
 aka project support requirements approve
 ```
 
-### project <name> team add <email> <role>
+### project <name> team
 
 ```bash
-aka project <name> team add <email> <role> [envs]
+aka project <name> team [--json]
 ```
 
-Add a team member. *(not available yet)*
+Who holds roles on a project: people and organization groups (a group linked to a directory group passes its roles to the directory group's members).
 
 ```bash
-aka project support team add ana@acme.com reviewer production
+aka project support team
+aka project support team --json
+```
+
+### project <name> team add <email|group:<id>|entra:<id>> <role>[,<role>…]
+
+```bash
+aka project <name> team add <email|group:<id>|entra:<id>> <role>[,<role>…] [--env <env>,…|all] [--json]
+```
+
+Give a person or a group roles on one project (Team write on the project); entra:<id> names the group linked to that Owner-allowed directory group, made (named from the directory) when there is none; --env: the environments the roles apply in (all, or left out: every environment).
+
+```bash
+aka project support team add ana@acme.com reviewer
+aka project support team add group:release-managers release-manager --env prod
+aka project support team add entra:4f1c2b7e-0000-4000-8000-000000000001 approver
+```
+
+### project <name> team remove <email|group:<id>|entra:<id>>
+
+```bash
+aka project <name> team remove <email|group:<id>|entra:<id>> [--yes] [--json]
+```
+
+Take a person's or a group's roles on one project away (asks first).
+
+```bash
+aka project support team remove ana@acme.com
+aka project support team remove entra:4f1c2b7e-0000-4000-8000-000000000001 --yes
 ```
 
 ## Repository
@@ -1690,14 +1718,15 @@ aka monitor --stats --json
 ### gateway install
 
 ```bash
-aka gateway install [--image dev|standard|slim] [--sandbox|--no-sandbox] [--image-tag <local image>] [--name <container>] [--volume <name>] [--network <docker network>]
+aka gateway install [--image dev|standard|slim] [--sandbox|--no-sandbox] [--port <n>] [--image-tag <local image>] [--name <container>] [--volume <name>] [--network <docker network>]
 ```
 
-Run your gateway in Docker on this machine, paired with your account, with the server's install command (dev is the default; the seccomp sandbox for dev when selected).
+Run your gateway in Docker on this machine, paired with your account, with the server's install command (aka gateway add, then docker run here; dev is the default; the seccomp sandbox for dev when selected; --port is this machine's port for app previews, default 8800).
 
 ```bash
 aka gateway install
 aka gateway install --image standard --sandbox
+aka gateway install --port 18003
 ```
 
 ### gateway status
@@ -1750,6 +1779,88 @@ Conversation sandbox: its isolation and settings on your online gateway (budget-
 aka gateway sandbox
 aka gateway sandbox set budget-pct=60 idle-minutes=30
 aka gateway sandbox --json
+```
+
+### gateway deploy <gateway>
+
+```bash
+aka gateway deploy <gateway> --env <env> [--via <provider>] [--to <version>] [--override --reason "<text>"] [--json]
+```
+
+Start deploy: the gateway's pipeline for an environment through its provider, which waits for its approvers (Owner, Admin or Release manager; whoever wrote the change can't start prod; an Owner or Admin may override with a reason, audited). A refusal prints its words and exits 1.
+
+```bash
+aka gateway deploy acme-prod --env prod
+aka gateway deploy acme-prod --env prod --override --reason "Hotfix OPS-311; the only builder on call"
+```
+
+### gateway deploys <gateway>
+
+```bash
+aka gateway deploys <gateway> [<deploy>] [--watch] [--json]
+```
+
+The gateway's deploys, newest first: environment, state, who started it, the override and the provider's run; or one deploy; --watch follows it (the newest without an id) until it is online, failed or refused (exit 1 unless online).
+
+```bash
+aka gateway deploys acme-prod
+aka gateway deploys acme-prod --json
+aka gateway deploys acme-prod dep_121 --watch
+```
+
+### gateway update <gateway>
+
+```bash
+aka gateway update <gateway> --via <provider> [--to <version>] [--env <env>] [--json]
+```
+
+Update the way it was deployed: opens the provider's change (a pull request) that moves the gateway to a version (the latest unless --to); without --via it is the Docker update above.
+
+```bash
+aka gateway update acme-prod --via github
+aka gateway update acme-prod --via github --to 0.2.2
+```
+
+### gateway rollback <gateway>
+
+```bash
+aka gateway rollback <gateway> [--via <provider>] [--env <env>] [--json]
+```
+
+Roll back: the change (or the commands) that puts the gateway back on the version before its last update.
+
+```bash
+aka gateway rollback acme-prod
+```
+
+### gateway add
+
+```bash
+aka gateway add [--target docker|aci|cloudrun] [--image dev|standard|slim] [--sandbox|--no-sandbox] [--port <n>] [--name <container>] [--volume <name>] [--out <dir>] [--json]
+```
+
+Settings › Execution & Gateway › Add a gateway: a one-time pairing code and the docker run command to run on the gateway's machine (Docker isn't needed here). --port is the port on that machine for app previews (default 8800). --target aci or cloudrun: the az or gcloud commands for Azure Container Instances or a Google Cloud Run worker pool instead, with the update command and the sandbox and storage notes; --out <dir> also saves them as scripts.
+
+```bash
+aka gateway add
+aka gateway add --image standard --port 18003
+aka gateway add --image dev --sandbox --json
+aka gateway add --target aci --image standard
+aka gateway add --target cloudrun --out ./gateway
+```
+
+### gateway add
+
+```bash
+aka gateway add --via <provider> --repo <owner/repo> --env <env>,…|all [--branch <branch>] [--folder <dir>] [--target docker|aci|cloudrun] [--image dev|standard|slim] [--name <gateway>] [--no-change] [--json]
+```
+
+Add a gateway through a provider (Deployment & Pipelines): the server opens a change (a pull request) with the pipeline files in the repository for each environment (--no-change: the files only), and prints the files, the one-time cloud setup and what to set on the provider; for an Owner or Admin, why a protected environment's setup line is theirs to run. The same route and body as the console's Add a gateway.
+
+```bash
+aka gateway add --via github --repo acme/infra --branch main --env dev,prod
+aka gateway add --via github --repo acme/infra --env all --target aci
+aka gateway add --via github --repo acme/infra --env prod --no-change --json
 ```
 
 ### gateway start
@@ -2013,6 +2124,120 @@ aka cloud-accounts remove ca_1
 aka cloud-accounts remove ca_1 --yes
 ```
 
+### env protect <name>
+
+```bash
+aka env protect <name> [--json]
+```
+
+Turn on Protected for an environment: updates and pairing codes there need Owner, Admin or Release manager (Start deploy needs them on every environment). Owner or Admin turns it on; on by default for prod, production, prd and live; audited.
+
+```bash
+aka env protect staging
+```
+
+### env unprotect <name>
+
+```bash
+aka env unprotect <name> [--yes] [--json]
+```
+
+Turn off Protected for an environment (the Owner only; asks first; audited).
+
+```bash
+aka env unprotect staging
+aka env unprotect staging --yes
+```
+
+### alm
+
+```bash
+aka alm [--json]
+```
+
+Settings › Deployment & Pipelines: the organization's ALM providers (deploy with GitHub, …), each connected or not, the account it reaches, its permissions and what it deploys to.
+
+```bash
+aka alm
+aka alm --json
+```
+
+### alm connect <provider>
+
+```bash
+aka alm connect <provider> [--json]
+```
+
+Connect a provider: opens its page in the browser (install AgentKube or accept its new permissions) and waits until it shows connected.
+
+```bash
+aka alm connect github
+```
+
+### alm disconnect <provider>
+
+```bash
+aka alm disconnect <provider> [--yes] [--json]
+```
+
+Disconnect a provider from the organization: it stops deploys through it only (Owner, Admin; asks first; audited).
+
+```bash
+aka alm disconnect github
+aka alm disconnect github --yes
+```
+
+### github link
+
+```bash
+aka github link [--json]
+```
+
+Link your GitHub account once: opens GitHub's sign-in in the browser (signed in to AgentKube.app as you) and waits until it shows linked. The sign-in only reads your GitHub user id and username, then the token is discarded; audited.
+
+```bash
+aka github link
+```
+
+### github status
+
+```bash
+aka github status [--member <email>] [--json]
+```
+
+Profile › Link GitHub: the GitHub account linked to yours (identity only), or how to link it. Starting a deploy to a protected environment needs it. With --member, an Owner or Admin sees a member's (Settings › Users & Groups).
+
+```bash
+aka github status
+aka github status --member sam@acme.com --json
+```
+
+### github unlink
+
+```bash
+aka github unlink [--member <email>] [--yes] [--json]
+```
+
+Unlink your GitHub account (deploys to protected environments then need it again); with --member, an Owner or Admin removes a member's link. Asks first; audited.
+
+```bash
+aka github unlink
+aka github unlink --member sam@acme.com --yes
+```
+
+### audit export
+
+```bash
+aka audit export --out <file.xlsx> [--from <time>] [--to <time>] [--actor <email>] [--action <action>] [--gateway <gateway>] [--project <project>]
+```
+
+Export to Excel (the main form): the audit records the filters select, saved as an .xlsx file (Owner, Admin); aka audit --export xlsx --out <file> is the same.
+
+```bash
+aka audit export --out audit.xlsx
+aka audit export --out deploys.xlsx --action gateway.deploy.started
+```
+
 ## Team
 
 ### members
@@ -2059,14 +2284,15 @@ aka members remove ana@acme.com --yes
 ### members role <email> <role>[,<role>…]
 
 ```bash
-aka members role <email> <role>[,<role>…] [--json]
+aka members role <email> <role>[,<role>…] [--env <env>,…|all] [--json]
 ```
 
-Set a member's (or an invitation's) organization roles.
+Set a member's (or an invitation's) organization roles; --env limits them to those environments (all: every environment).
 
 ```bash
 aka members role ana@acme.com builder
 aka members role ana@acme.com builder,reviewer
+aka members role priya@acme.com release-manager --env prod
 ```
 
 ### groups
@@ -2085,14 +2311,15 @@ aka groups --json
 ### groups create <name>
 
 ```bash
-aka groups create <name> --role <role>[,<role>…] [--members <email>,…] [--json]
+aka groups create <name> --role <role>[,<role>…] [--members <email>,… | --members-from entra:<id>] [--env <env>,…|all] [--json]
 ```
 
-A new group with default roles for every project.
+A new group with default roles for every project (--env: in those environments only; all: every environment). With --members-from, linked to a directory group an Owner allowed (aka sso groups): its members come from there, synced every 15 minutes and at each sign-in, and are read only here; --role is then optional (without it the group gives roles only on the projects it is added to).
 
 ```bash
 aka groups create support-team --role reviewer
 aka groups create support-team --role builder,reviewer --members ana@acme.com,bo@acme.com
+aka groups create Approvers --members-from entra:4f1c2b7e-0000-4000-8000-000000000001
 ```
 
 ### groups delete <id>
@@ -2132,6 +2359,45 @@ Take a person out of a group.
 aka groups remove g1 ana@acme.com
 ```
 
+### groups link <id> entra:<id>|off
+
+```bash
+aka groups link <id> entra:<id>|off [--json]
+```
+
+Link a group to an Owner-allowed directory group (its members are then synced and read only), or unlink it with off (the members stay, typed from now on); audited.
+
+```bash
+aka groups link approvers entra:4f1c2b7e-0000-4000-8000-000000000001
+aka groups link approvers off
+```
+
+### groups sync
+
+```bash
+aka groups sync [<id>] [--json]
+```
+
+The linked groups (or one) take their directory group's members now, people added and removed (it also runs every 15 minutes and at each sign-in); each change is audited.
+
+```bash
+aka groups sync
+aka groups sync approvers --json
+```
+
+### groups role <id> <role>[,<role>…]
+
+```bash
+aka groups role <id> <role>[,<role>…] [--env <env>,…|all] [--json]
+```
+
+Set a group's default roles; --env limits them to those environments (all: every environment).
+
+```bash
+aka groups role g1 release-manager --env prod
+aka groups role g1 builder --env all
+```
+
 ### roles
 
 ```bash
@@ -2162,15 +2428,16 @@ aka teams --json
 ### teams add <id>
 
 ```bash
-aka teams add <id> [--name <name>] [--members <email>,…] [--channels chat,email,teams] [--email <address>] [--hours "<hours>"] [--pick queue|round-robin] [--json]
+aka teams add <id> [--name <name>] [--members <email>,…] [--channels chat,email,teams] [--email <address>] [--hours "<hours>"] [--pick queue|round-robin] [--members-from <directory>:<group id>|off] [--json]
 ```
 
-The Hand-off teams form's Save: a new team, or the team with this id edited (the flags change only what they name).
+The Hand-off teams form's Save: a new team, or the team with this id edited (the flags change only what they name). --members-from links the team to a directory group an Owner allowed (aka sso groups): its members then come from the group at each sync, not typed; off removes the link and keeps the members it has as typed ones.
 
 ```bash
 aka teams add tier1
 aka teams add tier1 --name "Tier 1 Support" --members ana@acme.com --channels chat,email
 aka teams add tier1 --email support@acme.com --hours "Mon-Fri 9-17" --pick round-robin
+aka teams add approvers --members-from entra:99999999-8888-7777-6666-555555555555
 ```
 
 ### teams notify <id>
@@ -2190,16 +2457,18 @@ aka teams notify tier1 teams off
 ### teams members <id>
 
 ```bash
-aka teams members <id> [set|add|remove <email>,…] [--json]
+aka teams members <id> [set|add|remove <email>,… | from <directory>:<group id>|off] [--json]
 ```
 
-A team's members; set replaces them, add and remove change them (a team with members_from takes its members from its directory group instead).
+A team's members; set replaces them, add and remove change them (a team with members_from takes its members from its directory group instead). from links the team to a directory group an Owner allowed (its members come from the group at each sync); from off removes the link and keeps the members it has as typed ones.
 
 ```bash
 aka teams members tier1
 aka teams members tier1 set ana@acme.com,bo@acme.com
 aka teams members tier1 add cy@acme.com
 aka teams members tier1 remove bo@acme.com --json
+aka teams members approvers from entra:99999999-8888-7777-6666-555555555555
+aka teams members approvers from off
 ```
 
 ### teams sync
@@ -2258,16 +2527,17 @@ aka sso --json
 ### sso set
 
 ```bash
-aka sso set [--provider entra|oidc] [--tenant <id>] [--issuer <url>] [--client-id <id>] [--client-secret-file <path>] [--domains <domain>,…] [--require on|off] [--join on|off] [--default-role <role>] [--groups-claim <claim>] [--json]
+aka sso set [--provider entra|oidc] [--tenant <id>] [--issuer <url>] [--client-id <id>] [--client-secret-file <path>] [--domains <domain>,…] [--require on|off] [--join on|off] [--default-role <role>|none] [--groups-claim <claim>] [--json]
 ```
 
-Set up or change single sign-on, an Owner only (only what the flags name changes); the client secret is read from a file or $AKA_SSO_CLIENT_SECRET, never typed; --require on: members sign in only this way (Owners keep their other sign-in).
+Set up or change single sign-on, an Owner only (only what the flags name changes); the client secret is read from a file or $AKA_SSO_CLIENT_SECRET, never typed; --require on: members sign in only this way (Owners keep their other sign-in); --default-role none: people who join this way get no organization role, only their groups' project roles.
 
 ```bash
 aka sso set --provider entra --tenant 72f988bf-86f1-41af-91ab-2d7cd011db47 --client-id 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b --client-secret-file ./entra-secret.txt --domains acme.com
 aka sso set --provider oidc --issuer https://login.acme.com --client-id agentkube --domains acme.com
 aka sso set --require on
 aka sso set --join off --default-role viewer
+aka sso set --join on --default-role none
 ```
 
 ### sso groups
@@ -2276,7 +2546,7 @@ aka sso set --join off --default-role viewer
 aka sso groups [add|remove <group id>] [--json]
 ```
 
-The directory groups whose members may fill teams (teams.yaml members_from): an Owner adds or removes them; the sync refuses any other group.
+The directory groups whose members may fill teams (a team's --members-from, teams.yaml members_from): an Owner adds or removes them; the sync refuses any other group. A group added by its id gets its name from the directory (as the console's search shows it).
 
 ```bash
 aka sso groups
@@ -2314,10 +2584,11 @@ aka sso test
 aka sso steps [--provider <id>] [--json]
 ```
 
-How to set up single sign-on with a provider (default entra; today only Microsoft Entra ID has steps), step by step, with this deployment's redirect URI (as the console's Set up panel).
+How to set up single sign-on with a provider (default entra; today only Microsoft Entra ID has steps), step by step, with this deployment's redirect URI (as the console's Set up panel); the values to copy (the redirect URI, the permission's name) are in blue, and --json lists them in each step's copy.
 
 ```bash
 aka sso steps
+aka sso steps --json
 ```
 
 ### sso remove
@@ -2599,14 +2870,16 @@ aka keys origins enforce off --yes
 ### audit
 
 ```bash
-aka audit [n]
+aka audit [n] [--from <time>] [--to <time>] [--actor <email>] [--action <action>] [--gateway <gateway>] [--project <project>] [--cursor <cursor>] [--export xlsx --out <file>] [--json]
 ```
 
-The last n audit entries. *(not available yet)*
+Audit log (Owner, Admin): the last n audit records, newest first: who, the action, from which surface (console, CLI, SDK, GitHub), where and the reason; filtered as the console's Audit log; --export xlsx --out is the same as aka audit export, the main form.
 
 ```bash
 aka audit
 aka audit 50
+aka audit --action gateway.deploy.override --from 2026-12-01
+aka audit --gateway acme-prod --export xlsx --out audit.xlsx
 ```
 
 ## Policy

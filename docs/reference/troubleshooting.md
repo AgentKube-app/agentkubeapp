@@ -41,12 +41,40 @@ Common problems and what to do. Find the symptom, then follow the fix.
 
 | Log line | Fix |
 |---|---|
-| `not paired yet` | Start with `AGENTKUBEAPP_PAIR=<code>` from **Settings** › **Engine and gateway** › **Pair a gateway**. |
+| `not paired yet` | Start with `AGENTKUBEAPP_PAIR=<code>` from **Settings** › **Execution & Gateway** › **Pair a gateway**. |
 | `pairing refused (...)` | The code was used or expired. Make a new one. |
 | `cannot reach AgentKubeApp to pair` | Allow outbound HTTPS to `agentkube.app`. |
 | `refusing to run as root` | Do not run the image with `--user 0`. It runs as user 1001. |
 | `AGENTKUBEAPP_URL must be https` | Use an `https://` address. |
 | `sandbox: weak (...)` | Run with the seccomp profile. See [Connect your gateway](../guides/connect-gateway.md#run-it-sealed). |
+| `cannot use the data folder /data` | The volume isn't writable for user 1001. On Azure Container Instances, see [the guide](../guides/azure-container-instances.md#if-it-does-not-connect). |
+
+In Azure Container Instances or Google Cloud Run, a gateway that never pairs usually started without a code or with a
+used one: get a new code and run `gateway-aci.sh` or `gateway-cloudrun.sh` again. See
+[Azure Container Instances](../guides/azure-container-instances.md#if-it-does-not-connect) and
+[Google Cloud Run](../guides/google-cloud-run.md#if-it-does-not-connect).
+
+### Gateway deploys through GitHub
+
+The console, `aka gateway deploy` (exit code 1) and `deployGateway()` show the same words.
+
+| You see | Fix |
+|---|---|
+| `Start deploy · needs Owner, Admin or Release manager in prod (you are …)` | Ask an Owner or Admin for the Release manager role in that environment (`aka members role <email> release-manager --env prod`). |
+| `Start deploy · you opened or wrote this change; another Release manager or an Admin starts prod` | Ask another Release manager or an Admin, or an Owner or Admin overrides with a reason (`--override --reason "…"`). |
+| `Link your GitHub account before deploying to prod: …` | **Settings** › **Profile** › **Link GitHub**, or `aka github link`. |
+| `GitHub is not connected. …` | An Owner or Admin connects it: **Settings** › **Deployment & Pipelines**, or `aka alm connect github`. |
+| `GitHub needs the … permission. …` or `GitHub App needs … to start deploys to prod. …` | Accept the App's new permission in GitHub (**Review the update on GitHub**), then try again. |
+| `prod needs required reviewers in GitHub. …` | Add required reviewers in the repository's **Settings** › **Environments** › prod. |
+| `AgentKube couldn’t check the required reviewers of prod in GitHub. …` or `AgentKube couldn’t read main in GitHub, …` | Try again; if it persists, check the environment and branch in GitHub. |
+| `More than one deploy provider is connected; choose one …` | Add `--via github` (SDK: `via: 'github'`). |
+| In GitHub: `A re-run can’t deploy prod. Use Retry in AgentKube …` | Re-runs are refused on protected environments. Use **Retry** on the gateway card, or run `aka gateway deploy` again. |
+| In GitHub: `prod deploys start only from Start deploy in AgentKube.` | Start it from the gateway card or `aka gateway deploy`, not from GitHub. |
+| In GitHub: `… started this deploy, so someone else approves it.` | Another reviewer approves the run. |
+| `Turn off Protected · needs Owner (you are Admin)` | Only the Owner turns Protected off. On AgentKube.app (hosted), edit `protected:` in `environments/<name>.yaml` instead. |
+| `Audit log · needs Owner or Admin (you are …)` | The audit log is for Owners and Admins. |
+
+All refusal codes: [Deploy a gateway with GitHub](../guides/deploy-gateway-with-github.md#refusals).
 
 ## CLI
 
@@ -66,7 +94,7 @@ Common problems and what to do. Find the symptom, then follow the fix.
 | `No model is set up for your account yet.` | Run `aka connect models` and add your model key. |
 | `Your gateway is offline, so … can't run.` | Start it with `aka gateway start`, or check it with `aka gateway status`. |
 | `You've reached your plan's limit.` | The CLI prints this when the server refuses a call for your plan, followed by the server's reason, which says which limit; the command exits with code 1. Upgrade your plan to go past the limit. |
-| Tab completes nothing | Turn on completion: `aka completion bash\|zsh\|fish` (see [Shell completion](../start/cli-quickstart.md#shell-completion)), then open a new shell. Agent and project names appear only when you are signed in and online. |
+| Tab completes nothing | Turn on completion: `aka completion bash\|zsh\|fish` (see [completion](cli.md#completion-bashzshfish)), then open a new shell. Agent and project names appear only when you are signed in and online. |
 | `aka` on its own prints the help instead of opening the home | The home needs a terminal: not piped, no `--plain`, and `NO_COLOR` not set. |
 
 ### Skills import

@@ -4,7 +4,31 @@
 
 import { words } from './words.js';
 
-export interface SetupStep { title: string; detail: string[] }
+/** One step: its title and detail lines (plain text, as before). TP6: `copy`, when present, lists the values in the detail
+ *  lines the admin copies or types exactly (the redirect URI, a permission's name); each surface styles them (the CLI in the
+ *  brand blue, the console as a code chip) and may split a line with `copySegments`. A surface that ignores `copy` shows
+ *  the same text as before. */
+export interface SetupStep { title: string; detail: string[]; copy?: string[] }
+
+/** A piece of a detail line: `copy` when it is one of the step's values to copy. */
+export interface CopySegment { text: string; copy?: true }
+
+/** TP6: a detail line split into its plain text and the step's copy values (each occurrence, longest value first), in order;
+ *  joined back, the pieces are the line. */
+export function copySegments(line: string, copy: readonly string[] | undefined): CopySegment[] {
+  const values = [...new Set((copy ?? []).filter((v) => v.length > 0))].sort((a, b) => b.length - a.length);
+  const out: CopySegment[] = [];
+  let rest = line;
+  while (rest) {
+    let at = -1; let hit = '';
+    for (const v of values) { const i = rest.indexOf(v); if (i >= 0 && (at < 0 || i < at)) { at = i; hit = v; } }
+    if (at < 0) { out.push({ text: rest }); break; }
+    if (at > 0) out.push({ text: rest.slice(0, at) });
+    out.push({ text: hit, copy: true });
+    rest = rest.slice(at + hit.length);
+  }
+  return out;
+}
 
 /** The identity providers, by the ids the console tiles and `aka sso set --provider` use. */
 export type SsoProviderId = 'entra' | 'oidc' | 'okta' | 'google';
@@ -24,7 +48,7 @@ function entraSteps(redirectUri: string): SetupStep[] {
       'Supported account types: Accounts in this organizational directory only (single tenant).',
       `Redirect URI: platform Web, ${redirectUri}`,
       'Leave "ID tokens" and "Access tokens" (implicit grant) unticked.',
-    ] },
+    ], copy: [redirectUri] },
     { title: 'Copy two ids', detail: ['From the app\'s Overview: Application (client) ID and Directory (tenant) ID. Enter them below.'] },
     { title: 'Create a client secret', detail: [
       'Certificates & secrets › New client secret.',
@@ -35,7 +59,7 @@ function entraSteps(redirectUri: string): SetupStep[] {
       'Delegated: openid, profile, email.',
       'Application permissions (not Delegated): GroupMember.Read.All, to find groups when you add one and read their members for teams. A Delegated one of the same name is not enough.',
       'Then Grant admin consent; the status must say Granted.',
-    ] },
+    ], copy: ['GroupMember.Read.All'] },
     { title: 'Send groups in the sign-in token (optional)', detail: [
       'Token configuration › Add groups claim › Security groups, ID token: Group ID. Used by claim mappings.',
     ] },

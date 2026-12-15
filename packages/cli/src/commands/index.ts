@@ -28,6 +28,9 @@ import { agentTypes, engine } from './engine.js';
 import { webhooks } from './webhooks.js';
 import { features } from './features.js';
 import { gatewayCommand } from './gateway.js';
+import { alm } from './alm.js';
+import { audit } from './audit.js';
+import { github } from './github.js';
 import type { Ctx } from './context.js';
 
 export type { Ctx } from './context.js';
@@ -35,6 +38,10 @@ export { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit } from './mess
 
 type Run = (ctx: Ctx) => Promise<number>;
 const TOP: Record<string, Run> = { whoami, models, config, projects, conversations, conversation, tests, test, knowledge, memory: memoryAll, tools, skills, mcp, members, groups, roles, keys, policy, files, teams, sso, copies, inbox, pick, approve: decide, changes: decide, schedule, env, deploy, golive, gallery, publish, 'cloud-accounts': cloudAccountsCommand, org, monitor, 'agent-types': agentTypes, engine, webhooks, gateway: gatewayCommand, features };
+// TP14 / R10: the ALM providers and the audit log
+Object.assign(TOP, { alm, audit } satisfies Record<string, Run>);
+// your GitHub account linked to your AgentKube account (identity only)
+Object.assign(TOP, { github } satisfies Record<string, Run>);
 /** `aka agent <name> <word>`. */
 const AGENT: Record<string, Run> = { show, delete: remove, memory, packages, steps, knowledge: agentKnowledge, schedules };
 

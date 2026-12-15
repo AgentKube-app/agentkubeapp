@@ -35,7 +35,9 @@ export const COMMANDS: CommandInfo[] = [
   { name: 'project requirements', usage: 'aka project <name> requirements [--json]', does: 'a project\'s requirements document, as the console\'s Requirements shows it (the file and its last change)', operation: 'GET /api/projects/:slug/requirements', examples: ['aka project support requirements'] },
   { name: 'project requirements update', usage: 'aka project <name> requirements update <text> | --file <path> [--yes]', does: 'replace the requirements (the console\'s Edit › Save; asks first)', operation: 'GET, PUT /api/projects/:slug/requirements', examples: ['aka project support requirements update "Answer order questions within 2 minutes"', 'aka project support requirements update --file requirements.md --yes'] },
   { name: 'project requirements approve', usage: 'aka project <name> requirements approve', does: 'approve the requirements', operation: null, examples: ['aka project support requirements approve'] },
-  { name: 'project team', usage: 'aka project <name> team add <email> <role> [envs]', does: 'add a team member', operation: null, examples: ['aka project support team add ana@acme.com reviewer production'] },
+  { name: 'project team', usage: 'aka project <name> team [--json]', does: 'who holds roles on a project: people and organization groups (a group linked to a directory group passes its roles to the directory group\'s members)', operation: 'GET /api/org/projects/:project/roles', examples: ['aka project support team', 'aka project support team --json'] },
+  { name: 'project team add', usage: 'aka project <name> team add <email|group:<id>|entra:<id>> <role>[,<role>…] [--env <env>,…|all] [--json]', does: 'give a person or a group roles on one project (Team write on the project); entra:<id> names the group linked to that Owner-allowed directory group, made (named from the directory) when there is none; --env: the environments the roles apply in (all, or left out: every environment)', operation: 'PUT /api/org/projects/:project/roles', examples: ['aka project support team add ana@acme.com reviewer', 'aka project support team add group:release-managers release-manager --env prod', 'aka project support team add entra:4f1c2b7e-0000-4000-8000-000000000001 approver'] },
+  { name: 'project team remove', usage: 'aka project <name> team remove <email|group:<id>|entra:<id>> [--yes] [--json]', does: 'take a person\'s or a group\'s roles on one project away (asks first)', operation: 'DELETE /api/org/projects/:project/roles/:type/:subject', examples: ['aka project support team remove ana@acme.com', 'aka project support team remove entra:4f1c2b7e-0000-4000-8000-000000000001 --yes'] },
   { name: 'agents', usage: 'aka agents', does: 'list agents, with ACCESS from the agent file\'s access: field: public (anyone), signed-in (a widget token, a sign-in or a verified channel), members (the organization\'s members; private is the same) or teams: <ids> (people in those teams)', operation: 'GET /api/agents', examples: ['aka agents'] },
   { name: 'chat', usage: 'aka agent <name> chat [--file agents/<agent>.md]', does: 'a conversation: streamed, y/n approvals, Ctrl-C stops the turn', operation: 'POST /api/sessions, /messages, /approval, /stop', examples: ['aka agent support chat'] },
   { name: 'run', usage: 'aka agent <name> run "message" [--yes]', does: 'one message, one answer and its files', operation: 'POST /api/sessions, /messages, /approval', examples: ['aka agent support run "Where is my order 1042?"', 'aka agent support run "Summarize this week\'s tickets" --yes'] },
@@ -65,7 +67,7 @@ export const COMMANDS: CommandInfo[] = [
   { name: 'connect models', usage: 'aka connect models', does: 'open Settings › Models and providers in the browser to add your model key', operation: 'browser <base>/settings/models-and-providers', examples: ['aka connect models'] },
   { name: 'connect github', usage: 'aka connect github', does: 'open the console\'s Repository page to link GitHub for the organization (Owner)', operation: 'GET /api/projects/default/repo; browser <base>/repository', examples: ['aka connect github'] },
   { name: 'connect', usage: 'aka connect <vendor>', does: 'open Channels in the browser (secrets are never typed in the terminal); a vendor Channels does not offer is refused with the list it offers', operation: 'browser <base>/settings/channels', examples: ['aka connect slack'] },
-  { name: 'audit', usage: 'aka audit [n]', does: 'the last n audit entries', operation: null, examples: ['aka audit', 'aka audit 50'] },
+  { name: 'audit', usage: 'aka audit [n] [--from <time>] [--to <time>] [--actor <email>] [--action <action>] [--gateway <gateway>] [--project <project>] [--cursor <cursor>] [--export xlsx --out <file>] [--json]', does: 'Audit log (Owner, Admin): the last n audit records, newest first: who, the action, from which surface (console, CLI, SDK, GitHub), where and the reason; filtered as the console\'s Audit log; --export xlsx --out is the same as aka audit export, the main form', operation: 'GET /api/audit[, /api/audit/export?format=xlsx]', examples: ['aka audit', 'aka audit 50', 'aka audit --action gateway.deploy.override --from 2026-12-01', 'aka audit --gateway acme-prod --export xlsx --out audit.xlsx'] },
   { name: 'completion', usage: 'aka completion bash|zsh|fish', does: 'print a shell completion script (Tab completes commands, agent and project names, flags)', operation: 'local', examples: ['aka completion zsh >> ~/.zshrc', 'aka completion bash >> ~/.bashrc', 'aka completion fish > ~/.config/fish/completions/aka.fish'] },
   ...AREA_COMMANDS,
 ];
@@ -76,9 +78,12 @@ export const command = (name: string) => COMMANDS.find((c) => c.name === name);
 export const helpLabel = (c: CommandInfo): string => { const w: string[] = []; for (const x of c.usage.split(' | ')[0].split(' ').slice(1)) { if (x.startsWith('[') || x.startsWith('--')) break; w.push(x); } return w.join(' '); };
 
 /** A command as a row of the app's slash menu: its help label (helpLabel) split into the fixed words (up to the first
- *  <placeholder>, choice or quoted text) and the rest; it needs more typed when there is a rest or a required option. */
+ *  <placeholder>, choice or quoted text) and the rest; it needs more typed when there is a rest or a required option. The
+ *  label stops at a group of options in brackets, `(--url … | --command …)`, as it stops at an option. */
 export const slashItemOf = (c: CommandInfo): SlashItem => {
-  const label = helpLabel(c).split(' ').filter(Boolean);
+  const all = helpLabel(c).split(' ').filter(Boolean);
+  const cut = all.findIndex((t) => t.startsWith('('));
+  const label = cut < 0 ? all : all.slice(0, cut);
   const n = label.findIndex((t) => !/^[a-z0-9][a-z0-9-]*$/i.test(t));
   const fixed = n < 0 ? label : label.slice(0, n);
   const rest = n < 0 ? [] : label.slice(n);
@@ -86,16 +91,33 @@ export const slashItemOf = (c: CommandInfo): SlashItem => {
   return { words: `/${fixed.join(' ')}`, rest: rest.join(' '), does: c.does, needsArg: rest.length > 0 || (!!next && !next.startsWith('[')), ...(c.operation === null ? { notYet: true } : {}) };
 };
 
-/** The app's slash menu: the commands of `aka help`, in its order and with its labels (one registry, so the menu
- *  never drifts from help), /help first and /exit last. */
+/** The app's slash menu: every command of the registry (COMMANDS), one source, so the menu never drifts from
+ *  what `aka <command …>` accepts. /help first, then the commands of `aka help` in its order; a command help does not list
+ *  goes right after the last row of its area (the first word of its name: `gateway tag` after the other gateway rows),
+ *  in the registry's order, else before /exit, which is last. */
 export function slashItems(): SlashItem[] {
-  const out: SlashItem[] = [];
+  const out: Array<{ item: SlashItem; area?: string }> = [];
   const seen = new Set<string>();
-  const add = (i: SlashItem) => { const k = `${i.words} ${i.rest}`; if (!seen.has(k)) { seen.add(k); out.push(i); } };
-  add(slashItemOf(command('help')!));
-  for (const g of HELP_GROUPS) for (const [name] of g.items) { const c = command(name); if (c) add(slashItemOf(c)); }
-  add({ words: '/exit', rest: '', does: words('cliMenu.exit', 'cli'), needsArg: false });
-  return out;
+  const areaOf = (c: CommandInfo) => c.name.split(' ')[0];
+  const add = (item: SlashItem, area?: string) => { const k = `${item.words} ${item.rest}`; if (!seen.has(k)) { seen.add(k); out.push({ item, area }); } };
+  add(slashItemOf(command('help')!), 'help');
+  // the app's own /shortcuts: scrolling, history and the Mac notes
+  add({ words: '/shortcuts', rest: '', does: words('cliMenu.shortcuts', 'cli'), needsArg: false });
+  const inHelp = new Set<string>(['help']);
+  for (const g of HELP_GROUPS) for (const [name] of g.items) { const c = command(name); if (c) { inHelp.add(c.name); add(slashItemOf(c), areaOf(c)); } }
+  for (const c of COMMANDS) {
+    if (inHelp.has(c.name)) continue;
+    const item = slashItemOf(c);
+    const k = `${item.words} ${item.rest}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const area = areaOf(c);
+    let at = -1;
+    for (let i = out.length - 1; i >= 0; i--) if (out[i].area === area) { at = i; break; }
+    out.splice(at < 0 ? out.length : at + 1, 0, { item, area });
+  }
+  out.push({ item: { words: '/exit', rest: '', does: words('cliMenu.exit', 'cli'), needsArg: false } });
+  return out.map((o) => o.item);
 }
 
 /** "Usage: …" for a usage error, from the commands' own entries above (the one place a usage line lives). */
@@ -117,8 +139,8 @@ export const HELP_GROUPS: Array<{ title: string; items: Array<[name: string, lab
   { title: 'Gallery', items: [['gallery', 'gallery'], ['gallery preview', 'gallery <template>'], ['gallery create', 'gallery create <template>'], ['gallery download', 'gallery download <template>'], ['gallery import', 'gallery import <file.zip>'], ['gallery unpublish', 'gallery unpublish <template>'], ['gallery hide', 'gallery hide <template>'], ['gallery show', 'gallery show <template>'], ['publish'], ['gallery submissions', 'gallery submissions'], ['gallery review', 'gallery review <submission>'], ['gallery approve', 'gallery approve|reject <submission>']] },
   { title: 'Agent parts', items: [['knowledge', 'knowledge'], ['memory', 'memory'], ['tools', 'tools'], ['tools runs-on', 'tools runs-on'], ['skills', 'skills'], ['mcp', 'mcp'], ['schedules'], ['schedule', 'agent <name> schedules pause|resume'], ['skills sources', 'skills sources'], ['skills browse', 'skills browse <url>'], ['skills import', 'skills import <url>'], ['tools import', 'tools import <url>']] },
   { title: 'Quality', items: [['tests', 'tests'], ['tests case', 'tests <case> [<run>]'], ['test'], ['monitor', 'monitor'], ['monitor org', 'monitor --org'], ['monitor environments', 'monitor --by-environment'], ['monitor stats', 'monitor --stats']] },
-  { title: 'Gateway', items: [['gateway install', 'gateway install'], ['gateway pair', 'gateway pair'], ['gateway status', 'gateway status'], ['gateway secrets', 'gateway secrets'], ['gateway disconnect', 'gateway disconnect'], ['gateway sandbox', 'gateway sandbox']] },
-  { title: 'Release', items: [['env', 'env'], ['env define', 'env define <name>'], ['env delete', 'env delete <name>'], ['env names', 'env names'], ['env runtimes', 'env runtimes'], ['cloud-accounts', 'cloud-accounts'], ['deploy', 'agent <name> deploy <env>'], ['golive'], ['golive publish', 'golive publish <env>'], ['golive unpublish', 'golive unpublish <env>'], ['promote'], ['rollback'], ['cloud-accounts add', 'cloud-accounts add|remove']] },
+  { title: 'Gateway', items: [['gateway install', 'gateway install'], ['gateway pair', 'gateway pair'], ['gateway status', 'gateway status'], ['gateway secrets', 'gateway secrets'], ['gateway disconnect', 'gateway disconnect'], ['gateway sandbox', 'gateway sandbox'], ['gateway deploy', 'gateway deploy <gateway> --env <env>'], ['gateway deploys', 'gateway deploys <gateway>'], ['gateway update via', 'gateway update <gateway> --via <provider>'], ['gateway rollback', 'gateway rollback <gateway>']] },
+  { title: 'Release', items: [['env', 'env'], ['env define', 'env define <name>'], ['env delete', 'env delete <name>'], ['env names', 'env names'], ['env runtimes', 'env runtimes'], ['cloud-accounts', 'cloud-accounts'], ['deploy', 'agent <name> deploy <env>'], ['golive'], ['golive publish', 'golive publish <env>'], ['golive unpublish', 'golive unpublish <env>'], ['promote'], ['rollback'], ['cloud-accounts add', 'cloud-accounts add|remove'], ['env protect', 'env protect|unprotect <name>'], ['alm', 'alm'], ['alm connect', 'alm connect|disconnect <provider>'], ['github link', 'github link|unlink|status'], ['audit export', 'audit export --out <file.xlsx>']] },
   { title: 'Team', items: [['members', 'members'], ['groups', 'groups'], ['roles', 'roles'], ['teams', 'teams'], ['teams add', 'teams add|remove <id>'], ['teams notify', 'teams notify <id> · teams bot'], ['teams members', 'teams members <id>'], ['teams sync', 'teams sync'], ['sso', 'sso'], ['sso set', 'sso set|test|remove'], ['sso groups', 'sso groups [add|remove <id>]'], ['sso trusted-apps', 'sso trusted-apps add|remove'],['copies', 'copies [copy|changes|take|keep]'], ['keys', 'keys'], ['keys create', 'keys create|revoke'], ['keys origins', 'keys origins add|remove|enforce'], ['keys embed', 'keys embed on|off|rotate|snippet'], ['audit', 'audit']] },
   { title: 'Policy', items: [['policy', 'policy'], ['policy sync', 'policy sync'], ['policy import', 'policy import <file>'], ['policy pending', 'policy pending'], ['policy approve', 'policy approve|reject <id>'], ['policy scheduled', 'policy scheduled'], ['policy cancel', 'policy cancel <id>'], ['policy recover', 'policy recover [end]'], ['policy recovery-contacts', 'policy recovery-contacts']] },
 ];

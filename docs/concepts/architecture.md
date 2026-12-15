@@ -29,7 +29,8 @@ In words:
   inbound port.
 - **Your systems**: tools reach them from the gateway, only on the hosts a tool lists.
 - **Your repository**: the cloud reads and commits the agent files (GitHub, or a folder when self-hosted).
-- Without a gateway (Free, Developer), tools run on AgentKube.app.
+- Without a gateway, HTTP tools run on AgentKube.app (command tools and local MCP servers need a gateway). Every hosted
+  plan can pair one; a self-hosted enterprise runtime runs tools itself.
 
 Open source in this repository: the agent file format (`packages/spec`), the gateway (`packages/connector`,
 `packages/tools`, `containers/gateway`), the model adapters (`packages/providers`), the API contract (`packages/api`),
@@ -69,11 +70,11 @@ The gateway is the `agentkubeapp/gateway` container. It runs on your machine, in
 
 ## What runs where
 
-| | Hosted (Free, Developer) | Hosted with your gateway (Business) | Self-hosted (Enterprise) |
+| | Hosted (any hosted plan) | Hosted with your gateway (any hosted plan) | Self-hosted (Enterprise) |
 |---|---|---|---|
 | Console and widget | AgentKube.app | AgentKube.app | your runtime image |
 | Turn engine | AgentKube.app | AgentKube.app | your runtime image, under your licence |
-| Tool runs | AgentKube.app | your gateway | your gateway |
+| Tool runs | AgentKube.app (HTTP tools only) | your gateway | your runtime image |
 | Agent files | hosted folder or your GitHub | your GitHub | your repository |
 | Conversations | AgentKube.app, encrypted per organization | messages on AgentKube.app; files on your gateway | your environment |
 | Model keys | stored for your workspace | can stay in your environment | your vault |

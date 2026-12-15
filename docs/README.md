@@ -12,11 +12,15 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 
 ### Start
 
+- [CLI quick start: build your own agentic environment](start/cli-quickstart.md): the `aka` 0.3.0 CLI from
+  an empty account to a working setup: Entra single sign-on, teams and groups, a self-hosted gateway, three example
+  agents, keys, change control and the audit log
 - [Getting started](start/getting-started.md): sign up, build your first agent, try it, go live
-- [Quick start from the terminal](start/cli-quickstart.md): install `aka`, sign up, build and run an agent
 - [Accounts: free and developer](start/accounts.md): which account to pick
-- [Install options](start/install-options.md): hosted, hosted with your gateway, self-hosted
-- [The hosted console](start/hosted-console.md): a project, an agent's steps, the project repository and the team
+- [Install options](start/install-options.md): hosted, hosted with your gateway (Docker, Podman, Azure Container
+  Instances, Google Cloud Run), self-hosted
+- [The hosted console](start/hosted-console.md): a project, an agent's steps, the project repository and the team, users
+  and groups, gateways, Deployment & Pipelines, the audit log and Export to Excel
 
 ### Concepts
 
@@ -24,12 +28,17 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 - [Container types](concepts/container-types.md): every image, who runs it, its ports, env and volumes
 - [Projects and agents](concepts/projects-and-agents.md): organizations, projects, agents, steps, skills
 - [Files and repository](concepts/files-and-repository.md): the agent folder and `.agentkubeapp/`
-- [Roles and access](concepts/roles-and-access.md): the roles matrix and grant rules
+- [Roles and access](concepts/roles-and-access.md): the roles matrix, grant rules, release managers and protected
+  environments, groups linked to your directory
 - [Feature flags](concepts/feature-flags.md): on, off and preview
 
 ### Guides
 
 - [Connect your gateway](guides/connect-gateway.md): pair the gateway and run your tools on your machine
+- [Azure Container Instances](guides/azure-container-instances.md): run the gateway on ACI, `/data` on Azure Files
+- [Google Cloud Run](guides/google-cloud-run.md): run the gateway as a Cloud Run worker pool, `/data` in a bucket
+- [Deploy a gateway with GitHub](guides/deploy-gateway-with-github.md): connect GitHub, release managers, protected
+  environments, Start deploy, your linked GitHub account
 - [Go live](guides/go-live.md): the site widget and the hosted chat page
 - [Deploy](guides/deploy.md): Docker, Podman, Cloud Run, App Service
 - [Webhooks](guides/webhooks.md): signed events to your systems (conversation waiting, decided, resolved, file ready)
@@ -41,11 +50,14 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 ### Reference
 
 - [Configuration](reference/configuration.md): settings files and environment variables
-- [API overview](reference/api.md): AgentKubeApp's API and the Platform API (`openapi.yaml`)
-- [SDK](reference/sdk.md): `@agentkubeapp/core`, the TypeScript client: API keys, run, chat, approvals, the builder
+- [API overview](reference/api.md): AgentKubeApp's API and the Platform API (`openapi.yaml`), gateway deploys, the
+  audit log
+- [SDK](reference/sdk.md): `@agentkubeapp/core`, the TypeScript client: API keys, run, chat, approvals, the builder,
+  gateways, deploys, the audit log
 - [Platform API reference](reference/platform-api.md): every `/v1` operation, generated from `openapi.yaml`
 - [CLI](reference/cli.md): every `aka` command
 - [Agent file format](reference/agent-file-format.md): the spec
+- [Feature telemetry](reference/telemetry.md): what is counted, what is never sent, and how it is turned off
 - [Troubleshooting](reference/troubleshooting.md)
 
 ### Project

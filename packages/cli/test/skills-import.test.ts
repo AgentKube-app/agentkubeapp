@@ -1,4 +1,4 @@
-// Skills import (approved, one interface): `aka skills sources | browse | import`, `aka tools import` and
+// Skills import: `aka skills sources | browse | import`, `aka tools import` and
 // the Imported/Official tag in `aka skills` / `aka tools`, against a mock of the server's three routes. What is printed is
 // docs/design/skills-import-cli.txt (adapted to Official / Third party: Official shows no licence notice and needs no flag;
 // --yes never accepts). Every request is checked for the bearer token and a valid CLI signature, and the guard at the end

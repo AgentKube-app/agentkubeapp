@@ -36,12 +36,24 @@ See [`public/reference/providers.md`](../public/reference/providers.md) for ever
 ## Tool secrets
 
 Tool files name the secrets they need as `${VAR}`. The values stay on your gateway. It reads them at run time from its
-container's environment (`-e VAR=...`) first, then from `/data/.env` in its volume. A key vault is not read yet.
+container's environment (`-e VAR=...`) first, then from `/data/.env` in its volume (read on every use, so an edit needs
+no restart). A key vault is not read yet.
 
-**Settings** › **Keys and secrets** lists every `${VAR}` your agents, tools, MCP servers and channels use, and whether
-your gateway has a value for it. It never shows a value. `aka gateway secrets` prints the same list.
+**Settings** › **Secrets & Credentials** lists every `${VAR}` your agents, tools, MCP servers and channels use, and
+whether your gateway has a value for it. It never shows a value. `aka gateway secrets` prints the same list.
 
-Tool code runs as a separate user and cannot read the gateway's own keys or `/data/.env`.
+What tool code can read:
+
+- An **HTTP tool** never runs code of yours: the gateway puts the `${VAR}` values into the request itself.
+- A **command tool** runs with the gateway's whole environment: every variable of the gateway's container and every
+  value in `/data/.env`, not only the `${VAR}` names it uses. Any command tool on a gateway can read every secret kept
+  on that gateway.
+- In the sandbox, tool code runs as a separate user, so it can't open the `/data/.env` file or the gateway's identity
+  files directly (see [the sandbox](../connector/sandbox.md)). In the opt-in same-user mode it runs as the gateway's
+  own user and can read those files too.
+
+So keep on a gateway only the secrets its tools may see. Tools that must not see each other's secrets belong on separate
+gateways.
 
 ## Runtime secrets (self-hosted)
 

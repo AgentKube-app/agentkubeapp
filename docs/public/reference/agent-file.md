@@ -53,7 +53,7 @@ Ask for the unit number and a short description. Ask whether it is an emergency.
 - capture: unit, issue, urgency
 - if like "emergency" -> do create-ticket(priority=urgent), handoff
 - if specific "no" -> step 4
-- do send-email(to=leasing@acme.com, template=showing-request)
+- do send-email(to=leasing@example.com, template=showing-request)
 - run agents [order-lookup, stock-check] together -> step 3
 - run agent item-check for each items (max 10) together -> step 3
 - collect: findings -> research
@@ -192,7 +192,7 @@ agents/<name>/memory/
 teams:
   on-call-nurses:
     name: On-call nurses                 # optional, defaults to the key
-    members: [priya@northwind.health, marco@northwind.health]
+    members: [priya@example.com, marco@example.com]
     channels: [chat]                     # chat = inbox queue; email = the packet is also mailed to `email`;
                                          # teams = a card in Microsoft Teams (see below)
     hours: "Mon-Sun 07:00-22:00 America/Chicago"
@@ -205,14 +205,16 @@ teams:
         second: "Someone from {team} will reach out to you as soon as possible."
         contact: "Could you leave an email or phone number so they can reach you?"
   billing:
-    members: [jo@northwind.health]
+    members: [jo@example.com]
     channels: [chat, email]
-    email: billing@northwind.health
+    email: billing@example.com
 ```
 
 Members are emails (case-insensitive, deduplicated). `channels` (chat, email, teams) defaults to `[chat]`; `email` is required when the email channel is listed. The `teams:` wrapper may be left out, and `delivery:` is read as an alias of `channels:`. A team with errors is dropped and reported; the rest of the file still loads. `unassigned` is reserved: handoffs whose agent names no team (or a team not in the file) land in that queue, which every team member sees.
 
 **Members from a directory group.** `members_from: <directory>:<group id>` (for example `members_from: entra:4f1c…`, an Entra ID group's object id) makes a team's members that group's, nested groups included. The sync writes them into `members` every 15 minutes on hosted, and at once with `aka teams sync` (`POST /api/teams/sync`); each change is a commit and an audit entry (`team.members.synced`). `members` may be empty until the first sync. Such a team's members are not set by hand: change the group. The directory is the organization's single sign-on app (`aka sso set`); Microsoft Graph is the one there is today. Only a group an Owner listed as syncable (`aka sso groups add <group id>`) gives members; the sync refuses any other group for that team, and the team keeps its members until the group is listed.
+
+**Linking a team to a group without editing the file.** The team route takes the same link as `membersFrom`: `PUT /api/teams/<id>` with `{ "team": { …, "membersFrom": "entra:<group id>" } }` writes `members_from:`; `"membersFrom": null` (or `""`) removes it; left out, the link stays as it is (so a Save that doesn't know about it keeps it). The value is `<directory>:<group id>`; anything else is refused (`422`) with the same words on every surface. A team with `membersFrom` takes its members from the group: members typed on the form are not used. A team linked to a new group has no members until the next sync (every 15 minutes, or `aka teams sync`); while the group stays the same, a Save keeps the members the sync wrote. Removing the link keeps the members sent with it (the CLI sends the team's current members) as typed ones. Setting, changing or removing the link is audited (`team.members.from.changed`) and needs the same write on Team as any team change. Whether the group is one the Owner allowed is checked by the sync, which refuses any other. CLI: `aka teams add <id> --members-from entra:<group id>` (`off` removes it), or for an existing team `aka teams members <id> from entra:<group id>|off`. SDK: `saveHandoffTeam(client, id, { …, membersFrom: 'entra:<group id>' }, isNew)`.
 
 **Setting members from another system.** `GET /api/teams/<id>/members` reads a team's members; `PUT` (`{ "members": [...] }`) replaces them and `PATCH` (`{ "add": [...], "remove": [...] }`) changes them. Only the `members` line is rewritten, and each change is audited (`team.members.changed`). An `api`-scope key made with teams (`aka keys create --scope api --team tier1,billing`) may call these, for its own teams only; CLI: `aka teams members <id> [set|add|remove <email>,…]`.
 
@@ -220,7 +222,7 @@ Members are emails (case-insensitive, deduplicated). `channels` (chat, email, te
 
 **Microsoft Teams.** When the team lists `teams`, each new item is posted to Teams as an Adaptive Card (the summary, the captured facts, a link to the item in the Inbox). Where it goes:
 
-- **A Teams conversation linked to the bot.** With the AgentKube Teams bot connected (`aka teams bot set`), a team member writes `@AgentKube link <team id>` in a Teams channel or chat; that team's cards then arrive there with **Approve** and **Request changes** (with a note). Pressing one is the same decision as the Inbox's (`POST /api/inbox/{id}/decision`), made as the Teams person: the bot reads their address from Teams, it must be a member of the item's team, and the item's history records it `via channel`. A gated approval shows no buttons (decide it in the Inbox). `unlink <team id>` stops it.
+- **A Teams conversation linked to the bot.** With the AgentKube.app Teams bot connected (`aka teams bot set`), a team member writes `@AgentKube link <team id>` in a Teams channel or chat; that team's cards then arrive there with **Approve** and **Request changes** (with a note). Pressing one is the same decision as the Inbox's (`POST /api/inbox/{id}/decision`), made as the Teams person: the bot reads their address from Teams, it must be a member of the item's team, and the item's history records it `via channel`. A gated approval shows no buttons (decide it in the Inbox). `unlink <team id>` stops it.
 - **Otherwise, the team's Teams Workflows webhook** (`aka teams notify <team id> teams <url>`): the card with a link to decide in the Inbox.
 
 The webhook address and the bot's password are kept in the organization's secrets (self-hosted: `.env`); they are written once and never shown. The bot's messaging endpoint is `<your public address>/api/channels/teams/receive`; every call to it must carry a valid Bot Framework token for the bot.

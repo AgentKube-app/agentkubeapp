@@ -1,6 +1,7 @@
 // The shared request core of every AgentKubeApp client (@agentkubeapp/core/http): the SDK and CLI (core's Client) and the
 // web console (@agentkubeapp/client) send their calls through a Transport, and the route functions (routes.ts) are written
 // once against it. Fetch only: no Node.js module may be imported from this folder (test/http.test.ts bundles it without).
+import { TELEMETRY_CLIENT_HEADER } from '@agentkubeapp/spec';
 
 /** A non-2xx answer: its status, the words shown for it and the parsed body. */
 export class ApiError extends Error {
@@ -69,10 +70,15 @@ export interface FetchTransportOptions {
   headers: () => Record<string, string>;
   /** Called on a 401 from any call outside /api/auth/. */
   onUnauthorized?: () => void;
+  /** The client tag of every call, `<surface>/<version>` (e.g. `console/0.1.0`), sent as the client header unless
+   *  `headers` already carries one. A call without a tag is counted as from an unknown client. */
+  client?: () => string | undefined;
 }
 export function createFetchTransport(o: FetchTransportOptions): Transport {
   async function call<T>(method: string, url: string, body?: unknown, opts: CallOptions = {}): Promise<T> {
     const headers = o.headers();
+    const tag = o.client?.();
+    if (tag && !headers[TELEMETRY_CLIENT_HEADER]) headers[TELEMETRY_CLIENT_HEADER] = tag;
     const hadProject = !!headers[PROJECT_HEADER];
     if (opts.allProjects) delete headers[PROJECT_HEADER];
     if (opts.project) headers[PROJECT_HEADER] = opts.project;

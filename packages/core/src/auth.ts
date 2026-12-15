@@ -14,6 +14,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { hostname, platform } from 'node:os';
 import { Client } from './client.js';
 import * as R from './http/routes.js';
+import { CLI_SIGNIN_CLIENT } from './version.js';
 
 export const SIGNIN_TIMEOUT_MS = 10 * 60_000;
 export const SIGNED_IN_PAGE = 'Signed in. You can close this tab and return to the terminal.';
@@ -97,6 +98,8 @@ export async function browserSignIn(o: {
   listen?: CallbackListen;
   /** G3: sign in with this organization's single sign-on. */
   sso?: string;
+  /** The client tag of the token call (`cli/<version>`); the CLI's tag at this package's version when absent. */
+  client?: string;
 }): Promise<TokenGrant> {
   const state = newState();
   const cb = await listenForCallback(state, o.timeoutMs, o.listen);
@@ -104,7 +107,7 @@ export async function browserSignIn(o: {
   o.onUrl?.(url);
   try { await o.open(url); } catch { /* the URL is printed; the person opens it */ }
   const code = await cb.code;
-  const grant = await R.cliToken<TokenGrant>(new Client({ base: o.base, fetch: o.fetch }), { code, publicKey: o.publicKey, device: o.device ?? deviceLabel() });
+  const grant = await R.cliToken<TokenGrant>(new Client({ base: o.base, fetch: o.fetch, client: o.client || CLI_SIGNIN_CLIENT }), { code, publicKey: o.publicKey, device: o.device ?? deviceLabel() });
   if (!grant || typeof grant.token !== 'string' || !grant.token) throw new Error('the sign-in did not return a token');
   return grant;
 }

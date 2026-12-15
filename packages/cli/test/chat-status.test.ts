@@ -1,4 +1,4 @@
-// while the agent works the chat shows one moving line ("app-maker is reviewing · 0s"), and repeated runs of one
+// While the agent works the chat shows one moving line ("app-maker is reviewing · 0s"), and repeated runs of one
 // tool are one line that counts up ("◆ app-preview-write ✓ ×3") instead of a line per run.
 import { describe, expect, it } from 'vitest';
 import { printer, type Io } from '../src/cli.js';

@@ -6,6 +6,9 @@
 // allows no user namespaces: the supervisor runs without namespaces, with the same limits and proxy variables, as a user
 // of its own from the pool 20000-20999 (F5 D; the shared tools user where the file system takes no ACLs); its folder is
 // open to that user alone (an ACL) while its sandbox is open, and folders of conversations without one stay closed to all.
+// Where akc-drop cannot switch users (no-new-privileges, every capability dropped), sealed still works if the host allows
+// user namespaces: the gateway starts bubblewrap itself, as uid 1002 inside the sandbox's user namespace (TP13). Otherwise
+// every tool run is refused, never run as the gateway's own user, unless AGENTKUBEAPP_SANDBOX_SAME_UID=1 (TP12).
 // docs/connector/sandbox.md has the modes and how to run the gateway sealed (containers/gateway/seccomp.json).
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -113,6 +116,74 @@ export interface SandboxManagerOptions {
 
 const exists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
 
+/** How tool runs are isolated here, as the probe found it (TP12, TP13):
+ *  - `sealed`: bubblewrap started through akc-drop, as the tools user (1002) on the host too;
+ *  - `sealed-userns`: akc-drop cannot switch users (no-new-privileges, every capability dropped, no helper), but the host
+ *    allows user namespaces: bubblewrap started directly by the gateway, as uid 1002 inside its own user namespace (on the
+ *    host still the gateway's uid, so nothing of the gateway's is mounted in), the same namespaces and network as sealed;
+ *  - `weak`: akc-drop works, bubblewrap cannot start: a user of its own per conversation (or the tools user), no namespaces;
+ *  - `same-uid`: tools run as the gateway's own user, only with AGENTKUBEAPP_SANDBOX_SAME_UID=1 (they can read /data);
+ *  - `refused`: none of the above and no opt-in: every tool run is refused with `refusal`. */
+export type SandboxMode = 'sealed' | 'sealed-userns' | 'weak' | 'same-uid' | 'refused';
+
+/** What the probe measured (pure input of sandboxMode, for tests). */
+export interface ProbeFacts {
+  /** akc-drop exists. */
+  drop: boolean;
+  /** akc-drop ran a command as the tools user; else why not (its error, or the spawn error, e.g. EPERM). */
+  dropOk: boolean;
+  dropError?: string;
+  /** This process is in the group tools (the image's own user is; an arbitrary uid is not). */
+  inToolsGroup: boolean;
+  /** bubblewrap through akc-drop made a sandbox (only probed when dropOk and inToolsGroup). */
+  bwrapDrop?: boolean;
+  /** bubblewrap run directly made a sandbox as uid 1002 in a user namespace (only probed when akc-drop cannot be used). */
+  bwrapDirect?: boolean;
+  bwrapError?: string;
+  /** AGENTKUBEAPP_SANDBOX_SAME_UID=1. */
+  sameUid: boolean;
+  uid?: number;
+}
+
+/** Why akc-drop could not switch users, in words an operator can act on. */
+export function dropReason(f: Pick<ProbeFacts, 'drop' | 'dropError'>): string {
+  if (!f.drop) return `the user-switch helper (${SANDBOX.drop}) is not in this image`;
+  const e = (f.dropError ?? '').trim();
+  if (/\bEPERM\b/.test(e)) return `the user-switch helper cannot start (${e.slice(0, 80)}): the container's capabilities do not include the setuid/setgid ones it carries (for example --cap-drop ALL), so the gateway cannot switch tool runs to the tools user`;
+  if (/Operation not permitted|cannot switch/i.test(e)) return `the user-switch helper cannot switch to the tools user (${e.slice(0, 120)}): its setuid/setgid capabilities do not apply, for example because the container runs with no-new-privileges (Cloud Run always does)`;
+  return `the user-switch helper cannot switch to the tools user${e ? ` (${e.slice(0, 160)})` : ''}`;
+}
+
+/** The mode, and the refusal message when tools cannot run, from what the probe measured (pure, for tests). */
+export function sandboxMode(f: ProbeFacts): { mode: SandboxMode; refusal: string | null; why: string | null } {
+  const sameUidLine = 'or set AGENTKUBEAPP_SANDBOX_SAME_UID=1 to run tools as the gateway\'s own user (they can then read the gateway\'s keys and secrets under /data)';
+  if (f.dropOk && f.inToolsGroup) return { mode: f.bwrapDrop ? 'sealed' : 'weak', refusal: null, why: null };
+  if (f.dropOk) {
+    // FX-RT: an arbitrary user id (docker --user 12345:0, OpenShift) is not in the group tools: unchanged.
+    const why = `this gateway runs as user id ${f.uid ?? '?'}, which is not in the group tools`;
+    if (f.sameUid) return { mode: 'same-uid', refusal: null, why };
+    return { mode: 'refused', why, refusal: `tools cannot run: ${why}, so it cannot run tools as a separate user. Run the image's own user, ${sameUidLine}` };
+  }
+  // TP13: akc-drop cannot be used; bubblewrap straight from the gateway, in a user namespace, when the host allows it.
+  const why = dropReason(f);
+  if (f.bwrapDirect) return { mode: 'sealed-userns', refusal: null, why };
+  // TP12: never silently as the gateway's own user.
+  const bw = f.bwrapError ? `; bubblewrap cannot make a user namespace either (${f.bwrapError.trim().slice(0, 120)})` : '; bubblewrap cannot make a user namespace either';
+  if (f.sameUid) return { mode: 'same-uid', refusal: null, why: `${why}${bw}` };
+  return { mode: 'refused', why: `${why}${bw}`, refusal: `tools cannot run: ${why}${bw}. Run the gateway with AgentKubeApp's seccomp profile so it can make user namespaces (docs/connector/sandbox.md), allow privilege escalation and the setuid/setgid capabilities, ${sameUidLine}` };
+}
+
+/** The probe's log line for each mode (`aka gateway status` reads the last `sandbox:` line: sealed, weak or off). */
+export function modeLine(mode: SandboxMode, o: { perConversationUser?: boolean; why?: string | null } = {}): string {
+  switch (mode) {
+    case 'sealed': return 'sandbox: sealed (bubblewrap, tools user)';
+    case 'sealed-userns': return `sandbox: sealed (bubblewrap in a user namespace, uid 1002 inside; ${o.why ?? 'no user-switch helper'})`;
+    case 'weak': return `sandbox: ${o.perConversationUser ? 'weak (a user of its own for each conversation, no namespaces)' : 'weak (tools user, no namespaces)'}`;
+    case 'same-uid': return `sandbox: weak (the gateway's own user, AGENTKUBEAPP_SANDBOX_SAME_UID=1: tools can read /data and the gateway's keys; ${o.why ?? ''})`;
+    case 'refused': return `sandbox: weak (tool runs refused: ${o.why ?? ''})`;
+  }
+}
+
 /** The group id of `name` from /etc/group. */
 export function groupId(name: string, file = '/etc/group'): number | null {
   try {
@@ -149,8 +220,10 @@ export function aclOpen(uid: number, dir: string): string[] { return ['-m', `u:$
 /** 2-3a: a sealed dotnet sandbox shares the PID namespace only as a user of its own; without one, the run is refused. */
 export const DOTNET_NEEDS_OWN_USER = 'This tool needs .NET, which runs only with separate sandbox users on a sealed gateway (this gateway cannot run tools as their own user).';
 /** Why a sandbox cannot open (null: it can): a sealed dotnet sandbox without a pool user of its own. */
-export function dotnetSandboxRefusal(o: { isolation: Isolation; dotnet: boolean; uid: number | undefined }): string | null {
-  return o.isolation === 'sealed' && o.dotnet && o.uid === undefined ? DOTNET_NEEDS_OWN_USER : null;
+/** TP13: the same refusal in the sealed user-namespace mode, saying why: only akc-drop gives a sandbox a user of its own. */
+export const DOTNET_NEEDS_DROP = 'This tool needs .NET, which this gateway cannot run: it is sealed in a user namespace because its user-switch helper (akc-drop) cannot work here (no-new-privileges or dropped capabilities), and a .NET sandbox shares the container\'s processes, which is safe only as a user of its own that only that helper can switch to. Run the gateway where privilege escalation is allowed to use .NET tools.';
+export function dotnetSandboxRefusal(o: { isolation: Isolation; dotnet: boolean; uid: number | undefined; userns?: boolean }): string | null {
+  return o.isolation === 'sealed' && o.dotnet && o.uid === undefined ? (o.userns ? DOTNET_NEEDS_DROP : DOTNET_NEEDS_OWN_USER) : null;
 }
 
 /** Every namespace bubblewrap unshares but the PID one (2-3a: a dotnet tool's sandbox). */
@@ -175,6 +248,11 @@ export function bwrapArgs(o: { sessionDir: string; boxDir: string; pkgs: Array<{
   a.push('--', o.node, o.script, '--akc-supervisor', `${SANDBOX.runMount}/sup.sock`);
   return a;
 }
+
+/** TP13: bubblewrap's extra arguments when the gateway starts it itself (no akc-drop): uid and gid 1002 inside the sandbox's
+ *  user namespace (`--unshare-all` makes one); on the host the sandbox stays the gateway's uid, with nothing of the gateway's
+ *  mounted in and no capabilities over the gateway's processes (another user namespace). */
+export function usernsArgs(): string[] { return ['--uid', String(SANDBOX.toolsUid), '--gid', String(SANDBOX.toolsUid)]; }
 
 /** One line of JSON to the supervisor and its one-line answer. `signal` hangs up (the supervisor then ends the call). */
 function ask<T>(sock: string, req: SupervisorRequest, signal?: AbortSignal): Promise<T> {
@@ -206,8 +284,12 @@ export class SandboxManager {
   private lastUid: number = UID_POOL.last;
   private uidsHeld = new Set<number>();
   private toolsGid: number | null = null;
-  /** why tools cannot run here (an arbitrary user id without AGENTKUBEAPP_SANDBOX_SAME_UID=1). */
+  /** why tools cannot run here (TP12: no way to run them apart from the gateway, without AGENTKUBEAPP_SANDBOX_SAME_UID=1). */
   refusal: string | null = null;
+  /** The mode the probe chose (TP12, TP13); `isolation` is what meta.hello reports of it (sealed or weak). */
+  mode: SandboxMode = 'weak';
+  /** TP13: sealed without akc-drop: bubblewrap started by the gateway itself, as uid 1002 in its own user namespace. */
+  userns = false;
   readonly ready: Promise<void>;
 
   constructor(private o: SandboxManagerOptions) {
@@ -223,37 +305,45 @@ export class SandboxManager {
 
   /** Whether runs can go as the tools user, and whether bubblewrap can make a sandbox here. */
   private async probe(): Promise<void> {
+    // TP12: a spawn that fails with EPERM (akc-drop's file capabilities under --cap-drop ALL) throws at once in Node; it used
+    // to reject the whole probe, and every tool run then failed with a bare "spawn EPERM".
     const run = (argv: string[]) => new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
-      const c = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
+      let c: ChildProcess;
+      try { c = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { resolve({ code: 127, out: '', err: (e as Error).message }); return; }
       let out = ''; let err = '';
-      c.stdout.on('data', (d: Buffer) => { out += d.toString(); }); c.stderr.on('data', (d: Buffer) => { err += d.toString(); });
+      c.stdout!.on('data', (d: Buffer) => { out += d.toString(); }); c.stderr!.on('data', (d: Buffer) => { err += d.toString(); });
       c.on('error', (e) => resolve({ code: 127, out, err: e.message })); c.on('close', (code) => resolve({ code, out, err }));
     });
+    const sandboxProbe = ['--unshare-all', '--die-with-parent', '--new-session', '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib',
+      ...(exists('/lib64') ? ['--symlink', 'usr/lib64', '/lib64'] : []), '--bind', '/proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp'];
     this.toolsGid = groupId(SANDBOX.toolsGroup);
-    if (existsSync(SANDBOX.drop)) {
+    const facts: ProbeFacts = { drop: existsSync(SANDBOX.drop), dropOk: false, inToolsGroup: this.toolsGid === null || (process.getgroups?.() ?? []).includes(this.toolsGid) || process.getgid?.() === this.toolsGid,
+      sameUid: this.o.sameUid ?? process.env.AGENTKUBEAPP_SANDBOX_SAME_UID === '1', ...(process.getuid ? { uid: process.getuid() } : {}) };
+    if (facts.drop) {
       const r = await run([SANDBOX.drop, '/usr/bin/id', '-u']);
-      this.separateUser = r.code === 0 && r.out.trim() === String(SANDBOX.toolsUid);
-      if (!this.separateUser) this.log(`sandbox: cannot run tools as the tools user (${(r.err || r.out).trim().slice(0, 200)}); runs go as the gateway's own user`);
-      // FX-RT: an arbitrary user id (docker --user 12345:0, OpenShift) is not in the group tools, so it cannot hand a
-      // conversation's folder (or the sandbox's socket folder) to the tools user: every sandbox failed to start (EACCES).
-      // such a gateway runs tools as its own user (which can read the connector's keys under /data) only when
-      // AGENTKUBEAPP_SANDBOX_SAME_UID=1 says so; otherwise every tool run is refused, saying why. The image's own user (1001)
-      // is in the group: unchanged.
-      else if (this.toolsGid !== null && !(process.getgroups?.() ?? []).includes(this.toolsGid) && process.getgid?.() !== this.toolsGid) {
-        this.separateUser = false;
-        if (this.o.sameUid ?? process.env.AGENTKUBEAPP_SANDBOX_SAME_UID === '1') this.log('sandbox: this user is not in the group tools (an arbitrary user id); AGENTKUBEAPP_SANDBOX_SAME_UID=1: runs go as the gateway\'s own user, which can read /data');
-        else {
-          this.refusal = `tools cannot run: this gateway runs as user id ${process.getuid?.()}, which is not in the group tools, so it cannot run tools as a separate user. Run the image's own user, or set AGENTKUBEAPP_SANDBOX_SAME_UID=1 to run tools as the gateway's own user (they can then read the connector's keys under /data)`;
-          this.log(`sandbox: ${this.refusal}`);
-        }
-      }
+      facts.dropOk = r.code === 0 && r.out.trim() === String(SANDBOX.toolsUid);
+      if (!facts.dropOk) facts.dropError = (r.err || r.out).trim();
     }
-    if (this.separateUser && existsSync(SANDBOX.bwrap)) {
-      const r = await run([SANDBOX.drop, SANDBOX.bwrap, '--unshare-all', '--die-with-parent', '--new-session', '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib',
-        ...(exists('/lib64') ? ['--symlink', 'usr/lib64', '/lib64'] : []), '--bind', '/proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--', '/bin/true']);
-      if (r.code === 0) this.isolation = 'sealed';
-      else this.log(`sandbox: bubblewrap cannot start here (${r.err.trim().slice(0, 200)}); weaker isolation: tools run as a separate user without namespaces`);
+    // FX-RT: an arbitrary user id (docker --user 12345:0, OpenShift) is not in the group tools, so it cannot hand a
+    // conversation's folder (or the sandbox's socket folder) to the tools user: refused unless AGENTKUBEAPP_SANDBOX_SAME_UID=1.
+    if (facts.dropOk && facts.inToolsGroup && existsSync(SANDBOX.bwrap)) {
+      const r = await run([SANDBOX.drop, SANDBOX.bwrap, ...sandboxProbe, '--', '/bin/true']);
+      facts.bwrapDrop = r.code === 0;
+      if (!facts.bwrapDrop) this.log(`sandbox: bubblewrap cannot start here (${r.err.trim().slice(0, 200)}); weaker isolation: tools run as a separate user without namespaces`);
     }
+    // TP13: akc-drop cannot switch users here: bubblewrap straight from the gateway, as uid 1002 in a user namespace.
+    if (!facts.dropOk && existsSync(SANDBOX.bwrap)) {
+      const r = await run([SANDBOX.bwrap, ...usernsArgs(), ...sandboxProbe, '--', '/usr/bin/id', '-u']);
+      facts.bwrapDirect = r.code === 0 && r.out.trim() === String(SANDBOX.toolsUid);
+      if (!facts.bwrapDirect) facts.bwrapError = (r.err || r.out).trim();
+    }
+    const chosen = sandboxMode(facts);
+    this.mode = chosen.mode;
+    this.refusal = chosen.refusal;
+    this.separateUser = chosen.mode === 'sealed' || chosen.mode === 'weak';
+    this.userns = chosen.mode === 'sealed-userns';
+    if (chosen.mode === 'sealed' || chosen.mode === 'sealed-userns') this.isolation = 'sealed';
+    if (chosen.refusal) this.log(`sandbox: ${chosen.refusal}`);
     // Weak: a user of its own for each open sandbox, when akc-drop takes a pool id and /data takes ACLs.
     if (this.separateUser && this.isolation === 'weak' && existsSync(SANDBOX.setfacl)) {
       const first = SANDBOX.uidPool.first;
@@ -278,7 +368,7 @@ export class SandboxManager {
     }
     await fs.mkdir(this.runDir, { recursive: true, mode: 0o711 });
     await fs.chmod(this.runDir, 0o711).catch(() => undefined);
-    this.log(`sandbox: ${this.isolation === 'sealed' ? 'sealed (bubblewrap, tools user)' : this.perConversationUser ? 'weak (a user of its own for each conversation, no namespaces)' : this.separateUser ? 'weak (tools user, no namespaces)' : 'weak (connector user, no namespaces)'}`);
+    this.log(modeLine(this.mode, { perConversationUser: this.perConversationUser, why: chosen.why }));
   }
 
   /** Open sandboxes by session (for meta and tests). */
@@ -364,7 +454,7 @@ export class SandboxManager {
     const id = `${c.session}-${randomBytes(4).toString('hex')}`;
     const dir = path.join(this.runDir, id);
     const uid = this.takeUid(!!c.dotnet);
-    const refused = dotnetSandboxRefusal({ isolation: this.isolation, dotnet: !!c.dotnet, uid });
+    const refused = dotnetSandboxRefusal({ isolation: this.isolation, dotnet: !!c.dotnet, uid, userns: this.userns });
     if (refused) throw new Error(refused);
     const box: Box = { id, session: c.session, uid, sessionDir: c.sessionDir, ...(c.stateDir ? { stateDir: c.stateDir } : {}), dir, sock: path.join(dir, 'sup.sock'), proc: undefined as unknown as ChildProcess, hashes, dotnet: !!c.dotnet, running: 0, lastEnd: Date.now(), cold: false, idleWaiters: [] };
     try {
@@ -375,7 +465,9 @@ export class SandboxManager {
     } catch (e) { await this.cleanup(box); throw e; }
     const pkgs = [...hashes].map((h) => ({ hash: h, dir: path.join(this.o.dataDir, 'tools', h) }));
     let argv: string[];
-    if (this.isolation === 'sealed') argv = [SANDBOX.drop, ...(uid !== undefined ? [`--uid=${uid}`] : []), SANDBOX.bwrap, ...bwrapArgs({ sessionDir: c.sessionDir, boxDir: dir, pkgs, node: this.node, script: this.script, ...(c.stateDir ? { stateDir: c.stateDir } : {}), ...(c.dotnet ? { sharePid: true } : {}) })];
+    // TP13: without akc-drop, the gateway starts bubblewrap itself; the sandbox's user is 1002 inside its own user namespace.
+    if (this.isolation === 'sealed' && this.userns) argv = [SANDBOX.bwrap, ...usernsArgs(), ...bwrapArgs({ sessionDir: c.sessionDir, boxDir: dir, pkgs, node: this.node, script: this.script, ...(c.stateDir ? { stateDir: c.stateDir } : {}) })];
+    else if (this.isolation === 'sealed') argv = [SANDBOX.drop, ...(uid !== undefined ? [`--uid=${uid}`] : []), SANDBOX.bwrap, ...bwrapArgs({ sessionDir: c.sessionDir, boxDir: dir, pkgs, node: this.node, script: this.script, ...(c.stateDir ? { stateDir: c.stateDir } : {}), ...(c.dotnet ? { sharePid: true } : {}) })];
     else argv = [...(this.separateUser ? [SANDBOX.drop, ...(uid !== undefined ? [`--uid=${uid}`] : [])] : []), this.node, this.script, '--akc-supervisor', path.join(dir, 'sup.sock')];
     const proc = spawn(argv[0], argv.slice(1), { cwd: dir, detached: true, stdio: ['pipe', 'ignore', 'pipe'], env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: dir, LANG: 'C.UTF-8' } });
     let err = '';

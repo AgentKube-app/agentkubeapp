@@ -4,7 +4,7 @@
 
 ### From your terminal: the `aka` CLI
 
-**[Quick start from the terminal](cli-quickstart.md)** · Install in one line:
+**[CLI quick start](cli-quickstart.md)** · Install in one line:
 
 ```bash
 curl -fsSL https://agentkube.app/install.sh | sh
@@ -12,17 +12,17 @@ curl -fsSL https://agentkube.app/install.sh | sh
 
 Then type `aka`. Sign up, build an agent from a conversation, and chat with it, all in the terminal.
 
-![The aka CLI: the AgentKube.app header and a chat with an agent](../assets/cli/chat.png)
+![The aka 0.3.0 home after /whoami, /gateway status and /audit 4, with the / menu open](../assets/cli/slash-commands.png)
 
 ### In your browser: the console
 
 **[Quick setup in the console](#quick-setup)** · Sign up at [agentkube.app](https://agentkube.app), describe your agent
 in the Build chat, then try it.
 
-![The console: building an agent from a conversation, with the agent file beside it](../assets/screenshots/build.png)
+![The console: an agent's Build tab, where you describe a change, with the agent file beside it](../assets/screenshots/build.png)
 
 The rest of this page walks through the console. For the terminal, follow the
-[Quick start from the terminal](cli-quickstart.md).
+[CLI quick start](cli-quickstart.md).
 
 ---
 
@@ -124,7 +124,7 @@ See [Go live](../guides/go-live.md) for every widget option.
 The gateway (the `agentkubeapp/gateway` container) runs your tools on your own machine, next to your data. It connects out to
 AgentKube.app over HTTPS and listens on no port (unless you turn on local app previews).
 
-1. Open **Settings** › **Engine and gateway** and select **Pair a gateway**. You get a one-time pairing code and a
+1. Open **Settings** › **Execution & Gateway** and select **Pair a gateway**. You get a one-time pairing code and a
    Docker or Podman command.
 2. Run the command on your machine:
 
@@ -140,13 +140,18 @@ AgentKube.app over HTTPS and listens on no port (unless you turn on local app pr
    docker logs agentkubeapp-gateway
    ```
 
-4. Back in **Settings** › **Engine and gateway**, **Connection** shows the gateway as connected.
+4. Back in **Settings** › **Execution & Gateway**, **Connection** shows the gateway as connected.
 
 From the terminal, `aka gateway install` does the same in one step (it pairs and starts the container), and
 `aka gateway status` shows whether it is online.
 
 The code is used once. After pairing, the gateway keeps its identity in the `/data` volume and reconnects as itself.
 See [Connect your gateway](../guides/connect-gateway.md) for the sealed sandbox and the image tags.
+
+The gateway can also run in your cloud: **+ Add a gateway** › **Where will it run** offers **Azure Container Instances**
+and **Google Cloud Run** (`aka gateway add --target aci|cloudrun`), and with GitHub connected it can be deployed from a
+workflow in your repository. See [Azure Container Instances](../guides/azure-container-instances.md),
+[Google Cloud Run](../guides/google-cloud-run.md) and [Deploy a gateway with GitHub](../guides/deploy-gateway-with-github.md).
 
 ### 8. Self-hosted: activate your runtime
 

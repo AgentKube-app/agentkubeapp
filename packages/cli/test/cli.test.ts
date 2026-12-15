@@ -201,12 +201,13 @@ describe('command → operation', () => {
     expect(as).toBe('a@acme.test');
   });
 
-  it('connect opens Channels in the browser and calls no API', async () => {
+  it('connect opens Channels in the browser and calls no API (only its feature telemetry event)', async () => {
     signIn();
     const t = io();
     expect(await main(['connect', 'slack'], t)).toBe(0);
     expect(t.opened).toEqual([`${base}/settings/channels`]);
-    expect(seen).toHaveLength(0);
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(['POST /api/telemetry']);
+    expect(JSON.stringify(seen[0].body)).not.toContain('slack');
     // capability 24: any vendor Channels offers, by its id or its name
     for (const w of ['teams', 'Telegram', 'google-chat', 'Zoom Team Chat']) { const x = io(); expect(await main(['connect', w], x), w).toBe(0); expect(x.stdout).toContain(`to connect ${w}.`); }
   });
@@ -225,8 +226,9 @@ describe('command → operation', () => {
     routes['GET /api/environments'] = () => ({ json: ENV_VIEW });
     const t = io();
     expect(await main(['env'], t)).toBe(0);
-    expect(t.stdout).toMatch(/dev +Azure East US +v1\.4 +● connected/);
-    expect(t.stdout).toMatch(/prod +Google Cloud Run +— +○ waiting/);
+    // R7: the PROTECTED column before CONNECTION (a narrow terminal puts the connection on the next line)
+    expect(t.stdout).toMatch(/dev +Azure East US +v1\.4 +no\s+● connected/);
+    expect(t.stdout).toMatch(/prod +Google Cloud Run +— +yes\s+○ waiting/);
     const one = io();
     expect(await main(['env', 'prod'], one)).toBe(0);
     expect(one.stdout).toContain('Target and region');
@@ -452,7 +454,7 @@ describe('command → operation', () => {
   });
 
   // capability 23: `aka deploy` renders and saves the deploy files now; promote and rollback stay not available yet
-  const notYet = [['agent', 'faq', 'promote', 'prod'], ['agent', 'faq', 'rollback', 'prod'], ['notify', 'support', 'hi'], ['audit', '10'], ['project', 'p', 'requirements', 'approve'], ['project', 'p', 'team', 'add', 'b@x.test', 'qa']];
+  const notYet = [['agent', 'faq', 'promote', 'prod'], ['agent', 'faq', 'rollback', 'prod'], ['notify', 'support', 'hi'], ['project', 'p', 'requirements', 'approve']];
   for (const argv of notYet) {
     it(`aka ${argv.join(' ')} → not available yet (exit 2, stderr), no call`, async () => {
       signIn();
@@ -485,7 +487,7 @@ describe('command → operation', () => {
       expect(h.stdout).toContain(c.usage);
       if (c.operation === null) expect(h.stdout).toContain(NOT_AVAILABLE);
     }
-    expect(COMMANDS.filter((c) => c.operation === null).map((c) => c.name).sort()).toEqual(['audit', 'notify', 'project requirements approve', 'project team', 'promote', 'rollback'].sort());
+    expect(COMMANDS.filter((c) => c.operation === null).map((c) => c.name).sort()).toEqual(['notify', 'project requirements approve', 'promote', 'rollback'].sort());
   });
 });
 

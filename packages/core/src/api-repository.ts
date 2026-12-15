@@ -43,5 +43,7 @@ export const projectRepo = (c: Client, slug: string) => R.projectRepo<ProjectRep
 export const projectRepoChoices = (c: Client, slug: string) => R.projectRepoChoices<{ project: string; choices: RepoChoice[] }>(c, slug);
 /** PUT /api/projects/:slug/repo with `move: true`: the console's Connect (the files move into the repository). */
 export const connectProjectRepo = (c: Client, slug: string, body: { github?: { owner: string; repo: string; branch?: string }; dir?: string }) => R.connectProjectRepo<ProjectRepoMoved>(c, slug, body);
+/** The same as `connectProjectRepo` (its name in the release route table, beside the ALM functions). */
+export const connectProjectRepository = connectProjectRepo;
 /** DELETE /api/projects/:slug/repo?move=1: the console's Disconnect (the files move back). */
 export const disconnectProjectRepo = (c: Client, slug: string) => R.disconnectProjectRepo<ProjectRepoMoved>(c, slug);

@@ -55,8 +55,14 @@ them in `out/deploy-<target>-<env>/`; add `--target` and `--out` to choose. `aka
 
 ## Production
 
-- Promote, roll back and deployment history are coming soon.
+- Promote, roll back and deployment history of the runtime are coming soon.
 - Production deploys need Owner, Admin, Release manager or Infrastructure. See [Roles and access](../concepts/roles-and-access.md).
+- A **gateway** deployed through GitHub is different: **Start deploy** needs Owner, Admin or Release manager on every
+  environment (Infrastructure is not enough), and a protected environment limits updates and pairing codes to them too.
+  See [Deploy a gateway with GitHub](deploy-gateway-with-github.md) and
+  [protected environments](../concepts/roles-and-access.md#release-actions-and-protected-environments).
+- **Deploy** › **Environments** › **Protected** (`aka env protect <name>`, `protectEnvironment()`) turns protection on
+  for an environment; `prod`, `production`, `prd` and `live` are protected unless set otherwise.
 - Kubernetes and OpenShift: see [OpenShift and Kubernetes](openshift-kubernetes.md).
 
 Every placeholder and setting: [`public/reference/deploy.md`](../public/reference/deploy.md).

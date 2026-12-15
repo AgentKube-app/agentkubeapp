@@ -9,6 +9,7 @@ About 4 minutes to read. Who may read, write and delete what. The policy is one 
 - [Roles](#roles)
 - [Grant rules](#grant-rules)
 - [Where grants live](#where-grants-live)
+- [Release actions and protected environments](#release-actions-and-protected-environments)
 - [Actions and refusals](#actions-and-refusals)
 - [Signed policy](#signed-policy)
 - [Related](#related)
@@ -47,9 +48,12 @@ Delete always asks to confirm and commits a change you can revert.
 - **Builder**: build and change agents.
 - **Developer**: build agents, write tool files and MCP servers, run tests, deploy to dev.
 - **QA**: run tests, mark results, open fixes.
-- **Release manager**: deploy and promote per environment; approve production with a second person.
-- **Infrastructure**: environments, gateways and deploy targets.
-- **Security**: security review, holds, secrets status, audit log.
+- **Release manager**: deploy and promote per environment; approve production with a second person. Starts gateway
+  deploys through your deploy provider (GitHub), in the environments of their grant, never on a change they made.
+- **Infrastructure**: environments, gateways and deploy targets. Infrastructure doesn't press **Start deploy**, and on
+  a protected environment doesn't update a gateway or get its pairing code: those are Owner, Admin and Release manager.
+- **Security**: security review, holds, secrets status; reads every area. The organization's audit log is Owner and
+  Admin only, so Security doesn't open it.
 - **Billing**: plan, invoices, usage.
 - **Viewer**: read only.
 
@@ -64,7 +68,21 @@ Delete always asks to confirm and commits a change you can revert.
   manager runs the project's team.
 - Deploying to production needs Owner, Admin, Release manager or Infrastructure. Developers deploy to dev. An
   environment counts as production when its name is `prod`, `production`, `prd` or `live` (or starts or ends with one
-  of them as a word), when a tag says so, or when it has no name.
+  of them as a word), when a tag says so, or when it has no name. This is the Deploy area's rule (defining and deploying
+  an environment). Starting a **gateway** deploy through your deploy provider is narrower: Owner, Admin or Release
+  manager only, on every environment (see [Release actions](#release-actions-and-protected-environments)).
+- A grant can be limited to some environments (`environments`; empty means every environment). A limited grant counts
+  only where an environment is named: deploying to or defining that environment, Start deploy, a gateway update and a
+  pairing code. You give a role only within the environments your own grants for giving it cover: if yours are limited
+  to `staging`, you can give it in `staging` but not in `prod` or in every environment. The same rule applies to
+  `grants.yaml` changes you approve. Not yet: a person acting through a self-hosted runtime is measured on the account
+  service with their roles in every environment (the runtime passes their roles, not their environment scope).
+- Deleting an environment whose **Protected** switch is on needs the Owner (the role that turns the switch off), so an
+  environment cannot lose its switch by being deleted and defined again.
+- Starting a deploy through GitHub to a protected environment needs your GitHub account linked to your AgentKube.app account
+  (Settings › Profile › Link GitHub, `aka github link`, `linkAlmIdentity()`), so the person who starts it can't also
+  approve it in GitHub. See
+  [Why we ask you to link your GitHub account](../guides/deploy-gateway-with-github.md#why-we-ask-you-to-link-your-github-account).
 - During an owner recovery, adding an Owner is immediate, but removing or demoting an Owner waits 24 hours and an Owner
   can cancel it.
 - In the **Inbox**, picking up, replying and deciding follow membership of the hand-off team in `teams.yaml`, whatever
@@ -82,6 +100,70 @@ Grants are your data and are not signed. Both kinds live in `.agentkubeapp/polic
   the last applied file stays in force. From the CLI: `aka policy pending`, `aka policy approve <id>`,
   `aka policy reject <id>`.
 
+### Groups linked to a directory group
+
+A group can take its members from an Entra group an Owner allowed (`aka sso groups add <id>`):
+`aka groups create <name> --members-from entra:<id>`, or `aka groups link <id> entra:<id>|off`. Its members are then
+read only here and follow the directory group every 15 minutes, at each single sign-on and on `aka groups sync`. Give
+it roles on one project with `aka project <name> team add entra:<id> <role>` (the linked group is found, or made).
+
+- Being in a linked group admits nobody: with join on first sign-in off, an invitation is still needed.
+- With single sign-on's **Default role: none** (`aka sso set --default-role none`), people who join that way hold no
+  organization role; they see only the projects their groups are granted.
+- The grant rules above hold: nobody gives roles to a group they are in, the directory group's members included.
+
+| | Console | CLI | SDK |
+|---|---|---|---|
+| A group from a directory group | **Settings** › **Users & Groups** › **Groups** › **New group** › Members: **From a directory group** | `aka groups create <name> --members-from entra:<id>` | `createGroup(client, { name, membersFrom })` |
+| Link or unlink a group | the group › **From your directory** | `aka groups link <id> entra:<id>\|off` | `linkGroup(client, id, membersFrom \| null)` |
+| Sync now | the group › **Sync from directory** | `aka groups sync [<id>]` | `syncGroups(client, id?)` |
+| Give a group roles on one project | **Project team** › add a group (**Made here** or **From your directory**) | `aka project <name> team add entra:<id> <role>` | `setProjectRole(client, project, { subjectType: 'group', subject, roles })` |
+| Default role: None | **Settings** › **Identity & SSO** › **Default role: None** | `aka sso set --default-role none` | `setSso(client, { defaultRole: 'none' })` |
+
+On **Project team**, people inherit roles from their groups ("{roles} from {group} (Entra ID)"); only the groups added
+there see the project.
+
+## Release actions and protected environments
+
+Deploying a gateway through your deploy provider has its own rules, on top of the matrix:
+
+| Action (the console's label) | Who | Where |
+|---|---|---|
+| `gateway.startDeploy` (Start deploy) | Owner, Admin, Release manager, in the environments of their grant | every environment; never on a change they opened or wrote |
+| `gateway.overrideDeploy` (Override and start deploy) | Owner, Admin, with a reason (audited) | skips the author rule only, never the provider's reviewers |
+| `gateway.update` (Update) | Owner, Admin, Release manager | protected environments (elsewhere, the Deploy area's write) |
+| `gateway.pairingCode` (Get a pairing code) | Owner, Admin, Release manager | protected environments (elsewhere, the Deploy area's write) |
+| `environment.protect` (Turn on Protected) | Owner, Admin | |
+| `environment.unprotect` (Turn off Protected) | Owner | |
+| `alm.connect`, `alm.disconnect` (Connect / Disconnect a deploy provider) | Owner, Admin | listing the providers: any member |
+| `alm.identityRemove` (Remove a member’s linked account) | Owner, Admin | your own link: any member |
+| `audit.read` (Audit log, and Export to Excel) | Owner, Admin | |
+
+**Protected environments.** An environment named or tagged `prod`, `production`, `prd` or `live` is protected unless
+its switch says otherwise. Where the switch is set:
+
+- **Hosted (AgentKube.app):** `protected: true` (or `false`) in the environment's file, `environments/<name>.yaml` in
+  your organization repository (see [Files and repository](files-and-repository.md)). The console shows the
+  **Protected** switch read-only, with the file to edit; `aka env protect <name>` and
+  `protectEnvironment()` answer with the same hint ("Set `protected: true` in environments/staging.yaml to protect
+  staging.").
+- **Self-hosted:** the console's **Deploy** › **Environments** › **Protected** switch, `aka env protect|unprotect <name>`, or `protectEnvironment()` /
+  `unprotectEnvironment()`.
+
+`aka env` shows a PROTECTED column, and `isProtectedEnvironment(env)` gives the same answer in code. Every change is in
+the audit log. The full flow: [Deploy a gateway with GitHub](../guides/deploy-gateway-with-github.md).
+
+**Release managers per environment.** Give the role in the environments it covers:
+
+| Console | CLI | SDK |
+|---|---|---|
+| **Settings** › **Users & Groups** › **People** › **Edit roles** › Environments | `aka members role <email> release-manager --env prod` | `setMemberRoles(client, email, ['release-manager'], { environments: ['prod'] })` |
+| **Settings** › **Users & Groups** › **Groups** › the group › Environments | `aka groups role <id> release-manager --env prod` | `updateGroup(client, id, { roles: ['release-manager'], environments: ['prod'] })` |
+| **Project team** › the person or group › Environments | `aka project <name> team add <email\|group:<id>\|entra:<id>> release-manager --env prod` | `setProjectRole(client, project, { …, environments: ['prod'] })` |
+
+`--env all` (or `environments: []`) means every environment. **Settings** › **Users & Groups** › **Roles** shows the
+Release manager's actions.
+
 ## Actions and refusals
 
 Every control that can be refused has an action name. When you may not use it, the console fades the control, and the
@@ -97,6 +179,8 @@ Most actions follow the matrix: `requirements.edit` needs write on Requirements.
 - `project.new`, `monitor.organization`, `engine.runtime`, `policy.sync`: an organization Owner or Admin.
 - `repo.connect`, `repo.disconnect`: Owner, Admin, Project manager or Developer.
 - `gateway.packageApproveRefused` (approving a package held for a security advisory, in the **Inbox**): an Owner.
+- The release actions, the Protected switch, the deploy provider and the audit log: see
+  [Release actions and protected environments](#release-actions-and-protected-environments).
 
 The actions today:
 
@@ -120,6 +204,9 @@ The actions today:
 | API keys and domains | `keys.create` (Create key), `keys.revoke` (Revoke), `keys.addOrigin` (Add origin), `keys.removeOrigin` (Remove origin), `keys.enforce` (Disable domain restrictions), `keys.page` (API keys) |
 | Gateway | `gateway.pair` (Pair a gateway), `gateway.repair` (Re-pair), `gateway.manage` (Pair, change or disconnect your gateway), `gateway.disconnect` (Disconnect), `gateway.keepDays` (Files keep-days), `gateway.placement` (Runs on), `gateway.packageRemove` (Remove), `gateway.packageApprove` (Approve), `gateway.packageApproveRefused` (Approve install), `gateway.dependencies` (Change project dependencies), `gateway.switchStandard` (Switch to standard), `gateway.switchDev` (Switch to standard + app development), `gateway.addValue` (Add value) |
 | Deploy | `deploy.defineEnvironment` (+ Define environment), `deploy.define` (Define), `deploy.startLocally` (Start locally), `deploy.page` (Deploy) |
+| Release | `gateway.startDeploy` (Start deploy), `gateway.update` (Update), `gateway.pairingCode` (Get a pairing code), `gateway.overrideDeploy` (Override and start deploy), `environment.protect` (Turn on Protected), `environment.unprotect` (Turn off Protected) |
+| Deploy provider | `alm.connect` (Connect a deploy provider), `alm.disconnect` (Disconnect a deploy provider), `alm.identityRemove` (Remove a member’s linked account) |
+| Audit log | `audit.read` (Audit log) |
 | Go live | `golive.page` (Go live) |
 | Channels | `channels.page` (Channels), `channels.connect` (Connect a channel), `channels.disconnect` (Delete channel) |
 | Gallery | `gallery.create` (Create this agent), `gallery.publish` (Publish to Gallery) |

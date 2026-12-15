@@ -75,7 +75,7 @@ export {
 } from './gallery.js';
 export { SHARED_STEPS_DIR, isMemoryPath, memoryOwner, containsMemoryFolder, instructionsFilePath, memorySettings, type InstructionsPath, type MemorySettings } from './memory-paths.js';
 export {
-  DEPLOY_IMAGE, DEFAULT_DEPLOY_PORT, imageFor, TARGET_CARDS, targetCards, envChoices, slugEnv, CONNECTED_MS, connection, envRows, tagsOf, defsFromFiles, projectDefs,
+  DEPLOY_IMAGE, DEFAULT_DEPLOY_PORT, imageFor, TARGET_CARDS, targetCards, envChoices, slugEnv, CONNECTED_MS, connection, envRows, tagsOf, defsFromFiles, projectDefs, protectedFileHint, environmentFilePath,
   environmentsView, deployActionLabel, environmentsErrorText, NO_ENVIRONMENTS_YET, NO_ENVIRONMENTS_YET_CLI, noEnvironmentsText, DEPLOY_FILES_NOTE, DEPLOY_OFF_TEXT, isProdEnvironment, DEPLOY_HOW_NOTE, deployCommandLead, AWS_PLACEHOLDER_NOTE,
   type DeployTargetInfo, type RuntimeInfo, type EnvironmentDefinition, type EnvironmentFileInfo, type DefinedEnvironments, type TargetCard, type Conn, type EnvRow,
   type ProjectEnvironmentFiles, type EnvironmentSources, type EnvironmentsView,
@@ -116,10 +116,14 @@ export {
 } from './file-renderers.js';
 export {
   APP_PREVIEW_PORT, APP_PREVIEW_ENV, APP_PREVIEW_LOCAL_URL, APP_PREVIEW_BASE_ENV, APP_PREVIEW_MINUTES, APP_PREVIEW_WORDS, appPreviewRunArgs, isAppPreviewUrl, latestAppPreview,
+  appPreviewLocalUrl, GATEWAY_PORT_RANGE, gatewayPortOf,
   conversationAppPreview, safeLinkHref, appPreviewForLink, type AppPreview,
 } from './app-preview.js';
 export { DOWNLOAD_ALL_ZIP, DOWNLOAD_ALL_ZIP_TITLE, conversationZipName, storedZip } from './files-zip.js';
 export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE } from './gateway-names.js';
+export {
+  GATEWAY_MANAGE_ACTIONS, gatewayDockerCommands, gatewayDockerText, shellWord, dockerLine, type GatewayManageAction, type GatewayDockerParams,
+} from './gateway-commands.js';
 export {
   GATEWAYS_FILE, ENVIRONMENT_TAG, PROJECT_TAG, GATEWAY_TAGS_WORDS, tagKeyProblem, tagValueProblem, gatewayNameProblem, parseGatewaysFile, serializeGatewaysFile, orderedTags,
   withGatewayEntry, changeGatewayTags, parseTagArgs, tagChipText, tagsLine, gatewayDisplayName, tagKeysOf, tagFilterOptions, matchesTagFilter, groupByTag, gatewaysShownText,
@@ -135,9 +139,17 @@ export {
   isWebhookEvent, webhookSignedText, webhookSignatures, webhookUrlProblem, webhookEventsProblem, type WebhookEvent, type WebhookEventType,
 } from './webhooks.js';
 export { INVITE_LIST_MAX, INVITE_LIST_HELP, parseInviteList, type InviteRow, type InviteListProblem, type InviteList } from './invite-list.js';
-export { setupSteps, providersWithSteps, ssoRedirectUri, SSO_SETUP_STEPS, SSO_PROVIDER_NAMES, type SetupStep, type SsoProviderId } from './sso-setup.js';
+export { setupSteps, providersWithSteps, ssoRedirectUri, copySegments, SSO_SETUP_STEPS, SSO_PROVIDER_NAMES, type SetupStep, type CopySegment, type SsoProviderId } from './sso-setup.js';
+export { parseDirectoryRef, directoryRefText, membersFromProblem, DIRECTORY_REF, MEMBERS_FROM_OFF, type DirectoryRef } from './directory-ref.js';
 // The words file: every message for the console, the SDK and the CLI (words(), its entries and the constants
 // that alias them, including the ones moved from spec-cloud). Everything words.ts exports, so a new entry needs no line here.
 export * from './words.js';
+// The release contract: install targets, ALM, gateway deploys, audit,
+// protected environments, environment-scoped grants, linked groups, and the route table.
+export * from './release-contract.js';
 // Skills import: the known sources, the limits, the source note and the helpers that show the server's answers.
 export * from './skill-sources.js';
+// TP11: the commands for Azure Container Instances and Google Cloud Run, one builder for the server, CLI and SDK.
+export * from './gateway-targets.js';
+// Feature telemetry: the client tag, the feature table, the counter, the events route, heartbeat schema 3, the on/off flag.
+export * from './telemetry.js';

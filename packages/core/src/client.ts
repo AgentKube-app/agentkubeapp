@@ -4,7 +4,9 @@
 // the CLI's key needs node:crypto, so the Node entry hands its signer in (setRequestSigner); the edge entry has none.
 // ApiError, the error words, the event-stream reader and the routes are the shared API layer's (./http, @agentkubeapp/core/http);
 // a Client is one of its transports (`call`).
+import { TELEMETRY_CLIENT_HEADER } from '@agentkubeapp/spec';
 import { ApiError, errorMessage, parseFrame, readBody, readEvents, type CallOptions, type StreamEvent, type Transport } from './http/index.js';
+import { SDK_CLIENT } from './version.js';
 export { ApiError, parseFrame, type StreamEvent };
 
 /** The CLI's private key (a node:crypto KeyObject on the Node entry), opaque here so this module needs no Node types. */
@@ -31,6 +33,9 @@ export interface ClientOptions {
   /** The organization the token acts in (the CLI's config `org`): members and groups use its account routes
    *  (`/api/account/orgs/<org>/…`, as the console), falling back to `/api/org/…` when the runtime has none. */
   org?: string;
+  /** The client tag sent with every call, `<surface>/<version>`: `sdk/<this package's version>` unless the app using the SDK
+   *  names itself (the CLI sends `cli/<its version>`). The server counts each call under the surface it names. */
+  client?: string;
 }
 
 /** where a client keeps its session cookie's value between runs (the CLI: its config folder). */
@@ -47,6 +52,8 @@ export class Client implements Transport {
   org?: string;
   /** The channel new conversations are marked with (`api` unless the caller says otherwise, e.g. the CLI's `cli`). */
   readonly channel: string;
+  /** The client tag of every call (ClientOptions `client`). */
+  readonly client: string;
   private readonly fetchImpl: typeof fetch;
   private readonly session?: SessionStore;
 
@@ -57,6 +64,7 @@ export class Client implements Transport {
     this.project = o.project;
     this.org = o.org;
     this.channel = o.channel ?? 'api';
+    this.client = o.client || SDK_CLIENT;
     // called as a plain function: edge runtimes (Cloudflare Workers) refuse the global fetch called on another object
     const f = o.fetch ?? fetch;
     this.fetchImpl = (input, init) => f(input, init);
@@ -66,10 +74,10 @@ export class Client implements Transport {
   /** The same client for another project (undefined: no project header, as the console's organization screens that list
    *  every project). */
   withProject(project: string | undefined): Client {
-    return new Client({ base: this.base, token: this.token, privateKey: this.privateKey, project, fetch: this.fetchImpl, session: this.session, org: this.org });
+    return new Client({ base: this.base, token: this.token, privateKey: this.privateKey, project, fetch: this.fetchImpl, session: this.session, org: this.org, client: this.client });
   }
 
-  /** The headers of one call: bearer, signature over (method, path, body), project. */
+  /** The headers of one call: bearer, signature over (method, path, body), project, client tag. */
   headers(method: string, path: string, body: string, extra: Record<string, string> = {}): Record<string, string> {
     const h: Record<string, string> = { ...extra };
     if (body && !h['content-type']) h['content-type'] = 'application/json';
@@ -79,6 +87,7 @@ export class Client implements Transport {
       Object.assign(h, requestSigner({ privateKey: this.privateKey, method, path, body }));
     }
     if (this.project) h['x-agentkubeapp-project'] = this.project;
+    h[TELEMETRY_CLIENT_HEADER] = this.client;
     const session = this.token ? this.session?.get() : undefined;
     if (session) h.cookie = `${SESSION_COOKIE}=${encodeURIComponent(session)}`;
     return h;

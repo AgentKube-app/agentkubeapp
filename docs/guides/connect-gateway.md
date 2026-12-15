@@ -6,6 +6,11 @@ About 5 minutes to run the gateway on your machine, so your tools run next to yo
 
 - [What you need](#what-you-need)
 - [Steps](#steps)
+- [Add a gateway without Docker on this machine](#add-a-gateway-without-docker-on-this-machine)
+- [Add a gateway in Azure Container Instances or Google Cloud Run](#add-a-gateway-in-azure-container-instances-or-google-cloud-run)
+  - [Deploy with GitHub](#deploy-with-github)
+- [Choose the port](#choose-the-port)
+- [Manage it without Docker on this machine](#manage-it-without-docker-on-this-machine)
 - [Run it sealed](#run-it-sealed)
 - [Compose and Podman](#compose-and-podman)
 - [Update and switch tags](#update-and-switch-tags)
@@ -16,13 +21,14 @@ About 5 minutes to run the gateway on your machine, so your tools run next to yo
 
 - Docker or Podman, on Linux, macOS or Windows.
 - Outbound HTTPS to `agentkube.app`. Nothing reaches the gateway from outside. (The command binds one local port,
-  `127.0.0.1:8800`, for app previews on this machine only.)
+  `127.0.0.1:8800` unless you [choose another](#choose-the-port), for app previews on this machine only.)
 - Write access on **Deploy** to pair a gateway (for example Owner, Admin, Developer or Infrastructure). Read access on
   Deploy shows the gateway settings.
 
 ## Steps
 
-1. In the console, open **Settings** › **Engine and gateway** and select **Pair a gateway**.
+1. In the console, open **Settings** › **Execution & Gateway** and select **Pair a gateway** (**+ Add a gateway** for
+   another one; under **Where will it run**, pick **Docker** or **Podman**).
 2. Pick the **Image**: **Standard**, **Standard + app development** (the default) or **Slim**. For Standard + app
    development, keep **Seccomp sandbox** ticked. Then select **Get pairing code**.
 3. Copy the **Docker command** (or **Podman command**). It holds a one-time code. For a sealed image it first saves the
@@ -44,13 +50,129 @@ About 5 minutes to run the gateway on your machine, so your tools run next to yo
    ```
 
    You should see `paired: gateway <id>`.
-5. **Settings** › **Engine and gateway** › **Connection** now shows the gateway as connected.
+5. **Settings** › **Execution & Gateway** › **Connection** now shows the gateway as connected.
 
 The pairing code is used once. The gateway keeps its identity in the `/data` volume and reconnects as itself after a
 restart. You can leave `AGENTKUBEAPP_PAIR` in the command; a code it already used is ignored.
 
 With the CLI, `aka gateway install` does the same with Docker on this machine: it asks for a code with your sign-in, saves the
 profile and runs the command. `aka gateway status` and `aka gateway logs` then show it.
+
+## Add a gateway without Docker on this machine
+
+The gateway can run on another machine than the one you use the CLI on, for example when the CLI runs in a container, or
+the gateway goes on a server. `aka gateway add` asks for the one-time code with your sign-in and prints the command to run
+on the gateway's machine. It doesn't need or call Docker here.
+
+```bash
+aka gateway add --image standard
+```
+
+```text
+[1/2] Image
+  ✓ Standard · seccomp sandbox
+[2/2] Pair
+  ✓ One-time pairing code issued
+
+  Run this on the gateway's machine. The pairing code works once, for a short time.
+
+    docker run --rm --entrypoint cat agentkubeapp/gateway:latest /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json
+    docker run -d --name agentkubeapp-gateway --restart unless-stopped --hostname "$(hostname)" ...
+```
+
+It takes `--image dev|standard|slim`, `--sandbox` or `--no-sandbox` (for dev), `--port <n>`, `--name`, `--volume` and
+`--json` (the server's answer and the command, for scripts). It asks the same server route as the console's **Pair a
+gateway**, so the command is the console's. `aka gateway install` is the same request followed by `docker run` on this
+machine.
+
+From the SDK, `addGateway()` does the same; see [the SDK reference](../reference/sdk.md#add-a-gateway).
+
+## Add a gateway in Azure Container Instances or Google Cloud Run
+
+`--target` picks where the gateway runs: `docker` (the default, the command above), `aci` (Azure Container Instances) or
+`cloudrun` (a Google Cloud Run worker pool). For a cloud target, the server builds the commands for that place with the
+one-time code: you run them with `az` or `gcloud`, signed in to your own subscription or project. AgentKube.app never
+deploys for you.
+
+| Console | CLI | SDK |
+|---|---|---|
+| **Settings** › **Execution & Gateway** › **+ Add a gateway** › **Where will it run**: **Azure Container Instances** or **Google Cloud Run**, then **How** › **Run the commands** | `aka gateway add --target aci\|cloudrun [--out <dir>]` | `addGateway(aka, { target: 'aci' \| 'cloudrun' })` |
+
+The console's step 3 shows the pairing code, the commands and the two scripts (`gateway-<target>.sh` and
+`gateway-<target>-update.sh`) with **Copy** and **Download**.
+
+```bash
+aka gateway add --target aci
+aka gateway add --target cloudrun --image standard --out ./gateway
+```
+
+Each target gets 1 vCPU and 2 GB, always running, no public IP or port (the gateway only connects out), the image tag
+pinned to the gateway version, the code kept secret (an ACI secure variable, or a Secret Manager secret on Cloud Run),
+and `/data` on storage that outlives the container (an Azure Files share, or a Cloud Storage bucket). The output also
+has the update command (the same name and storage, a new image) and these notes:
+
+- **Sandbox:** the gateway doesn't run sealed there today. ACI can't take its seccomp profile (weaker isolation); Cloud
+  Run turns off privilege escalation, so the gateway can't switch to its tools user. See
+  [the gateway sandbox](../connector/sandbox.md).
+- **`/data` must persist:** it holds the gateway's identity. If it is lost, the gateway asks to pair again and the used
+  code is refused; get a new code.
+- **Azure Files (ACI):** Microsoft documents that an Azure Files mount needs the container to run as root. The gateway
+  runs as user 1001 and never as root; if it stops with `cannot use the data folder /data`, see the guide.
+
+The pairing code is printed once, above the commands, and is never written into them. Run the saved script (`--out`),
+which asks for the code without showing it, or set `AGENTKUBEAPP_PAIR` to the code first and then paste the rest
+(pasting everything at once can't answer a prompt). Without a code the commands stop before anything is deleted or
+deployed. They can be run again with a new code (re-pair): the storage, the secret and Cloud Run's service account are
+created only when missing, ACI's container group is replaced, and Cloud Run's secret gets a new version that the worker
+pool is pinned to, so it starts again with the new code. On ACI they also register the `Microsoft.ContainerInstance`
+and `Microsoft.Storage` resource providers; on Cloud Run they create the gateway's own service account.
+
+`--out <dir>` also writes the commands to `gateway-aci.sh` / `gateway-cloudrun.sh` and the update to
+`…-update.sh`, readable by you only. `--port`, `--sandbox` and `--no-sandbox` are for Docker only, and `aka gateway
+install` (Docker on this machine) takes no `--target` or `--out`. From the SDK:
+`addGateway(aka, { image: 'standard', target: 'aci' })`.
+
+Step by step, from an empty account: [Azure Container Instances](azure-container-instances.md) ·
+[Google Cloud Run](google-cloud-run.md).
+
+### Deploy with GitHub
+
+Instead of running the commands yourself, a workflow in your GitHub repository can deploy the gateway: with GitHub
+connected in **Settings** › **Deployment & Pipelines**, **+ Add a gateway** › **How** offers **Deploy with GitHub**
+(CLI: `aka gateway add --via github --repo <owner/repo> --env <env>,…`; SDK: `addGateway(aka, { target, via: 'github',
+alm })`). Release managers then start each environment's deploy. See
+[Deploy a gateway with GitHub](deploy-gateway-with-github.md).
+
+## Choose the port
+
+App previews use one port on the gateway's machine, `8800` by default. If it's taken, choose another from 1024 to 65535:
+
+```bash
+aka gateway add --port 18003
+aka gateway install --port 18003
+```
+
+The gateway still listens on 8800 inside its container. Only the machine's side changes: the command publishes
+`-p 127.0.0.1:18003:8800` and sets `AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:18003`, so preview links open on that port.
+`aka gateway update` and `aka gateway switch` keep the port you chose. The SDK takes it as `port` in `addGateway()`.
+
+## Manage it without Docker on this machine
+
+`aka gateway status`, `secrets` and `disconnect` go through AgentKubeApp and work from anywhere. `aka gateway logs`,
+`start`, `stop`, `update` and `switch` need Docker. Without Docker here, each prints the exact commands to run on the
+gateway's machine instead, and exits with 1:
+
+```text
+$ aka gateway logs --tail 20
+✗ Docker isn't installed or isn't running here. Run these on the gateway's machine:
+    docker logs --tail 20 agentkubeapp-gateway
+```
+
+For `update` and `switch`, the commands pull the image, remove the container and start it again under the same name and
+volume, so it keeps its pairing. When `aka` didn't install the gateway, `update` can't know your `docker run` command:
+it prints the pull and the removal, then asks you to start it again with your own command, without `AGENTKUBEAPP_PAIR`.
+`switch` for a gateway `aka` didn't install prints the console's **Switch image** commands, as it always has. The SDK
+returns the same commands with `gatewayDockerCommands()`.
 
 ## Run it sealed
 
@@ -109,7 +231,7 @@ systemctl --user enable --now container-agentkubeapp-gateway.service podman-auto
 ## Update and switch tags
 
 Stop the container and start the new version or another tag (`:dev`, `:slim`) with the same `/data` volume. No new
-pairing is needed. **Settings** › **Engine and gateway** shows the commands for **Update** and **Switch image**. With the
+pairing is needed. **Settings** › **Execution & Gateway** shows the commands for **Update** and **Switch image**. With the
 CLI: `aka gateway update` pulls the image again and restarts the gateway; `aka gateway switch standard|dev` changes the
 image. See [Container types](../concepts/container-types.md).
 
