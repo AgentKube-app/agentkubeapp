@@ -1,0 +1,130 @@
+// The MCP door: streamable HTTP at /mcp (stateless, JSON answers) and the OAuth protected-resource metadata (RFC 9728).
+// Sign-in is the site's: the door only checks that a Bearer token is sent and that the site accepts it (the route
+// `aka whoami` calls), then runs each tool as that caller (adapter.ts). Without a live token: 401 with
+// WWW-Authenticate naming the metadata, so the AI app starts its OAuth sign-in. A scope the connection lacks: 403.
+import { createHash } from 'node:crypto';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { z } from 'zod';
+import { ApiError, whoAmI, words } from '@agentkubeapp/core';
+import { DOOR_VERSION, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal } from './adapter.js';
+import { SCOPES, annotationsOf, type ToolEntry } from './tool.js';
+import { TOOLS } from './tools/index.js';
+
+export interface DoorOptions extends DoorCalls {
+  /** The public address the AI app uses, without /mcp: https://agentkube.app (the akv5 stack: http://localhost:15620). */
+  publicUrl: string;
+  tools?: ToolEntry[];
+  /** How long the site's answer for a token is reused (ms), as the site's own Bearer cache. */
+  cacheMs?: number;
+}
+
+/** The paths the metadata is served at: the contract's, RFC 9728's for the /mcp resource, and the bare one. */
+export const METADATA_PATHS = ['/mcp/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource'];
+
+const NO_STORE = { 'cache-control': 'no-store' };
+const jsonAnswer = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...NO_STORE, ...headers } });
+
+export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<Response> } {
+  const base = o.publicUrl.replace(/\/+$/, '');
+  const tools = o.tools ?? TOOLS;
+  const cacheMs = o.cacheMs ?? 10_000;
+  const metadataUrl = `${base}${METADATA_PATHS[0]}`;
+  const metadata = { resource: `${base}/mcp`, authorization_servers: [base], scopes_supported: [...SCOPES], bearer_methods_supported: ['header'], resource_name: 'AgentKube.app' };
+
+  const challenge = (error?: string) => `Bearer resource_metadata="${metadataUrl}", scope="${SCOPES.join(' ')}"${error ? `, error="${error}"` : ''}`;
+  const unauthorized = (sent: boolean) => jsonAnswer(401, { error: sent ? 'invalid_token' : 'unauthorized', error_description: words('account.aiAppSignIn', 'sdk') }, { 'www-authenticate': challenge(sent ? 'invalid_token' : undefined) });
+  const scopeHeader = (scope: string) => `Bearer error="insufficient_scope", scope="${scope}", resource_metadata="${metadataUrl}"`;
+  const forbidden = (scope: string) => jsonAnswer(403, { error: 'insufficient_scope', error_description: words('account.aiAppNeedsScope', 'sdk', { scope }) }, { 'www-authenticate': scopeHeader(scope) });
+
+  // the site's answer per token (by its hash, never the value), reused for cacheMs
+  const seen = new Map<string, { at: number; ok: boolean; scopes?: string[] }>();
+  const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
+  async function check(token: string): Promise<{ ok: boolean; scopes?: string[] } | 'down'> {
+    const key = hashOf(token);
+    const hit = seen.get(key);
+    if (hit && Date.now() - hit.at < cacheMs) return hit;
+    let entry: { at: number; ok: boolean; scopes?: string[] };
+    try {
+      const me = (await whoAmI(callerSdk(o, token).client)) as { oauth?: { scopes?: unknown } };
+      const scopes = Array.isArray(me.oauth?.scopes) ? me.oauth.scopes.map(String) : undefined;
+      entry = { at: Date.now(), ok: true, ...(scopes ? { scopes } : {}) };
+    } catch (e) {
+      // 401, or 403 (an organization that now requires its single sign-on): the app signs in again
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) entry = { at: Date.now(), ok: false };
+      else return 'down';
+    }
+    if (seen.size > 5000) seen.clear();
+    seen.set(key, entry);
+    return entry;
+  }
+
+  function server(token: string, refusal: { value?: Refusal }): McpServer {
+    const s = new McpServer({ name: 'agentkubeapp', title: 'AgentKube.app', version: DOOR_VERSION });
+    for (const t of tools) {
+      const title = titleOf(t);
+      s.registerTool(t.name, {
+        title,
+        description: descriptionOf(t),
+        inputSchema: { ...t.input, ...(t.project ? { project: z.string().optional() } : {}) },
+        annotations: { title, ...annotationsOf(t.hint) },
+      }, async (args: Record<string, unknown>) => {
+        const run = await runTool(t, args, token, o);
+        if (run.refusal) refusal.value = run.refusal;
+        return run.result;
+      });
+    }
+    return s;
+  }
+
+  async function mcp(req: Request, url: URL): Promise<Response> {
+    // a token in the address is refused, never read (it would end up in logs)
+    if (url.searchParams.has('access_token') || url.searchParams.has('token')) return jsonAnswer(400, { error: 'invalid_request', error_description: words('account.aiAppNoToken', 'sdk') });
+    const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.get('authorization') ?? '');
+    if (!m) return unauthorized(false);
+    const token = m[1];
+    const who = await check(token);
+    if (who === 'down') return jsonAnswer(503, { error: 'temporarily_unavailable' }, { 'retry-after': '5' });
+    if (!who.ok) return unauthorized(true);
+    // stateless: no stream to open (GET) and no session to end (DELETE)
+    if (req.method !== 'POST') return jsonAnswer(405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }, { allow: 'POST' });
+    let body: unknown;
+    try { body = await req.json(); } catch { return jsonAnswer(400, { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null }); }
+    // a tool whose scope the connection was not given: refused before anything is called
+    if (who.scopes) {
+      for (const msg of Array.isArray(body) ? body : [body]) {
+        const call = msg as { method?: unknown; params?: { name?: unknown } };
+        if (call?.method !== 'tools/call') continue;
+        const t = tools.find((x) => x.name === call.params?.name);
+        if (t && !who.scopes.includes(t.scope)) return forbidden(t.scope);
+      }
+    }
+    const refusal: { value?: Refusal } = {};
+    const s = server(token, refusal);
+    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    try {
+      await s.connect(transport);
+      const res = await transport.handleRequest(req, { parsedBody: body });
+      const text = await res.text();
+      const headers = new Headers(res.headers);
+      headers.set('cache-control', 'no-store');
+      // the site refused the token or a scope during the call: the same answer as before the call
+      if (refusal.value?.status === 401) { seen.delete(hashOf(token)); headers.set('www-authenticate', challenge('invalid_token')); return new Response(text, { status: 401, headers }); }
+      if (refusal.value?.status === 403) { headers.set('www-authenticate', scopeHeader(String(refusal.value.scope))); return new Response(text, { status: 403, headers }); }
+      return new Response(text || null, { status: res.status, headers });
+    } finally {
+      await s.close().catch(() => undefined);
+    }
+  }
+
+  return {
+    async fetch(req: Request): Promise<Response> {
+      const url = new URL(req.url);
+      const p = url.pathname.replace(/\/+$/, '') || '/';
+      if (METADATA_PATHS.includes(p)) return req.method === 'GET' || req.method === 'HEAD' ? jsonAnswer(200, metadata) : jsonAnswer(405, { error: 'method_not_allowed' }, { allow: 'GET' });
+      if (p === '/mcp') return mcp(req, url);
+      return jsonAnswer(404, { error: 'not_found' });
+    },
+  };
+}

@@ -1,0 +1,58 @@
+{
+  "name": "@agentkubeapp/mcp",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "The AgentKubeApp MCP door: the aka commands as MCP tools over streamable HTTP, for AI apps such as Claude and ChatGPT. Every tool runs an aka command's own code with the caller's token.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentKube-app/agentkubeapp.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/AgentKube-app/agentkubeapp#readme",
+  "bugs": {
+    "url": "https://github.com/AgentKube-app/agentkubeapp/issues"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "agentkubeapp-mcp": "./dist/main.js"
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist",
+    "!dist/**/*.map"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@agentkubeapp/core": "^0.3.0",
+    "@hono/node-server": "1.19.17",
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "agentkubeapp": "^0.3.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

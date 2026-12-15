@@ -522,6 +522,10 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'account.notSignedIn': { text: 'not signed in' },
   'account.logoutNotSignedIn': { text: 'Not signed in.' },
   'account.signedOutRun': { text: "You're signed out. Run {login}" },
+  // The MCP door (AI apps such as Claude): its sign-in and scope refusals
+  'account.aiAppSignIn': { text: 'Sign in to AgentKube.app again from your AI app.' },
+  'account.aiAppNeedsScope': { text: 'This connection was not allowed {scope}. Connect the app again and allow it.' },
+  'account.aiAppNoToken': { text: 'Send the token in the Authorization header, never in the address.' },
   // Members (rows 88-89, and the words both sides type)
   'members.none': { text: 'No members yet.' },
   'members.removeQuestion': { text: 'Remove {who} from the organization?' },

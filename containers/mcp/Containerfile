@@ -1,0 +1,57 @@
+# agentkubeapp/mcp: the MCP door. AI apps (Claude, ChatGPT) connect to /mcp with an OAuth token; every tool runs an `aka`
+# command's own code as that person and calls AgentKubeApp's console API over HTTP(S). No secret is in the image: the door's
+# shared secret comes from the environment (MCP_DOOR_SECRET) when it runs.
+# Build from the agentkubeapp folder: docker build -f containers/mcp/Containerfile -t agentkubeapp/mcp:0.3.0 .
+# (Containerfile.dockerignore beside it decides what enters the build; Podman: add
+# --ignorefile containers/mcp/Containerfile.dockerignore).
+# Run:      docker run --rm -p 4700:4700 -e MCP_DOOR_SECRET -e AGENTKUBEAPP_BASE=https://agentkube.app/console \
+#             -e MCP_PUBLIC_URL=https://agentkube.app agentkubeapp/mcp:0.3.0
+FROM node:24-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json* ./
+COPY packages/spec/package.json packages/spec/
+COPY packages/api/package.json packages/api/
+COPY packages/core/package.json packages/core/
+COPY packages/cli/package.json packages/cli/
+COPY packages/mcp/package.json packages/mcp/
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY tsconfig.base.json ./
+COPY packages/spec ./packages/spec
+COPY packages/api ./packages/api
+COPY packages/core ./packages/core
+COPY packages/cli ./packages/cli
+COPY packages/mcp ./packages/mcp
+# Build in dependency order, then pack the four packages the door runs on (their "files" leave out source maps and
+# tests) and install the tarballs with production dependencies only into /opt/mcp.
+RUN npm run build -w @agentkubeapp/spec \
+ && npm run build -w @agentkubeapp/api \
+ && npm run build -w @agentkubeapp/core \
+ && npm run build -w agentkubeapp \
+ && npm run build -w @agentkubeapp/mcp \
+ && mkdir /pkgs && npm pack --pack-destination /pkgs -w @agentkubeapp/spec -w @agentkubeapp/core -w agentkubeapp -w @agentkubeapp/mcp \
+ && mkdir /opt/mcp && cd /opt/mcp \
+ && S=$(ls /pkgs/agentkubeapp-spec-*.tgz) && C=$(ls /pkgs/agentkubeapp-core-*.tgz) && A=$(ls /pkgs/agentkubeapp-[0-9]*.tgz) && M=$(ls /pkgs/agentkubeapp-mcp-*.tgz) \
+ && printf '{"private":true,"dependencies":{"@agentkubeapp/spec":"file:%s","@agentkubeapp/core":"file:%s","agentkubeapp":"file:%s","@agentkubeapp/mcp":"file:%s"}}' "$S" "$C" "$A" "$M" > package.json \
+ && npm install --omit=dev --ignore-scripts --no-audit --no-fund \
+ && rm -f package.json package-lock.json node_modules/.package-lock.json \
+ && if find /opt/mcp/node_modules/@agentkubeapp /opt/mcp/node_modules/agentkubeapp \( -name '*.map' -o -name '*.test.*' \) | grep -q .; then echo 'maps or tests in our packages' >&2; exit 1; fi
+
+FROM node:24-slim
+ARG VERSION=0.3.0
+LABEL org.opencontainers.image.title="agentkubeapp/mcp" \
+      org.opencontainers.image.description="The AgentKubeApp MCP door: aka commands as MCP tools for AI apps." \
+      org.opencontainers.image.source="https://github.com/AgentKube-app/agentkubeapp" \
+      org.opencontainers.image.url="https://agentkube.app" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}"
+ENV NODE_ENV=production PORT=4700
+# The door needs node only: npm, yarn and corepack go.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
+COPY --from=build /opt/mcp /opt/mcp
+# Never root: user mcp (1001), group 0, so rootless Podman and arbitrary user ids work too. It writes nothing to disk.
+RUN useradd --uid 1001 --gid 0 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin mcp
+USER 1001
+WORKDIR /opt/mcp
+EXPOSE 4700
+ENTRYPOINT ["node", "/opt/mcp/node_modules/@agentkubeapp/mcp/dist/main.js"]
