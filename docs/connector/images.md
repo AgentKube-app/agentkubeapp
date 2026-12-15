@@ -23,7 +23,7 @@ strongest isolation: [sandbox.md](sandbox.md).
 
 ## Switching tags
 Stop the container and start the other tag with the same `/data` volume. The gateway keeps its identity and keys in
-`/data`, so it reconnects as itself with no new pairing. **Settings** › **Engine and gateway** › **Switch image** shows
+`/data`, so it reconnects as itself with no new pairing. **Settings** › **Execution & Gateway** › **Switch image** shows
 the commands; `aka gateway switch standard|dev` runs them.
 
 ```bash

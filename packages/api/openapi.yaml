@@ -178,6 +178,28 @@ paths:
       responses:
         default:
           description: The service answer.
+  /v1/orgs/{id}/environments/{name}/protected:
+    put:
+      operationId: put_v1_orgs_id_environments_name_protected
+      tags: [Environments and deploy]
+      summary: "Turn an environment's Protected switch on (Owner or Admin) or off (Owner)"
+      security:
+        - session: []
+        - licence: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
   /v1/orgs/{id}/members:
     get:
       operationId: get_v1_orgs_id_members
@@ -271,6 +293,115 @@ paths:
       responses:
         default:
           description: The service answer.
+  /v1/orgs/{id}/audit:
+    get:
+      operationId: get_v1_orgs_id_audit
+      tags: [Members and roles]
+      summary: "List the organization's audit log (Owner and Admin), newest first, by filters and a cursor"
+      security:
+        - session: []
+        - licence: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: actor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: gateway
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: project
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/audit/export:
+    get:
+      operationId: get_v1_orgs_id_audit_export
+      tags: [Members and roles]
+      summary: "Export the organization's audit log to Excel (.xlsx; Owner and Admin), with the list's filters"
+      security:
+        - session: []
+        - licence: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: actor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: gateway
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: project
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
   /v1/orgs/{id}/roles:
     get:
       operationId: get_v1_orgs_id_roles
@@ -309,6 +440,23 @@ paths:
       operationId: post_v1_orgs_id_groups
       tags: [Groups and claim mappings]
       summary: "Create a group"
+      security:
+        - session: []
+        - licence: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: The service answer.
+  /v1/orgs/{id}/groups/sync:
+    post:
+      operationId: post_v1_orgs_id_groups_sync
+      tags: [Groups and claim mappings]
+      summary: "Sync the groups linked to a directory group"
       security:
         - session: []
         - licence: []

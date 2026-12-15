@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { updateConfig } from '@agentkubeapp/core';
-import { HEADER_WIDTH, LOGO, TEXT, backgroundOf, contrast, parseBackground, queryBackground, type Background, type Rgb, box, colorLevel, header, headerLine, isPlain, makeUi, paint, runApp, splitLine, stripAnsi, to256, visibleWidth, type HeaderInfo, type SlashItem } from '../src/ui/index.js';
+import { HEADER_WIDTH, LOGO, PUT_BACK, TEXT, statusBar, backgroundOf, contrast, parseBackground, queryBackground, type Background, type Rgb, box, colorLevel, header, headerLine, isPlain, makeUi, paint, runApp, splitLine, stripAnsi, to256, visibleWidth, type HeaderInfo, type SlashItem } from '../src/ui/index.js';
 import { main, type Io } from '../src/cli.js';
 import { readFileSync } from 'node:fs';
 
@@ -200,6 +200,8 @@ function fakeTerminal(w = 80, h = 30) {
   return { screen, input, output, raw: () => raw };
 }
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+/** How to scroll, on the status bar's right. */
+const HINT = 'PgUp/PgDn · wheel: scroll';
 
 describe('the aka app', () => {
   const info: HeaderInfo = { kind: 'welcome', version: '0.1.0', name: 'tari', workspace: 'your-workspace', project: 'my-first-project', agents: 2, waiting: 0 };
@@ -227,7 +229,7 @@ describe('the aka app', () => {
     expect(s[26]).toBe('─'.repeat(80));
     expect(s[27]).toBe('›');
     expect(s[28]).toBe('─'.repeat(80));
-    expect(s[29]).toBe('Cloud mode · your-workspace · /help');
+    expect(s[29]).toBe(statusBar('Cloud mode · your-workspace · /help', HINT, 80));
     a.input.write('\x04');
     expect(await a.done).toBe(0);
   });
@@ -286,14 +288,30 @@ describe('the aka app', () => {
     expect(await a.done).toBe(0);
   });
 
-  it('restores the terminal on exit: raw mode off, the whole screen scrolls again, the cursor shown, the shell screen back', async () => {
+  it('restores the terminal on exit: raw mode off, mouse reporting off, the whole screen scrolls again, the cursor shown, the shell screen back', async () => {
     const a = start(async () => 0);
     await tick();
     a.input.write('\x04');
     await a.done;
     expect(a.input.raw).toEqual([true, false]);
-    expect(a.raw().startsWith('\x1b[?1049h\x1b[?2004h')).toBe(true);
-    expect(a.raw().endsWith('\x1b[r\x1b8\x1b[J\x1b[0m\x1b[?25h\x1b[?1049l')).toBe(true);
+    expect(a.raw().startsWith('\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h')).toBe(true);
+    expect(PUT_BACK).toBe('\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[r\x1b[0m\x1b[?25h\x1b[?1049l');
+    expect(a.raw().endsWith(PUT_BACK)).toBe(true);
+    // every mode turned on is turned off: mouse (1000, 1006), bracketed paste (2004), alternate screen (1049)
+    for (const m of ['1000', '1006', '2004', '1049']) expect(a.raw().lastIndexOf(`\x1b[?${m}l`)).toBeGreaterThan(a.raw().lastIndexOf(`\x1b[?${m}h`));
+  });
+
+  it('restores every mode when the input closes and when the app fails while opening', async () => {
+    const a = start(async () => 0);
+    await tick();
+    a.input.end();
+    await a.done;
+    expect(a.raw().endsWith(PUT_BACK)).toBe(true);
+    const t = fakeTerminal();
+    const code = await runApp({ term: { input: t.input, output: t.output }, ui: makeUi(TTY), header: () => { throw new Error('no header'); }, status: () => 's', run: async () => 0 });
+    expect(code).toBe(1);
+    expect(t.raw()).toContain(PUT_BACK);
+    expect(t.input.raw).toEqual([true, false]);
   });
 
   it('a closed input restores the terminal too', async () => {
@@ -326,7 +344,7 @@ describe('the aka app', () => {
     finish();
     await tick();
     s = a.screen.text();
-    expect(s[29]).toBe('Cloud mode · your-workspace · /help');
+    expect(s[29]).toBe(statusBar('Cloud mode · your-workspace · /help', HINT, 80));
     expect(s[26]).toBe('─'.repeat(80));
     a.input.write('\x04');
     expect(await a.done).toBe(0);
@@ -411,7 +429,7 @@ describe('the aka app: the slash menu and Tab', () => {
     await tick(600);
     s = a.screen.text();
     expect(inputLine(s)).toBe('› /');
-    expect(under(s)).toEqual([STATUS]);
+    expect(under(s)).toEqual([statusBar(STATUS, HINT, 80)]);
     // the line changes: the menu opens again; Backspace past "/" closes it
     a.input.write('a');
     await tick();
@@ -420,7 +438,7 @@ describe('the aka app: the slash menu and Tab', () => {
     await tick();
     s = a.screen.text();
     expect(inputLine(s)).toBe('›');
-    expect(under(s)).toEqual([STATUS]);
+    expect(under(s)).toEqual([statusBar(STATUS, HINT, 80)]);
     a.input.write('\x04');
     expect(await a.done).toBe(0);
   });
@@ -442,7 +460,7 @@ describe('the aka app: the slash menu and Tab', () => {
     a.input.write('\r');
     await tick();
     expect(ran).toEqual([['nothing', 'here']]);
-    expect(under(a.screen.text())).toEqual([STATUS]);
+    expect(under(a.screen.text())).toEqual([statusBar(STATUS, HINT, 80)]);
     a.input.write('\x04');
     expect(await a.done).toBe(0);
   });
@@ -457,7 +475,7 @@ describe('the aka app: the slash menu and Tab', () => {
     a.input.write('\x1b[A');
     await tick();
     expect(inputLine(a.screen.text())).toBe('› /whoami');
-    expect(under(a.screen.text())).toEqual([STATUS]);
+    expect(under(a.screen.text())).toEqual([statusBar(STATUS, HINT, 80)]);
     a.input.write('\x1b[A');
     await tick();
     expect(inputLine(a.screen.text())).toBe('› agents');
@@ -591,5 +609,152 @@ describe('the aka app: the slash menu and Tab', () => {
     expect(inputLine(a.screen.text())).toBe('› status');
     a.input.write('\x15\x04');
     expect(await a.done).toBe(0);
+  });
+});
+
+describe('the aka app: scrolling back through the results', () => {
+  const info: HeaderInfo = { kind: 'welcome', version: '0.1.0', name: 'tari', workspace: 'your-workspace', project: 'my-first-project', agents: 2, waiting: 0 };
+  type RunFn = Parameters<typeof runApp>[0]['run'];
+  const start = (run: RunFn) => {
+    const t = fakeTerminal();
+    const ui = makeUi(TTY);
+    const done = runApp({ term: { input: t.input, output: t.output }, ui, header: (cols) => header(ui, info, cols), status: () => 's', run });
+    return { ...t, done };
+  };
+  /** The results area: the rows between the header (12 rows) and the input's upper rule. */
+  const area = (s: string[]) => s.slice(12, 26);
+  const PGUP = '\x1b[5~'; const PGDN = '\x1b[6~'; const END = '\x1b[F';
+  const WHEEL_UP = '\x1b[<64;10;20M'; const WHEEL_DOWN = '\x1b[<65;10;20M';
+  const forty: RunFn = async (_w, io) => { for (let i = 0; i < 40; i++) io.out(`  line ${i}\n`); return 0; };
+
+  it('PageUp brings back the lines that scrolled off the top, PageDown goes back down; ↑ still recalls the line sent before', async () => {
+    const a = start(forty);
+    await tick();
+    a.input.write('long\r');
+    await tick();
+    expect(area(a.screen.text())).not.toContain('  line 0');
+    a.input.write(PGUP);
+    await tick();
+    expect(area(a.screen.text())[0]).toBe('  line 15');
+    a.input.write(PGUP + PGUP);
+    await tick();
+    expect(area(a.screen.text()).slice(0, 2)).toEqual(['› long', '  line 0']);
+    // the input line is untouched: ↑ is the history
+    a.input.write('\x1b[A');
+    await tick();
+    expect(a.screen.text()[27]).toBe('› long');
+    a.input.write(PGDN + PGDN + PGDN);
+    await tick();
+    expect(area(a.screen.text())).toContain('  line 39');
+    a.input.write('\x15\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('the mouse wheel scrolls three rows a notch; its reports never reach the input line', async () => {
+    const a = start(forty);
+    await tick();
+    a.input.write('long\r');
+    await tick();
+    expect(area(a.screen.text())[0]).toBe('  line 28');
+    a.input.write(WHEEL_UP + WHEEL_UP);
+    await tick();
+    expect(area(a.screen.text())[0]).toBe('  line 22');
+    a.input.write(WHEEL_DOWN);
+    await tick();
+    expect(area(a.screen.text())[0]).toBe('  line 25');
+    expect(a.screen.text()[27]).toBe('›');
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('new output while scrolled up keeps the place and shows "↓ N new lines"; End follows the live output again', async () => {
+    let io!: Parameters<RunFn>[1]; let finish!: () => void;
+    const a = start(async (_w, x) => { io = x; for (let i = 0; i < 30; i++) x.out(`  line ${i}\n`); await new Promise<void>((r) => (finish = r)); return 0; });
+    await tick();
+    a.input.write('watch\r');
+    await tick();
+    a.input.write(PGUP);
+    await tick();
+    const held = area(a.screen.text())[0];
+    io.out('  more 1\n  more 2\n  more 3\n');
+    await tick();
+    let s = area(a.screen.text());
+    expect(s[0]).toBe(held);
+    expect(s[13]).toBe('  ↓ 3 new lines · End: back to the bottom');
+    // the spinner and the counted tool line, while scrolled up, add only the one tool line
+    io.out('\r\x1b[K⠋ Builder is thinking · 1s');
+    io.out('\r\x1b[K  ◆ ran app-preview-write ✓ ×2\n');
+    await tick();
+    expect(area(a.screen.text())[13]).toBe('  ↓ 4 new lines · End: back to the bottom');
+    a.input.write(END);
+    await tick();
+    s = area(a.screen.text());
+    expect(s.slice(-5)).toEqual(['  more 1', '  more 2', '  more 3', '  ◆ ran app-preview-write ✓ ×2', '']);
+    expect(s.join('\n')).not.toContain('new lines');
+    finish();
+    await tick();
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('/keys is still the API keys command, as it is, with options, and from the menu', async () => {
+    const ran: string[][] = [];
+    const a = start(async (w) => { ran.push(w); return 0; });
+    await tick();
+    for (const l of ['/keys', '/keys --json', 'keys']) { a.input.write(`${l}\r`); await tick(); }
+    expect(ran).toEqual([['keys'], ['keys', '--json'], ['keys']]);
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('/shortcuts lists the scrolling keys, the history and the Mac notes, in the results', async () => {
+    const ran: string[][] = [];
+    const a = start(async (w) => { ran.push(w); return 0; });
+    await tick();
+    a.input.write('/shortcuts\r');
+    await tick();
+    expect(ran).toEqual([]);
+    for (let i = 0; i < 5; i++) a.input.write(PGUP);
+    await tick();
+    const shown: string[] = [...area(a.screen.text())];
+    for (let i = 0; i < 5; i++) { a.input.write(PGDN); await tick(); shown.push(...area(a.screen.text())); }
+    const all = shown.join('\n');
+    expect(all).toContain('Keys in the aka screen');
+    expect(all).toMatch(/PgUp \/ PgDn +a page up or down/);
+    expect(all).toMatch(/mouse wheel +scroll the results up or down/);
+    expect(all).toMatch(/↑ \/ ↓ +the lines sent before/);
+    expect(all).toContain('Fn+↑ is PgUp');
+    expect(all).toContain('Terminal.app');
+    expect(all).toContain('iTerm2');
+    expect(all).toContain('Hold Option while');
+    // nothing is cut inside a word at 80 columns
+    expect(all).not.toMatch(/^ck$|^\)$/m);
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('a pick list still moves with ↑ ↓ when the results have scrolled', async () => {
+    const got: Array<number | null> = [];
+    const a = start(async (_w, io) => {
+      for (let i = 0; i < 30; i++) io.out(`  line ${i}\n`);
+      got.push(await io.pick(3, (i, sel) => `  ${sel ? '❯' : ' '} ${['default', 'opus', 'gpt-5'][i]}`, 0));
+      return 0;
+    });
+    await tick();
+    a.input.write('x\r');
+    await tick();
+    a.input.write('\x1b[B');
+    await tick();
+    expect(area(a.screen.text()).join('\n')).toContain('    default\n  ❯ opus\n    gpt-5');
+    a.input.write('\r');
+    await tick();
+    expect(got).toEqual([1]);
+    a.input.write('\x04');
+    expect(await a.done).toBe(0);
+  });
+
+  it('the status bar says how to scroll on its right; a narrow bar keeps its own text', () => {
+    expect(statusBar('Cloud mode', HINT, 50)).toBe(`Cloud mode${' '.repeat(49 - 10 - HINT.length)}${HINT}`);
+    expect(statusBar('Cloud mode · your-workspace', HINT, 40)).toBe('Cloud mode · your-workspace');
   });
 });

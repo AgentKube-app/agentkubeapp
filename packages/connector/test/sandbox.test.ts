@@ -2,7 +2,7 @@
 // the 30-day sweep), the sandbox settings (sandbox.config, meta.hello), the memory budget's eviction order, the network
 // allowlist and its proxy, and bubblewrap's arguments. The sandbox itself runs in the Docker check (checks/sandbox.sh).
 import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdtempSync, promises as fs, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, promises as fs, statSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -10,7 +10,7 @@ import path from 'node:path';
 import { checkPrepare, cvss3Score, osvCheck, PackageStore, refusal, resolvedOf, registryHosts, libraryEnv, type InstallExec } from '../src/packages.js';
 import { allowList, hostAllowed, normalizeHost, startProxy } from '../src/proxy.js';
 import { checkSandboxConfig, loadSandboxConfig, memoryLimitMb, planBudget, EVICT_IDLE_MS, EXTRA_IDLE_MS } from '../src/sandbox-config.js';
-import { aclOpen, bwrapArgs, groupId, nextPoolUid, uidsRunning } from '../src/sandbox.js';
+import { aclOpen, bwrapArgs, DOTNET_NEEDS_DROP, DOTNET_NEEDS_OWN_USER, dotnetSandboxRefusal, dropReason, groupId, modeLine, nextPoolUid, SANDBOX, SandboxManager, sandboxMode, uidsRunning, usernsArgs, type ProbeFacts } from '../src/sandbox.js';
 import { treeOf, UID_POOL } from '../src/supervisor.js';
 import { Runner, PACKAGES_NOT_INSTALLED } from '../src/runner.js';
 import { CONNECTOR_OPERATIONS, SANDBOX_DEFAULTS, packageSetHash } from '../src/wire.js';
@@ -310,5 +310,100 @@ describe('weak mode: a user of its own for each open sandbox (F5 D)', () => {
     const me = statSync(dir).uid;
     expect([...uidsRunning(proc)]).toEqual([me]);
     expect(uidsRunning(path.join(dir, 'none')).size).toBe(0);
+  });
+});
+
+describe('the sandbox mode (TP12: never silently as the gateway; TP13: sealed without akc-drop)', () => {
+  const base: ProbeFacts = { drop: true, dropOk: true, inToolsGroup: true, sameUid: false, uid: 1001 };
+  const NNP = 'akc-drop: cannot switch to the tools user: Operation not permitted';
+
+  it('akc-drop works: sealed through it, or weak when bubblewrap cannot start (unchanged)', () => {
+    expect(sandboxMode({ ...base, bwrapDrop: true })).toEqual({ mode: 'sealed', refusal: null, why: null });
+    expect(sandboxMode({ ...base, bwrapDrop: false })).toEqual({ mode: 'weak', refusal: null, why: null });
+  });
+
+  it('an arbitrary user id outside the group tools: refused unless opted in (unchanged)', () => {
+    const r = sandboxMode({ ...base, inToolsGroup: false, uid: 12345 });
+    expect(r.mode).toBe('refused');
+    expect(r.refusal).toMatch(/^tools cannot run: this gateway runs as user id 12345, which is not in the group tools/);
+    expect(r.refusal).toContain('AGENTKUBEAPP_SANDBOX_SAME_UID=1');
+    expect(sandboxMode({ ...base, inToolsGroup: false, uid: 12345, sameUid: true })).toMatchObject({ mode: 'same-uid', refusal: null });
+  });
+
+  it('akc-drop cannot switch users and user namespaces work: sealed in a user namespace, nothing refused', () => {
+    const r = sandboxMode({ ...base, dropOk: false, dropError: NNP, bwrapDirect: true });
+    expect(r.mode).toBe('sealed-userns');
+    expect(r.refusal).toBeNull();
+    expect(r.why).toMatch(/no-new-privileges/);
+    expect(modeLine(r.mode, r)).toMatch(/^sandbox: sealed \(bubblewrap in a user namespace, uid 1002 inside; /);
+  });
+
+  it('no-new-privileges and no user namespaces: every run refused with the reason and the way out', () => {
+    const r = sandboxMode({ ...base, dropOk: false, dropError: NNP, bwrapDirect: false, bwrapError: 'bwrap: No permissions to create a new namespace' });
+    expect(r.mode).toBe('refused');
+    expect(r.refusal).toMatch(/^tools cannot run: the user-switch helper cannot switch to the tools user/);
+    expect(r.refusal).toContain('no-new-privileges');
+    expect(r.refusal).toContain('No permissions to create a new namespace');
+    expect(r.refusal).toContain('seccomp profile');
+    expect(r.refusal).toContain('AGENTKUBEAPP_SANDBOX_SAME_UID=1');
+    // the gateway reports weak (the only other word the console and `aka gateway status` know) and says why in its log
+    expect(modeLine(r.mode, r)).toMatch(/^sandbox: weak \(tool runs refused: the user-switch helper/);
+  });
+
+  it('every capability dropped (spawn EPERM): a clear reason, not a bare EPERM', () => {
+    const r = sandboxMode({ ...base, dropOk: false, dropError: 'spawn EPERM', bwrapDirect: false });
+    expect(r.mode).toBe('refused');
+    expect(r.refusal).toContain('cannot start (spawn EPERM)');
+    expect(r.refusal).toContain('--cap-drop ALL');
+    expect(sandboxMode({ ...base, dropOk: false, dropError: 'spawn EPERM', bwrapDirect: true }).mode).toBe('sealed-userns');
+  });
+
+  it('no akc-drop at all: the user-namespace path, else refused', () => {
+    expect(sandboxMode({ ...base, drop: false, dropOk: false, bwrapDirect: true }).mode).toBe('sealed-userns');
+    const r = sandboxMode({ ...base, drop: false, dropOk: false });
+    expect(r.mode).toBe('refused');
+    expect(r.refusal).toContain('is not in this image');
+    expect(dropReason({ drop: false })).toContain(SANDBOX.drop);
+  });
+
+  it('the explicit opt-in AGENTKUBEAPP_SANDBOX_SAME_UID=1: tools run as the gateway, said so in the log', () => {
+    const r = sandboxMode({ ...base, dropOk: false, dropError: NNP, bwrapDirect: false, sameUid: true });
+    expect(r).toMatchObject({ mode: 'same-uid', refusal: null });
+    expect(modeLine(r.mode, r)).toMatch(/^sandbox: weak \(the gateway's own user, AGENTKUBEAPP_SANDBOX_SAME_UID=1: tools can read \/data/);
+    // the opt-in never wins over a sealed sandbox
+    expect(sandboxMode({ ...base, dropOk: false, dropError: NNP, bwrapDirect: true, sameUid: true }).mode).toBe('sealed-userns');
+    expect(sandboxMode({ ...base, bwrapDrop: true, sameUid: true }).mode).toBe('sealed');
+  });
+
+  it('the user-namespace sandbox: uid and gid 1002 inside, every namespace unshared, the same mounts', () => {
+    expect(usernsArgs()).toEqual(['--uid', '1002', '--gid', '1002']);
+    const a = [...usernsArgs(), ...bwrapArgs({ sessionDir: '/data/sessions/s1', boxDir: '/tmp/b', pkgs: [], node: 'node', script: '/app/connector.mjs', exists: () => false, link: () => null })];
+    expect(a).toContain('--unshare-all');
+    expect(a.join(' ')).not.toMatch(/--bind \/data /);
+  });
+
+  it('a .NET tool in the user-namespace mode is refused, naming the reason', () => {
+    expect(dotnetSandboxRefusal({ isolation: 'sealed', dotnet: true, uid: undefined, userns: true })).toBe(DOTNET_NEEDS_DROP);
+    expect(DOTNET_NEEDS_DROP).toMatch(/user namespace because its user-switch helper \(akc-drop\) cannot work here/);
+    expect(dotnetSandboxRefusal({ isolation: 'sealed', dotnet: true, uid: undefined })).toBe(DOTNET_NEEDS_OWN_USER);
+    expect(dotnetSandboxRefusal({ isolation: 'sealed', dotnet: false, uid: undefined, userns: true })).toBeNull();
+  });
+
+  it('a gateway with no way to run tools apart refuses every run (here: no akc-drop, no bubblewrap), or runs them as itself when opted in', async () => {
+    if (existsSync(SANDBOX.drop) || existsSync(SANDBOX.bwrap)) return; // only where neither exists (the test container)
+    const logs: string[] = [];
+    const refused = new SandboxManager({ dataDir: dir, runDir: path.join(dir, 'run'), config: () => SANDBOX_DEFAULTS, log: (m) => logs.push(m), sameUid: false });
+    await refused.ready;
+    expect(refused.mode).toBe('refused');
+    expect(refused.isolation).toBe('weak');
+    await expect(refused.run({ session: 's1', sessionDir: path.join(dir, 's1'), cmd: 'true', env: {}, cwd: dir, stdin: '', timeoutMs: 1000, allow: null })).rejects.toThrow(/^tools cannot run: the user-switch helper .* is not in this image/);
+    expect(refused.sessions()).toEqual([]);
+    expect(logs.at(-1)).toMatch(/^sandbox: weak \(tool runs refused: /);
+    await refused.closeAll();
+    const optIn = new SandboxManager({ dataDir: dir, runDir: path.join(dir, 'run2'), config: () => SANDBOX_DEFAULTS, log: () => undefined, sameUid: true });
+    await optIn.ready;
+    expect(optIn.mode).toBe('same-uid');
+    expect(optIn.refusal).toBeNull();
+    await optIn.closeAll();
   });
 });

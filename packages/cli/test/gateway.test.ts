@@ -1,10 +1,11 @@
 // `aka gateway …` against a mock of the API (the console's gateway routes) and a mocked Docker.
 import { createServer, type Server } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkCliRequest, loadOrCreateKey, updateConfig } from '@agentkubeapp/core';
+import { cloudTargetCommands } from '@agentkubeapp/spec'; // the server's builder, for the mock pairing route
 import { main } from '../src/cli.js';
 import { COMMANDS } from '../src/commands.js';
 import { gateway, runArgs, type DockerResult, type GatewayIo } from '../src/commands/gateway.js';
@@ -371,7 +372,7 @@ describe('aka gateway, the rest', () => {
     const h = io(fakeDocker().docker);
     expect(await main(['help'], h)).toBe(0);
     expect(h.stdout).toContain('gateway install');
-    expect(COMMANDS.filter((c) => c.name.startsWith('gateway ')).map((c) => c.name)).toEqual(['gateway install', 'gateway status', 'gateway start', 'gateway stop', 'gateway logs', 'gateway update', 'gateway secrets', 'gateway disconnect', 'gateway switch', 'gateway packages', 'gateway tag', 'gateway sandbox']);
+    expect(COMMANDS.filter((c) => c.name.startsWith('gateway ')).map((c) => c.name)).toEqual(['gateway add', 'gateway add via', 'gateway install', 'gateway status', 'gateway start', 'gateway stop', 'gateway logs', 'gateway update', 'gateway secrets', 'gateway disconnect', 'gateway switch', 'gateway packages', 'gateway tag', 'gateway sandbox', 'gateway deploy', 'gateway deploys', 'gateway update via', 'gateway rollback']);
     const g = io(fakeDocker().docker);
     expect(await main(['gateway'], g)).toBe(0);
     expect(g.stdout).toContain('aka gateway update');
@@ -671,16 +672,29 @@ describe('2-5 part 2: install order, Re-pair, status, secrets and switch', () =>
 describe('aka gateway on the normal command path', () => {
   const noDocker: GatewayIo['docker'] = async () => ({ code: 127, out: '', err: 'no docker' });
   it('its help entries are in registry.ts, in the order aka gateway lists them', async () => {
-    expect(AREA_COMMANDS.filter((c) => c.name.startsWith('gateway ')).map((c) => c.name)).toEqual(['gateway install', 'gateway status', 'gateway start', 'gateway stop', 'gateway logs', 'gateway update', 'gateway secrets', 'gateway disconnect', 'gateway switch', 'gateway packages', 'gateway tag', 'gateway sandbox']);
+    expect(AREA_COMMANDS.filter((c) => c.name.startsWith('gateway ')).map((c) => c.name)).toEqual(['gateway add', 'gateway add via', 'gateway install', 'gateway status', 'gateway start', 'gateway stop', 'gateway logs', 'gateway update', 'gateway secrets', 'gateway disconnect', 'gateway switch', 'gateway packages', 'gateway tag', 'gateway sandbox', 'gateway deploy', 'gateway deploys', 'gateway update via', 'gateway rollback']);
     const o = io(noDocker);
     expect(await main(['gateway'], o)).toBe(0);
-    expect(o.stdout.split('\n').filter((l) => l.startsWith('aka gateway ')).map((l) => l.split(' ')[2])).toEqual(['install', 'status', 'start', 'stop', 'logs', 'update', 'secrets', 'disconnect', 'packages', 'switch', 'tag', 'sandbox']);
+    expect(o.stdout.split('\n').filter((l) => l.startsWith('aka gateway ')).map((l) => l.split(' ')[2])).toEqual(['add', 'add', 'install', 'status', 'start', 'stop', 'logs', 'update', 'update', 'secrets', 'disconnect', 'packages', 'switch', 'tag', 'sandbox', 'deploy', 'deploys', 'rollback']);
   });
   it('takes only its own options: another is refused before anything runs (exit 2)', async () => {
     for (const argv of [['gateway', 'status', '--agent', 'x'], ['gateway', '--version'], ['gateway', 'status', '--image']]) {
       const o = io(noDocker);
       expect(await main(argv, o)).toBe(2);
       expect(o.stderr).toMatch(/unknown option --(agent|version)|--image needs a value/);
+      expect(o.stdout).toBe('');
+    }
+  });
+  it('the release options belong to deploy, deploys, rollback and update --via only: elsewhere refused as before (exit 2)', async () => {
+    for (const [argv, flag] of [
+      [['gateway', 'update', 'x', '--to', '0.2.2'], 'to'], [['gateway', 'update', '--env', 'prod'], 'env'], [['gateway', 'update', '--watch'], 'watch'],
+      [['gateway', 'status', '--env', 'prod'], 'env'], [['gateway', 'status', '--via', 'github'], 'via'], [['gateway', 'logs', '--watch'], 'watch'],
+      [['gateway', 'install', '--override'], 'override'], [['gateway', 'start', '--reason', 'x'], 'reason'], [['gateway', 'deploys', '--to', '1'], 'to'],
+      [['gateway', 'rollback', 'x', '--override'], 'override'], [['gateway', '--env', 'prod'], 'env'],
+    ] as const) {
+      const o = io(noDocker);
+      expect(await main([...argv], o)).toBe(2);
+      expect(o.stderr).toContain(`unknown option --${flag}`);
       expect(o.stdout).toBe('');
     }
   });
@@ -701,5 +715,230 @@ describe('aka gateway on the normal command path', () => {
     const o = io(noDocker);
     expect(await gateway(['stop'], o)).toBe(1);
     expect(o.stderr).toMatch(/Docker isn't installed/);
+  });
+});
+
+// The console's Add a gateway from the CLI: the code and the command for the gateway's machine, never Docker here.
+describe('aka gateway add', () => {
+  const offer = (connectors: unknown[] = []) => ({ json: { available: true, max: 10, install: OFFER, can: ALLOWED, connectors } });
+
+  it('asks the pairing route and prints the server\'s command; no Docker call, no hostname or profile file from here', async () => {
+    signIn();
+    routes['GET /api/connector'] = () => offer();
+    routes['POST /api/connector/pairing'] = (body) => ({ json: { ...pairRoute('acme.A1')(body).json, docker: 'docker run --rm … > agentkube-seccomp.json\ndocker run -d … acme.A1' } });
+    const d = fakeDocker();
+    const t = io(d.docker);
+    expect(await main(['gateway', 'add', '--image', 'standard', '--port', '18003'], t)).toBe(0);
+    expect(d.calls).toEqual([]);
+    expect(seen.find((s) => s.key === 'POST /api/connector/pairing')!.body).toEqual({ image: 'standard', url: new URL(base).origin, name: 'agentkubeapp-gateway', volume: 'agentkubeapp-gateway', port: 18003 });
+    expect(t.stdout).toContain("Run this on the gateway's machine.");
+    expect(t.stdout).toContain('    docker run --rm … > agentkube-seccomp.json\n    docker run -d … acme.A1');
+    expect(t.stdout).toContain('Port on this machine: 18003 · app previews at http://localhost:18003');
+    expect(existsSync(path.join(home, 'gateway', 'gateway.json'))).toBe(false);
+  });
+
+  it('without the server\'s text: its argv (profile first when sealed); an older server: the CLI\'s own docker run with the port', async () => {
+    signIn();
+    routes['GET /api/connector'] = () => offer();
+    routes['POST /api/connector/pairing'] = (body) => {
+      const b = body as PairBody;
+      return { json: { code: 'acme.A2', expiresAt: now(), install: { args: serverRun(b, 'acme.A2'), again: serverRun(b), prepare: ['run', '--rm', '--entrypoint', 'cat', REFS.dev, '/usr/share/agentkubeapp/seccomp.json'], seccompFile: 'agentkube-seccomp.json' } } };
+    };
+    const t = io(fakeDocker().docker);
+    expect(await main(['gateway', 'add', '--image', 'dev', '--sandbox'], t)).toBe(0);
+    expect(t.stdout).toContain(`docker run --rm --entrypoint cat ${REFS.dev} /usr/share/agentkubeapp/seccomp.json > agentkube-seccomp.json\n    docker run -d --name agentkubeapp-gateway`);
+    expect(t.stdout).toContain('-e AGENTKUBEAPP_PAIR=acme.A2');
+
+    routes['POST /api/connector/pairing'] = () => ({ json: { code: 'acme.A3', expiresAt: now() } });
+    const old = io(fakeDocker().docker);
+    expect(await main(['gateway', 'add', '--image', 'slim', '--port', '18004'], old)).toBe(0);
+    expect(old.stdout).toContain('-e AGENTKUBEAPP_PAIR=acme.A3 -p 127.0.0.1:18004:8800 -e AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:18004 -v agentkubeapp-gateway:/data agentkubeapp/gateway:slim');
+  });
+
+  it('--json is the server\'s answer plus the command; the rule and a bad port are refused before any code', async () => {
+    signIn();
+    routes['GET /api/connector'] = () => offer();
+    routes['POST /api/connector/pairing'] = (body) => ({ json: { ...pairRoute('acme.A4')(body).json, docker: 'docker run … acme.A4' } });
+    const j = io(fakeDocker().docker);
+    expect(await main(['gateway', 'add', '--image', 'standard', '--json'], j)).toBe(0);
+    expect(JSON.parse(j.stdout)).toMatchObject({ code: 'acme.A4', command: 'docker run … acme.A4' });
+    // --json asks nothing: the default image (dev), sealed
+    seen = [];
+    const q = io(fakeDocker().docker);
+    expect(await main(['gateway', 'add', '--json'], q)).toBe(0);
+    expect(JSON.parse(q.stdout)).toMatchObject({ code: 'acme.A4' });
+    expect(seen.find((s) => s.key === 'POST /api/connector/pairing')!.body).toMatchObject({ image: 'dev', sandbox: true });
+
+    seen = [];
+    const bad = io(fakeDocker().docker);
+    expect(await main(['gateway', 'add', '--port', '80'], bad)).toBe(2);
+    expect(bad.stderr).toContain('--port: The port is a whole number from 1024 to 65535.');
+    expect(seen).toEqual([]);
+    expect(await main(['gateway', 'add', '--image-tag', 'x'], io(fakeDocker().docker))).toBe(2);
+
+    routes['GET /api/connector'] = () => ({ json: { available: true, max: 1, install: OFFER, can: VIEWER, connectors: [] } });
+    const v = io(fakeDocker().docker);
+    expect(await main(['gateway', 'add', '--image', 'standard'], v)).toBe(1);
+    expect(v.stderr).toContain('Pair a gateway · needs write on Deploy (you are Viewer)');
+    expect(seen.map((s) => s.key)).toEqual(['GET /api/connector']);
+  });
+
+  it('install --port sends the port and runs the server\'s command with it; update starts it again with the same port', async () => {
+    signIn();
+    let paired = false;
+    routes['GET /api/connector'] = () => ({ json: { available: true, max: 10, install: OFFER, can: ALLOWED, connectors: paired ? [gw()] : [] } });
+    routes['POST /api/connector/pairing'] = (body) => {
+      const b = body as PairBody & { port?: number };
+      const pre = ['-p', `127.0.0.1:${b.port ?? 8800}:8800`, '-e', `AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:${b.port ?? 8800}`];
+      const run = (code?: string) => { const a = serverRun(b, code); a.splice(a.indexOf('-v'), 0, ...pre); return a; };
+      return { json: { code: 'acme.P1', expiresAt: now(), install: { args: run('acme.P1'), again: run() } } };
+    };
+    const d = fakeDocker({ 'run -d': () => { paired = true; return { code: 0, out: 'cid', err: '' }; } });
+    expect(await main(['gateway', 'install', '--image', 'slim', '--port', '18005'], io(d.docker))).toBe(0);
+    expect(seen.find((s) => s.key === 'POST /api/connector/pairing')!.body).toMatchObject({ image: 'slim', port: 18005 });
+    expect(d.calls.find((a) => a[0] === 'run' && a[1] === '-d')!.join(' ')).toContain('-p 127.0.0.1:18005:8800 -e AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:18005');
+    const u = fakeDocker();
+    expect(await main(['gateway', 'update'], io(u.docker))).toBe(0);
+    expect(u.calls.find((a) => a[0] === 'run' && a[1] === '-d')!.join(' ')).toContain('-p 127.0.0.1:18005:8800');
+    // the CLI's own docker run (an older server) carries the saved port too
+    expect(runArgs({ name: 'g', volume: 'v', image: 'slim', ref: REFS.slim, url: 'https://agentkube.app', port: 18005 }).join(' ')).toContain('-p 127.0.0.1:18005:8800');
+  });
+
+  // TP11: the server builds the target's commands (spec cloudTargetCommands); the CLI prints them and saves them with --out
+  const cloudRoute = (code: string) => (body: unknown) => {
+    const b = body as PairBody & { target: 'aci' | 'cloudrun' };
+    return { json: { code, expiresAt: now(), image: b.image, ...cloudTargetCommands({ target: b.target, image: (b.image ?? 'standard') as 'standard', version: '0.2.1', url: b.url ?? 'https://agentkube.app', name: b.name, volume: b.volume }) } };
+  };
+
+  it('--target aci: sends the target (no sandbox field), asks no sandbox question, prints the code once, the commands, the update, the notes and the guide', async () => {
+    signIn();
+    routes['GET /api/connector'] = () => offer();
+    routes['POST /api/connector/pairing'] = cloudRoute('acme.T1');
+    const d = fakeDocker();
+    const t = io(d.docker);
+    expect(await main(['gateway', 'add', '--target', 'aci', '--image', 'dev'], t)).toBe(0);
+    expect(d.calls).toEqual([]);
+    expect(seen.find((s) => s.key === 'POST /api/connector/pairing')!.body).toEqual({ image: 'dev', target: 'aci', url: new URL(base).origin, name: 'agentkubeapp-gateway', volume: 'agentkubeapp-gateway' });
+    expect(t.stdout).not.toContain('Seccomp sandbox?');
+    expect(t.stdout).toContain('Standard + app development · Azure Container Instances\n');
+    expect(t.stdout).toContain('  Pairing code: acme.T1 (paste it when the commands ask');
+    expect(t.stdout.split('acme.T1')).toHaveLength(2);
+    expect(t.stdout).toContain('  Run these with the Azure CLI, signed in to your subscription.');
+    expect(t.stdout).toContain('Run the saved script (it asks for the pairing code), or set AGENTKUBEAPP_PAIR to the code first and then paste the rest.');
+    expect(t.stdout).toContain(`    [ -n "\${AGENTKUBEAPP_PAIR:-}" ] || { printf 'Pairing code: '; stty -echo; read -r AGENTKUBEAPP_PAIR; stty echo; echo; }`);
+    expect(t.stdout).toContain(`    az container create --resource-group '<resource-group>' --name agentkubeapp-gateway --image agentkubeapp/gateway:0.2.1-dev `);
+    expect(t.stdout).toContain('--secure-environment-variables "AGENTKUBEAPP_PAIR=${AGENTKUBEAPP_PAIR:?set AGENTKUBEAPP_PAIR to the pairing code}"');
+    expect(t.stdout).toContain('  To update it later (the same name and storage, a new image; no new code):\n    az container show');
+    expect(t.stdout).toContain('Azure Files: Microsoft documents that an Azure Files mount needs the container to run as root.');
+    expect(t.stdout).toContain('Keep /data');
+    expect(t.stdout).toContain('Step-by-step guide: docs/guides/azure-container-instances.md');
+    expect(t.stdout).not.toContain('docker run');
+  });
+
+  it('--target cloudrun --out <dir>: saves owner-only scripts without the code (an existing looser file too); --json keeps the code only in `code`', async () => {
+    signIn();
+    routes['GET /api/connector'] = () => offer();
+    routes['POST /api/connector/pairing'] = cloudRoute('acme.T2');
+    const dir = path.join(home, 'out');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'gateway-cloudrun.sh'), 'old', { mode: 0o644 });
+    const t = io(fakeDocker().docker);
+    expect(await main(['gateway', 'add', '--target', 'cloudrun', '--image', 'standard', '--out', dir], t)).toBe(0);
+    expect(t.stdout).toContain(`gcloud run worker-pools deploy agentkubeapp-gateway --region '<region>' --image docker.io/agentkubeapp/gateway:0.2.1 `);
+    expect(t.stdout).toContain(`Saved ${path.join(dir, 'gateway-cloudrun.sh')}`);
+    const script = readFileSync(path.join(dir, 'gateway-cloudrun.sh'), 'utf8');
+    expect(script).toContain(`printf '%s' "$AGENTKUBEAPP_PAIR" | gcloud secrets versions add agentkubeapp-gateway-pair`);
+    expect(script).not.toContain('acme.T2');
+    for (const f of ['gateway-cloudrun.sh', 'gateway-cloudrun-update.sh']) expect(statSync(path.join(dir, f)).mode & 0o777).toBe(0o700);
+    expect(readFileSync(path.join(dir, 'gateway-cloudrun-update.sh'), 'utf8')).toContain(`gcloud run worker-pools deploy agentkubeapp-gateway --region '<region>' --image 'docker.io/agentkubeapp/gateway:<version>'`);
+    const j = io(fakeDocker().docker);
+    const out2 = path.join(home, 'out2');
+    expect(await main(['gateway', 'add', '--target', 'cloudrun', '--json', '--out', out2], j)).toBe(0);
+    const answer = JSON.parse(j.stdout) as Record<string, unknown>;
+    expect(answer).toMatchObject({ code: 'acme.T2', target: 'cloudrun', saved: [path.join(out2, 'gateway-cloudrun.sh'), path.join(out2, 'gateway-cloudrun-update.sh')] });
+    expect(JSON.stringify({ ...answer, code: undefined })).not.toContain('acme.T2');
+    expect(statSync(out2).mode & 0o777).toBe(0o700);
+  });
+
+  it('a bad --target, and Docker-only flags with a cloud target, are refused before any request; an older server is not printed as the cloud\'s', async () => {
+    signIn();
+    routes['GET /api/connector'] = () => offer();
+    for (const [argv, msg] of [
+      [['--target', 'aws'], '--target is docker, aci or cloudrun'],
+      [['--target', 'aci', '--port', '18003'], '--port is for --target docker'],
+      [['--target', 'cloudrun', '--sandbox'], '--sandbox is for --target docker'],
+      [['--out', 'x'], '--out is for --target aci or cloudrun'],
+    ] as const) {
+      seen = [];
+      const b = io(fakeDocker().docker);
+      expect(await main(['gateway', 'add', ...argv], b)).toBe(2);
+      expect(b.stderr).toContain(msg);
+      expect(seen).toEqual([]);
+    }
+    routes['POST /api/connector/pairing'] = (body) => ({ json: { ...pairRoute('acme.T3')(body).json, docker: 'docker run … acme.T3' } });
+    const old = io(fakeDocker().docker);
+    expect(await main(['gateway', 'add', '--target', 'aci', '--image', 'standard'], old)).toBe(1);
+    expect(old.stderr).toContain('This server doesn’t build the commands for Azure Container Instances yet.');
+    expect(old.stdout).not.toContain('docker run');
+    // install is Docker on this machine: --target and --out are add's
+    for (const k of ['--target', '--out']) {
+      const i = io(fakeDocker().docker);
+      expect(await main(['gateway', 'install', k, 'aci'], i)).toBe(2);
+      expect(i.stderr).toContain(`${k} is for aka gateway add`);
+    }
+  });
+});
+
+// Without Docker where aka runs: the exact docker commands for the gateway's machine, and exit 1.
+describe('aka gateway logs, start, stop, update and switch without Docker here', () => {
+  const noDocker = fakeDocker({ version: { code: 127, out: '', err: 'not found' }, pull: { code: 127, out: '', err: 'not found' }, start: { code: 127, out: '', err: 'not found' }, stop: { code: 127, out: '', err: 'not found' }, logs: { code: 127, out: '', err: 'not found' }, 'run -d': { code: 127, out: '', err: 'not found' } }).docker;
+  const LINE1 = "Docker isn't installed or isn't running here. Run these on the gateway's machine:";
+
+  it('logs, start and stop print the command for the container', async () => {
+    signIn();
+    routes['GET /api/connector'] = () => ({ json: { available: true, max: 1, connectors: [] } });
+    for (const [argv, cmd] of [[['logs', '--tail', '20', '--follow'], 'docker logs --tail 20 --follow agentkubeapp-gateway'], [['start'], 'docker start agentkubeapp-gateway'], [['stop', '--name', 'gw9'], 'docker stop gw9']] as const) {
+      const t = io(noDocker);
+      expect(await main(['gateway', ...argv], t)).toBe(1);
+      expect(t.stderr).toContain(LINE1);
+      expect(t.stdout).toContain(`    ${cmd}\n`);
+    }
+  });
+
+  it('a daemon that can\'t be reached counts as no Docker', async () => {
+    signIn();
+    const t = io(fakeDocker({ stop: { code: 1, out: '', err: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' } }).docker);
+    expect(await main(['gateway', 'stop'], t)).toBe(1);
+    expect(t.stdout).toContain('    docker stop agentkubeapp-gateway');
+  });
+
+  it('update: installed here, the saved command again; nothing installed here, pull and remove with the note', async () => {
+    signIn();
+    const t = io(noDocker);
+    expect(await main(['gateway', 'update'], t)).toBe(1);
+    expect(t.stdout).toBe('    docker pull agentkubeapp/gateway:latest\n    docker rm -f agentkubeapp-gateway\n  Then start it again with the docker run command you used, without AGENTKUBEAPP_PAIR: the agentkubeapp-gateway volume keeps its pairing and data.\n');
+
+    mkdirSync(path.join(home, 'gateway'), { recursive: true });
+    writeFileSync(path.join(home, 'gateway', 'gateway.json'), JSON.stringify({ name: 'gw1', volume: 'gw1-data', image: 'standard', ref: REFS.standard, url: 'https://agentkube.app', again: ['run', '-d', '--name', 'gw1', '-v', 'gw1-data:/data', REFS.standard] }));
+    const s = io(noDocker);
+    expect(await main(['gateway', 'update'], s)).toBe(1);
+    expect(s.stdout).toContain(`    docker pull ${REFS.standard}\n    docker rm -f gw1\n    docker run -d --name gw1 -v gw1-data:/data ${REFS.standard}\n`);
+  });
+
+  it('switch of a gateway installed here: the pull, the profile, the removal and the new start, sealed as before', async () => {
+    signIn();
+    routes['GET /api/connector'] = () => ({ json: { available: true, max: 1, install: OFFER, can: ALLOWED, connectors: [gw()] } });
+    mkdirSync(path.join(home, 'gateway'), { recursive: true });
+    writeFileSync(path.join(home, 'gateway', 'gateway.json'), JSON.stringify({ name: 'gw1', volume: 'gw1-data', image: 'standard', ref: REFS.standard, url: 'https://agentkube.app', sandbox: true, port: 18003 }));
+    const t = io(noDocker);
+    expect(await main(['gateway', 'switch', 'dev', '--yes'], t)).toBe(1);
+    const file = path.join(home, 'gateway', 'seccomp.json');
+    expect(t.stderr).toContain(LINE1);
+    expect(t.stdout).toContain([
+      `    docker pull ${REFS.dev}`,
+      `    docker run --rm --entrypoint cat ${REFS.dev} /usr/share/agentkubeapp/seccomp.json > ${file}`,
+      '    docker rm -f gw1',
+      `    docker run -d --name gw1 --restart unless-stopped --security-opt seccomp=${file} -e AGENTKUBEAPP_URL=https://agentkube.app -p 127.0.0.1:18003:8800 -e AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:18003 -v gw1-data:/data ${REFS.dev}`,
+    ].join('\n'));
   });
 });

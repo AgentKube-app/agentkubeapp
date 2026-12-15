@@ -6,7 +6,7 @@ import { FIRST_WORDS, appHeader, appHeaderInfo, appStatus, main, refreshesHeader
 import { opensChatApp } from './grammar.js';
 import { lineReader } from './lines.js';
 import { defaultModel } from './chat/model.js';
-import { makeUi, queryBackground, runApp } from './ui/index.js';
+import { PUT_BACK, makeUi, queryBackground, runApp } from './ui/index.js';
 
 function openBrowser(url: string): void {
   const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
@@ -29,7 +29,7 @@ const chatInApp = opensChatApp(argv, FIRST_WORDS);
 if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.plain) {
   // The app: raw keys from the terminal, the screen drawn by runApp. The terminal is restored however it ends.
   let restoreNeeded = true;
-  const putBack = () => { if (restoreNeeded) { restoreNeeded = false; process.stdout.write('\x1b[?2004l\x1b[r\x1b[0m\x1b[?25h\x1b[?1049l'); try { process.stdin.setRawMode?.(false); } catch { /* gone */ } } };
+  const putBack = () => { if (restoreNeeded) { restoreNeeded = false; process.stdout.write(PUT_BACK); try { process.stdin.setRawMode?.(false); } catch { /* gone */ } } };
   process.on('exit', putBack);
   const sigCodes = { SIGINT: 2, SIGTERM: 15, SIGHUP: 1 } as const;
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { putBack(); process.exit(128 + sigCodes[sig]); });

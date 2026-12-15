@@ -1,16 +1,19 @@
-// The `aka` app (cli-look-and-feel.md §4.1): the brand header pinned at the top, command results scrolling underneath in
-// an ANSI scroll region, the input line `›` between two rules and the status bar at the bottom. Commands are typed
+// The `aka` app (cli-look-and-feel.md §4.1): the brand header pinned at the top, command results scrolling underneath
+// (kept, so PageUp/PageDown and the mouse wheel scroll back through them; ↑ ↓ stay the lines sent before), the input line `›` between two rules and the status bar at the bottom. Commands are typed
 // without `aka`; each one runs through the CLI's command handlers. Ctrl-C clears the input or stops a running turn,
 // Ctrl-D (on an empty line) and /exit leave. The terminal is put back as it was on the way out, errors included.
-// A line starting with `/` opens the slash menu in place of the status bar (the commands of `aka help`, or a chat's own
+// A line starting with `/` opens the slash menu in place of the status bar (every command of the registry, or a chat's own
 // list); Tab completes the command words as the shell completion does.
 import { emitKeypressEvents } from 'node:readline';
+import { PassThrough } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { words as wordText } from '@agentkubeapp/core';
 import { NOT_AVAILABLE, slashItems } from '../commands.js';
 import { completeWords, liveLookup } from '../commands/completion.js';
 import { SYM, padEnd, rule, stripAnsi, truncate, visibleWidth } from './box.js';
 import type { Ui } from './ui.js';
 import { wrapLine } from './wrap.js';
+import { MOUSE_OFF, MOUSE_ON, Scrollback, WHEEL_ROWS, mouseFilter, type MouseEvent } from './scrollback.js';
 
 /** One row of the slash menu: the words typed (with their `/`), the rest of the form as help shows it, what it does. */
 export interface SlashItem {
@@ -77,7 +80,7 @@ export interface AppOptions {
   refreshAfter?: (words: string[]) => boolean;
   /** A command to run as soon as the app opens (`aka agent <name> chat` from the shell); `leave` closes the app after it. */
   start?: { words: string[]; leave: boolean };
-  /** The slash menu's commands; default the registry's, as `aka help` lists them (slashItems). */
+  /** The slash menu's commands; default every command of the registry, in `aka help`'s order (slashItems). */
   commands?: SlashItem[];
   /** Tab: the candidates for the last word (the one being typed; '' for a new one); default the shell completion's
    *  (completeWords with the live agent and project names). */
@@ -99,6 +102,35 @@ export function splitLine(line: string): string[] {
   return words;
 }
 
+/** Every terminal mode the app turns on, turned off again: mouse reporting, bracketed paste, the whole screen scrolling,
+ *  colours, the cursor shown, then out of the alternate screen. */
+export const PUT_BACK = `${MOUSE_OFF}\x1b[?2004l\x1b[r\x1b[0m\x1b[?25h\x1b[?1049l`;
+
+/** The status bar: its text on the left, how to scroll on the right when both fit; else the text alone, cut to the width. */
+export function statusBar(text: string, hint: string, cols: number): string {
+  const room = cols - 1;
+  if (visibleWidth(text) + 2 + visibleWidth(hint) <= room) return padEnd(text, room - visibleWidth(hint)) + hint;
+  return truncate(text, room);
+}
+
+type WordKey = Parameters<typeof wordText>[0];
+/** The /shortcuts list: scrolling, the input line's keys, the Mac notes. */
+export function shortcutsText(ui: Ui, cols: number): string {
+  const w = (k: WordKey) => wordText(k, 'cli');
+  const row = (keys: string, k: WordKey) => `  ${padEnd(keys, 20)}${wrapLine(w(k), Math.max(20, cols - 23)).split('\n').map((l) => ui.grey(l)).join(`\n${' '.repeat(22)}`)}`;
+  const note = (k: WordKey) => `  ${wrapLine(w(k), Math.max(20, cols - 3)).replace(/\n/g, '\n  ')}`;
+  return [
+    ui.blue(w('cliKeys.title')), '',
+    ui.white(w('cliKeys.scroll')),
+    row('mouse wheel', 'cliKeys.wheel'), row('PgUp / PgDn', 'cliKeys.page'), row('End', 'cliKeys.end'), note('cliKeys.newLines'), '',
+    ui.white(w('cliKeys.input')),
+    row('↑ / ↓', 'cliKeys.history'), row('← → Home End', 'cliKeys.move'), row('Tab', 'cliKeys.tab'), row('/', 'cliKeys.slash'),
+    row('Ctrl-U', 'cliKeys.clear'), row('Ctrl-C', 'cliKeys.stop'), row('Ctrl-D · /exit', 'cliKeys.leave'), '',
+    ui.white(w('cliKeys.mac')),
+    note('cliKeys.macFn'), note('cliKeys.macTerminal'), note('cliKeys.macIterm'), note('cliKeys.select'),
+  ].join('\n') + '\n';
+}
+
 /** The rules and the input line; the status lines come under them. */
 const INPUT_ROWS = 3;
 
@@ -110,6 +142,9 @@ export function runApp(o: AppOptions): Promise<number> {
 
   let headerLines: string[] = [];
   let top = 1; let bottom = 1;
+  /** Everything written in the results area, so it can be scrolled back; `frame` is what the area shows now. */
+  const sb = new Scrollback();
+  let frame: string[] = [];
   let buf: string[] = []; let cur = 0;
   let running = false;
   let asking: ((l: string | null) => void) | null = null;
@@ -126,7 +161,7 @@ export function runApp(o: AppOptions): Promise<number> {
   let chatItems: SlashItem[] | null = null;
   /** The line the menu was closed on with Esc (or a paste): it stays closed until the line changes. */
   let dismissed: string | null = null;
-  /** the lines sent in this session (commands and chat messages), for ↑ and ↓; `hpos` is where ↑/↓ stand
+  /** The lines sent in this session (commands and chat messages), for ↑ and ↓; `hpos` is where ↑/↓ stand
    *  (hist.length: the line being typed, kept in `draft`). */
   const hist: string[] = []; let hpos = 0; let draft = '';
   const remember = (line: string) => { if (line.trim() && hist[hist.length - 1] !== line) hist.push(line); hpos = hist.length; draft = ''; };
@@ -136,7 +171,8 @@ export function runApp(o: AppOptions): Promise<number> {
   const menuMax = () => Math.max(1, Math.min(MENU_ROWS, size().rows - headerLines.length - INPUT_ROWS - 4));
   const menuRows = () => { const n = menu!.matches.length; const max = menuMax(); return n ? Math.min(max, n) + (n > max ? 1 : 0) : 1; };
   const bottomRows = () => INPUT_ROWS + (menu ? menuRows() : statusLines?.length ?? 1);
-  let picking: { count: number; render: (i: number, sel: boolean) => string; sel: number; done: (i: number | null) => void } | null = null;
+  /** A pick list while it is open; `first` is the kept line its first row is on. */
+  let picking: { count: number; render: (i: number, sel: boolean) => string; sel: number; first: number; done: (i: number | null) => void } | null = null;
   /** Where the last question's prompt ends, so its answer is wrapped from there. */
   let promptCol = 0;
   /** 2-1b (P7): inside a bracketed paste, Enter is a line break of the pasted text, not the end of the answer. */
@@ -164,7 +200,7 @@ export function runApp(o: AppOptions): Promise<number> {
     const start = Math.max(0, cur - room + 1);
     // 2-1b (P7): a pasted line break shows as ⏎ on the one input line
     const shown = buf.slice(start, start + room).join('').replace(/\n/g, '⏎');
-    const status = menu ? menuLines(cols) : statusLines ?? [ui.grey(truncate(o.status(), cols - 1))];
+    const status = menu ? menuLines(cols) : statusLines ?? [ui.grey(statusBar(o.status(), wordText('cliMenu.scrollHint', 'cli'), cols))];
     const input = rows - status.length - 1;
     out(`\x1b[${input - 1};1H\x1b[2K${ui.blue(rule(cols))}`);
     out(`\x1b[${input};1H\x1b[2K${ui.blue(SYM.prompt)} ${shown}`);
@@ -172,40 +208,60 @@ export function runApp(o: AppOptions): Promise<number> {
     status.forEach((l, i) => out(`\x1b[${input + 2 + i};1H\x1b[2K${visibleWidth(l) < cols ? l : ui.grey(truncate(stripAnsi(l), cols - 1))}`));
     out(`\x1b[${input};${3 + cur - start}H`);
   };
+  /** The results area drawn from the kept output: the rows that changed since the last frame; while scrolled up with
+   *  new output below, its last row is the "↓ N new lines" marker. */
+  const drawOutput = () => {
+    const { cols } = size();
+    const h = Math.max(1, bottom - top + 1);
+    const shown = sb.view(cols, h);
+    while (shown.length < h) shown.push('');
+    if (sb.unseen) shown[h - 1] = ui.blue(`  ${sb.unseen === 1 ? wordText('cliMenu.newLine', 'cli') : wordText('cliMenu.newLines', 'cli', { n: sb.unseen })}`);
+    let s = '';
+    shown.forEach((r, i) => { if (frame[i] !== r) s += `\x1b[${top + i};1H\x1b[2K${r}\x1b[0m`; });
+    frame = shown;
+    if (s) out(s);
+  };
   /** Text into the results area, where the last output stopped. */
   const write = (text: string) => {
     if (closed || !text) return;
-    out(`\x1b8${text.replace(/\r?\n/g, '\r\n')}\x1b7`);
+    sb.write(text);
+    drawOutput();
     drawBottom();
   };
+  /** Scrolls the results up (rows > 0) or down; at the bottom they follow the live output again. */
+  const scrollBy = (rows: number) => {
+    if (closed) return;
+    sb.scroll(rows, size().cols, Math.max(1, bottom - top + 1));
+    drawOutput();
+    drawBottom();
+  };
+  const onMouse = (e: MouseEvent) => { if (e === 'wheel-up') scrollBy(WHEEL_ROWS); else if (e === 'wheel-down') scrollBy(-WHEEL_ROWS); };
   const drawHeader = () => headerLines.forEach((l, i) => out(`\x1b[${i + 1};1H\x1b[2K${l}`));
-  /** Header, scroll region, bottom. `fresh` clears the screen and starts the results under the header. */
-  const layout = async (fresh: boolean) => {
+  /** Header, results, bottom, all drawn again (on opening, a resize, a new header): the results wrap to the width. */
+  const layout = async () => {
     const { cols, rows } = size();
     let lines = await o.header(cols);
     // A short terminal keeps room for results: the one-line header.
     if (rows - lines.length - bottomRows() < 6) lines = await o.header(0);
-    const changed = lines.length !== headerLines.length;
+    if (closed) return;
     headerLines = lines.map((l) => (visibleWidth(l) > cols ? truncate(l, cols) : l));
-    if (fresh) out('\x1b[2J');
+    out('\x1b[2J');
     drawHeader();
-    if (fresh || changed) {
-      top = headerLines.length + 1; bottom = Math.max(top, rows - bottomRows());
-      for (let r = bottom + 1; r <= rows; r++) out(`\x1b[${r};1H\x1b[2K`);
-      out(`\x1b[${top};${bottom}r`);
-      out(`\x1b[${fresh ? top : bottom};1H\x1b7`);
-    }
+    top = headerLines.length + 1; bottom = Math.max(top, rows - bottomRows());
+    frame = [];
+    drawOutput();
     drawBottom();
   };
 
   const restore = () => {
     if (closed) return;
     closed = true;
-    term.input.off?.('keypress', onKeyGuarded as never);
+    keys.off('keypress', onKeyGuarded as never);
+    term.input.off?.('data', onData as never);
     term.output.off?.('resize', onResize);
-    // Back to the whole screen, the cursor after the last result, the input area cleared, bracketed paste off,
-    // then out of the alternate screen: the shell comes back as it was before the app opened.
-    out('\x1b[?2004l\x1b[r\x1b8\x1b[J\x1b[0m\x1b[?25h\x1b[?1049l');
+    // Mouse reporting and bracketed paste off, the whole screen, the cursor shown, then out of the alternate screen:
+    // the shell comes back as it was before the app opened.
+    out(PUT_BACK);
     try { term.input.setRawMode?.(false); } catch { /* not a terminal any more */ }
     (term.input as { pause?: () => void }).pause?.();
   };
@@ -214,14 +270,14 @@ export function runApp(o: AppOptions): Promise<number> {
   /** The rows under the input changed (status lines, the menu): the results area grows or shrinks; what was last written
    *  stays above the input line. */
   const reflow = (before: number) => {
-    const k = bottomRows() - before;
-    const { rows } = size();
-    const nextBottom = Math.max(top, rows - bottomRows());
-    if (k > 0) {
-      // Scroll the results up by k inside the old region, so the last lines are not under the new status rows.
-      out(`\x1b8${'\n'.repeat(k)}\x1b[${k}A\x1b7`);
-    } else if (k < 0) for (let r = bottom + 1; r <= nextBottom; r++) out(`\x1b[${r};1H\x1b[2K`);
-    if (k !== 0) { bottom = nextBottom; out(`\x1b[${top};${bottom}r`); }
+    if (bottomRows() !== before) {
+      const { rows } = size();
+      const nextBottom = Math.max(top, rows - bottomRows());
+      // the results area grows or shrinks; it is drawn again from the kept output, the last lines above the input line
+      for (let r = nextBottom + 1; r <= bottom; r++) out(`\x1b[${r};1H\x1b[2K`);
+      bottom = nextBottom; frame = [];
+      drawOutput();
+    }
     drawBottom();
   };
   /** New status lines (null: the status bar). */
@@ -276,9 +332,8 @@ export function runApp(o: AppOptions): Promise<number> {
   const drawPick = () => {
     if (!picking) return;
     const p = picking;
-    let text = `\x1b8\x1b[${p.count}A`;
-    for (let i = 0; i < p.count; i++) text += `\r\x1b[2K${p.render(i, i === p.sel)}\n`;
-    out(`${text}\x1b7`);
+    for (let i = 0; i < p.count; i++) sb.replace(p.first + i, p.render(i, i === p.sel));
+    drawOutput();
     drawBottom();
   };
 
@@ -299,7 +354,8 @@ export function runApp(o: AppOptions): Promise<number> {
       let text = '';
       for (let i = 0; i < count; i++) text += `${render(i, i === initial)}\n`;
       write(text);
-      return new Promise((res) => { picking = { count, render, sel: Math.min(Math.max(0, initial), count - 1), done: (i) => { picking = null; res(i); } }; syncMenu(); });
+      const first = sb.cursorLine() - count;
+      return new Promise((res) => { picking = { count, render, sel: Math.min(Math.max(0, initial), count - 1), first, done: (i) => { picking = null; res(i); } }; syncMenu(); });
     },
     setCommands: (list) => { if (closed) return; chatItems = list && list.length ? list : null; syncMenu(); },
   };
@@ -308,6 +364,8 @@ export function runApp(o: AppOptions): Promise<number> {
     write(`${ui.blue(SYM.prompt)} ${wrapLine(line, size().cols, 2)}\n`);
     const t = line.trim();
     if (t === '/exit') { leave(0); return; }
+    // /shortcuts: how to scroll, the input line's keys and the Mac notes (the app's own)
+    if (t === '/shortcuts') { write(`${shortcutsText(ui, size().cols)}\n`); return; }
     // every command works with or without a leading `/` (`/agents` is `agents`); `/` alone lists them, as `/help` does.
     // An unknown word is answered by the command line itself ("Unknown command …"), the same as in the shell.
     let words = t === '/' || t === '/help' ? ['help'] : splitLine(t.startsWith('/') ? t.slice(1) : t);
@@ -319,7 +377,7 @@ export function runApp(o: AppOptions): Promise<number> {
     setStatus(null);
     syncMenu();
     write('\n');
-    if (o.refreshAfter?.(words)) { try { await layout(false); } catch { /* keep the old header */ } }
+    if (o.refreshAfter?.(words)) { try { await layout(); } catch { /* keep the old header */ } }
   };
 
   const onKey = (str: string | undefined, key: Key = {}) => {
@@ -329,6 +387,10 @@ export function runApp(o: AppOptions): Promise<number> {
     // a pasted line opens no menu (until it is edited)
     if (name === 'paste-end') { pasting = false; dismissed = buf.join(''); syncMenu(); return; }
     if (pasting && !picking && (name === 'return' || name === 'enter')) { buf.splice(cur, 0, '\n'); cur++; return; }
+    // the results scroll with PageUp/PageDown (a page less one row); End while scrolled up follows the live output again.
+    // ↑ ↓ stay the input's history (and move in the menu and pick lists).
+    if (name === 'pageup' || name === 'pagedown') { scrollBy((name === 'pageup' ? 1 : -1) * Math.max(1, bottom - top)); return; }
+    if (name === 'end' && sb.offset) { sb.follow(); drawOutput(); drawBottom(); return; }
     if (picking) {
       const p = picking;
       if (name === 'up') p.sel = (p.sel + p.count - 1) % p.count;
@@ -387,20 +449,32 @@ export function runApp(o: AppOptions): Promise<number> {
   function onKeyGuarded(str: string | undefined, key: Key) {
     try { onKey(str, key); } catch (e) { restore(); done(1); throw e; }
   }
-  const onResize = () => { void layout(false); };
+  const onResize = () => { void layout(); };
+  // What the terminal sends goes through the mouse filter first (the wheel scrolls the results; no mouse report reaches
+  // the input line), then becomes keys.
+  const keys = new PassThrough();
+  const decoder = new StringDecoder('utf8');
+  const filter = mouseFilter(onMouse);
+  function onData(d: Buffer | string) {
+    if (closed) return;
+    const s = filter(typeof d === 'string' ? d : decoder.write(d));
+    if (s) keys.write(s);
+  }
 
   (async () => {
-    emitKeypressEvents(term.input);
+    emitKeypressEvents(keys);
     term.input.setRawMode?.(true);
-    term.input.on('keypress', onKeyGuarded);
+    keys.on('keypress', onKeyGuarded);
+    term.input.on('data', onData);
     term.output.on?.('resize', onResize);
     // The app draws on the alternate screen, so the shell's scrollback is untouched and comes back on leaving.
-    // 2-1b (P7): bracketed paste, so a pasted agent definition arrives as one answer
-    out('\x1b[?1049h\x1b[?2004h');
+    // 2-1b (P7): bracketed paste, so a pasted agent definition arrives as one answer. Mouse reporting (the wheel, in SGR
+    // form) only while the app runs, so the wheel scrolls the results.
+    out(`\x1b[?1049h\x1b[?2004h${MOUSE_ON}`);
     (term.input as { resume?: () => void }).resume?.();
     // Ctrl-D, or the input closing (a pipe, a hang-up), leaves.
     term.input.on('end', () => leave(0));
-    await layout(true);
+    await layout();
     if (o.start) {
       const { words, leave: andLeave } = o.start;
       running = true;

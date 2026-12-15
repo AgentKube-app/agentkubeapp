@@ -4,15 +4,18 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AgentKubeApp, ApiError, configSessionStore, loadKey, type CliConfig, type Client } from '@agentkubeapp/core';
 import type { Flags, Io } from '../cli.js';
-import { padEnd, visibleWidth, type Ui } from '../ui/index.js';
+import { cliVersion, padEnd, visibleWidth, type Ui } from '../ui/index.js';
 import { wrapWords } from '../ui/layout.js';
 
 /** A usage mistake: main() prints it and exits 2. */
 export class UsageError extends Error {}
 
+/** The CLI's client tag (`cli/<version>`), sent with every call it makes. */
+export const cliClient = () => `cli/${cliVersion()}`;
+
 /** The CLI's one way to make the SDK: the saved token, this machine's signing key and the config folder's session. */
 export function cliSdk(o: { dir: string; base: string; cfg: CliConfig; project?: string; fetch?: typeof fetch; org?: string }): AgentKubeApp {
-  return new AgentKubeApp({ channel: 'cli', base: o.base, token: o.cfg.token, privateKey: loadKey(o.dir), project: o.project, fetch: o.fetch, session: configSessionStore(o.dir), org: o.org });
+  return new AgentKubeApp({ channel: 'cli', base: o.base, token: o.cfg.token, privateKey: loadKey(o.dir), project: o.project, fetch: o.fetch, session: configSessionStore(o.dir), org: o.org, client: cliClient() });
 }
 
 export interface Ctx {

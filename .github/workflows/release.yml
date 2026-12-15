@@ -10,7 +10,8 @@
 #   gateway  agentkubeapp/gateway: <v> and latest (standard), <v>-dev and dev, <v>-slim and slim; amd64 and arm64;
 #            the same build also to ghcr.io/agentkube-app/gateway (GitHub Container Registry), so both have one digest
 #   cli      agentkubeapp/cli and ghcr.io/agentkube-app/cli: <v> and latest; amd64 and arm64 (after npm)
-#   github-release  the v<v> release page and tag on the released commit, with the four npm tarballs as npm serves them
+#   github-release  the v<v> release page and tag on the released commit, with the four npm tarballs as npm serves them;
+#            release-notes/<v>.md, when it exists, at the top of its notes
 #   verify   the registries answer with <v>, a clean global install runs, every image starts, Docker Hub and ghcr.io
 #            hold the same digest, the release has its tag and tarballs, and a vulnerability
 #            report of the published images (report mode: it does not fail the run)
@@ -326,6 +327,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      # Only the release notes folder: release-notes/<version>.md, when it exists, goes at the top of the notes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: release-notes
       - name: The npm tarballs, as published
         run: |
           mkdir -p "$RUNNER_TEMP/assets" && cd "$RUNNER_TEMP/assets"
@@ -339,6 +346,13 @@ jobs:
         run: |
           notes="$RUNNER_TEMP/notes.md"
           {
+            # What changed in this version (New features, Updates, Bug fixes), then where to get each part.
+            if [ -f "release-notes/$VERSION.md" ]; then
+              cat "release-notes/$VERSION.md"
+              echo
+              echo "---"
+              echo
+            fi
             echo "AgentKube.app open core $VERSION."
             echo
             echo "**npm**"

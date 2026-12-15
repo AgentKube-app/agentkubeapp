@@ -12,7 +12,7 @@ AgentKubeApp Platform API, version 1.0.0. The /v1 platform calls runtimes, surfa
 - The console, the `aka` CLI and the SDK use AgentKubeApp's own `/api/*` routes instead: see [API overview](api.md)
   and [SDK](sdk.md).
 
-66 operations.
+70 operations.
 
 **On this page**
 
@@ -275,6 +275,49 @@ Operation id: `get_v1_orgs_id_access_me` · Auth: [`session`](#auth-session) or 
 |---|---|---|
 | default | The service answer. | - |
 
+### `GET /v1/orgs/{id}/audit`
+
+List the organization's audit log (Owner and Admin), newest first, by filters and a cursor.
+
+Operation id: `get_v1_orgs_id_audit` · Auth: [`session`](#auth-session) or [`licence`](#auth-licence)
+
+| Parameter | In | Type | Required | Description |
+|---|---|---|---|---|
+| `id` | path | string | yes |  |
+| `from` | query | string | no |  |
+| `to` | query | string | no |  |
+| `actor` | query | string | no |  |
+| `action` | query | string | no |  |
+| `gateway` | query | string | no |  |
+| `project` | query | string | no |  |
+| `cursor` | query | string | no |  |
+| `limit` | query | string | no |  |
+
+| Response | Description | Body |
+|---|---|---|
+| default | The service answer. | - |
+
+### `GET /v1/orgs/{id}/audit/export`
+
+Export the organization's audit log to Excel (.xlsx; Owner and Admin), with the list's filters.
+
+Operation id: `get_v1_orgs_id_audit_export` · Auth: [`session`](#auth-session) or [`licence`](#auth-licence)
+
+| Parameter | In | Type | Required | Description |
+|---|---|---|---|---|
+| `id` | path | string | yes |  |
+| `format` | query | string | no |  |
+| `from` | query | string | no |  |
+| `to` | query | string | no |  |
+| `actor` | query | string | no |  |
+| `action` | query | string | no |  |
+| `gateway` | query | string | no |  |
+| `project` | query | string | no |  |
+
+| Response | Description | Body |
+|---|---|---|
+| default | The service answer. | - |
+
 ### `GET /v1/orgs/{id}/roles`
 
 Get the roles and permissions table.
@@ -359,6 +402,20 @@ Operation id: `get_v1_orgs_id_groups` · Auth: [`session`](#auth-session) or [`l
 Create a group.
 
 Operation id: `post_v1_orgs_id_groups` · Auth: [`session`](#auth-session) or [`licence`](#auth-licence)
+
+| Parameter | In | Type | Required | Description |
+|---|---|---|---|---|
+| `id` | path | string | yes |  |
+
+| Response | Description | Body |
+|---|---|---|
+| default | The service answer. | - |
+
+### `POST /v1/orgs/{id}/groups/sync`
+
+Sync the groups linked to a directory group.
+
+Operation id: `post_v1_orgs_id_groups_sync` · Auth: [`session`](#auth-session) or [`licence`](#auth-licence)
 
 | Parameter | In | Type | Required | Description |
 |---|---|---|---|---|
@@ -537,6 +594,21 @@ Operation id: `put_v1_orgs_id_environments_name` · Auth: [`session`](#auth-sess
 Delete an environment.
 
 Operation id: `delete_v1_orgs_id_environments_name` · Auth: [`session`](#auth-session) or [`licence`](#auth-licence)
+
+| Parameter | In | Type | Required | Description |
+|---|---|---|---|---|
+| `id` | path | string | yes |  |
+| `name` | path | string | yes |  |
+
+| Response | Description | Body |
+|---|---|---|
+| default | The service answer. | - |
+
+### `PUT /v1/orgs/{id}/environments/{name}/protected`
+
+Turn an environment's Protected switch on (Owner or Admin) or off (Owner).
+
+Operation id: `put_v1_orgs_id_environments_name_protected` · Auth: [`session`](#auth-session) or [`licence`](#auth-licence)
 
 | Parameter | In | Type | Required | Description |
 |---|---|---|---|---|

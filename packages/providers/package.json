@@ -42,7 +42,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@agentkubeapp/spec": "^0.2.1",
+    "@agentkubeapp/spec": "^0.3.0",
     "yaml": "^2.5.0"
   },
   "devDependencies": {

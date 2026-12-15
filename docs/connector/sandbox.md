@@ -1,17 +1,33 @@
 # The conversation sandbox: isolation modes and how to run the gateway sealed
 
 Every conversation's tool runs happen in a sandbox of their own inside the gateway container (`agentkubeapp/gateway`,
-the standard and dev tags; the slim tag has no sandbox). **Settings** › **Engine and gateway** shows which mode each
+the standard and dev tags; the slim tag has no sandbox). **Settings** › **Execution & Gateway** shows which mode each
 gateway is in: **Sealed**, or **Weaker isolation: this host does not allow sandboxes**. `aka gateway status` shows it too.
 
 | Mode | When | What a tool run gets |
 |---|---|---|
 | **Sealed** | the container may create user namespaces: run it with AgentKubeApp's seccomp profile (below) | bubblewrap with every namespace of its own: only its own conversation's folder, its packages read-only and the system's read-only folders; no network except the gateway's proxy to the tool's listed hosts; runs as the `tools` user (1002), never as the gateway |
+| **Sealed, user namespace** | the helper that switches users (`akc-drop`) cannot work, because the container runs with `no-new-privileges` (Cloud Run always does) or with every capability dropped (`--cap-drop ALL`), but the container may create user namespaces (our seccomp profile) | the same bubblewrap sandbox, started by the gateway itself: user 1002 **inside its own user namespace**; on the host it is still the gateway's user id, but nothing of the gateway's is mounted in (`/data` is not there) and it has no rights over the gateway's processes (another user namespace); the same network rules (only the gateway's proxy) |
 | **Weak** | Docker's default seccomp profile, or a host that blocks user namespaces | no namespaces; each open sandbox runs as **a user of its own** (20000–20999), and its conversation's folder is open to that user alone; the same limits and the same proxy settings |
+| **Refused** | `akc-drop` cannot work **and** the host blocks user namespaces (for example `no-new-privileges` with Docker's default seccomp) | no tool runs at all: each one fails with `tools cannot run: …` and the reason. The gateway never falls back to running tools as itself, unless you opt in (below) |
+| **Same user (opt-in)** | as Refused, with **`AGENTKUBEAPP_SANDBOX_SAME_UID=1`** | tools run as the gateway's own user: **they can read everything it can, its keys and `/data/.env` included**. Only where every tool is trusted |
 
-What weak mode still protects: tool code never runs as the gateway's user, so it cannot read the gateway's keys,
-`/data/.env` or the gateway's process; another conversation's folder is closed to it, whether or not that
+The console and `aka gateway status` show Sealed for both sealed rows, and **weak** for the last three; the gateway's log
+says which one and why (see [Checking it](#checking-it)), and in the Refused mode every tool run says why too.
+
+Two limits of the last modes:
+- **.NET tools are refused in the sealed user-namespace mode.** A .NET tool's sandbox has to share the container's
+  process namespace, which is safe only as a user of its own, and only `akc-drop` can switch to one; the run fails with
+  a message that says so. Run the gateway where `akc-drop` works (privilege escalation allowed) for .NET tools.
+- **Same user mode shares the 256-process limit with the gateway's user.** Each call's limit of 256 processes counts
+  every process and thread of the gateway's user id on that host (other containers running as user 1001 included), so
+  a busy host can make tool runs fail with `Cannot fork`.
+
+What weak mode still protects: tool code never runs as the gateway's user, so it cannot read the gateway's identity
+files, the `/data/.env` file or the gateway's process; another conversation's folder is closed to it, whether or not that
 conversation's sandbox is open; files it leaves in `/tmp` are its own; package folders are read-only.
+In every mode a command tool's process gets the gateway's environment: every variable of the container and every
+value in `/data/.env`, not only the `${VAR}` names it uses (see [Keys and secrets](../guides/keys-and-secrets.md#tool-secrets)).
 What only sealed mode adds: a network of its own (in weak mode a tool can ignore the proxy settings and connect out
 directly), and a file system that shows nothing but its own folders.
 
@@ -98,14 +114,24 @@ spec:
           persistentVolumeClaim: { claimName: agentkubeapp-gateway }
 ```
 
-`allowPrivilegeEscalation` must stay true (the default): the helper that switches tool runs to the tools user holds
-the setuid/setgid file capabilities, and nothing else. The pod still runs as user 1001.
+`allowPrivilegeEscalation: true` (the default) lets the helper that switches tool runs to the tools user use its
+setuid/setgid file capabilities, and nothing else. The pod still runs as user 1001. With `allowPrivilegeEscalation:
+false` the helper cannot switch users: the gateway is then sealed in a user namespace (the profile above allows them), or
+refuses tool runs where the node blocks user namespaces.
 
 ### Checking it
 
-**Settings** › **Engine and gateway** shows **Sealed**. The gateway's log says `sandbox: sealed (bubblewrap, tools user)`; weak mode
+**Settings** › **Execution & Gateway** shows **Sealed**. The gateway's log says `sandbox: sealed (bubblewrap, tools user)`; weak mode
 says `sandbox: weak (a user of its own for each conversation, no namespaces)`, with the reason bubblewrap could not
-start just before it. If the profile is in place and the gateway is still weak, the host blocks unprivileged user
+start just before it. The other modes' lines:
+
+| Log line | Mode |
+|---|---|
+| `sandbox: sealed (bubblewrap in a user namespace, uid 1002 inside; <why akc-drop cannot work>)` | Sealed, user namespace |
+| `sandbox: tools cannot run: …` then `sandbox: weak (tool runs refused: <why>)` | Refused |
+| `sandbox: weak (the gateway's own user, AGENTKUBEAPP_SANDBOX_SAME_UID=1: tools can read /data and the gateway's keys; <why>)` | Same user (opt-in) |
+
+If the profile is in place and the gateway is still weak, the host blocks unprivileged user
 namespaces: for example `user.max_user_namespaces=0`, or Ubuntu's AppArmor setting
 `kernel.apparmor_restrict_unprivileged_userns=1`. The gateway then stays in weak mode, with a user of its own for each
 conversation.
@@ -165,8 +191,32 @@ A gateway started as an arbitrary user id that is not in the group `tools` (for 
 cannot hand a conversation's folder to the tools user, so it cannot run tools as a separate user. By default every tool
 run is then refused with a message that says so (`tools cannot run: this gateway runs as user id …`). Run the image's own
 user (the default), or opt in with **`AGENTKUBEAPP_SANDBOX_SAME_UID=1`**: tools then run as the
-gateway's own user (weak, logged as `this user is not in the group tools`), which means **a tool can read everything that
+gateway's own user (weak, logged as `sandbox: weak (the gateway's own user, …)`), which means **a tool can read everything that
 user can, including the gateway's keys and secrets under `/data`**. Use it only where every tool is trusted.
+
+The same refusal and the same opt-in apply wherever the gateway cannot run tools apart from itself: `akc-drop` cannot
+switch users (`no-new-privileges`, `--cap-drop ALL`, or no helper in the image) and the host blocks user namespaces.
+With `--cap-drop ALL` the helper cannot even start (`spawn EPERM`); the refusal says so instead of the bare error. The
+opt-in never weakens a gateway that can be sealed: where user namespaces work, it is sealed whatever the variable says.
+
+## Cloud hosts (Cloud Run, Azure Container Instances)
+
+What each host gets depends on two things: whether privilege escalation is allowed (for `akc-drop`) and whether the
+container may create user namespaces (for bubblewrap).
+
+| Host | Privilege escalation | User namespaces | Mode |
+|---|---|---|---|
+| Docker, Podman, Kubernetes with our seccomp profile | allowed | allowed | Sealed |
+| The same with `no-new-privileges` / `allowPrivilegeEscalation: false`, or `--cap-drop ALL` | no | allowed | Sealed, user namespace |
+| Docker's default seccomp profile | allowed | blocked | Weak |
+| Docker's default seccomp profile with `no-new-privileges` | no | blocked | Refused (or Same user, opted in) |
+| Google Cloud Run | never (Cloud Run disables it) | not documented: check the mode it shows | Sealed, user namespace, or Refused |
+| Azure Container Instances | not documented for the Standard SKU | not documented | check the mode it shows |
+
+Measured in Docker only (the first four rows); the cloud rows are untested. After deploying to a cloud host, look at
+**Settings** › **Execution & Gateway** and the gateway's log: if it says the tool runs are refused, the host blocks both
+ways; then either run the gateway where it can be sealed, or opt in with `AGENTKUBEAPP_SANDBOX_SAME_UID=1` knowing that
+tools can then read the gateway's keys. Keep the gateway's identity and `.env` off network shares there.
 
 ## The strongest isolation: gVisor or sysbox
 
@@ -177,10 +227,10 @@ on the host. Both need the host's owner to install the runtime, and many managed
   bug reachable from a tool is far less likely to reach the host. Install `runsc`, register it with Docker, then
   `docker run --runtime=runsc ... agentkubeapp/gateway`. On Kubernetes, a `RuntimeClass` (GKE Sandbox:
   `runtimeClassName: gvisor`). gVisor applies its own system-call filtering, so the seccomp profile above is not needed;
-  check which mode **Settings** › **Engine and gateway** shows, and expect some I/O-heavy tools (builds, Chromium) to be slower.
+  check which mode **Settings** › **Execution & Gateway** shows, and expect some I/O-heavy tools (builds, Chromium) to be slower.
 - **sysbox (`sysbox-runc`)**: the container gets its own user namespace, its root mapped to an unprivileged host user,
   so even an escape from the container lands as nobody on the host. `docker run --runtime=sysbox-runc ...
-  agentkubeapp/gateway`; on Kubernetes, sysbox's `RuntimeClass`. Check that **Settings** › **Engine and gateway** shows Sealed.
+  agentkubeapp/gateway`; on Kubernetes, sysbox's `RuntimeClass`. Check that **Settings** › **Execution & Gateway** shows Sealed.
 
 Either way the gateway's own rules stay the same: it runs as user 1001, writes only `/data`, and each conversation still
 gets its sandbox inside.

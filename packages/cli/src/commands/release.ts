@@ -22,6 +22,7 @@ import {
   type EnvironmentsViewInfo, type EnvRow, type TargetCard, words,
   deleteEnvironment, definedEnvironments, orgEnvironmentNames, orgRuntimes, type RuntimeInfo,
 } from '@agentkubeapp/core';
+import { isProtectedEnvironment, protectEnvironment, protectedFileHint, unprotectEnvironment, type EnvironmentDefinition } from '@agentkubeapp/core'; // R7: the Protected switch
 import { ago, client, confirm, failed, fields, json, noAgent, plural, rows, type Ctx } from './context.js';
 
 const ENV_USAGE = usageOf('env', 'env define', 'env delete', 'env names', 'env runtimes');
@@ -45,6 +46,8 @@ export async function env(ctx: Ctx): Promise<number> {
   const [, sub, ...rest] = ctx.words;
   if (sub === 'define') return await envDefine(ctx, rest);
   if (sub === 'delete' && rest.length) return await envDelete(ctx, rest);
+  // R7: the Protected switch; `aka env protect` alone still shows an environment named protect
+  if ((sub === 'protect' || sub === 'unprotect') && (rest.length || !(await named(ctx, sub)))) return await envProtect(ctx, sub === 'protect', rest);
   // step 3A: `aka env <name>` still shows an environment named delete, names or runtimes (it comes first, as before)
   if ((sub === 'delete' || sub === 'names' || sub === 'runtimes') && !rest.length && !(await named(ctx, sub))) {
     return sub === 'delete' ? await envDelete(ctx, rest) : sub === 'names' ? await envNames(ctx) : await envRuntimes(ctx);
@@ -74,13 +77,17 @@ export async function env(ctx: Ctx): Promise<number> {
       ...(def && Object.keys(def.tags).length ? [['Tags', Object.entries(def.tags).map(([k, x]) => `${k}=${x}`).join(', ')] as [string, string]] : []),
       ...(def && Object.keys(def.urls).length ? [['Addresses', Object.entries(def.urls).map(([k, x]) => `${k} ${x}`).join(' · ')] as [string, string]] : []),
       ...(r.implicit ? [['Defined', 'no · reported by its runtime'] as [string, string]] : []),
+      // R7: the Protected switch, and where it is set when that is the environment's file (hosted)
+      ...(def ? [[words('environment.protected', 'cli'), protectedLine(def)] as [string, string]] : []),
     ]));
     return 0;
   }
-  if (json(ctx, { environments: v.defined.environments })) return 0;
+  // R7: each environment's Protected switch as the console's column shows it (unset: the production rule)
+  if (json(ctx, { environments: v.defined.environments.map((e) => ({ ...e, protected: isProtectedEnvironment(e) })) })) return 0;
   // S2-119 (2-10): the CLI's own line ("Define one with aka env define …"), not the console's "Define one below"
   if (!v.rows.length) { io.out(`  ${ui.grey(NO_ENVIRONMENTS_YET_CLI)}\n`); return 0; }
-  io.out(`${table(ui, [{ head: words('env.col.env', 'cli'), style: ui.white }, { head: words('env.col.where', 'cli') }, { head: 'VERSION', style: ui.grey }, { head: 'CONNECTION' }], v.rows.map((r) => [r.name, r.where, r.version, connWord(ctx, r)])).join('\n')}\n`);
+  const isProtected = (name: string) => isProtectedEnvironment(v.defined?.environments.find((e) => e.name === name) ?? { name });
+  io.out(`${table(ui, [{ head: words('env.col.env', 'cli'), style: ui.white }, { head: words('env.col.where', 'cli') }, { head: 'VERSION', style: ui.grey }, { head: words('environment.protected', 'cli').toUpperCase() }, { head: 'CONNECTION' }], v.rows.map((r) => [r.name, r.where, r.version, isProtected(r.name) ? 'yes' : 'no', connWord(ctx, r)])).join('\n')}\n`);
   return 0;
 }
 
@@ -139,6 +146,28 @@ async function envDelete(ctx: Ctx, args: string[]): Promise<number> {
   try { r = await deleteEnvironment(c, name); } catch (e) { return failed(ctx, e); }
   if (json(ctx, r)) return 0;
   io.out(`  ${ui.ok(words('env.delete.done', 'cli', { name }))}\n`);
+  return 0;
+}
+
+/** An environment's Protected switch: yes or no, and (set in its file, hosted) the words that say where to change it. */
+function protectedLine(def: EnvironmentDefinition): string {
+  const on = isProtectedEnvironment(def);
+  const hint = protectedFileHint(def, !on);
+  return `${on ? 'yes' : 'no'}${hint ? ` · ${words(hint.key, 'cli', hint.vars)}` : ''}`;
+}
+
+/** R7: `aka env protect | unprotect <name>`: the Protected switch on its one route (PUT
+ *  /api/org/environments/:name/protected). Turning it off asks first (it loosens the release rules there); who may is the
+ *  server's (on: Owner, Admin; off: Owner), its refusal printed as it is (exit 1). */
+async function envProtect(ctx: Ctx, on: boolean, args: string[]): Promise<number> {
+  const { ui, io } = ctx;
+  const [name, ...extra] = args;
+  if (!name || extra.length) throw ctx.usage(usageOf(on ? 'env protect' : 'env unprotect'));
+  ctx.needSignIn();
+  if (!on && !(await confirm(ctx, `${words('action.environment.unprotect', 'cli')} for ${name}?`, { no: 'Nothing changed.' }))) return 1;
+  const r = await (on ? protectEnvironment : unprotectEnvironment)(ctx.sdk(), name);
+  if (json(ctx, r)) return 0;
+  io.out(`  ${ui.ok(words(r.protected ? 'environment.protectedOn' : 'environment.protectedOff', 'cli', { name: r.name ?? name }))}\n`);
   return 0;
 }
 

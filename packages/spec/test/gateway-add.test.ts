@@ -1,0 +1,55 @@
+// Adding a gateway on another machine: the port chosen there (one rule, one message), and the docker commands for managing a
+// gateway from where Docker isn't.
+import { describe, expect, it } from 'vitest';
+import { GATEWAY_PORT_RANGE, appPreviewLocalUrl, appPreviewRunArgs, dockerLine, gatewayDockerCommands, gatewayDockerText, gatewayPortOf, words } from '../src/index.js';
+
+const BAD = 'The port is a whole number from 1024 to 65535.';
+
+describe('the gateway port', () => {
+  it('takes a whole number from 1024 to 65535, as a number or as typed', () => {
+    expect(GATEWAY_PORT_RANGE).toEqual({ min: 1024, max: 65535 });
+    for (const [v, n] of [[1024, 1024], [65535, 65535], [18003, 18003], ['18003', 18003], [' 8801 ', 8801]] as const) expect(gatewayPortOf(v)).toBe(n);
+  });
+
+  it('refuses anything else with the same words everywhere', () => {
+    for (const v of [80, 1023, 65536, 0, -1, 8800.5, '80', 'abc', '18003x', '', null, undefined, true, {}]) expect(gatewayPortOf(v)).toBe(BAD);
+    expect(words('gateway.portBad', 'console', { min: 1024, max: 65535 })).toBe(BAD);
+  });
+
+  it('changes only the machine side of -p and the preview address; the gateway keeps 8800 inside', () => {
+    expect(appPreviewRunArgs(false, 18003)).toEqual(['-p', '127.0.0.1:18003:8800', '-e', 'AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:18003']);
+    expect(appPreviewRunArgs(false)).toEqual(['-p', '127.0.0.1:8800:8800', '-e', 'AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:8800']);
+    expect(appPreviewRunArgs(true, 18003)).toEqual([]);
+    expect(appPreviewLocalUrl()).toBe('http://localhost:8800');
+    expect(() => appPreviewRunArgs(false, 80)).toThrow(BAD);
+  });
+});
+
+describe('the docker commands for the gateway\'s machine', () => {
+  it('logs, start and stop name the container (the console\'s by default)', () => {
+    expect(gatewayDockerCommands('logs')).toEqual({ commands: ['docker logs --tail 100 agentkubeapp-gateway'] });
+    expect(gatewayDockerCommands('logs', { name: 'gw2', tail: '20', follow: true })).toEqual({ commands: ['docker logs --tail 20 --follow gw2'] });
+    expect(gatewayDockerCommands('start', { name: 'gw2' })).toEqual({ commands: ['docker start gw2'] });
+    expect(gatewayDockerCommands('stop')).toEqual({ commands: ['docker stop agentkubeapp-gateway'] });
+  });
+
+  it('update and switch: pull, the profile when sealed, remove, start again with the known command; else a note', () => {
+    const run = ['run', '-d', '--name', 'gw2', '--security-opt', 'seccomp=/s/seccomp.json', '-v', 'gw2-data:/data', 'agentkubeapp/gateway:dev'];
+    expect(gatewayDockerCommands('switch', { name: 'gw2', ref: 'agentkubeapp/gateway:dev', prepare: { args: ['run', '--rm', '--entrypoint', 'cat', 'agentkubeapp/gateway:dev', '/usr/share/agentkubeapp/seccomp.json'], file: '/s/seccomp.json' }, run })).toEqual({
+      commands: [
+        'docker pull agentkubeapp/gateway:dev',
+        'docker run --rm --entrypoint cat agentkubeapp/gateway:dev /usr/share/agentkubeapp/seccomp.json > /s/seccomp.json',
+        'docker rm -f gw2',
+        'docker run -d --name gw2 --security-opt seccomp=/s/seccomp.json -v gw2-data:/data agentkubeapp/gateway:dev',
+      ],
+    });
+    const u = gatewayDockerCommands('update');
+    expect(u.commands).toEqual(['docker pull agentkubeapp/gateway:latest', 'docker rm -f agentkubeapp-gateway']);
+    expect(u.note).toBe('Then start it again with the docker run command you used, without AGENTKUBEAPP_PAIR: the agentkubeapp-gateway volume keeps its pairing and data.');
+  });
+
+  it('quotes what a shell would split, and the whole text starts with the one line', () => {
+    expect(dockerLine(['run', '-e', 'A=b c', "it's"])).toBe(`docker run -e 'A=b c' 'it'\\''s'`);
+    expect(gatewayDockerText('stop', { name: 'gw2' })).toBe("Docker isn't installed or isn't running here. Run these on the gateway's machine:\n  docker stop gw2");
+  });
+});

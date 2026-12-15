@@ -274,10 +274,11 @@ async function addSkillCommand(ctx: Ctx): Promise<number> {
   return 0;
 }
 
-// ---- Skills import (approved, one interface; docs/design/skills-import-cli.txt) ----------------------
+// ---- Skills import ----------------------
 // The server's one capability computes everything (sources, versions, files, licence, the check, the limits, import or
 // Replace); these commands only call the SDK's skillSources, skillBrowse and skillImport and draw the answers. Every text is
-// words.ts's skills-import section in the CLI's wording: the server's messages from the WordRef its answer carries (// rows, findings, refusals, the Replace note, browse's counts and notices, the sources' headings and footer), never mapped
+// words.ts's skills-import section in the CLI's wording: the server's messages from the WordRef its answer carries (
+// rows, findings, refusals, the Replace note, browse's counts and notices, the sources' headings and footer), never mapped
 // from kinds, reasons or ids here; the CLI's own lines (labels, "what next") by key.
 
 /** A skills-import word, in the CLI's wording. */

@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EMBED_SETTINGS_OWNER_ONLY, NO_ENVIRONMENTS_YET, NO_ENVIRONMENTS_YET_CLI, checkCliRequest, loadOrCreateKey, readConfig, updateConfig, KEY_BUILDER_SIGNIN_OWNER_ONLY } from '@agentkubeapp/core';
-import { main, type Io } from '../src/cli.js';
+import { FIRST_WORDS, main, type Io } from '../src/cli.js';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command, helpLabel, slashItemOf, slashItems } from '../src/commands.js';
 import { INDEX_WAIT } from '../src/commands/knowledge.js';
+import { SUBS as GATEWAY_SUBS } from '../src/commands/gateway.js';
+import { AGENT_VERBS } from '../src/grammar.js';
 
 type Reply = { status?: number; json?: unknown };
 type Seen = { method: string; path: string; query: string; body: unknown; raw: string; signed: boolean; bearer: string | undefined; type: string | undefined; project?: string };
@@ -1791,6 +1793,68 @@ describe('capability 3: members, groups and roles on the one route shape', () =>
     await run(['groups', 'delete', 'qa-team'], ['GET /api/account/orgs/acme/groups/qa-team'], { code: 1, answers: [''] });
     for (const argv of [['groups', 'create', 'X'], ['groups', 'delete'], ['groups', 'add', 'qa-team'], ['groups', 'nope']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
   });
+  it('TP15 groups linked to a directory group: create --members-from, link entra:<id>|off, sync [<id>]', async () => {
+    const REF = 'entra:4f1c2b7e-0000-4000-8000-000000000001';
+    const LINKED = { ...GROUP, id: 'approvers', name: 'Approvers', source: 'entra', membersFrom: REF, members: ['bo@acme.test', 'cy@acme.test'], roles: [], labels: [] };
+    const SYNC = { id: 'approvers', name: 'Approvers', membersFrom: REF, added: ['bo@acme.test', 'cy@acme.test'], removed: [], members: 2 };
+    route({ 'POST /api/account/orgs/acme/groups': { ok: true, group: LINKED, sync: SYNC }, 'PATCH /api/account/orgs/acme/groups/approvers': { ok: true, group: LINKED, sync: SYNC }, 'POST /api/account/orgs/acme/groups/sync': { groups: [{ ...SYNC, added: ['dan@acme.test'], removed: ['cy@acme.test'] }], changed: 1, synced: 'now' } });
+    let t = await run(['groups', 'create', 'Approvers', '--members-from', REF], ['POST /api/account/orgs/acme/groups']);
+    expect(seen[0].body).toEqual({ name: 'Approvers', membersFrom: REF, roles: [] });
+    expect(t.stdout).toContain(`✓ Created Approvers · approvers · ${REF} · 2 members · no roles`);
+    expect(t.stdout).toContain('✓ Approvers: 2 added, 0 removed');
+    seen = [];
+    t = await run(['groups', 'link', 'approvers', REF], ['PATCH /api/account/orgs/acme/groups/approvers']);
+    expect(seen[0].body).toEqual({ membersFrom: REF });
+    expect(t.stdout).toContain(`✓ Saved Approvers · ${REF} · 2 members`);
+    seen = [];
+    await run(['groups', 'link', 'approvers', 'off'], ['PATCH /api/account/orgs/acme/groups/approvers']);
+    expect(seen[0].body).toEqual({ membersFrom: null });
+    seen = [];
+    t = await run(['groups', 'sync'], ['POST /api/account/orgs/acme/groups/sync']);
+    expect(seen[0].body).toEqual({});
+    expect(t.stdout).toContain('✓ Approvers: 1 added, 1 removed');
+    seen = [];
+    await run(['groups', 'sync', 'approvers'], ['POST /api/account/orgs/acme/groups/sync']);
+    expect(seen[0].body).toEqual({ id: 'approvers' });
+    // a member edit on a linked group: the server's read-only refusal passes through (exit 1)
+    routes['PATCH /api/account/orgs/acme/groups/approvers'] = () => ({ status: 409, json: { error: `Approvers: Synced from ${REF} and read only here. Change its members in the directory, or unlink it (aka groups link <id> off).` } });
+    seen = [];
+    t = await run(['groups', 'link', 'approvers', REF], ['PATCH /api/account/orgs/acme/groups/approvers'], { code: 1 });
+    expect(t.stderr).toContain('read only here');
+    for (const argv of [['groups', 'create', 'X', '--members-from', REF, '--members', 'a@acme.test'], ['groups', 'link', 'approvers'], ['groups', 'sync', 'a', 'b']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
+  });
+  it('TP15 aka project <name> team: list, add <email|group:<id>|entra:<id>> <roles> [--env <env>,…|all], remove (asks first)', async () => {
+    const REF = 'entra:4f1c2b7e-0000-4000-8000-000000000001';
+    const ROW = { project: 'support', subjectType: 'group', subject: 'approvers', roles: ['qa'], labels: ['QA'] };
+    route({ 'GET /api/account/orgs/acme/projects/support/roles': { project: 'support', roles: [{ project: 'support', subjectType: 'person', subject: 'vi@acme.test', roles: ['developer'], labels: ['Developer'] }, { ...ROW, environments: ['prod'] }] }, 'DELETE /api/account/orgs/acme/projects/support/roles/group/entra%3A4f1c2b7e-0000-4000-8000-000000000001': { ok: true }, 'DELETE /api/account/orgs/acme/projects/support/roles/person/vi%40acme.test': { ok: true } });
+    // the server keeps only the environments it knows: the answer, not the typed list, is printed
+    routes['PUT /api/account/orgs/acme/projects/support/roles'] = (body) => ({ json: { ok: true, role: { ...ROW, environments: ((body as { environments?: string[] }).environments ?? []).filter((e) => e === 'prod') } } });
+    let t = await run(['project', 'support', 'team'], ['GET /api/account/orgs/acme/projects/support/roles']);
+    expect(t.stdout.replace(/ +/g, ' ')).toContain('vi@acme.test person Developer all');
+    expect(t.stdout.replace(/ +/g, ' ')).toContain('approvers group QA prod');
+    seen = [];
+    t = await run(['project', 'support', 'team', 'add', REF, 'qa', '--env', 'prod,typo'], ['PUT /api/account/orgs/acme/projects/support/roles']);
+    expect(seen[0].body).toEqual({ subjectType: 'group', subject: REF, roles: ['qa'], environments: ['prod', 'typo'] });
+    expect(t.stdout).toContain(`✓ ${REF} (group approvers): QA on support · prod\n`);
+    seen = [];
+    t = await run(['project', 'support', 'team', 'add', REF, 'qa', '--env', 'all'], ['PUT /api/account/orgs/acme/projects/support/roles']);
+    expect(seen[0].body).toEqual({ subjectType: 'group', subject: REF, roles: ['qa'], environments: [] });
+    expect(t.stdout).toContain(`✓ ${REF} (group approvers): QA on support\n`);
+    seen = [];
+    await run(['project', 'support', 'team', 'add', 'group:approvers', 'qa,developer'], ['PUT /api/account/orgs/acme/projects/support/roles']);
+    expect(seen[0].body).toEqual({ subjectType: 'group', subject: 'approvers', roles: ['qa', 'developer'] });
+    seen = [];
+    await run(['project', 'support', 'team', 'add', 'vi@acme.test', 'developer'], ['PUT /api/account/orgs/acme/projects/support/roles']);
+    expect(seen[0].body).toEqual({ subjectType: 'person', subject: 'vi@acme.test', roles: ['developer'] });
+    seen = [];
+    t = await run(['project', 'support', 'team', 'remove', REF, '--yes'], ['DELETE /api/account/orgs/acme/projects/support/roles/group/entra%3A4f1c2b7e-0000-4000-8000-000000000001']);
+    expect(t.stdout).toContain(`✓ ${REF} holds no role on support now`);
+    seen = [];
+    await run(['project', 'support', 'team', 'remove', 'vi@acme.test'], [], { code: 1, answers: ['n'] });
+    // one form for the environments: nothing after the roles, no --envs
+    for (const argv of [['project', 'support', 'team', 'add', 'nobody', 'qa'], ['project', 'support', 'team', 'add', 'vi@acme.test'], ['project', 'support', 'team', 'nope'], ['project', 'support', 'team', 'add', 'vi@acme.test', 'developer', 'test,prod']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
+    expect(seen).toHaveLength(0);
+  });
   it('roles: the roles table as the Roles and permissions screen; roles <email>: that person\'s roles as the server merged them', async () => {
     const TABLE = { sections: ['Requirements', 'Agents'], roles: [{ id: 'owner', label: 'Owner', description: 'all', cells: ['rwd', 'rwd'] }, { id: 'viewer', label: 'Viewer', description: 'read', cells: ['r--', '---'] }] };
     route({ 'GET /api/access/roles-table': TABLE, 'GET /api/account/orgs/acme/members': MEMBERS });
@@ -2058,7 +2122,8 @@ describe('§22 and the registry', () => {
     route({ 'GET /api/agents': AGENTS, 'GET /api/inbox': { items: [{ id: 'i1' }] }, 'GET /api/environments': { defined: { environments: [{ name: 'dev' }], unassigned: [] }, names: ['dev'], rows: [], choices: { local: ['local'], cloud: ['dev', 'prod'] }, prod: ['prod'] } });
     expect(await runJson(['agents'])).toEqual(AGENTS);
     expect(await runJson(['inbox'])).toEqual({ items: [{ id: 'i1' }] });
-    expect(await runJson(['env'])).toEqual({ environments: [{ name: 'dev' }] });
+    // R7: each definition gains `protected` (the console's Protected column)
+    expect(await runJson(['env'])).toEqual({ environments: [{ name: 'dev', protected: false }] });
   });
   it('help lists the new commands; promote and rollback stay not available yet (capability 23: deploy renders files now)', async () => {
     const t = io();
@@ -2543,6 +2608,45 @@ describe('capability 15: aka teams, as Project team › Hand-off teams', () => {
     t = await run(['teams', 'add', 'new-one', '--members', 'a@acme.test'], [LIST], { code: 1 });
     expect(t.stderr).toContain('✗ New team · needs write on Team (you are Viewer)');
   });
+  it('TP10: --members-from and `members <id> from` send membersFrom on the team route (the same Save); off sends null; a malformed group is refused before sending', async () => {
+    const G = '99999999-8888-7777-6666-555555555555';
+    let sent: Record<string, unknown> = {};
+    route({ [LIST]: { ...VIEW, teams: [BILLING, { ...NURSES, membersFrom: `entra:${G}` }] } });
+    routes['PUT /api/teams/approvers'] = (b) => { sent = b as Record<string, unknown>; return { json: { ok: true, teams: [], diagnostics: [], team: { id: 'approvers', name: 'approvers', membersFrom: `entra:${G}` }, message: 'Saved team approvers' } }; };
+    let t = await run(['teams', 'add', 'approvers', '--members-from', `entra:${G}`], [LIST, 'PUT /api/teams/approvers']);
+    expect(sent).toEqual({ team: { name: '', members: [], channels: ['chat'], pick: 'queue', membersFrom: `entra:${G}` }, new: true });
+    expect(t.stdout).toContain('✓ Saved team approvers');
+    expect(t.stdout).toContain(`Team approvers takes its members from entra:${G}; they fill at the next sync (every 15 minutes, or aka teams sync)`);
+    // an existing team: set with `members <id> from`, its other values as they are
+    seen = [];
+    routes['PUT /api/teams/billing'] = (b) => { sent = b as Record<string, unknown>; return { json: { ok: true, teams: [], diagnostics: [], team: { id: 'billing', name: 'Billing', membersFrom: `entra:${G}` }, message: 'Saved team Billing' } }; };
+    t = await run(['teams', 'members', 'billing', 'from', `entra:${G}`], [LIST, 'PUT /api/teams/billing']);
+    expect(seen[1].query).toBe('?scope=project');
+    expect(sent).toEqual({ team: { name: 'Billing', members: ['jo@acme.test'], channels: ['chat', 'email'], email: 'billing@acme.test', hours: 'Mon-Fri 09:00-17:00', pick: 'queue', membersFrom: `entra:${G}` } });
+    expect(t.stdout).toContain(`Team billing takes its members from entra:${G}`);
+    // cleared: null, the members it has become typed ones
+    seen = [];
+    routes['PUT /api/teams/nurses'] = (b) => { sent = b as Record<string, unknown>; return { json: { ok: true, teams: [], diagnostics: [], team: { id: 'nurses', name: 'On-call nurses' }, message: 'Saved team On-call nurses' } }; };
+    t = await run(['teams', 'members', 'nurses', 'from', 'off'], [LIST, 'PUT /api/teams/nurses']);
+    expect((sent.team as Record<string, unknown>).membersFrom).toBeNull();
+    expect((sent.team as Record<string, unknown>).members).toEqual(['priya@acme.test', 'marco@acme.test']);
+    expect(t.stdout).toContain('Team nurses no longer takes its members from a directory group; its members are typed emails again');
+    seen = [];
+    await run(['teams', 'add', 'nurses', '--members-from', 'off'], [LIST, 'PUT /api/teams/nurses']);
+    expect((sent.team as Record<string, unknown>).membersFrom).toBeNull();
+    // the cards say where the members come from
+    seen = [];
+    expect((await run(['teams'], [LIST])).stdout).toContain(`· from entra:${G}`);
+    // refused before sending: a malformed group, --members with a group, a team the file doesn't have
+    seen = [];
+    for (const argv of [['teams', 'add', 'x', '--members-from', 'just-a-name'], ['teams', 'members', 'billing', 'from', 'nope'], ['teams', 'add', 'x', '--members', 'a@acme.test', '--members-from', `entra:${G}`]]) {
+      signIn(); const o = io(); expect(await main(argv, o), argv.join(' ')).toBe(2);
+      expect(o.stderr).toMatch(/--members-from is <directory>:<group id>|leave out --members/);
+    }
+    expect(seen).toEqual([]);
+    t = await run(['teams', 'members', 'ghost', 'from', `entra:${G}`], [LIST], { code: 1 });
+    expect(t.stderr).toContain('No team called "ghost"');
+  });
   it('help lists teams under Team; signed out it says so and calls nothing', async () => {
     const h = io(); expect(await main(['help', 'teams'], h)).toBe(0);
     for (const u of ['aka teams [--json]', 'aka teams add <id>', 'aka teams remove <id> [--yes]']) expect(h.stdout).toContain(u);
@@ -2885,12 +2989,25 @@ describe('G3: aka sso, aka teams members|sync, aka keys create --team, aka login
     expect(t.stdout).toContain(G);
     expect(t.stdout).toContain('listed');
     seen = [];
-    const st = await run(['sso', 'steps'], []);
+    // a local command: its one call is feature telemetry's cmd:sso.steps event
+    const st = await run(['sso', 'steps'], ['POST /api/telemetry']);
     expect(st.stdout).toContain(`${new URL(base).origin}/signin/sso/callback`);
     expect(st.stdout).toContain('GroupMember.Read.All');
     expect(st.stdout).toContain('Microsoft Entra ID: set-up steps');
-    const sj = await run(['sso', 'steps', '--provider', 'entra', '--json'], []);
+    seen = [];
+    const sj = await run(['sso', 'steps', '--provider', 'entra', '--json'], ['POST /api/telemetry']);
     expect(JSON.parse(sj.stdout).provider).toBe('entra');
+    // TP6: --json carries the values to copy; on a terminal they are in the brand blue
+    const cb = `${new URL(base).origin}/signin/sso/callback`;
+    expect(JSON.parse(sj.stdout).steps[0].copy).toEqual([cb]);
+    const ct = { ...io(), tty: true, columns: 200 } as Io & { stdout: string; stderr: string };
+    ct.stdout = ''; ct.out = (s: string) => { ct.stdout += s; }; ct.env = { ...ct.env, COLORTERM: 'truecolor' };
+    expect(await main(['sso', 'steps'], ct)).toBe(0);
+    const blue = /\x1b\[38;2;\d+;\d+;\d+m([^\x1b]*)\x1b\[0m/g;
+    const painted = [...ct.stdout.matchAll(blue)].map((m) => m[1]);
+    expect(painted).toContain(cb);
+    expect(painted).toContain('GroupMember.Read.All');
+    expect(ct.stdout).toContain(`Redirect URI: platform Web, \x1b[38;2;127;156;240m${cb}\x1b[0m`);
     const o = io();
     expect(await main(['sso', 'steps', '--provider', 'okta'], o)).toBe(2);
     expect(o.stderr).toContain('No set-up steps for okta. Providers with steps: entra');
@@ -2987,16 +3104,44 @@ describe('the app\'s slash menu: one registry with aka help', () => {
   it('lists /help, every command of aka help in its order with its help label, then /exit; "not available yet" from the registry', () => {
     const items = slashItems();
     expect(items[0]).toEqual({ words: '/help', rest: '', does: 'list the commands', needsArg: false });
+    // the app's own /shortcuts comes second (scrolling and the other keys of the screen); /keys stays the API keys row
+    expect(items[1]).toEqual({ words: '/shortcuts', rest: '', does: 'scrolling, history and the other keys of this screen', needsArg: false });
+    expect(items.filter((i) => i.words === '/keys')).toEqual([{ words: '/keys', rest: '', does: 'API keys (their secrets are never shown)', needsArg: false }]);
     expect(items.at(-1)).toEqual({ words: '/exit', rest: '', does: 'leave', needsArg: false });
     const labels = items.map((i) => (i.rest ? `${i.words} ${i.rest}` : i.words));
-    const expected = [...new Set(['help', ...HELP_GROUPS.flatMap((g) => g.items.map(([n]) => command(n)).filter((c): c is NonNullable<typeof c> => !!c).map(helpLabel))])].map((l) => `/${l}`);
-    expect(labels).toEqual([...expected, '/exit']);
+    // the rows of aka help keep its order (the other commands sit between them, by area)
+    const expected = [...new Set(['help', 'shortcuts', ...HELP_GROUPS.flatMap((g) => g.items.map(([n]) => command(n)).filter((c): c is NonNullable<typeof c> => !!c).map(helpLabel))])].map((l) => `/${l}`);
+    expect(labels.filter((l) => expected.includes(l))).toEqual(expected);
     // the words Tab fills never hold a placeholder, a choice or quotes
     for (const i of items) expect(i.words).toMatch(/^\/[a-z0-9][a-z0-9 -]*$/i);
-    const inHelp = COMMANDS.filter((c) => HELP_GROUPS.some((g) => g.items.some(([n]) => n === c.name)));
-    expect(items.filter((i) => i.notYet).map((i) => (i.rest ? `${i.words} ${i.rest}` : i.words)).sort())
-      .toEqual([...new Set(inHelp.filter((c) => c.operation === null).map((c) => `/${helpLabel(c)}`))].sort());
+    const label = (i: ReturnType<typeof slashItemOf>) => (i.rest ? `${i.words} ${i.rest}` : i.words);
+    expect(items.filter((i) => i.notYet).map(label).sort())
+      .toEqual([...new Set(COMMANDS.filter((c) => c.operation === null).map((c) => label(slashItemOf(c))))].sort());
     expect(items.filter((i) => i.notYet).length).toBeGreaterThan(0);
+  });
+
+  it('parity: every command of the registry, and every subcommand the CLI accepts, has its row in the / menu', () => {
+    const items = slashItems();
+    const label = (i: ReturnType<typeof slashItemOf>) => (i.rest ? `${i.words} ${i.rest}` : i.words);
+    const rows = new Set(items.map(label));
+    expect(COMMANDS.filter((c) => !rows.has(label(slashItemOf(c)))).map((c) => c.name)).toEqual([]);
+    // no row twice
+    expect(items.length).toBe(rows.size);
+    // the subcommands the CLI runs are registry commands: `aka gateway <sub>` and `aka agent <name> <verb>`
+    for (const sub of GATEWAY_SUBS) expect(COMMANDS.some((c) => c.name === `gateway ${sub}`), `gateway ${sub}`).toBe(true);
+    for (const verb of AGENT_VERBS) expect(COMMANDS.some((c) => c.usage.split(' | ').some((u) => u.startsWith(`aka agent <name> ${verb}`))), `agent <name> ${verb}`).toBe(true);
+    // every first word aka accepts starts a row
+    const firsts = new Set(items.map((i) => (i.words.slice(1).split(' ')[0])));
+    for (const w of FIRST_WORDS) expect(firsts.has(w), w).toBe(true);
+    // the rows the owner named (Q: slash commands before 0.3.0)
+    for (const l of ['/gateway tag', '/gateway deploy <gateway>', '/gateway deploys <gateway>', '/gateway rollback <gateway>', '/audit export', '/env protect <name>', '/github link', '/alm connect <provider>', '/groups link <id> entra:<id>|off', '/groups sync', '/groups role <id> <role>[,<role>…]', '/teams members <id>', '/project <name> team add <email|group:<id>|entra:<id>> <role>[,<role>…]', '/monitor'])
+      expect(rows.has(l), l).toBe(true);
+    // a command help does not list sits after the other rows of its area: gateway tag after the gateway rows of help
+    const order = items.map(label);
+    expect(order.indexOf('/gateway tag')).toBeGreaterThan(order.indexOf('/gateway rollback <gateway>'));
+    expect(order.indexOf('/gateway tag')).toBeLessThan(order.indexOf('/env'));
+    // a group of options in brackets ends the label, as an option does
+    expect(slashItemOf(command('mcp add')!)).toMatchObject({ words: '/mcp add', rest: '<name>', needsArg: true });
   });
 
   it('a row needs more typed for a <placeholder>, a choice, a text or a required option; Enter runs the others', () => {

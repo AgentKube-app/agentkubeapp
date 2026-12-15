@@ -44,8 +44,8 @@ The widget key is public, so a plain widget conversation is anonymous. When your
 # your server, with an api key (never from the browser)
 curl -X POST https://agents.example.com/api/widget/tokens \
   -H "Authorization: Bearer $AGENTKUBEAPP_API_KEY" -H 'content-type: application/json' \
-  -d '{"email":"dana@acme.com","agents":["events-desk"],"ttl":10}'
-# → 201 { "token": "awt_…", "email": "dana@acme.com", "agents": ["events-desk"], "expires": "…", "ttl": 10 }
+  -d '{"email":"dana@example.com","agents":["events-desk"],"ttl":10}'
+# → 201 { "token": "awt_…", "email": "dana@example.com", "agents": ["events-desk"], "expires": "…", "ttl": 10 }
 ```
 
 ```html
@@ -61,7 +61,7 @@ curl -X POST https://agents.example.com/api/widget/tokens \
 - **Checked on every use.** Besides the signature and expiry, each use checks again that the key that minted it is still valid, that the member who minted it is still a member allowed to mint (Go live write), and, for a key's token minted for one of your members, that they are still a member. Removing a member, or the role that let them mint, ends their tokens at once (401), and a conversation they signed stops counting as signed. This applies where the runtime knows its members: on AgentKube.app (accounts) and on a licensed self-hosted runtime (the grants files); a token for a user of your site who is not a member depends on the key only.
 - The widget sends it in the body of `POST /api/sessions` (`token`); the conversation then carries the verified user (`signedUser: { email, until }` on the session). The key and domain checks still apply. `AgentKube.identify(token)` calls `POST /api/sessions/{id}/identify { token }` to keep it signed; a token for another user starts a new conversation (409 on the old one).
 - **Inbox in the widget**: with a token, the widget lists the Inbox items waiting for a decision from the user's teams and shows **Approve** / **Request changes** on each (the same Inbox decision API as the console: pick, then decision). These calls carry the token as `Authorization: Bearer awt_…`; the Inbox acts as the token's user (an `as` for anyone else is refused, 403), sees only their teams' items, never decides an approval gated by an organization role, and records the action `via: widget`. A token reaches only `GET /api/inbox`, `GET /api/inbox/{id}` and `POST /api/inbox/{id}/pick|decision`; any other route answers 403, a bad or expired token 401.
-- Make tokens with the SDK (`api.widgetToken({ email })`, with an `api` key) or, to test as yourself, the CLI (`aka keys token you@acme.com`, your own email).
+- Make tokens with the SDK (`api.widgetToken({ email })`, with an `api` key) or, to test as yourself, the CLI (`aka keys token you@example.com`, your own email).
 
 ### Who may talk to an agent
 
@@ -70,7 +70,7 @@ An agent file's `access:` says who may talk to it, everywhere: the widget, the h
 | `access:` | Who |
 |---|---|
 | `public` (also when absent) | anyone, no sign-in |
-| `signed-in` | anyone authenticated: a widget token (`data-token`), an SSO or AgentKube sign-in, or a verified channel identity |
+| `signed-in` | anyone authenticated: a widget token (`data-token`), an SSO or AgentKube.app sign-in, or a verified channel identity |
 | `members` (`private` is the same) | members of the organization (its members and invitations taken up, anyone with a role, and everyone in `teams.yaml`) |
 | `{ teams: [hr, finance] }` | only people in those teams of `teams.yaml` (teams may take their members from a directory group, `members_from`) |
 

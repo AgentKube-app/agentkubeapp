@@ -14,18 +14,19 @@ import {
   archiveBuilderSession,
 } from '@agentkubeapp/core';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command, exampleLines, helpLabel, usageOf } from './commands.js';
-import { GATEWAY_FLAGS } from './commands/gateway.js';
-import { projectSetCommand, projectSummary } from './commands/projects.js';
+import { gatewayFlagsFor } from './commands/gateway.js';
+import { projectSetCommand, projectSummary, projectTeamCommand } from './commands/projects.js';
 import { connectGitHub, projectRepository } from './commands/repository.js';
 import { projectRequirementsCommand } from './commands/requirements.js';
 import { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit, runAreaCommand } from './commands/index.js';
-import { UsageError, cliSdk, lastChangeText, nearest, plural } from './commands/context.js';
+import { UsageError, cliClient, cliSdk, lastChangeText, nearest, plural } from './commands/context.js';
 import { deliverFiles } from './chat/files.js';
 import { SYM, cliVersion, header, headerLine, lineWrapper, makeUi, markdownStream, padEnd, renderMarkdown, spinner, visibleWidth, wordWrap, type HeaderInfo, type MarkdownStream, type SlashItem, type Ui, type WordWrap } from './ui/index.js';
 import { chatScreen } from './chat/chat.js';
 import { runJson } from './chat/run-json.js';
 import { translate, GrammarError, RESERVED_AGENT_NAMES, form } from './grammar.js';
 import { completeCommand, completion } from './commands/completion.js';
+import { createTelemetryTracker } from '@agentkubeapp/core/http';
 /** The first word of every command (from the one command list), so `aka <name> <verb>` is told apart from a command. */
 export const FIRST_WORDS: ReadonlySet<string> = new Set([...COMMANDS.map((c) => c.usage.split(' ')[1]).filter((w): w is string => !!w && !w.startsWith('<')), 'gateway', 'help', 'agent']);
 
@@ -131,6 +132,8 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   require?: string; join?: string; 'default-role'?: string; 'groups-claim'?: string; team?: string;
   /** G5: `aka teams bot set --app-id <guid> [--tenant <guid>]` (the Teams bot's settings; its password is asked). */
   'app-id'?: string;
+  /** TP10: `aka teams add <id> --members-from entra:<group id>|off` (the team's directory group; off removes it). */
+  'members-from'?: string;
   /** Go live's rows: `aka golive publish <env> --hosted-page on|off` (the row's Hosted chat page switch). */
   'hosted-page'?: string;
   /** `aka gateway …` (commands/gateway.ts): install's image, local image, container, volume and network; logs' --tail and
@@ -145,10 +148,16 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   /** Skills import: `aka skills import <url> --accept-responsibility` (the person's acceptance of a third-party skill: `--yes`
    *  never gives it); `--version <tag or commit>` after `skills import` / `tools import` is the version picked (a string
    *  there; elsewhere `--version` is the CLI's own version: `aka --version`, true). */
-  'accept-responsibility'?: boolean; version?: boolean | string }
+  'accept-responsibility'?: boolean; version?: boolean | string;
+  /** `aka github unlink --member <email>`: an Owner or Admin removes that member's linked account. */
+  member?: string }
 const VALUE_FLAGS = new Set(['sso', 'provider', 'tenant', 'issuer', 'client-id', 'client-secret-file', 'domains', 'require', 'join', 'default-role', 'groups-claim', 'team', 'base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
   'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'expires', 'ttl', 'audience', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve', 'readme', 'readme-file',
-  'events', 'endpoint', 'state', 'event', 'limit', 'app-id', 'hosted-page', 'note', 'approval', 'environments', 'agents', 'region', 'secret-ref']);
+  'events', 'endpoint', 'state', 'event', 'limit', 'app-id', 'hosted-page', 'note', 'approval', 'environments', 'agents', 'region', 'secret-ref', 'members-from']);
+// R10: `aka audit`'s filters and its Excel export (`--export xlsx --out <file>`)
+for (const f of ['from', 'to', 'actor', 'action', 'gateway', 'cursor', 'export']) VALUE_FLAGS.add(f);
+// `aka github unlink --member <email>`
+VALUE_FLAGS.add('member');
 const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats', 'accept-responsibility']);
 /** Skills import: after `skills import` or `tools import`, `--version` takes the version picked (a tag, branch or commit). */
 const takesVersion = (words: string[]) => (words[0] === 'skills' || words[0] === 'tools') && words[1] === 'import';
@@ -214,10 +223,12 @@ export async function main(argv: string[], io0: Io): Promise<number> {
   const cfg = readConfig(dir);
   // `aka config colour off` works as NO_COLOR.
   const ui0 = makeUi({ tty: io.tty === true, env: cfg.colour === 'off' ? { ...io.env, NO_COLOR: '1' } : io.env, plain: argv.includes('--plain') || argv.includes('--json') || (gatewayLine && argv.includes('--sbom')), columns: io.columns });
-  try { parsed = gatewayLine ? parseArgs(['gateway', ...argv.slice(at + 1), ...argv.slice(0, at)], GATEWAY_FLAGS) : parseArgs(argv); } catch (e) { io.err(`${ui0.fail((e as Error).message)}\n`); return 2; }
+  try { parsed = gatewayLine ? parseArgs(['gateway', ...argv.slice(at + 1), ...argv.slice(0, at)], gatewayFlagsFor(argv.slice(at + 1))) : parseArgs(argv); } catch (e) { io.err(`${ui0.fail((e as Error).message)}\n`); return 2; }
   const { flags } = parsed;
+  // feature telemetry: a command that runs locally is one `cmd:` event (spec TELEMETRY_COMMANDS), sent when it ends well
+  const local = (id: string, code: number) => countLocal(id, code, cfg, () => cliSdk({ dir, base: resolveBase({ flag: flags.base, env: io.env, config: cfg }), cfg, project: flags.project ?? cfg.project, fetch: io.fetch, org: cfg.org }));
   // `aka --version`: the version alone, for people and scripts (the header shows it too)
-  if (flags.version && !parsed.words.length) { io.out(`${cliVersion()}\n`); return 0; }
+  if (flags.version && !parsed.words.length) { io.out(`${cliVersion()}\n`); return await local('cmd:version', 0); }
   // one grammar: what people type is translated to the routes below; an old form is refused with the new one
   let words: string[];
   try { words = translate(parsed.words, FIRST_WORDS); } catch (e) { if (e instanceof GrammarError) { io.err(`${ui0.fail(e.message)}\n`); return 2; } throw e; }
@@ -237,11 +248,16 @@ export async function main(argv: string[], io0: Io): Promise<number> {
     if (!w0 || w0 === 'help' || (flags.help && w0 !== 'gateway')) {
       const asked = w0 === 'help' ? [w1, ...rest].filter(Boolean) : words;
       io.out(`${(asked.length && commandHelp(ui, asked)) || helpText(ui, io.inApp === true)}\n`);
-      return 0;
+      return await local('cmd:help', 0);
     }
     const areaCtx = () => ({ words, flags, ui, io, cfg, base, dir, sdk, needSignIn, usage: (m: string) => new UsageError(m) });
     const area = await runAreaCommand(areaCtx());
-    if (area !== undefined) return area;
+    if (area !== undefined) {
+      // the area commands that run locally: `aka config`, `aka sso steps`, `aka gateway stop`, `aka gateway logs`
+      const id = w0 === 'config' ? 'cmd:config' : w0 === 'sso' && w1 === 'steps' ? 'cmd:sso.steps'
+        : w0 === 'gateway' && (w1 === 'stop' || w1 === 'logs') ? `cmd:gateway.${w1}` : undefined;
+      return id ? await local(id, area) : area;
+    }
     switch (w0) {
       case 'signup': case 'login': {
         const signup = w0 === 'signup';
@@ -262,7 +278,7 @@ export async function main(argv: string[], io0: Io): Promise<number> {
           // S2-95: said as a condition; the person has not signed up yet, and the browser shows the approval page if it applies
           if (signup) io.out(`\n  ${ui.needs('If your new account waits for approval, the browser says so.')}\n  ${ui.amber(`${SYM.needs} Then run`)} ${ui.blue('aka login')} ${ui.amber("once it's approved. You'll get an email.")}\n`);
         };
-        const g = await browserSignIn({ base, mode: signup ? 'signup' : 'signin', publicKey: key.publicKey, open: io.open, fetch: io.fetch, timeoutMs: io.signinTimeoutMs, onUrl, listen, ...(ssoOrg ? { sso: ssoOrg } : {}) });
+        const g = await browserSignIn({ base, mode: signup ? 'signup' : 'signin', publicKey: key.publicKey, open: io.open, fetch: io.fetch, timeoutMs: io.signinTimeoutMs, onUrl, listen, client: cliClient(), ...(ssoOrg ? { sso: ssoOrg } : {}) });
         updateConfig({ base, token: g.token, org: g.org, email: g.email, keyPath: key.keyPath }, dir);
         io.out(`${signup ? '\n' : ''}  ${ui.ok(`Signed in as ${ui.white(g.email)} ${ui.grey(`(${g.org})`)}`)}\n`);
         if (signup) io.out(`\n  Next: ${ui.blue('aka connect models')} to add your model key, then ${ui.blue(form.newAgent())}\n`);
@@ -316,7 +332,8 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         if (!w1) throw new UsageError(`Usage: ${command('project')!.usage}`);
         // capability 7: the project's requirements (the console's Requirements); approve stays "not available yet", as before
         if (rest[0] === 'requirements') return await projectRequirementsCommand(areaCtx(), w1, rest.slice(1), () => notYet('project requirements'));
-        if (rest[0] === 'team') return notYet('project team');
+        // TP15: the project's people and groups (project roles; entra:<id> names a linked group)
+        if (rest[0] === 'team') return await projectTeamCommand(areaCtx(), w1, rest.slice(1));
         // capability 6: the project's repository (the console's Project › Project repository)
         if (rest[0] === 'repo' || rest[0] === 'connect' || rest[0] === 'disconnect') return await projectRepository(areaCtx(), w1, rest[0], rest.slice(1));
         // step 3C: the project's settings (PATCH /api/projects/:slug)
@@ -339,10 +356,10 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         : await build(sdk, w1, rest.join(' ').trim(), flags, ui, io, needSignIn);
       // capability 23: `aka env` and `aka deploy` are commands/release.ts (runAreaCommand above); promote and rollback stay
       // "not available yet" (a real deploy, promote or rollback is a separate product decision)
-      case 'promote': case 'rollback': case 'notify': case 'audit': return notYet(w0);
+      case 'promote': case 'rollback': case 'notify': return notYet(w0);
       // capability 14: inbox, pick, approve and changes are commands/inbox.ts (runAreaCommand above)
       // capability 19: schedule (one schedule's Pause / Resume) is commands/schedules.ts (runAreaCommand above)
-      case 'completion': return completion(w1, io, ui);
+      case 'completion': return await local('cmd:completion', completion(w1, io, ui));
       case 'connect': {
         if (!w1) throw new UsageError(`Usage: ${command('connect')!.usage}`);
         // capability 6: GitHub is linked for the organization on the console's Repository page (not Channels)
@@ -351,7 +368,7 @@ export async function main(argv: string[], io0: Io): Promise<number> {
           const modelsUrl = `${base}/settings/models-and-providers`;
           io.out(`Opening ${modelsUrl} to add your model key. Keys are entered there, never in the terminal.\n`);
           try { await io.open(modelsUrl); } catch { /* printed above */ }
-          return 0;
+          return await local('cmd:connect.models', 0);
         }
         // capability 24: only a channel Settings › Channels offers (its cards and its Pick a channel list); another word is
         // refused with that list, before anything opens
@@ -359,7 +376,8 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         const url = `${base}/settings/channels`;
         io.out(`Opening ${url} to connect ${w1}. Secrets are entered there, never in the terminal.\n`);
         try { await io.open(url); } catch { /* printed above */ }
-        return 0;
+        // one id for every channel: the channel's name never travels
+        return await local('cmd:connect.channel', 0);
       }
     }
     // aka agent <name> chat | run "message"
@@ -390,6 +408,20 @@ export async function main(argv: string[], io0: Io): Promise<number> {
     io.err(`${ui.fail(plainMessage(ui, (e as Error).message))}\n`);
     return 1;
   }
+}
+
+/** Feature telemetry for a command that runs locally (a command that calls the server is counted there, by its route): one
+ *  `cmd:` event through the one tracker, sent before the command returns, only when it ended well (exit 0) and this device
+ *  is signed in (the events route is a signed-in member's). Best effort: the tracker waits briefly, drops what fails and
+ *  never throws; the server keeps nothing when the organization's telemetry is off. Resolves with the command's exit code. */
+export async function countLocal(id: string, code: number, cfg: ReturnType<typeof readConfig>, sdk: () => AgentKubeApp): Promise<number> {
+  if (code !== 0 || !cfg.token) return code;
+  try {
+    const tracker = createTelemetryTracker(sdk().client, { enabled: () => !!cfg.token });
+    tracker.track(id);
+    await tracker.flush();
+  } catch { /* never fails a command */ }
+  return code;
 }
 
 /** The full setup address of a 409 `{setup: '/welcome'}` answer (a path on the server, as the console follows it). */
@@ -614,7 +646,7 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
     } else if (ev.type === 'action' && typeof ev.skill === 'string' && o.tools) {
       endText();
       // P11 (2-3b): a tool whose own result says it failed ({ ok: false }) is a failure too, and a traceback is cut to its
-      // last line (the exception), as the console's tool row does. the same tool again counts on its one line.
+      // last line (the exception), as the console's tool row does. The same tool again counts on its one line.
       const err = actionError(ev);
       if (tool && tool.skill !== ev.skill) flushTool();
       tool ??= { skill: ev.skill, ok: 0, failed: 0, err: null, running: false };

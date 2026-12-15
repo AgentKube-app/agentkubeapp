@@ -5,6 +5,7 @@
 import { table } from '../ui/layout.js';
 import { INVITE_LIST_HELP, inviteMembers, parseInviteList } from '@agentkubeapp/core';
 import { accessView, createGroup, deleteGroup, inviteMember, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type OrgMember, type RolesTableView } from '@agentkubeapp/core';
+import { linkGroup, syncGroups } from '@agentkubeapp/core';
 import {
   ApiError, accessKeysView, addAccessOrigin, createAccessKey, removeAccessOrigin, revokeAccessKey, setEnforceOrigins, isKeyScope, isEmptyOrigin, KEY_SCOPE_LABELS, KEY_SCOPES_TEXT, ALL_SCOPES_WARNING, expandKeyScopes, fullKeyDays, fullKeyExpiry, fullKeyWarning,
   NO_ORG_FOR_KEY, KEY_CREATED, NEW_KEY_TITLE, NEW_KEY_NOTE, revokeKeyQuestion, revokedKeyText, addedOriginText, removedOriginText, ORIGIN_USED_BY, NO_ORIGINS_YET,
@@ -16,6 +17,7 @@ import {
 } from '@agentkubeapp/core';
 import { client, confirm, failed, fields, json, noAgent, plural, readLocal, rows, str, when, type Ctx } from './context.js';
 import { padEnd } from '../ui/index.js';
+import { usageOf } from '../commands.js'; // R6: `aka groups role`'s usage from its entry
 
 export async function whoami(ctx: Ctx): Promise<number> {
   const me = await whoAmI(client(ctx));
@@ -35,6 +37,17 @@ const emailNote = (ui: Ctx['ui'], emailed: boolean | undefined) => (emailed === 
 const INVITE_FILE_USAGE = 'Usage: aka members invite --file <list.csv> [--role <default role>]';
 /** A comma-separated list (`--members a,b`, `qa,viewer`), as typed. */
 const list = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+/** R6: `--env <env>,…` as a grant's environment scope (`all`: every environment, an empty scope); absent: none sent. */
+export function envScope(ctx: Ctx): { environments?: string[] } {
+  const v = ctx.flags.env;
+  if (v === undefined) return {};
+  if (v.trim().toLowerCase() === 'all') return { environments: [] };
+  const envs = list(v);
+  if (!envs.length) throw ctx.usage(words('grants.envBad', 'cli', { known: '<env>,… or all' }));
+  return { environments: envs };
+}
+/** " · prod, staging" for a scoped grant ('' for all environments). */
+export const envLine = (g: Record<string, unknown>) => (Array.isArray(g.environments) && g.environments.length ? ` · ${g.environments.join(', ')}` : '');
 /** "No …" for a person who is neither a member nor invited (exit 1). */
 const notListed = (ctx: Ctx, email: string) => new Error(`${email} is not a member or invited.  ${ctx.ui.grey('(aka members)')}`);
 
@@ -80,8 +93,8 @@ export async function members(ctx: Ctx): Promise<number> {
   }
   if (sub === 'role') {
     const [roles] = extra;
-    if (!email || !roles || extra.length > 1) throw ctx.usage('Usage: aka members role <email> <role>[,<role>…]');
-    const done = await setMemberRoles(client(ctx), email, list(roles));
+    if (!email || !roles || extra.length > 1) throw ctx.usage('Usage: aka members role <email> <role>[,<role>…] [--env <env>,…|all]');
+    const done = await setMemberRoles(client(ctx), email, list(roles), envScope(ctx));
     if (json(ctx, done)) return 0;
     // the labels as the server sends them (a member's; an invitation's answer carries none)
     const now = done.member?.labels ?? done.invite?.labels ?? [];
@@ -94,7 +107,8 @@ export async function members(ctx: Ctx): Promise<number> {
   const people = r.members ?? [];
   const invites = r.invites ?? [];
   if (!people.length && !invites.length) { io.out(`  ${words('members.none', 'cli')}\n`); return 0; }
-  const label = (m: { role: string; labels?: string[] }) => (m.labels?.length ? m.labels.join(', ') : m.role);
+  // R6: a grant scoped to environments shows them after its roles (none shown: every environment)
+  const label = (m: { role: string; labels?: string[] }) => `${m.labels?.length ? m.labels.join(', ') : m.role}${envLine(m)}`;
   io.out(`${table(ui, [{ head: 'PERSON', style: ui.white }, { head: 'ROLES' }, { head: 'STATUS', style: ui.grey }], [
     ...people.map((m) => [m.email, label(m), 'member']),
     ...invites.map((i) => [i.email, label(i), `${words('members.inviteStatus', 'cli')}${i.at ? ` ${when(i.at)}` : ''}`]),
@@ -102,7 +116,11 @@ export async function members(ctx: Ctx): Promise<number> {
   return 0;
 }
 
-const GROUPS_USAGE = 'Usage: aka groups [create <name> --role <role>[,<role>…] [--members <email>,…] | delete <id> [--yes] | add <id> <email> | remove <id> <email>]';
+const GROUPS_USAGE = 'Usage: aka groups [create <name> [--role <role>[,<role>…]] [--members <email>,… | --members-from entra:<id>] [--env <env>,…|all] | link <id> entra:<id>|off | sync [<id>] | delete <id> [--yes] | add <id> <email> | remove <id> <email> | role <id> <role>[,<role>…] [--env <env>,…|all]]';
+const CREATE_GROUP_USAGE = 'Usage: aka groups create <name> [--role <role>[,<role>…]] [--members <email>,… | --members-from entra:<id>] [--env <env>,…|all] (--role is needed unless --members-from)';
+/** TP15: one linked group's sync line, in the contract's words (groups.synced), or its error. */
+const syncLine = (ui: Ctx['ui'], s: { name?: string; id?: string; added?: string[]; removed?: string[]; error?: string }) =>
+  s.error ? `  ${ui.fail(`${s.name ?? s.id ?? ''}: ${s.error}`)}` : `  ${ui.ok(words('groups.synced', 'cli', { name: s.name ?? s.id ?? '', added: String(s.added?.length ?? 0), removed: String(s.removed?.length ?? 0) }))}`;
 
 export async function groups(ctx: Ctx): Promise<number> {
   const { ui, io } = ctx;
@@ -110,11 +128,34 @@ export async function groups(ctx: Ctx): Promise<number> {
   if (sub === 'create') {
     const name = args.join(' ').trim();
     const roles = list(ctx.flags.role);
-    if (!name || !roles.length) throw ctx.usage('Usage: aka groups create <name> --role <role>[,<role>…] [--members <email>,…]');
-    const done = await createGroup(client(ctx), { name, members: list(ctx.flags.members), roles });
+    const from = ctx.flags['members-from']?.trim();
+    // TP15: a group linked to a directory group takes its members from there (roles optional: project roles only)
+    if (!name || (!from && !roles.length) || (from && ctx.flags.members !== undefined)) throw ctx.usage(CREATE_GROUP_USAGE);
+    const done = await createGroup(client(ctx), { name, ...(from ? { membersFrom: from } : { members: list(ctx.flags.members) }), roles, ...envScope(ctx) });
     if (json(ctx, done)) return 0;
-    io.out(`  ${ui.ok(words('groups.created', 'cli', { name: done.group.name }))} ${ui.grey(`· ${done.group.id} · ${plural(done.group.members.length, 'member')} · ${(done.group.labels ?? done.group.roles).join(', ')}`)}\n`);
+    const g = done.group;
+    io.out(`  ${ui.ok(words('groups.created', 'cli', { name: g.name }))} ${ui.grey(`· ${g.id}${g.membersFrom ? ` · ${String(g.membersFrom)}` : ''} · ${plural(g.members.length, 'member')} · ${(g.labels ?? g.roles).join(', ') || words('groups.noRoles', 'cli')}`)}\n`);
+    if (done.sync) io.out(`${syncLine(ui, done.sync)}\n`);
     return 0;
+  }
+  if (sub === 'link') {
+    const [id, ref, ...extra] = args;
+    if (!id || !ref || extra.length) throw ctx.usage('Usage: aka groups link <id> entra:<id>|off');
+    const done = await linkGroup(client(ctx), id, ref === 'off' ? null : ref);
+    if (json(ctx, done)) return 0;
+    const g = done.group;
+    io.out(`  ${ui.ok(words('groups.saved', 'cli', { name: g.name }))} ${ui.grey(`· ${g.membersFrom ? String(g.membersFrom) : words('groups.membersFrom.typed', 'cli')} · ${plural(g.members.length, 'member')}`)}\n`);
+    if (done.sync) io.out(`${syncLine(ui, done.sync)}\n`);
+    return 0;
+  }
+  if (sub === 'sync') {
+    const [id, ...extra] = args;
+    if (extra.length) throw ctx.usage('Usage: aka groups sync [<id>]');
+    const done = await syncGroups(client(ctx), id);
+    if (json(ctx, done)) return 0;
+    if (!done.groups.length) { io.out(`  No group is linked to a directory group. ${ui.grey('Link one: aka groups link <id> entra:<group id>')}\n`); return 0; }
+    for (const s of done.groups) io.out(`${syncLine(ui, s)}\n`);
+    return done.groups.some((s) => s.error) ? 1 : 0;
   }
   if (sub === 'delete') {
     const [id, ...extra] = args;
@@ -142,13 +183,22 @@ export async function groups(ctx: Ctx): Promise<number> {
     io.out(`  ${ui.ok(words('groups.saved', 'cli', { name: done.group.name }))} ${ui.grey(`· ${plural(done.group.members.length, 'member')}`)}\n`);
     return 0;
   }
+  // R6: a group's roles, scoped to environments (`--env`; absent: as they are, `all`: every environment)
+  if (sub === 'role') {
+    const [id, roles, ...extra] = args;
+    if (!id || !roles || extra.length) throw ctx.usage(usageOf('groups role'));
+    const done = await updateGroup(client(ctx), id, { roles: list(roles), ...envScope(ctx) });
+    if (json(ctx, done)) return 0;
+    io.out(`  ${ui.ok(words('groups.saved', 'cli', { name: done.group.name }))} ${ui.grey(`· ${(done.group.labels ?? done.group.roles).join(', ')}${envLine(done.group)}`)}\n`);
+    return 0;
+  }
   if (sub) throw ctx.usage(GROUPS_USAGE);
   const r = await orgGroups(client(ctx));
   if (json(ctx, r)) return 0;
   const gs = r.groups ?? [];
   if (!gs.length) { io.out(`  ${words('groups.none', 'cli')} ${ui.grey('Create one with aka groups create <name> --role <role>.')}\n`); return 0; }
   io.out(`${table(ui, [{ head: 'GROUP', style: ui.white }, { head: 'ID', style: ui.grey }, { head: 'MEMBERS', style: ui.grey }, { head: words('groups.rolesColumn', 'cli') }],
-    gs.map((g) => [g.name, [g.id, g.source && g.source !== 'local' ? g.source : ''].filter(Boolean).join(' · '), String(g.members.length), (g.labels ?? g.roles).join(', ') || words('groups.noRoles', 'cli')])).join('\n')}\n`);
+    gs.map((g) => [g.name, [g.id, g.membersFrom ? String(g.membersFrom) : g.source && g.source !== 'local' ? g.source : ''].filter(Boolean).join(' · '), String(g.members.length), `${(g.labels ?? g.roles).join(', ') || words('groups.noRoles', 'cli')}${envLine(g)}`])).join('\n')}\n`);
   return 0;
 }
 

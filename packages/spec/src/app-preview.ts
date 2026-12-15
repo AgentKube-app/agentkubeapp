@@ -2,21 +2,39 @@
 // http://localhost:8800/<org>/<agent>/<id>/. The words, the gateway's start-command addition and how a conversation's tool
 // results carry the address, shared by the gateway, the console and the CLI.
 
-/** The gateway's one local port for app previews (inside the container, and on the person's machine). */
+import { words } from './words.js';
+
+/** The gateway's one port for app previews inside the container, and the machine's port when none is chosen. */
 export const APP_PREVIEW_PORT = 8800;
 /** The variable that turns the gateway's preview router on; its value is the address a browser uses. */
 export const APP_PREVIEW_ENV = 'AGENTKUBEAPP_PREVIEW_LOCAL';
-/** The address a browser on the gateway's own machine uses. */
+/** The address a browser on the gateway's own machine uses (the default port). */
 export const APP_PREVIEW_LOCAL_URL = `http://localhost:${APP_PREVIEW_PORT}`;
+/** The address a browser on the gateway's own machine uses, for the port chosen on that machine. */
+export const appPreviewLocalUrl = (port: number = APP_PREVIEW_PORT) => `http://localhost:${port}`;
+
+/** The ports a person may choose for the gateway on their machine: no privileged port (below 1024). */
+export const GATEWAY_PORT_RANGE = { min: 1024, max: 65535 } as const;
+/** The chosen port as a number, or the one message every surface shows when it isn't one (a whole number in the range).
+ *  Takes a number, or the text typed after --port or sent in a request. */
+export function gatewayPortOf(v: unknown): number | string {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? Number(v) : NaN;
+  if (!Number.isInteger(n) || n < GATEWAY_PORT_RANGE.min || n > GATEWAY_PORT_RANGE.max) return words('gateway.portBad', 'cli', { min: GATEWAY_PORT_RANGE.min, max: GATEWAY_PORT_RANGE.max });
+  return n;
+}
 /** What the gateway sets in a tool run's environment: the path the app must serve under, /<org>/<agent>/<id>/. */
 export const APP_PREVIEW_BASE_ENV = 'AGENTKUBEAPP_PREVIEW_BASE';
 /** How long a server app is kept running after its tool call, by default and at most (minutes). */
 export const APP_PREVIEW_MINUTES = { default: 30, max: 120 } as const;
 
-/** The gateway start command's addition: the one port, bound to this machine only, and the variable. Not on a shared
- *  network namespace (`--network container:…`), where Docker refuses a published port. */
-export function appPreviewRunArgs(sharedNet: boolean): string[] {
-  return sharedNet ? [] : ['-p', `127.0.0.1:${APP_PREVIEW_PORT}:${APP_PREVIEW_PORT}`, '-e', `${APP_PREVIEW_ENV}=${APP_PREVIEW_LOCAL_URL}`];
+/** The gateway start command's addition: the machine's port (8800 unless one is chosen), bound to this machine only, to the
+ *  gateway's 8800 inside the container, and the variable with the address a browser uses. Not on a shared network
+ *  namespace (`--network container:…`), where Docker refuses a published port. A port outside the range throws. */
+export function appPreviewRunArgs(sharedNet: boolean, port: number = APP_PREVIEW_PORT): string[] {
+  if (sharedNet) return [];
+  const p = gatewayPortOf(port);
+  if (typeof p === 'string') throw new Error(p);
+  return ['-p', `127.0.0.1:${p}:${APP_PREVIEW_PORT}`, '-e', `${APP_PREVIEW_ENV}=${appPreviewLocalUrl(p)}`];
 }
 
 /** The console's and the CLI's words. */

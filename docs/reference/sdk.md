@@ -17,6 +17,8 @@ collects the answers.
 - [The builder](#the-builder)
 - [Gallery](#gallery)
 - [Skills: create and import](#skills-create-and-import)
+- [Add a gateway](#add-a-gateway)
+- [Single sign-on groups and hand-off teams](#single-sign-on-groups-and-hand-off-teams)
 - [Edge runtimes (Cloudflare Workers)](#edge-runtimes-cloudflare-workers)
 - [Errors](#errors)
 - [Webhooks](#webhooks)
@@ -399,6 +401,279 @@ A refusal throws an `ApiError` whose `body` is a `SkillImportRefusal`: `error` (
 link`, `tools official only`, `no repository`, `no version`, `no skill`, `no SKILL.md`, `too large`, `bad name`,
 `name taken`, `responsibility not accepted`, `github limit`, `github unreachable`) and, for some, the check. GitHub's
 limit answers 429: "GitHub's limit for this server is used up (60 calls an hour without a token). Try again later."
+
+## Add a gateway
+
+`addGateway(aka, params)` is the console's **Pair a gateway** and `aka gateway add`: it asks `POST /api/connector/pairing`
+for a one-time pairing code and the command to run on the gateway's machine. Nothing runs where your code runs; you run
+the command where the gateway goes. Sign in as a person with write on **Deploy** (an API key answers 403).
+
+```ts
+import { addGateway, fromConfig } from '@agentkubeapp/core';
+
+const aka = fromConfig();
+const added = await addGateway(aka, { image: 'standard', port: 18003 });
+console.log(added.docker);      // the Docker command, with the code; Podman: added.podman
+console.log(added.install?.args); // the same as argv for `docker`
+```
+
+| Param | What it is |
+|---|---|
+| `image` | `standard`, `dev` or `slim` (also accepted alone: `addGateway(aka, 'dev')`). |
+| `sandbox` | For `dev`: run it sealed with the image's seccomp profile (default `true`). `standard` is always sealed, `slim` never. |
+| `port` | The port on the gateway's machine for app previews, 1024 to 65535 (default 8800). The gateway keeps 8800 inside its container; the command publishes `-p 127.0.0.1:<port>:8800` and sets the preview address to `http://localhost:<port>`. A port outside the range throws before any request: "The port is a whole number from 1024 to 65535." |
+| `name`, `volume` | The container and its `/data` volume (default `agentkubeapp-gateway` for both). |
+| `url`, `hostname`, `network`, `ref`, `seccompFile`, `replaces` | What `aka gateway install` also sends for Docker on its own machine; leave them out for another machine. |
+
+The answer (`GatewayPairing`) has `code`, `expiresAt`, `image`, `docker` and `podman` (the text a person pastes, the
+profile saved first when sealed) and `install` (the same as argv: `prepare`, `args`, and `again`, the command without the
+code). At the plan's gateway limit it throws an `ApiError` with status 409.
+
+`gatewayPairing()` is the same function under its earlier name; it keeps working.
+
+**In Azure Container Instances or Google Cloud Run.** `target` picks where the gateway runs: `docker` (the default,
+today's answer), `aci` or `cloudrun`. For a cloud target the answer has no `docker`, `podman` or `install`; it has the
+target's commands, built by the server, for you to run with `az` or `gcloud`:
+
+```ts
+const aci = await addGateway(aka, { image: 'standard', target: 'aci' });
+console.log(aci.code);      // the one-time code: the commands ask for it
+console.log(aci.commands);  // in order: ask for the code, providers, resource group, storage account, file share, az container create
+console.log(aci.update);    // later: the same name and share, a new image, no code
+console.log(aci.notes);     // the sandbox it gets (not sealed), no inbound, /data must persist, Azure Files and root
+for (const f of aci.files ?? []) console.log(f.path); // gateway-aci.sh, gateway-aci-update.sh
+```
+
+| Field | What it is |
+|---|---|
+| `target` | `aci` or `cloudrun`. |
+| `lead` | The line to read first ("Run these with the Azure CLI …"). |
+| `commands`, `update` | The commands in order, and the update (same name and storage, a new image). |
+| `files` | The same as scripts (`path`, `content`): what the console's Download and `aka gateway add --out` save. |
+| `variables`, `secrets` | `AGENTKUBEAPP_URL` with its value; `AGENTKUBEAPP_PAIR` with where it is kept (never its value). |
+| `notes`, `isolation` | The sandbox note, no inbound, the storage risks; `isolation` is `weak` (ACI) or `unknown` (Cloud Run), never promised `sealed`. |
+| `guide` | The step-by-step guide's path in these docs. |
+
+The code is only in `code`: the commands and files ask for it (hidden) or read `AGENTKUBEAPP_PAIR`, stop before deleting
+or deploying anything when it is empty, and can be run again with a new code. Another `target` throws before any request: "Pick where the gateway runs: Docker, Azure Container
+Instances or Google Cloud Run." So do `port`, `sandbox`, `network`, `hostname` and `seccompFile` with a cloud target
+("port is for Docker on a machine, …"). A server that answers a cloud target with Docker's command (an older one) throws
+"This server doesn’t build the commands for Azure Container Instances yet." `cloudTargetText(answer)` gives the text
+`aka gateway add` prints.
+
+Once it pairs, the gateway's row in `gatewayStatus()` has `deployMethod`: `commands` (a cloud target's printed commands)
+or `docker` (Docker on a machine); gateways paired before this have none.
+
+**Through GitHub.** With `via` (a provider id from `almProviders()`) and `alm`, the server generates the deploy files
+and the workflow for each environment and opens a pull request (the console's **Deploy with GitHub**,
+`aka gateway add --via github`):
+
+```ts
+const viaGitHub = await addGateway(aka, {
+  target: 'aci', via: 'github',
+  alm: { repo: 'acme/infra', branch: 'main', environments: ['dev', 'prod'] }, // openChange: false for the files only
+});
+console.log(viaGitHub.change?.url);       // the pull request
+console.log(viaGitHub.setupCommands);     // once, in your cloud: the trust for this repository's environments
+console.log(viaGitHub.why);               // Owner or Admin: why a protected environment's setup line is theirs to run
+```
+
+The answer adds `files`, `variables`, `secrets`, `setupCommands`, `change`, `deployId`, `why` (for an Owner or Admin, when
+a protected environment needs the line that puts AgentKube.app's check on it) and `downloadWhy` (when the provider lacks
+a permission, so the files come as a download instead of a pull request). Until each environment pairs,
+`gatewayStatus()` lists it under `pending` (`id`, `name`, `via`, `repo`, `target`, `environments`, `deployed`, `image`,
+`change`, `can`).
+
+**Managing a gateway from elsewhere.** `gatewayDockerCommands(action, params?)` gives the `docker` commands to run on the
+gateway's machine for `logs`, `start`, `stop`, `update` or `switch` (the ones `aka gateway …` prints when Docker isn't
+where it runs). `params` takes `name`, `volume`, `ref`, `run` (the `docker run` argv without the code), `prepare`, `tail`
+and `follow`. `gatewayDockerText()` gives the whole message.
+
+```ts
+import { gatewayDockerCommands } from '@agentkubeapp/core';
+
+gatewayDockerCommands('logs', { tail: '50' }).commands;
+// [ 'docker logs --tail 50 agentkubeapp-gateway' ]
+```
+
+## Single sign-on groups and hand-off teams
+
+An Owner lists the directory groups whose members may fill teams; a team is then linked to one of them. The console,
+`aka sso groups` / `aka teams` and these functions call the same routes.
+
+```ts
+import { addSsoGroup, ssoGroups, saveHandoffTeam, handoffTeams, setupSteps, ssoRedirectUri, copySegments } from '@agentkubeapp/core';
+
+// the server looks the group's name up in the directory when none is sent (as the console's search shows it);
+// if the lookup fails the group is still added, by its id, and its name is filled in later when the list is read
+const { groups } = await addSsoGroup(aka.client, 'entra:99999999-8888-7777-6666-555555555555');
+console.log(groups.map((g) => g.name ?? g.ref));
+
+// link a team to that group: its members now come from the group at each sync (typed members are not used)
+const team = (await handoffTeams(aka.client)).teams.find((t) => t.id === 'approvers')!;
+await saveHandoffTeam(aka.client, 'approvers', { ...team, membersFrom: 'entra:99999999-8888-7777-6666-555555555555' }, false);
+// null (or '') removes the link; the members sent become the team's typed members again
+await saveHandoffTeam(aka.client, 'approvers', { ...team, membersFrom: null }, false);
+```
+
+- `membersFrom` is `<directory>:<group id>`; anything else is refused (`422`) with the same words as the console and the
+  CLI (`membersFromProblem()` checks it before sending). Left out, the team's link stays as it is. Only a group the
+  Owner listed gives members: the sync refuses any other.
+- `setupSteps(provider, ssoRedirectUri(base))` returns the provider's set-up steps; a step's `copy` lists the values to
+  copy exactly (the redirect URI, a permission's name). `copySegments(line, step.copy)` splits a detail line into plain
+  text and those values, so you can style them.
+
+### Organization groups linked to a directory group, and project roles
+
+An organization group can take its members from an allowed Entra group, and a group or a person can hold roles on one
+project. `aka groups` / `aka project <name> team` and these functions call the same routes.
+
+```ts
+import { createGroup, linkGroup, syncGroups, projectRoles, setProjectRole, removeProjectRole } from '@agentkubeapp/core';
+
+// a group whose members come from the directory (synced every 15 minutes and at each sign-in; read only here)
+const { group, sync } = await createGroup(aka.client, { name: 'Approvers', membersFrom: 'entra:99999999-8888-7777-6666-555555555555' });
+// link an existing group, or unlink it (null: its members stay, typed from then on)
+await linkGroup(aka.client, 'release-managers', 'entra:99999999-8888-7777-6666-555555555555');
+await linkGroup(aka.client, 'release-managers', null);
+// the linked groups (or one) take their directory group's members now
+const { groups, changed } = await syncGroups(aka.client);
+
+// roles on one project: a person, a group, or entra:<id> (the group linked to it, made when there is none)
+await setProjectRole(aka.client, 'support', { subjectType: 'group', subject: 'entra:99999999-8888-7777-6666-555555555555', roles: ['qa'], environments: ['prod'] });
+const { roles } = await projectRoles(aka.client, 'support');
+await removeProjectRole(aka.client, 'support', 'person', 'ana@example.com');
+```
+
+| Function | Route | What it does |
+|---|---|---|
+| `linkGroup(client, id, membersFrom)` | `PATCH /api/org/groups/:id` | Link a group to `entra:<id>`, or unlink it (`null`). |
+| `syncGroups(client, id?)` | `POST /api/org/groups/sync` | The linked groups (or one) take their directory group's members now. |
+| `projectRoles(client, project)` | `GET /api/org/projects/:project/roles` | Who holds roles on a project: people and groups, with their environments. |
+| `setProjectRole(client, project, { subjectType, subject, roles, environments? })` | `PUT /api/org/projects/:project/roles` | Give a person or a group roles on one project (`environments`: `[]` or left out = all). |
+| `removeProjectRole(client, project, subjectType, subject)` | `DELETE /api/org/projects/:project/roles/:type/:subject` | Take them away. |
+
+- Only a group the Owner listed (`addSsoGroup`) may be linked; any other is refused (`403`). A linked group's members
+  can't be edited (`409`); change them in the directory or unlink the group.
+- `createGroup`'s `members` and `roles` are optional with `membersFrom`: without roles, the group gives roles only on the
+  projects it is added to.
+- Nobody gives roles to a group they are in: for a linked group the directory group's members count, and when the
+  directory can't be asked the grant is refused (`503`), never guessed.
+
+## Deploy a gateway through GitHub (ALM providers)
+
+The console's **Settings › Deployment & Pipelines** and gateway card, `aka alm` and `aka gateway deploy` call the same
+routes. A provider is a string from the server's list (GitHub today); its name and words ("pull request", "workflow")
+come from that list, so your code never hard-codes one. Step by step: [Deploy a gateway with GitHub](../guides/deploy-gateway-with-github.md).
+
+```ts
+import { almProviders, almConnectUrl, deployGateway, gatewayDeploy, deployFinished, fromConfig, ApiError, DeployRefusedError } from '@agentkubeapp/core';
+
+const aka = fromConfig(); // signed in as a Release manager
+const { providers } = await almProviders(aka);            // [{ id: 'github', name: 'GitHub', connected, permissions, … }]
+if (!providers.find((p) => p.id === 'github')?.connected) console.log('Open:', await almConnectUrl(aka, 'github'));
+
+try {
+  let run = await deployGateway(aka, 'acme-prod', { env: 'prod' });
+  console.log(run.status, run.url);                       // 'waiting_for_approval', the provider's run page
+  while (!deployFinished(run)) run = await gatewayDeploy(aka, 'acme-prod', run.id);
+} catch (e) {
+  if (e instanceof DeployRefusedError) console.error(e.status, e.refusal, e.message); // 403 'builder_cannot_deploy' …
+  else throw e;
+}
+
+// an Owner or Admin skips AgentKube.app's author rule (never the provider's reviewers) with a reason; audited
+await deployGateway(aka, 'acme-prod', { env: 'prod', override: { reason: 'Hotfix OPS-311' } });
+```
+
+| Function | Route | What it does |
+|---|---|---|
+| `almProviders(aka)` | `GET /api/alm/providers` | Every provider: `connected`, `account`, `permissions` (`needed`, `granted`), `deployTargets`, `words`. |
+| `almConnectUrl(aka, provider, { returnTo? })` | `POST /api/alm/:provider/connect` | The page that installs the AgentKube.app App or accepts its new permissions; open it in a browser (Owner, Admin). `returnTo`: where the provider sends the browser back. |
+| `disconnectAlm(aka, provider)` | `DELETE /api/alm/:provider` | Disconnect the organization: it stops deploys through the provider only (Owner, Admin; audited). |
+| `almIdentity(aka, provider, { member? })` | `GET /api/alm/:provider/identity` | Your account linked at the provider: `{ provider, member, linked, login?, providerUserId?, linkedAt? }`; with `member`, an Owner or Admin reads that member's. Providers that link accounts show `identity: true` in `almProviders`. |
+| `linkAlmIdentity(aka, provider)` | `POST /api/alm/:provider/identity` | `{ url, expiresAt }`: the provider's sign-in page that links your account. Open it once, before `expiresAt`, in a browser signed in to AgentKube.app as you; then `almIdentity` shows it linked. The sign-in is used only to read your user id and username; the token is discarded, none is kept and no new access is granted (audited). |
+| `unlinkAlmIdentity(aka, provider, { member? })` | `DELETE /api/alm/:provider/identity` | Unlink your account; with `member`, an Owner or Admin removes that member's link. Answers `{ ok, removed, member }` (audited). |
+| `gatewayStatus(aka)` | `GET /api/connector` | The gateways; each row may carry `deployCan`, `pendingDeploys`, `updatedOutside`, `deployMethod` and `via`. |
+| `deployGateway(aka, name, { env, via?, to?, override? })` | `POST /api/connector/:id/deploy` | Start deploy: AgentKube.app sets the pairing code and starts the provider's run. `name` is the gateway's id (or its first 12 characters), its name in gateways.yaml or its label. Answers the `GatewayDeploy`, plus `commands` (on an unprotected environment where the provider may not set the secret or start the run: the lines to run, in order; never on a protected one) and `why` (for an Owner or Admin, with the setup line that puts AgentKube.app's check on a protected environment). |
+| `gatewayDeploys(aka, name)` | `GET /api/connector/:id/deploys` | The gateway's deploys, newest first. |
+| `gatewayDeploy(aka, name, deployId)` | `GET /api/connector/:id/deploys/:deployId` | One deploy, to follow it; `deployFinished(d)` is true once it is online, failed or refused. |
+| `updateGateway(aka, name, { via?, to?, environment? })` | `POST /api/connector/:id/change` | Update the way it was deployed: `change` (the provider's pull request) or `commands` to run. Absent `to`: the latest. |
+| `rollbackGateway(aka, name, { via?, environment? })` | `POST /api/connector/:id/change` | Back to the version before its last update. |
+
+A refusal answers 403 `{ error, refusal, commands? }` and throws `DeployRefusedError`, an `ApiError` whose `refusal` is
+the code (`DEPLOY_REFUSALS` lists them):
+
+| Code | When |
+|---|---|
+| `not_release_manager` | not an Owner, Admin or Release manager in that environment |
+| `builder_cannot_deploy` | whoever wrote or opened the change can't start it |
+| `override_needs_reason`, `override_not_allowed` | an override without a reason, or not from an Owner or Admin |
+| `not_connected`, `permission_missing` | the provider isn't connected, or lacks a permission (`commands`: how to do it by hand) |
+| `via_required` | more than one provider is connected: pass `via` |
+| `no_required_reviewers` | a protected environment has no required reviewers at the provider |
+| `reviewers_unchecked` | the provider couldn't say whether it has them |
+| `commit_unreadable` | the base branch couldn't be read, so no run could be tied to the deploy |
+| `cannot_start_run` | the provider's App may not start the run on a protected environment (no hand-run fallback there) |
+| `identity_not_linked` | on a protected environment, link your account at the provider first: `linkAlmIdentity`, Settings › Profile › Link GitHub, `aka github link` |
+
+`message` is the same text the console and the CLI show (all of them: [Refusals](../guides/deploy-gateway-with-github.md#refusals)).
+`deployRefusalOf(e)` reads the code from any error (undefined when there is none). Start deploy needs Owner, Admin or
+Release manager on every environment; on a protected environment, updates and the pairing code need them too. An
+override skips only the author rule and is recorded with its reason.
+
+## Audit log and protected environments
+
+```ts
+import { audit, auditExport, protectEnvironment, unprotectEnvironment } from '@agentkubeapp/core';
+import { writeFileSync } from 'node:fs';
+
+const page = await audit(aka, { action: 'gateway.deploy.override', from: '2026-12-01', limit: 50 });
+for (const r of page.records) console.log(r.at, r.actor, r.action, r.surface, r.environment, r.reason);
+// page.cursor: pass it as { cursor } for the next page
+
+writeFileSync('audit.xlsx', await auditExport(aka, { gateway: 'acme-prod' })); // Export to Excel, the same filters
+
+await protectEnvironment(aka, 'staging');   // Owner or Admin
+await unprotectEnvironment(aka, 'staging'); // the Owner only
+```
+
+| Function | Route | What it does |
+|---|---|---|
+| `audit(aka, query?)` | `GET /api/audit` | One page of records, newest first; filters `from`, `to` (ISO times), `actor`, `action`, `gateway`, `project`, `limit`, `cursor`. Owner and Admin. |
+| `auditExport(aka, query?)` | `GET /api/audit/export?format=xlsx` | The same records as an Excel workbook: its bytes (`Uint8Array`). |
+| `protectEnvironment(aka, name)` · `unprotectEnvironment(aka, name)` | `PUT /api/org/environments/:name/protected` | The Protected switch on (Owner or Admin) and off (the Owner only), on a self-hosted runtime. On by default for prod, production, prd and live names and tags (`isProtectedEnvironment(env)` tells). Audited. |
+
+On AgentKube.app (hosted) the switch is `protected: true|false` in `environments/<name>.yaml` in the organization
+repository: both functions throw an `ApiError` (400) whose message says which file to edit ("Set `protected: true` in
+environments/staging.yaml to protect staging."), and `protectedFileHint(env, on)` gives the same hint from an
+environment's definition (`protectedEditable: false`, `protectedFile`).
+
+Each audit record is `{ id, at, actor, roles?, action, surface?, provider?, gateway?, project?, environment?, reason?,
+detail? }`; `surface` is `console`, `cli`, `sdk`, `alm` (the provider) or `system`. The workbook's columns: When (UTC),
+Who, Roles, What, From, Environment, Gateway, Project, Reason, Detail, Id.
+
+## Roles per environment, SSO default role, project repository
+
+A role grant may name environments (empty: all of them). The functions take the client, as the other organization calls.
+
+```ts
+import { setMemberRoles, createGroup, updateGroup, setSso, connectProjectRepository } from '@agentkubeapp/core';
+
+await setMemberRoles(aka.client, 'priya@example.com', ['release-manager'], { environments: ['prod'] });
+await createGroup(aka.client, { name: 'approvers', members: [], roles: ['release-manager'], environments: ['prod'] });
+await updateGroup(aka.client, 'g1', { roles: ['builder'], environments: [] }); // [] = every environment
+await setSso(aka.client, { join: true, defaultRole: 'none' }); // people who join by SSO get no organization role
+await connectProjectRepository(aka.client, 'support', { github: { owner: 'acme', repo: 'support-agents' } });
+```
+
+- `setMemberRoles(client, email, roles, { environments })`: `PATCH /api/org/members/:email`; a string in place of the
+  options is the organization, as before.
+- `createGroup(client, { name, members?, roles?, membersFrom?, environments? })` and `updateGroup(client, id, { environments })`:
+  `POST` and `PATCH /api/org/groups` (`membersFrom`: see the linked groups above).
+- `setSso(client, { defaultRole: 'none' })`: `PUT /api/org/sso`, an Owner only.
+- `connectProjectRepository(client, slug, { github })`: `PUT /api/projects/:slug/repo` (the same as
+  `connectProjectRepo`).
 
 ## Edge runtimes (Cloudflare Workers)
 
