@@ -526,6 +526,10 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'account.aiAppSignIn': { text: 'Sign in to AgentKube.app again from your AI app.' },
   'account.aiAppNeedsScope': { text: 'This connection was not allowed {scope}. Connect the app again and allow it.' },
   'account.aiAppNoToken': { text: 'Send the token in the Authorization header, never in the address.' },
+  // The MCP door's agents and files tools: refused before anything is sent
+  'account.aiAppAgentFileErrors': { text: 'The agent file has errors; nothing was saved.' },
+  'account.aiAppNameIsCommand': { text: '"{name}" cannot be used as a name here: aka reads it as a command, an option or a folder.' },
+  'account.aiAppNameOrPath': { text: "Give the agent's name or a file's path, not both." },
   // Members (rows 88-89, and the words both sides type)
   'members.none': { text: 'No members yet.' },
   'members.removeQuestion': { text: 'Remove {who} from the organization?' },

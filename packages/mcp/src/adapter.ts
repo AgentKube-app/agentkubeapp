@@ -2,6 +2,9 @@
 // where the command asks), as the caller: their Bearer token, no device key. The command's JSON is the tool's
 // structuredContent; its refusal is the tool's error, in the command's own words. No route, rule or word is copied here.
 import { createRequire } from 'node:module';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { AgentKubeApp, ApiError, words, type CliConfig } from '@agentkubeapp/core';
 import { command, helpLabel, type CommandInfo } from 'agentkubeapp/dist/commands.js';
 import { FIRST_WORDS, type Flags, type Io } from 'agentkubeapp/dist/cli.js';
@@ -59,10 +62,13 @@ const SHORT = 2000;
 
 /** Runs one tool call as the caller. */
 export async function runTool(t: ToolEntry, input: Record<string, unknown>, token: string, calls: DoorCalls): Promise<ToolRun> {
+  const problems = t.check?.(input) ?? [];
+  if (problems.length) return { result: refusedText(problems.join('\n')) };
   const project = t.project && typeof input.project === 'string' && input.project.trim() ? input.project.trim() : undefined;
   const sdk = callerSdk(calls, token, project);
   let out = '';
   let err = '';
+  let folder: string | undefined;
   try {
     let data: unknown;
     if (t.core) {
@@ -70,6 +76,16 @@ export async function runTool(t: ToolEntry, input: Record<string, unknown>, toke
     } else {
       const line = t.line(input);
       const flags: Flags = { ...(line.flags as Flags | undefined), json: true, ...(t.yes ? { yes: true } : {}), ...(project ? { project } : {}) };
+      // text the command reads from a file: written for this call only, readable by this process only
+      const texts = Object.entries(t.files?.(input) ?? {});
+      if (texts.length) {
+        folder = await mkdtemp(join(tmpdir(), 'agentkubeapp-mcp-'));
+        for (const [option, f] of texts) {
+          const file = join(folder, basename(f.name));
+          await writeFile(file, f.text, { mode: 0o600 });
+          (flags as Record<string, unknown>)[option] = file;
+        }
+      }
       const io: Io = {
         out: (s) => { out += s; }, err: (s) => { err += s; },
         ask: async () => null, open: () => undefined, onInterrupt: () => () => undefined,
@@ -100,5 +116,7 @@ export async function runTool(t: ToolEntry, input: Record<string, unknown>, toke
       return { result: refusedText([e.message, ...(Array.isArray(diags) ? diags.map((d) => `${d.line ? `Line ${d.line}: ` : ''}${d.message ?? ''}`) : [])].join('\n')) };
     }
     return { result: refusedText([(err || '').trim(), (e as Error).message].filter(Boolean).join('\n')) };
+  } finally {
+    if (folder) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
   }
 }
