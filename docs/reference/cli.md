@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-230 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+233 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -437,6 +437,48 @@ aka org keep-days 30
 aka org keep-days 0
 ```
 
+### org apps
+
+```bash
+aka org apps [--all] [--json]
+```
+
+Connected apps: your AI apps (Claude, Claude Code, ChatGPT, Codex) with what each can do; --all: everyone's in the organization (Owner or Admin).
+
+```bash
+aka org apps
+aka org apps --all
+aka org apps --json
+```
+
+### org apps revoke <app>|<id>
+
+```bash
+aka org apps revoke <app>|<id> [--yes] [--json]
+```
+
+Revoke: the app stops working right away (asks first); your own by its name or id, an Owner or Admin anyone's by its id.
+
+```bash
+aka org apps revoke Claude
+aka org apps revoke oac_7k2m9q --yes --json
+```
+
+### org apps allowed
+
+```bash
+aka org apps allowed [on|off] [--scopes <scope>,…] [--yes] [--json]
+```
+
+AI apps allowed: the organization switch and the scopes apps may ask for (agents:read, agents:write, inbox:read, inbox:decide; account:read always on); an Owner changes it; off removes every connection (asks first).
+
+```bash
+aka org apps allowed
+aka org apps allowed on
+aka org apps allowed on --scopes agents:read,account:read --yes
+aka org apps allowed off
+```
+
 ## Projects
 
 ### project new <name>
@@ -680,14 +722,15 @@ aka files history agents/support/agent.md --json
 ### files save <path>
 
 ```bash
-aka files save <path> --file <local> [--yes]
+aka files save <path> --file <local> [--new] [--yes] [--json]
 ```
 
-The editor's Save with a whole file: shows the change and the message "Edited in file view", then asks.
+The editor's Save with a whole file: shows the change and the message "Edited in file view", then asks; --new creates a file that is not there yet (an agent, skill, tool or script file) through the same Save, where the Repository editor is on.
 
 ```bash
 aka files save agents/support/agent.md --file ./agent.md
 aka files save agents/support/agent.md --file ./agent.md --yes
+aka files save agents/triage/agent.md --file ./triage.md --new
 ```
 
 ### files delete <path>
@@ -1000,26 +1043,28 @@ aka inbox pick 42
 ### inbox approve <id>
 
 ```bash
-aka inbox approve <id> [note]
+aka inbox approve <id> [note] [--json]
 ```
 
-Approve an Inbox item.
+Approve an Inbox item (--json: the server's answer, the item as decided).
 
 ```bash
 aka inbox approve 42
 aka inbox approve 42 "Looks good"
+aka inbox approve 42 --json
 ```
 
 ### inbox changes <id>
 
 ```bash
-aka inbox changes <id> [note]
+aka inbox changes <id> [note] [--json]
 ```
 
-Request changes on an Inbox item.
+Request changes on an Inbox item (--json: the server's answer, the item as decided).
 
 ```bash
 aka inbox changes 42 "Use the customer's first name"
+aka inbox changes 42 --json
 ```
 
 ### inbox files <id>

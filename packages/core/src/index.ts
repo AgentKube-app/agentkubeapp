@@ -60,7 +60,7 @@ export {
 export { INVITE_LIST_HELP, INVITE_LIST_MAX, parseInviteList, type InviteRow, type InviteListProblem } from '@agentkubeapp/spec';
 export { accessView, createGroup, deleteGroup, inviteMember, inviteMembers, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type ApiKeyInfo, type Me, type OrgGroup, type OrgInvite, type OrgMember, type OrgMembers, type RoleAssignment, type RolesTableView, type ViaGroup } from './api-account.js';
 export { projectRequirements, updateRequirements, type RequirementsView } from './api-requirements.js';
-export { lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, type DiffLine, type RepoFile, type RepoFileWrite, type RepoFolder, type RepoGroupView, type RepoTreeNode } from './api-files.js';
+export { createRepositoryFile, lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, type DiffLine, type RepoFile, type RepoFileWrite, type RepoFolder, type RepoGroupView, type RepoTreeNode } from './api-files.js';
 export { connectProjectRepo, disconnectProjectRepo, projectRepo, projectRepoChoices, type OrgGitHubLine, type ProjectRepoLine, type ProjectRepoMoved, type ProjectRepoStatus, type RepoChoice } from './api-repository.js';
 export { approvePendingGrants, cancelScheduledChange, importPolicy, pendingGrants, policyView, rejectPendingGrants, scheduledChanges, syncPolicy, type PendingGrantChange, type PolicyView, type ScheduledOwnerChange } from './api-policy.js';
 export {
@@ -155,6 +155,9 @@ export { addSkill } from './api-tools.js';
 // remove, Gallery submissions review.
 export { recoverOwner, endRecovery, recoveryContacts, setRecoveryContacts } from './api-policy.js';
 export { saveOrg, setFilesKeepDays } from './api-account.js';
+// MCP sign-in: Settings › Connected apps and the "AI apps allowed" switch (`aka org apps`, the SDK)
+export { OAUTH_SCOPES, isOAuthScope } from '@agentkubeapp/spec';
+export { aiAppsAllowed, connectedApps, revokeConnectedApp, setAiAppsAllowed, type AiAppsChanged, type AiAppsView, type ConnectedApp, type ConnectedAppRevoked, type ConnectedAppsView, type OAuthScope } from './api-account.js';
 export { updateProject, type ProjectPatch } from './api-projects.js';
 export { setGatewaySandbox, type GatewaySandboxConfig } from './api-gateway.js';
 // TP11: addGateway({ target: 'aci' | 'cloudrun' }) and the text aka gateway add prints for it

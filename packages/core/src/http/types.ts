@@ -56,6 +56,25 @@ export interface SsoGroupSearch { directory: string | null; groups: Array<{ id: 
 export interface TrustedApp { app: string; added: string; by: string }
 export interface TrustedAppsView { apps: TrustedApp[]; sso: boolean; app?: string }
 
+// ---- MCP sign-in: Settings › Connected apps and the "AI apps allowed" switch (hosted; the same for console, CLI, SDK) ----
+/** The scopes an AI app may ask for (spec's one list). */
+export { OAUTH_SCOPES, type OAuthScope } from '@agentkubeapp/spec';
+/** The organization's switch: on or off, the scopes apps may ask for, who set it, the Owners to ask, who may do what. */
+export interface AiAppsView {
+  org?: { id: string; name: string };
+  allowed: boolean; scopes_allowed: string[]; scopes?: string[]; set_by?: string; set_at?: string; owners?: string[];
+  can_change?: boolean; can_see_all?: boolean;
+  /** GET only: the organization's live connections and the people they belong to. */
+  connections?: number; people?: number;
+  [k: string]: unknown;
+}
+/** One connection: an app signed in as a person. `email`, `role` only in the Owner's and Admin's all-connections list. */
+export interface ConnectedApp { id: string; app: string; client_id: string; client_host?: string; scopes: string[]; connected: string; last_used: string; email?: string; role?: string; role_label?: string; [k: string]: unknown }
+export interface ConnectedAppsView extends AiAppsView { all?: boolean; apps: ConnectedApp[] }
+export interface ConnectedAppRevoked { revoked: { id: string; app: string; email: string } }
+/** PUT /api/org/ai-apps's answer: `removed` connections (of `people`) when turned off. */
+export interface AiAppsChanged { allowed: boolean; scopes_allowed: string[]; removed?: number; people?: number; [k: string]: unknown }
+
 // ---- block: skills-import ----
 // Skills import: what GET /api/skills/sources, POST /api/skills/browse and POST /api/skills/import
 // answer. The server computes all of it (sources, versions, files, licence, the security check, the limits); every text in

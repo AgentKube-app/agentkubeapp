@@ -62,6 +62,15 @@ export const removeSsoGroup = <T = unknown>(t: Transport, group: string) => t.ca
 export const trustedApps = <T = unknown>(t: Transport) => t.call<T>('GET', '/api/org/sso/trusted-apps');
 export const addTrustedApp = <T = unknown>(t: Transport, app: string) => t.call<T>('POST', '/api/org/sso/trusted-apps', { app });
 export const removeTrustedApp = <T = unknown>(t: Transport, app: string) => t.call<T>('DELETE', `/api/org/sso/trusted-apps/${enc(app)}`);
+// MCP sign-in: Settings › Connected apps and the "AI apps allowed" switch (hosted; a server without them answers 404)
+/** GET /api/oauth/apps (`all`: everyone's in the organization, Owner or Admin). */
+export const connectedApps = <T = unknown>(t: Transport, o: { all?: boolean } = {}) => t.call<T>('GET', `/api/oauth/apps${o.all ? '?all=1' : ''}`);
+/** DELETE /api/oauth/apps/:id: revoke a connection (your own; an Owner or Admin: anyone's). */
+export const revokeConnectedApp = <T = unknown>(t: Transport, id: string) => t.call<T>('DELETE', `/api/oauth/apps/${enc(id)}`);
+/** GET /api/org/ai-apps: the switch, the scopes apps may ask for, the Owners. */
+export const aiApps = <T = unknown>(t: Transport) => t.call<T>('GET', '/api/org/ai-apps');
+/** PUT /api/org/ai-apps { on, scopes? }: an Owner only; off revokes every connection. */
+export const setAiApps = <T = unknown>(t: Transport, body: { on: boolean; scopes?: string[] }) => t.call<T>('PUT', '/api/org/ai-apps', body);
 
 // ---- projects, their repository and requirements ----------------------------------------------------------------------
 export const projects = <T = unknown>(t: Transport) => t.call<T>('GET', '/api/projects');
