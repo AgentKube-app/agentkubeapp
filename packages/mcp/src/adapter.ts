@@ -6,14 +6,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { AgentKubeApp, ApiError, words, type CliConfig } from '@agentkubeapp/core';
-import { command, helpLabel, type CommandInfo } from 'agentkubeapp/dist/commands.js';
+import { COMMANDS, command, helpLabel, type CommandInfo } from 'agentkubeapp/dist/commands.js';
 import { FIRST_WORDS, type Flags, type Io } from 'agentkubeapp/dist/cli.js';
-import { translate } from 'agentkubeapp/dist/grammar.js';
+import { RESERVED_AGENT_NAMES, translate } from 'agentkubeapp/dist/grammar.js';
 import { runAreaCommand } from 'agentkubeapp/dist/commands/index.js';
 import { UsageError, type Ctx } from 'agentkubeapp/dist/commands/context.js';
 import { makeUi } from 'agentkubeapp/dist/ui/index.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { Scope, ToolEntry } from './tool.js';
+import type { CommandLine, NameKind, Scope, ToolEntry } from './tool.js';
 
 /** This package's version: the door's client tag is `mcp/<version>`. */
 export const DOOR_VERSION: string = (createRequire(import.meta.url)('../package.json') as { version: string }).version;
@@ -55,6 +55,25 @@ export function registryEntry(t: ToolEntry): CommandInfo {
 export const titleOf = (t: ToolEntry) => `aka ${helpLabel(registryEntry(t))}`;
 export const descriptionOf = (t: ToolEntry) => registryEntry(t).does;
 
+// ---- the name guard: every tool's inputs that become words of the command line, checked before anything is sent ----------
+/** Every word aka reads as a command: the first words of the registry's commands, every word of their names (`approve`,
+ *  `publish`, `pick` …), and the words an agent can't be called. `aka agent <name> show` runs `<name> show`, so a name among
+ *  these would run another command. */
+const COMMAND_WORDS: ReadonlySet<string> = new Set([...FIRST_WORDS, ...RESERVED_AGENT_NAMES, ...COMMANDS.flatMap((c) => c.name.split(' ')), 'gateway', 'agent', 'new', 'list', 'unpublish']);
+/** A name the CLI reads as an option (`-…`), a folder step or a path. */
+const notPlain = (s: string) => !s.trim() || s.startsWith('-') || /[/\\]/.test(s) || s === '.' || s === '..';
+const refuse = (name: string) => [words('account.aiAppNameIsCommand', 'sdk', { name })];
+/** An agent's name: refused when aka would read it as a command, an option or a path. */
+export const agentNameProblems = (name: unknown): string[] => (typeof name === 'string' && (notPlain(name) || COMMAND_WORDS.has(name.toLowerCase())) ? refuse(name) : []);
+/** Any other name (a skill, a tool, an agent type): refused when it is an option or a path. */
+export const nameProblems = (name: unknown): string[] => (typeof name === 'string' && notPlain(name) ? refuse(name) : []);
+/** A repository path, an id or a source: never an option. */
+const optionProblems = (v: unknown): string[] => (typeof v === 'string' && (!v.trim() || v.startsWith('-')) ? refuse(v) : []);
+const GUARDS: Record<NameKind, (v: unknown) => string[]> = { agent: agentNameProblems, name: nameProblems, path: optionProblems, option: optionProblems };
+/** The name guard for one call: the problems of each input the tool names (tool.ts `names`). */
+export const namesProblems = (t: ToolEntry, input: Record<string, unknown>): string[] =>
+  Object.entries(t.names ?? {}).flatMap(([key, kind]) => (kind ? GUARDS[kind](input[key]) : []));
+
 const text = (s: string): CallToolResult['content'] => [{ type: 'text', text: s }];
 const refusedText = (s: string): CallToolResult => ({ content: text(s), isError: true });
 /** At most this much JSON in the text part; all of it is in structuredContent. */
@@ -62,47 +81,66 @@ const SHORT = 2000;
 
 /** Runs one tool call as the caller. */
 export async function runTool(t: ToolEntry, input: Record<string, unknown>, token: string, calls: DoorCalls): Promise<ToolRun> {
-  const problems = t.check?.(input) ?? [];
+  const named = namesProblems(t, input);
+  const problems = named.length ? named : t.check?.(input) ?? [];
   if (problems.length) return { result: refusedText(problems.join('\n')) };
   const project = t.project && typeof input.project === 'string' && input.project.trim() ? input.project.trim() : undefined;
   const sdk = callerSdk(calls, token, project);
   let out = '';
   let err = '';
-  let folder: string | undefined;
+  const folders: string[] = [];
+  /** One command line run in-process with --json (and --yes): its exit code and what it printed. */
+  const runLine = async (line: CommandLine, fileTexts: Record<string, { name: string; text: string }> | undefined, yes: boolean): Promise<number> => {
+    out = ''; err = '';
+    const flags: Flags = { ...(line.flags as Flags | undefined), json: true, ...(yes ? { yes: true } : {}), ...(project ? { project } : {}) };
+    // text the command reads from a file: written for this call only, readable by this process only
+    const texts = Object.entries(fileTexts ?? {});
+    if (texts.length) {
+      const folder = await mkdtemp(join(tmpdir(), 'agentkubeapp-mcp-'));
+      folders.push(folder);
+      for (const [option, f] of texts) {
+        const file = join(folder, basename(f.name));
+        await writeFile(file, f.text, { mode: 0o600 });
+        (flags as Record<string, unknown>)[option] = file;
+      }
+    }
+    const io: Io = {
+      out: (s) => { out += s; }, err: (s) => { err += s; },
+      ask: async () => null, open: () => undefined, onInterrupt: () => () => undefined,
+      env: {}, tty: false, interactive: false, columns: 120,
+    };
+    const ui = makeUi({ tty: false, env: {}, plain: true, columns: 120 });
+    const cfg: CliConfig = { base: calls.base, token, ...(project ? { project } : {}) };
+    const ctx: Ctx = {
+      words: translate(line.words, FIRST_WORDS), flags, ui, io, cfg, base: calls.base, dir: '/nonexistent-agentkubeapp-config',
+      sdk: () => sdk, needSignIn: () => undefined, usage: (m) => new UsageError(m),
+    };
+    const code = await runAreaCommand(ctx);
+    if (code === undefined) throw new Error(`tool ${t.name}: "aka ${line.words.join(' ')}" does not run in-process; give the entry the core call it makes`);
+    return code;
+  };
   try {
     let data: unknown;
     if (t.core) {
       data = await t.core({ client: sdk.client, sdk, input });
     } else {
-      const line = t.line(input);
-      const flags: Flags = { ...(line.flags as Flags | undefined), json: true, ...(t.yes ? { yes: true } : {}), ...(project ? { project } : {}) };
-      // text the command reads from a file: written for this call only, readable by this process only
-      const texts = Object.entries(t.files?.(input) ?? {});
-      if (texts.length) {
-        folder = await mkdtemp(join(tmpdir(), 'agentkubeapp-mcp-'));
-        for (const [option, f] of texts) {
-          const file = join(folder, basename(f.name));
-          await writeFile(file, f.text, { mode: 0o600 });
-          (flags as Record<string, unknown>)[option] = file;
-        }
-      }
-      const io: Io = {
-        out: (s) => { out += s; }, err: (s) => { err += s; },
-        ask: async () => null, open: () => undefined, onInterrupt: () => () => undefined,
-        env: {}, tty: false, interactive: false, columns: 120,
-      };
-      const ui = makeUi({ tty: false, env: {}, plain: true, columns: 120 });
-      const cfg: CliConfig = { base: calls.base, token, ...(project ? { project } : {}) };
-      const ctx: Ctx = {
-        words: translate(line.words, FIRST_WORDS), flags, ui, io, cfg, base: calls.base, dir: '/nonexistent-agentkubeapp-config',
-        sdk: () => sdk, needSignIn: () => undefined, usage: (m) => new UsageError(m),
-      };
-      const code = await runAreaCommand(ctx);
-      if (code === undefined) throw new Error(`tool ${t.name}: "aka ${line.words.join(' ')}" does not run in-process; give the entry the core call it makes`);
+      const code = await runLine(t.line(input), t.files?.(input), !!t.yes);
       if (code !== 0) return { result: refusedText((err || out).trim()) };
       try { data = JSON.parse(out); } catch { return { result: { content: text(out.trim()) } }; }
     }
-    const structured = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : { result: data };
+    let structured = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : { result: data };
+    // further commands of the same call (`then`), in order; a refusal stops there (what ran before it stays done)
+    const more = t.then?.(input) ?? [];
+    if (more.length) {
+      const answers: unknown[] = [];
+      for (const m of more) {
+        const code = await runLine(m.line, m.files, true);
+        if (code !== 0) return { result: refusedText((err || out).trim()) };
+        try { answers.push(JSON.parse(out)); } catch { answers.push(out.trim()); }
+      }
+      structured = { ...structured, then: answers };
+      data = structured;
+    }
     const json = JSON.stringify(data) ?? 'null';
     return { result: { content: text(json.length > SHORT ? `${json.slice(0, SHORT)}…` : json), structuredContent: structured } };
   } catch (e) {
@@ -117,6 +155,6 @@ export async function runTool(t: ToolEntry, input: Record<string, unknown>, toke
     }
     return { result: refusedText([(err || '').trim(), (e as Error).message].filter(Boolean).join('\n')) };
   } finally {
-    if (folder) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    for (const folder of folders) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
   }
 }

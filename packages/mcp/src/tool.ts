@@ -21,6 +21,12 @@ export type Hint =
  *  set as values, never parsed from text, so an input can never add an option such as --yes. */
 export interface CommandLine { words: string[]; flags?: Record<string, string | boolean | undefined> }
 
+/** What an input that becomes a word of the command line is, for the adapter's name guard (adapter.ts), checked before
+ *  anything is sent: `agent` an agent's name (never a word aka reads as a command, an option or a path), `name` a skill's,
+ *  tool's or type's name (never an option or a path), `path` a repository path (never an option), `option` an id or a
+ *  source (never an option). */
+export type NameKind = 'agent' | 'name' | 'path' | 'option';
+
 /** A command the CLI runs in main() rather than in commands/ (e.g. `aka agents`): the same `@agentkubeapp/core` call the
  *  command makes, given the caller's client. Its answer is the tool's JSON. Use only when the command cannot run
  *  in-process (adapter.ts says so in the tool's result). */
@@ -43,11 +49,17 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
   yes?: boolean;
   /** Only for a command main() runs itself: the core call it makes (see CoreCall). */
   core?: CoreCall<I>;
-  /** Checked before anything is sent: each problem is a line of the tool's error, and nothing is called. */
+  /** The inputs that become words of the command line, by kind: the adapter's name guard checks them first, for every tool. */
+  names?: Partial<Record<keyof I & string, NameKind>>;
+  /** Checked before anything is sent (after the name guard): each problem is a line of the tool's error, and nothing is called. */
   check?: (input: I) => string[];
   /** Text the command reads from a local file (its --file): option → the file's name (its kind, e.g. agent.md) and text.
    *  The adapter writes it to a private temporary folder for the one call, passes that path, then removes it. */
   files?: (input: I) => Record<string, { name: string; text: string }>;
+  /** Further commands the same call runs after the first, in order, each with --json and --yes (so the tool must be
+   *  destructive), their text files as `files`. Their JSON comes back as `then` in the tool's answer; a refusal stops there
+   *  and comes back as the tool's error (what ran before it stays done). E.g. save_tool's script files. */
+  then?: (input: I) => Array<{ line: CommandLine; files?: Record<string, { name: string; text: string }> }>;
 }
 
 /** A tool entry, typed by its input. */

@@ -1,10 +1,10 @@
 // Step 3C: `aka org` (the console's Settings › Organization and Settings › Execution & Gateway › Files keep-days), on the
 // routes and in the words the console uses.
-//   aka org [--json]                              the organization's name and id, and Files keep-days
+//   aka org [--json]                              the organization's name and id, Files keep-days; AI apps allowed (not in --json)
 //   aka org set --name <name> [--id <id>]          Save: the name (the id only while there is no organization yet)
 //   aka org keep-days [<days>]                     how long a conversation's files are kept after its last activity
 // Every check and refusal past the console's own (a name; the id fixed once there is an organization) is the server's.
-import { accessView, saveOrg, setFilesKeepDays, words, type Client } from '@agentkubeapp/core';
+import { ApiError, accessView, aiAppsAllowed, saveOrg, setFilesKeepDays, words, type AiAppsView, type Client } from '@agentkubeapp/core';
 import { usageOf } from '../commands.js';
 import { orgApps } from './apps.js';
 import { client, failed, fields, json, str, type Ctx } from './context.js';
@@ -36,9 +36,15 @@ export async function org(ctx: Ctx): Promise<number> {
   // MCP sign-in: Settings › Connected apps (commands/apps.ts)
   if (sub === 'apps') return await orgApps(ctx, rest);
   if (sub) throw ctx.usage(usageOf('org', 'org set', 'org keep-days', 'org apps'));
-  const v = await read(client(ctx));
+  const c = client(ctx);
+  const v = await read(c);
   if (json(ctx, { org: v.org ?? null, files_keep_days: v.files_keep_days ?? 0 })) return 0;
   ctx.io.out(orgLines(ctx, v));
+  // MCP sign-in: the AI apps allowed switch (Settings › Connected apps), as `aka org apps allowed` shows it; a server
+  // without it (404) shows no line
+  let ai: AiAppsView | null = null;
+  try { ai = await aiAppsAllowed(c); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; }
+  if (ai) ctx.io.out(fields(ctx.ui, [[words('oauthApps.allowedLabel', 'cli'), ai.allowed ? ctx.ui.green(words('oauthApps.on', 'cli')) : words('oauthApps.off', 'cli')]]));
   return 0;
 }
 

@@ -29,7 +29,7 @@ const STEPS = { agent: 'support', path: 'agents/support.md', file: { name: 'supp
 const FILE = { path: 'agents/support.md', mtime: '2026-12-14T10:00:00Z', content: GOOD, view: { save: { offered: true, allowed: true, message: 'Edited in file view' } } };
 
 type Answer = { status: number; body: unknown };
-interface Call { method: string; path: string; body?: unknown }
+interface Call { method: string; path: string; body?: unknown; project?: string | null }
 /** A stub of the site: answers by "METHOD /path?query" (then "METHOD /path"); every call is recorded. */
 function stubSite(routes: Record<string, Answer>) {
   const calls: Call[] = [];
@@ -38,7 +38,7 @@ function stubSite(routes: Record<string, Answer>) {
     const method = (init?.method ?? 'GET').toUpperCase();
     const path = url.pathname.replace(/^\/console/, '');
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
-    calls.push({ method, path: `${path}${url.search}`, body });
+    calls.push({ method, path: `${path}${url.search}`, body, project: new Headers(init?.headers).get('x-agentkubeapp-project') });
     const all: Record<string, Answer> = { 'GET /api/auth/me': { status: 200, body: ME }, ...routes };
     const r = all[`${method} ${path}${url.search}`] ?? all[`${method} ${path}`] ?? { status: 404, body: { error: 'not found' } };
     return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
@@ -182,6 +182,60 @@ describe('the agents group: run as the caller against the stub site', () => {
     const r = await run('test_tool', { tool: 'lookup-order', args: { orderId: 'A1001' } }, site);
     expect(r.result.structuredContent).toEqual(answer);
     expect(site.sent().find((c) => c.method === 'POST')!.body).toEqual({ args: { orderId: 'A1001' } });
+  });
+});
+
+describe('save_tool: the tool\'s script files (G2), as save_skill saves SKILL.md', () => {
+  const TOOLS_VIEW = { 'GET /api/tools?view=1': { status: 200, body: { tools: [], can: { newTool: { allowed: true }, testTool: { allowed: true } } } } };
+  const FORM = { name: 'lookup-order', description: 'Look up an order', kind: 'command', command: 'python3 run.py' };
+  it('each script: `aka files save tools/<name>/<path> --file <path> --yes` (a new one with --new), after the form', () => {
+    const more = tool('save_tool').then!({ ...FORM, scripts: [{ path: 'run.py', content: 'print(1)\n', new: true }, { path: 'lib/util.py', content: 'x = 1\n' }] });
+    expect(more).toEqual([
+      { line: { words: ['files', 'save', 'tools/lookup-order/run.py'], flags: { new: true } }, files: { file: { name: 'run.py', text: 'print(1)\n' } } },
+      { line: { words: ['files', 'save', 'tools/lookup-order/lib/util.py'] }, files: { file: { name: 'lib/util.py', text: 'x = 1\n' } } },
+    ]);
+    expect(tool('save_tool').then!(FORM)).toEqual([]);
+  });
+  it('saves the form, then a new script through PUT /api/files (create-only); both answers back', async () => {
+    const answer = { ok: true, path: 'tools/lookup-order/TOOL.md', content: '…', diagnostics: [], message: 'Saved' };
+    const script = { path: 'tools/lookup-order/run.py', mtime: '2026-12-14T10:02:00Z', diagnostics: [] };
+    const site = stubSite({ ...TOOLS_VIEW, 'POST /api/tools': { status: 200, body: answer }, 'GET /api/features': { status: 200, body: { effective: { 'repository.editor': 'on' } } }, 'PUT /api/files/tools/lookup-order/run.py': { status: 200, body: script } });
+    const r = await run('save_tool', { ...FORM, scripts: [{ path: 'run.py', content: 'print(1)\n', new: true }] }, site);
+    expect(r.result.isError).toBeFalsy();
+    expect(r.result.structuredContent).toEqual({ ...answer, then: [script] });
+    const writes = site.sent().filter((c) => c.method !== 'GET');
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /api/tools', 'PUT /api/files/tools/lookup-order/run.py']);
+    expect(writes[1].body).toMatchObject({ content: 'print(1)\n', ifAbsent: true });
+  });
+  it('a script the server refuses: its words back as the tool\'s error', async () => {
+    const site = stubSite({ ...TOOLS_VIEW, 'POST /api/tools': { status: 200, body: { ok: true } }, 'GET /api/features': { status: 200, body: { effective: { 'repository.editor': 'off' } } } });
+    const r = await run('save_tool', { ...FORM, scripts: [{ path: 'run.py', content: 'x', new: true }] }, site);
+    expect(r.result.isError).toBe(true);
+    expect(textOf(r)).toContain(words('repository.newEditorOff', 'cli'));
+  });
+  it('a script path that is an option, absolute or leaves the tool\'s folder is refused, nothing sent', async () => {
+    for (const path of ['--yes', '/etc/passwd', '../agents/support.md', 'a/../../b', '']) {
+      const site = stubSite({});
+      const r = await run('save_tool', { ...FORM, scripts: [{ path, content: 'x' }] }, site);
+      expect(r.result.isError, path).toBe(true);
+      expect(site.calls, path).toHaveLength(0);
+    }
+  });
+});
+
+describe('save_agent_file new: the agent joins its project as the builder\'s new agents do', () => {
+  it('PUT /api/files/agents/<name>.md carries the project (the route lists a new agent in that project\'s project.yaml)', async () => {
+    const saved = { path: 'agents/triage.md', mtime: '2026-12-14T10:03:00Z', diagnostics: [] };
+    const site = stubSite({ 'GET /api/features': { status: 200, body: { effective: { 'repository.editor': 'on' } } }, 'PUT /api/files/agents/triage.md': { status: 200, body: saved } });
+    const r = await run('save_agent_file', { name: 'triage', markdown: GOOD.replace('name: support', 'name: triage'), new: true, project: 'billing' }, site);
+    expect(r.result.isError).toBeFalsy();
+    expect(r.result.structuredContent).toEqual(saved);
+    const put = site.sent().find((c) => c.method === 'PUT')!;
+    expect(put.path).toBe('/api/files/agents/triage.md');
+    expect(put.body).toMatchObject({ ifAbsent: true });
+    expect(put.project).toBe('billing');
+    // every call of the save names the project, as the console's and the builder's do
+    expect(site.sent().every((c) => c.project === 'billing')).toBe(true);
   });
 });
 

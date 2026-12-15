@@ -114,8 +114,12 @@ async function save(ctx: Ctx, path: string): Promise<number> {
   if (!v.save.allowed) { io.err(`${ui.fail(v.save.title)}\n`); return 1; }
   const diff = lineDiff(f.content ?? '', text);
   // the console's Save is off while nothing changed ("No changes")
-  if (!diff.length) { io.out(`  ${ui.grey(words('repository.nothingToSave', 'cli', { path: f.path }))}\n`); return 0; }
-  io.out(`  ${ui.white(`Save ${f.path}`)}\n${diff.map((d) => `  ${d.kind === 'del' ? ui.red(d.t) : ui.green(d.t)}\n`).join('')}  ${ui.grey('Message:')} ${v.save.message}\n`);
+  // --json: the data only (no words line, no preview)
+  if (!diff.length) {
+    if (json(ctx, { path: f.path, changed: false })) return 0;
+    io.out(`  ${ui.grey(words('repository.nothingToSave', 'cli', { path: f.path }))}\n`); return 0;
+  }
+  if (!ctx.flags.json) io.out(`  ${ui.white(`Save ${f.path}`)}\n${diff.map((d) => `  ${d.kind === 'del' ? ui.red(d.t) : ui.green(d.t)}\n`).join('')}  ${ui.grey('Message:')} ${v.save.message}\n`);
   if (!(await confirm(ctx, `Save ${f.path}?`, { no: 'Not saved.' }))) return 1;
   const w = await saveRepositoryFile(c, f.path, text, v.save.message);
   if (json(ctx, w)) return 0;

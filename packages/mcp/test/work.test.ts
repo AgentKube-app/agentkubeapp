@@ -139,18 +139,23 @@ describe('the Inbox', () => {
     expect(r.result.structuredContent).toEqual(v);
     expect(writes(site).map((c) => c.path)).toEqual(['/api/inbox/42/read']);
   });
-  // J1 (`--json` on approve / changes) is on run/mcp-p2b: until it is merged the command prints its words line, which comes
-  // back as text; the route call is what is checked here
-  it('approve_inbox_item: aka inbox approve <id> [note] → POST …/decision approved', async () => {
-    const site = stubSite({ 'POST /api/inbox/42/decision': { body: { item: { id: '42', state: 'approved' } } } });
+  // J1: `aka inbox approve|changes --json` prints the route's answer, which comes back as the tool's JSON
+  it('approve_inbox_item: aka inbox approve <id> [note] → POST …/decision approved, the route\'s JSON back', async () => {
+    const answer = { item: { id: '42', state: 'approved' } };
+    const site = stubSite({ 'POST /api/inbox/42/decision': { body: answer } });
     const r = await run('approve_inbox_item', { id: '42', note: 'Looks good' }, site);
     expect(r.result.isError).toBeFalsy();
+    expect(r.result.structuredContent).toEqual(answer);
+    expect(JSON.parse((r.result.content[0] as { text: string }).text)).toEqual(answer);
     expect(writes(site)).toEqual([expect.objectContaining({ path: '/api/inbox/42/decision', body: expect.objectContaining({ decision: 'approved', note: 'Looks good' }) })]);
   });
-  it('request_changes: aka inbox changes <id> [note] → POST …/decision changes', async () => {
-    const site = stubSite({ 'POST /api/inbox/42/decision': { body: { item: { id: '42', state: 'changes' } } } });
+  it('request_changes: aka inbox changes <id> [note] → POST …/decision changes, the route\'s JSON back', async () => {
+    const answer = { item: { id: '42', state: 'changes' } };
+    const site = stubSite({ 'POST /api/inbox/42/decision': { body: answer } });
     const r = await run('request_changes', { id: '42', note: 'Use the first name' }, site);
     expect(r.result.isError).toBeFalsy();
+    expect(r.result.structuredContent).toEqual(answer);
+    expect(JSON.parse((r.result.content[0] as { text: string }).text)).toEqual(answer);
     expect(writes(site)).toEqual([expect.objectContaining({ path: '/api/inbox/42/decision', body: expect.objectContaining({ decision: 'changes', note: 'Use the first name' }) })]);
   });
   it('approve without a note sends none', async () => {
@@ -163,6 +168,24 @@ describe('the Inbox', () => {
     const r = await run('approve_inbox_item', { id: '42' }, site);
     expect(r.result.isError).toBe(true);
     expect((r.result.content[0] as { text: string }).text).toContain('This item is done');
+  });
+});
+
+describe('the name guard (adapter.ts), for every tool', () => {
+  it('each input that becomes a word of the command line is guarded, except free text (a question, a note)', () => {
+    const FREE = new Set(['question', 'note']);
+    for (const t of TOOLS) {
+      const keys = Object.keys(t.input);
+      const words = t.line(Object.fromEntries(keys.map((k) => [k, `v-${k}`]))).words;
+      for (const k of keys) if (!FREE.has(k) && words.includes(`v-${k}`)) expect(t.names?.[k], `${t.name}.${k}`).toBeDefined();
+    }
+  });
+  it('an id or a source the CLI would read as an option is refused, nothing sent', async () => {
+    const site = stubSite({});
+    for (const [name, input] of [['show_inbox_item', { id: '--yes' }], ['approve_inbox_item', { id: '-x' }], ['request_changes', { id: '--json' }], ['show_conversation', { id: '-h' }], ['attach_knowledge', { name: 'support', source: '--yes' }]] as const) {
+      expect((await run(name, input, site)).result.isError, name).toBe(true);
+    }
+    expect(site.calls).toEqual([]);
   });
 });
 

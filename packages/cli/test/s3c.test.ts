@@ -125,10 +125,23 @@ describe('aka org', () => {
   const ACCESS = { org: { id: 'acme', name: 'Acme' }, allowed_origins: [], keys: [], files_keep_days: 30 };
   it('shows the name, the id (fixed) and Files keep-days; --json', async () => {
     route({ 'GET /api/access': ACCESS });
-    const t = await run(['org'], ['GET /api/access']);
+    // a server without AI apps (404): no AI apps line
+    const t = await run(['org'], ['GET /api/access', 'GET /api/org/ai-apps']);
     for (const s of ['Acme', 'acme', w('org.idFixed'), w('keepDays.label'), '30 days after last activity']) expect(t.stdout).toContain(s);
+    expect(t.stdout).not.toContain(w('oauthApps.allowedLabel'));
     const j = await run(['org', '--json'], ['GET /api/access']);
     expect(JSON.parse(j.stdout)).toEqual({ org: { id: 'acme', name: 'Acme' }, files_keep_days: 30 });
+  });
+
+  it('shows the AI apps allowed line after Files keep-days (design: connected-apps-cli.txt)', async () => {
+    route({ 'GET /api/access': ACCESS, 'GET /api/org/ai-apps': { allowed: true, scopes_allowed: ['agents:read', 'account:read'] } });
+    const on = await run(['org'], ['GET /api/access', 'GET /api/org/ai-apps']);
+    const lines = on.stdout.split('\n');
+    const keep = lines.findIndex((l) => l.includes(w('keepDays.label')));
+    expect(lines[keep + 1]).toMatch(new RegExp(`^\\s+${w('oauthApps.allowedLabel')}\\s+${w('oauthApps.on')}$`));
+    route({ 'GET /api/org/ai-apps': { allowed: false, scopes_allowed: [] } });
+    const off = await run(['org'], ['GET /api/access', 'GET /api/org/ai-apps']);
+    expect(off.stdout).toMatch(new RegExp(`${w('oauthApps.allowedLabel')}\\s+${w('oauthApps.off')}\\n`));
   });
 
   it('set renames (the id stays); another id is refused; with no organization an id is needed', async () => {

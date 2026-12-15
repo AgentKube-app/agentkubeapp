@@ -1584,6 +1584,8 @@ function topPriorityWords() {
     'audit.surface.system': { text: 'AgentKube' },
     // From for a row with no surface (written before From was recorded): the same on the console, the CLI and in Excel
     'audit.from.none': { text: '—' },
+    // From for an AI app's row (surface mcp) whose app name is unknown; a known one shows the app's own name
+    'audit.from.aiApp': { text: 'AI app' },
     // the "What" text's subject: the person, group or member an action was about, with the roles it gave them
     'audit.subject': { text: '{who} as {roles}' },
     // TP15: groups linked to a directory group

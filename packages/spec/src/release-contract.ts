@@ -235,6 +235,8 @@ export interface AuditRecord {
   surface?: AuditSurface;
   /** With surface 'alm': the provider id. */
   provider?: string;
+  /** With surface 'mcp': the AI app's name (Claude, Claude Code, ChatGPT, Codex), from its sign-in: the From column. */
+  app?: string;
   gateway?: string; project?: string; environment?: string;
   /** An override's reason; a refusal's text. */
   reason?: string;
