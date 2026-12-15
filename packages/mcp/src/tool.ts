@@ -1,0 +1,54 @@
+// One MCP tool = one entry naming an `aka` command of the CLI's registry (commands.ts, commands/registry.ts). The entry
+// says only what the registry does not: the scope, the hints, the input and how the input becomes the command line. The
+// title and description are the registry entry's; the code that runs is the command's own (adapter.ts).
+import type { ZodRawShape } from 'zod';
+import type { AgentKubeApp, Client } from '@agentkubeapp/core';
+
+/** The OAuth scopes a connection can be given (the OAuth contract; `inbox:read` for Inbox reads). */
+export const SCOPES = ['account:read', 'agents:read', 'agents:write', 'inbox:read', 'inbox:decide'] as const;
+export type Scope = (typeof SCOPES)[number];
+
+/** What the chat app is told about a tool. `openWorldHint` is always false (every tool acts inside AgentKube.app). */
+export type Hint =
+  /** reads only */
+  | 'read'
+  /** writes, adds to what is there */
+  | 'write'
+  /** writes and replaces or decides something that cannot be undone: the chat app asks the person first */
+  | 'destructive';
+
+/** The command line a tool's input becomes: the command's words (as typed after `aka`) and its options. Options are
+ *  set as values, never parsed from text, so an input can never add an option such as --yes. */
+export interface CommandLine { words: string[]; flags?: Record<string, string | boolean | undefined> }
+
+/** A command the CLI runs in main() rather than in commands/ (e.g. `aka agents`): the same `@agentkubeapp/core` call the
+ *  command makes, given the caller's client. Its answer is the tool's JSON. Use only when the command cannot run
+ *  in-process (adapter.ts says so in the tool's result). */
+export type CoreCall<I> = (o: { client: Client; sdk: AgentKubeApp; input: I }) => Promise<unknown>;
+
+export interface ToolEntry<I extends Record<string, unknown> = Record<string, unknown>> {
+  /** The tool's name, e.g. `whoami`. */
+  name: string;
+  /** The registry command it runs: its `name` in COMMANDS (commands.ts), e.g. 'whoami', 'show', 'steps set'. */
+  command: string;
+  scope: Scope;
+  hint: Hint;
+  /** The tool's arguments (zod shape). `project` is added by the adapter when `project` is true. */
+  input: ZodRawShape;
+  /** A project-scoped command: the tool also takes an optional `project` (the CLI's --project). */
+  project?: boolean;
+  /** The command line for one call (without --json, --yes and --project: the adapter adds them). */
+  line: (input: I) => CommandLine;
+  /** The command asks y/N first: it is run with --yes, and the tool must be destructive so the chat app asks instead. */
+  yes?: boolean;
+  /** Only for a command main() runs itself: the core call it makes (see CoreCall). */
+  core?: CoreCall<I>;
+}
+
+/** A tool entry, typed by its input. */
+export const tool = <I extends Record<string, unknown>>(e: ToolEntry<I>): ToolEntry => e as unknown as ToolEntry;
+
+/** The MCP annotations of a hint. */
+export function annotationsOf(hint: Hint): { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: false } {
+  return { readOnlyHint: hint === 'read', destructiveHint: hint === 'destructive', openWorldHint: false };
+}

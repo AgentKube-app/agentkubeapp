@@ -1,0 +1,39 @@
+# The MCP door image. An allow-list: nothing enters the build unless named here. The build stage needs the five packages
+# the door is built from; the final stage holds the installed packages only.
+# Build from the agentkubeapp folder:  docker build -f containers/mcp/Containerfile .
+#                                      podman build -f containers/mcp/Containerfile --ignorefile containers/mcp/Containerfile.dockerignore .
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!packages/spec/package.json
+!packages/spec/tsconfig.json
+!packages/spec/src
+!packages/api/package.json
+!packages/api/tsconfig.json
+!packages/api/openapi.yaml
+!packages/api/src
+!packages/core/package.json
+!packages/core/tsconfig.json
+!packages/core/src
+!packages/cli/package.json
+!packages/cli/tsconfig.json
+!packages/cli/src
+!packages/mcp/package.json
+!packages/mcp/tsconfig.json
+!packages/mcp/src
+!packages/mcp/LICENSE
+!packages/mcp/NOTICE
+# Never, inside anything allowed above: libraries and build output (the image installs and builds its own), local state,
+# secrets, keys, source maps, editor and OS litter.
+**/node_modules
+**/dist
+**/bundle
+**/.agentkubeapp
+**/.agentkube
+**/.agentfile
+**/.env
+**/*.map
+**/*.key
+**/*.pem
+**/.DS_Store
