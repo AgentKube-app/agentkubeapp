@@ -64,6 +64,7 @@ The consent screen lists what the app asks for. The Owner chooses which of these
 | `inbox:decide` | Work your Inbox | Approve, request changes, pick up, reply, hand back and close Inbox items. | Yes |
 | `monitor:read` | Monitor your workspace | Health, usage, audit log, gateways, environments and webhook deliveries. | Yes |
 | `gateways:write` | Manage your gateways | Gateway sandbox, where tools run, gateways.yaml and installed packages. | No |
+| `members:write` | Manage members and groups | Invite people, change their roles, and manage groups. Each change waits for approval in the Inbox. | No |
 | `org:settings:read` | See organization settings | Providers, members, groups, roles, policy, single sign-on, teams and webhooks. | No |
 
 An organization whose Owner already chose a list keeps it: new scopes stay off there until an Owner ticks them. An app never approves a conversation's step (Run / Skip): that stays with you in AgentKube.app.
@@ -209,6 +210,39 @@ Each tool runs the `aka` command shown, as you.
 | <a id="env_runtimes"></a>`env_runtimes` | `aka env runtimes` | `monitor:read` |
 | <a id="env_names"></a>`env_names` | `aka env names` | `monitor:read` |
 | <a id="sso_test"></a>`sso_test` | `aka sso test` | `monitor:read` |
+| <a id="new_agent"></a>`new_agent` | `aka agent new <name>` | `agents:write` |
+| <a id="edit_agent"></a>`edit_agent` | `aka agent <name> edit` | `agents:write` |
+| <a id="builder_message"></a>`builder_message` | `aka agent <name> edit` (the next message) | `agents:write` |
+| <a id="show_build_proposal"></a>`show_build_proposal` | `aka agent <name> edit` (d: see the changes) | `agents:write` |
+| <a id="apply_build_proposal"></a>`apply_build_proposal` | `aka agent <name> edit` (Apply all: y) | `agents:write` |
+| <a id="reject_build_proposal"></a>`reject_build_proposal` | `aka agent <name> edit` (Apply all: n) | `agents:write` |
+| <a id="stop_build"></a>`stop_build` | `aka agent <name> edit` (Ctrl-C) | `agents:write` |
+| <a id="delete_agent"></a>`delete_agent` | `aka agent <name> delete` | `agents:write` |
+| <a id="publish_agent"></a>`publish_agent` | `aka agent <name> publish --scope org` (your organization only) | `agents:write` |
+| <a id="deploy_agent"></a>`deploy_agent` | `aka agent <name> deploy <env>` (the files in the answer, nothing saved) | `agents:read` |
+| <a id="deploy_all"></a>`deploy_all` | `aka deploy all <env>` (the files in the answer, nothing saved) | `agents:read` |
+| <a id="set_project"></a>`set_project` | `aka project <name> set` | `agents:write` |
+| <a id="connect_project_github"></a>`connect_project_github` | `aka project <name> connect github <owner/repo>` | `agents:write` |
+| <a id="disconnect_project"></a>`disconnect_project` | `aka project <name> disconnect` | `agents:write` |
+| <a id="add_project_member"></a>`add_project_member` | `aka project <name> team add` | `members:write` |
+| <a id="remove_project_member"></a>`remove_project_member` | `aka project <name> team remove` | `members:write` |
+| <a id="reset_conversation"></a>`reset_conversation` | `aka conversation <id> reset` | `agents:write` |
+| <a id="delete_conversation"></a>`delete_conversation` | `aka conversation <id> delete` | `agents:write` |
+| <a id="delete_unsaved_conversation_files"></a>`delete_unsaved_conversation_files` | `aka conversation <id> files delete-unsaved` | `agents:write` |
+| <a id="view_conversation_file"></a>`view_conversation_file` | `aka conversation <id> files view <name>` (text as text, other files base64, up to 1 MB) | `agents:read` |
+| <a id="download_conversation_files"></a>`download_conversation_files` | `aka conversation <id> files download` (the contents, up to 1 MB in all) | `agents:read` |
+| <a id="view_repository_file"></a>`view_repository_file` | `aka files view <path>` (text as text, other files base64, up to 1 MB) | `agents:read` |
+| <a id="export_audit"></a>`export_audit` | `aka audit export` (the rows as CSV text, up to 10,000) | `monitor:read` |
+| <a id="invite_member"></a>`invite_member` | `aka members invite <email> --role <role>` | `members:write` |
+| <a id="set_member_roles"></a>`set_member_roles` | `aka members role` | `members:write` |
+| <a id="remove_member"></a>`remove_member` | `aka members remove` | `members:write` |
+| <a id="create_group"></a>`create_group` | `aka groups create` | `members:write` |
+| <a id="delete_group"></a>`delete_group` | `aka groups delete` | `members:write` |
+| <a id="add_group_member"></a>`add_group_member` | `aka groups add` | `members:write` |
+| <a id="remove_group_member"></a>`remove_group_member` | `aka groups remove` | `members:write` |
+| <a id="set_group_roles"></a>`set_group_roles` | `aka groups role` | `members:write` |
+
+The builder tools never apply a change by themselves: the app shows what was proposed and applies it only with `apply_build_proposal`. Deleting, resetting, disconnecting and changing members wait for approval in the Inbox.
 
 ## Revoke an app
 
