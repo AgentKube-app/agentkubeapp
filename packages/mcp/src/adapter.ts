@@ -6,6 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { AgentKubeApp, ApiError, words, type CliConfig } from '@agentkubeapp/core';
+import { APPROVAL_RULES, approvalRuleFor, approvalTitleOf, type ApprovalLine } from '@agentkubeapp/spec';
 import { COMMANDS, command, helpLabel, type CommandInfo } from 'agentkubeapp/dist/commands.js';
 import { FIRST_WORDS, type Flags, type Io } from 'agentkubeapp/dist/cli.js';
 import { RESERVED_AGENT_NAMES, translate } from 'agentkubeapp/dist/grammar.js';
@@ -81,12 +82,27 @@ const refusedText = (s: string): CallToolResult => ({ content: text(s), isError:
 /** At most this much JSON in the text part; all of it is in structuredContent. */
 const SHORT = 2000;
 
+/** The approval gate (spec approval-rules.ts, channel `ai-app`): a tool whose command needs an Inbox approval from AI apps
+ *  is never run directly. Parking a standalone action in the Inbox is not built yet, so it is refused in those words (the
+ *  rule's title says what was asked). Undefined: no rule, the tool runs as before. Works for any tool by its command name. */
+export function approvalHold(t: ToolEntry, input: Record<string, unknown>, project?: string): string | undefined {
+  if (!APPROVAL_RULES.some((r) => r.command === t.command && r.channels['ai-app'])) return undefined;
+  let line: ApprovalLine | undefined;
+  try { const l = t.line(input); line = { words: l.words, flags: { ...l.flags, ...(project ? { project } : {}) } }; } catch { line = undefined; }
+  const rule = approvalRuleFor(t.command, 'ai-app', line);
+  if (!rule) return undefined;
+  const title = line ? approvalTitleOf(rule, line) : t.command;
+  return words('approvalRules.notAvailable', 'sdk', { title });
+}
+
 /** Runs one tool call as the caller. `ask`: the confirm question for a change (confirm.ts), when the client can be asked. */
 export async function runTool(t: ToolEntry, input: Record<string, unknown>, token: string, calls: DoorCalls, ask?: Ask): Promise<ToolRun> {
   const named = namesProblems(t, input);
   const problems = named.length ? named : t.check?.(input) ?? [];
   if (problems.length) return { result: refusedText(problems.join('\n')) };
   const project = t.project && typeof input.project === 'string' && input.project.trim() ? input.project.trim() : undefined;
+  const held = approvalHold(t, input, project);
+  if (held) return { result: refusedText(held) };
   const sdk = callerSdk(calls, token, project);
   // a change: where it happens (the project's name), asked first when the client can ask; no / cancel → nothing runs
   const projectName = t.hint !== 'read' && t.project ? await projectNameOf(sdk, token, calls.base, project) : undefined;
