@@ -14,7 +14,7 @@ import { table } from '../ui/layout.js';
 import { ago, client, confirm, failed, fields, json, plural, str, type Ctx } from './context.js';
 
 /** The order scopes are shown in (the design's: Who you are last). */
-const SHOWN_ORDER = ['agents:read', 'agents:write', 'inbox:read', 'inbox:decide', 'account:read'];
+const SHOWN_ORDER = ['agents:read', 'agents:write', 'agents:run', 'inbox:read', 'inbox:decide', 'monitor:read', 'gateways:write', 'org:settings:read', 'account:read'];
 /** A scope's short label (W5); an unknown one as it is. */
 const scopeLabel = (s: string) => ((OAUTH_SCOPES as readonly string[]).includes(s) ? words(`oauthScope.short.${s}` as WordKey, 'cli') : s);
 export const scopeLabels = (scopes: readonly string[]) => [...scopes].sort((a, b) => order(a) - order(b)).map(scopeLabel).join(', ');

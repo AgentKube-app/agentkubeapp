@@ -74,7 +74,7 @@ describe('aka org apps', () => {
     expect(t.stdout).toContain('AI apps allowed');
     expect(t.stdout).toContain(w('oauthApps.setByOwner'));
     expect(t.stdout).toMatch(/APP\s+CAN\s+CONNECTED\s+LAST USED/);
-    expect(t.stdout).toContain('See agents, Change agents, Inbox decisions, Who you are');
+    expect(t.stdout).toContain('See agents, Change agents, Work your Inbox, Who you are');
     expect(t.stdout).toContain('oac_3fz81b');
     const j = await run(['org', 'apps', '--json'], ['GET /api/oauth/apps']);
     expect(JSON.parse(j.stdout)).toEqual({ allowed: true, scopes_allowed: ALL, apps: [CLAUDE, CODE] });
@@ -162,7 +162,7 @@ describe('aka org apps allowed', () => {
     const on = await run(['org', 'apps', 'allowed', 'on'], ['GET /api/org/ai-apps', 'PUT /api/org/ai-apps'], { email: 'owner@example.com', answers: ['y'] });
     expect(on.asked[0]).toContain(w('oauthApps.turnOnQuestion', { org: 'Example Co' }));
     expect(body).toEqual({ on: true });
-    expect(on.stdout).toContain('AI apps allowed: on · See agents, Change agents, See Inbox, Inbox decisions, Who you are');
+    expect(on.stdout).toContain('AI apps allowed: on · See agents, Change agents, See Inbox, Work your Inbox, Who you are');
     routes['PUT /api/org/ai-apps'] = (b) => { body = b; return { json: { allowed: true, scopes_allowed: ['account:read', 'agents:read'] } }; };
     const j = await run(['org', 'apps', 'allowed', 'on', '--scopes', 'agents:read,account:read', '--yes', '--json'], ['GET /api/org/ai-apps', 'PUT /api/org/ai-apps']);
     expect(body).toEqual({ on: true, scopes: ['agents:read', 'account:read'] });
@@ -173,6 +173,15 @@ describe('aka org apps allowed', () => {
     expect(off.asked[0]).toContain(w('oauthApps.turnOffQuestion', { org: 'Example Co', connections: '4 connections', people: '3 people' }));
     expect(off.stdout).toContain(w('oauthApps.turnedOff', { removed: '4 connections' }));
     await run(['org', 'apps', 'allowed', 'off'], ['GET /api/org/ai-apps'], { code: 1, answers: ['n'] });
+  });
+  it('the new scopes: --scopes takes each of them; shown in the console\'s order with their labels', async () => {
+    route('GET /api/org/ai-apps', { ...OFF, allowed: true, scopes_allowed: ['account:read', 'agents:read'] });
+    let body: unknown;
+    const NEW = ['agents:run', 'monitor:read', 'gateways:write', 'org:settings:read'];
+    routes['PUT /api/org/ai-apps'] = (b) => { body = b; return { json: { allowed: true, scopes_allowed: ['account:read', 'agents:run', 'inbox:decide', 'monitor:read', 'gateways:write', 'org:settings:read'] } }; };
+    const t = await run(['org', 'apps', 'allowed', 'on', '--scopes', [...NEW, 'inbox:decide'].join(','), '--yes'], ['GET /api/org/ai-apps', 'PUT /api/org/ai-apps']);
+    expect(body).toEqual({ on: true, scopes: [...NEW, 'inbox:decide'] });
+    expect(t.stdout).toContain('AI apps allowed: on · Run your agents (uses model credits), Work your Inbox, Monitor your workspace, Manage your gateways, See organization settings, Who you are');
   });
   it('already so: nothing sent', async () => {
     route('GET /api/org/ai-apps', OFF);
