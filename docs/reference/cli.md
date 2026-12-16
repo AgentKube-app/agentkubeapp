@@ -470,7 +470,7 @@ aka org apps revoke oac_7k2m9q --yes --json
 aka org apps allowed [on|off] [--scopes <scope>,…] [--yes] [--json]
 ```
 
-AI apps allowed: the organization switch and the scopes apps may ask for (agents:read, agents:write, agents:run, inbox:read, inbox:decide, monitor:read, gateways:write, org:settings:read; account:read always on; until an Owner changes the list: all but agents:run, gateways:write and org:settings:read); an Owner changes it; off removes every connection (asks first).
+AI apps allowed: the organization switch and the scopes apps may ask for (agents:read, agents:write, agents:run, inbox:read, inbox:decide, monitor:read, gateways:write, members:write, org:settings:read; account:read always on; until an Owner changes the list: all but agents:run, gateways:write, members:write and org:settings:read); an Owner changes it; off removes every connection (asks first).
 
 ```bash
 aka org apps allowed

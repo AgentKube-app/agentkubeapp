@@ -18,7 +18,7 @@ describe('approval rules', () => {
   it('AI apps need approval for the owner\'s list; the console, the CLI and the SDK for none (today)', () => {
     const ai = [...new Set(APPROVAL_RULES.filter((r) => r.channels['ai-app']).map((r) => r.command))].sort();
     expect(ai).toEqual(['conversation delete', 'conversation files', 'conversation reset', 'delete', 'groups add', 'groups create', 'groups delete', 'groups remove', 'groups role',
-      'knowledge remove', 'members invite', 'members remove', 'members role', 'project connect github', 'project disconnect', 'project set', 'project team add', 'project team remove'].sort());
+      'knowledge remove', 'members invite', 'members remove', 'members role', 'project connect github', 'project disconnect', 'project set', 'project team add', 'project team remove', 'publish'].sort());
     for (const c of ['console', 'cli', 'sdk'] as const) expect(APPROVAL_RULES.filter((r) => r.channels[c])).toEqual([]);
   });
 
@@ -41,5 +41,7 @@ describe('approval rules', () => {
     expect(approvalTitleOf(approvalRuleFor('project set', 'ai-app', off)!, off)).toBe('turn approval off for the support project');
     const add = { words: ['groups', 'add', 'release-managers', 'ana@acme.com'] };
     expect(approvalTitleOf(approvalRuleFor('groups add', 'ai-app', add)!, add)).toBe('add ana@acme.com to group release-managers');
+    const pub = { words: ['agent', 'support', 'publish'], flags: { scope: 'org' } };
+    expect(approvalTitleOf(approvalRuleFor('publish', 'ai-app', pub)!, pub)).toBe('publish agent support to the organization Gallery');
   });
 });

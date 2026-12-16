@@ -39,6 +39,17 @@ describe('approval rules and the door', () => {
     expect(approvalHold(setProject, { project: 'support', name: 'Help desk' })).toBeUndefined();
   });
 
+  it('every tool whose command asks y/N (its usage has --yes) and that is not run with --yes is read-only or in the rules', () => {
+    const open: string[] = [];
+    for (const t of TOOLS) {
+      if (t.yes || t.core || t.hint === 'read') continue;
+      const c = command(t.command);
+      if (!c || !/\[--yes\]/.test(c.usage)) continue;
+      if (!APPROVAL_RULES.some((r) => r.command === t.command && r.channels['ai-app'])) open.push(`${t.name} (${t.command})`);
+    }
+    expect(open).toEqual([]);
+  });
+
   it('commands not in the rules are unchanged', () => {
     for (const t of TOOLS) {
       if (APPROVAL_RULES.some((r) => r.command === t.command)) continue;
