@@ -191,12 +191,15 @@ export async function gatewayCommand(ctx: Ctx): Promise<number> {
     io.out(`${one.flatMap((k) => [command(`gateway ${k}`)!, ...(command(`gateway ${k} via`) ? [command(`gateway ${k} via`)!] : [])]).map((c) => `${ui.blue(c.usage)}\n  ${c.does}${one.length === 1 ? exampleLines(ui, c) : ''}`).join('\n')}\n`);
     return sub && !flags.help && !isSub(sub) ? 2 : 0;
   }
+  // the MCP door runs a gateway command in its own process as its caller (`in-process`, set by the door, never typed: main()
+  // refuses any option GATEWAY_FLAGS lacks): the caller's SDK (ctx.sdk), and never Docker on the door's machine
+  const door = (flags as Record<string, unknown>)['in-process'] === true;
   const c: GatewayCtx = {
     ...ctx, io, f: flags as Record<string, string | true>, gdir: gatewayDir(io.env),
-    docker: io.docker ?? dockerRunner,
+    docker: door ? async () => ({ code: 127, out: '', err: NO_DOCKER }) : io.docker ?? dockerRunner,
     sleep: io.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     waitMs: io.waitMs ?? 120_000,
-    api: () => { ctx.needSignIn(); return cliSdk({ dir: ctx.dir, base: ctx.base, cfg: ctx.cfg, project: flags.project, fetch: io.fetch }); },
+    api: () => { ctx.needSignIn(); return door ? ctx.sdk() : cliSdk({ dir: ctx.dir, base: ctx.base, cfg: ctx.cfg, project: flags.project, fetch: io.fetch }); },
   };
   try {
     switch (sub) {
@@ -634,10 +637,11 @@ function ago(iso: string | null | undefined): string {
 async function status(c: GatewayCtx): Promise<number> {
   const { io, ui } = c;
   const api = c.api();
+  const st = await gatewayStatus(api);
+  // --json: the server's half only (nothing read from this machine, no Docker)
+  if (c.f.json === true) { io.out(jsonText(st, io)); return 0; }
   const saved = current(c);
   const name = containerName(c);
-  const st = await gatewayStatus(api);
-  if (c.f.json === true) { io.out(jsonText(st, io)); return 0; }
   const local = await inspect(c, name).catch((e: Error) => ({ state: e.message === NO_DOCKER ? 'no Docker here' : 'unknown', image: '' }));
   if (!st.available) {
     io.out(`  ${ui.grey(`${words('gateway.notOnPlan', 'cli')} See ${settingsPage(c.base)}`)}\n`);

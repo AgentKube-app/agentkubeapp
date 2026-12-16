@@ -8,6 +8,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { z } from 'zod';
 import { ApiError, whoAmI, words } from '@agentkubeapp/core';
 import { DOOR_VERSION, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal } from './adapter.js';
+import { CARD_HTML, CARD_MIME, CARD_URI, cardDataOf, toolCardMeta, withCard } from './card.js';
 import { SCOPES, annotationsOf, type ToolEntry } from './tool.js';
 import { TOOLS } from './tools/index.js';
 
@@ -46,17 +47,19 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
   const forbidden = (scope: string) => jsonAnswer(403, { error: 'insufficient_scope', error_description: words('account.aiAppNeedsScope', 'sdk', { scope }) }, { 'www-authenticate': scopeHeader(scope) });
 
   // the site's answer per token (by its hash, never the value), reused for cacheMs
-  const seen = new Map<string, { at: number; ok: boolean; scopes?: string[] }>();
+  const seen = new Map<string, { at: number; ok: boolean; scopes?: string[]; app?: string }>();
   const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
-  async function check(token: string): Promise<{ ok: boolean; scopes?: string[] } | 'down'> {
+  async function check(token: string): Promise<{ ok: boolean; scopes?: string[]; app?: string } | 'down'> {
     const key = hashOf(token);
     const hit = seen.get(key);
     if (hit && Date.now() - hit.at < cacheMs) return hit;
-    let entry: { at: number; ok: boolean; scopes?: string[] };
+    let entry: { at: number; ok: boolean; scopes?: string[]; app?: string };
     try {
-      const me = (await whoAmI(callerSdk(o, token).client)) as { oauth?: { scopes?: unknown } };
+      const me = (await whoAmI(callerSdk(o, token).client)) as { oauth?: { scopes?: unknown; app?: unknown } };
       const scopes = Array.isArray(me.oauth?.scopes) ? me.oauth.scopes.map(String) : undefined;
-      entry = { at: Date.now(), ok: true, ...(scopes ? { scopes } : {}) };
+      // the connection's app, as the Audit log's From names it (the tool card says so)
+      const app = typeof me.oauth?.app === 'string' && me.oauth.app.trim() ? me.oauth.app.trim() : undefined;
+      entry = { at: Date.now(), ok: true, ...(scopes ? { scopes } : {}), ...(app ? { app } : {}) };
     } catch (e) {
       // 401, or 403 (an organization that now requires its single sign-on): the app signs in again
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) entry = { at: Date.now(), ok: false };
@@ -67,8 +70,12 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
     return entry;
   }
 
-  function server(token: string, refusal: { value?: Refusal }): McpServer {
+  function server(token: string, refusal: { value?: Refusal }, app?: string): McpServer {
     const s = new McpServer({ name: 'agentkubeapp', title: 'AgentKube.app', version: DOOR_VERSION, websiteUrl: WEBSITE_URL, icons });
+    // the one tool card AI apps that show MCP Apps draw after a tool runs (card.ts); others never read it
+    const cardMeta = { ui: { prefersBorder: false } };
+    s.registerResource('card', CARD_URI, { title: 'AgentKube.app tool card', mimeType: CARD_MIME, _meta: cardMeta },
+      async () => ({ contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: CARD_HTML, _meta: cardMeta }] }));
     for (const t of tools) {
       const title = titleOf(t);
       s.registerTool(t.name, {
@@ -76,10 +83,11 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
         description: descriptionOf(t),
         inputSchema: { ...t.input, ...(t.project ? { project: z.string().optional() } : {}) },
         annotations: { title, ...annotationsOf(t.hint) },
+        _meta: toolCardMeta(),
       }, async (args: Record<string, unknown>) => {
         const run = await runTool(t, args, token, o);
         if (run.refusal) refusal.value = run.refusal;
-        return run.result;
+        return withCard(run.result, cardDataOf(t, args, run.result, app));
       });
     }
     return s;
@@ -108,7 +116,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
       }
     }
     const refusal: { value?: Refusal } = {};
-    const s = server(token, refusal);
+    const s = server(token, refusal, who.app);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     try {
       await s.connect(transport);

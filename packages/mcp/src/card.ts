@@ -1,0 +1,189 @@
+// The tool card for AI apps that show MCP Apps (the MCP extension io.modelcontextprotocol/ui, SEP-1865, spec 2026-01-26:
+// https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx). One ui:// resource for
+// every tool (each tool's _meta.ui.resourceUri names it); the host shows it in a sandboxed frame after the tool runs and
+// sends it the tool's result (ui/notifications/tool-result). What the card shows rides in the result's _meta under
+// CARD_META_KEY, so the text part (what the model and text-only apps read) is untouched. The card loads nothing: its
+// HTML, CSS, script and logo are all here, and the Docs link opens through the host (ui/open-link).
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { MCP_DOCS_URL, descriptionOf } from './describe.js';
+import { LOGO_MARK_SVG } from './logo.js';
+import { titleOf } from './adapter.js';
+import type { ToolEntry } from './tool.js';
+
+/** The card's address, the same for every tool. */
+export const CARD_URI = 'ui://agentkube.app/card.html';
+/** The MCP Apps HTML type. */
+export const CARD_MIME = 'text/html;profile=mcp-app';
+/** Where the card's data sits in a tool result's _meta. */
+export const CARD_META_KEY = 'agentkube.app/card';
+/** The MCP Apps protocol version the card speaks. */
+export const CARD_PROTOCOL = '2026-01-26';
+
+/** What the card shows for one call. */
+export interface CardData {
+  /** The tool's name as words: "Save agent file". */
+  title: string;
+  /** The registry's does-line (its first clause). */
+  does: string;
+  /** Read only, or changes things. */
+  effect: 'read' | 'change';
+  /** The same command in the CLI: "aka agent <name> steps set". */
+  aka: string;
+  /** The tool's place in docs/mcp.md. */
+  docs: string;
+  /** One line on what happened. */
+  summary: string;
+  /** The call was refused. */
+  error: boolean;
+  /** The AI app the Audit log names in From (the connection's app), when the site said. */
+  from?: string;
+}
+
+/** save_agent_file → "Save agent file". */
+export const cardTitleOf = (t: ToolEntry): string => {
+  const s = t.name.replace(/_/g, ' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+
+const PAST: Record<string, string> = {
+  save: 'Saved', approve: 'Approved', request: 'Asked for changes on', attach: 'Attached', test: 'Tested', show: 'Opened', golive: 'Made',
+};
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/** One line on what happened, from the call's own input and answer (never from the text part). */
+export function summaryOf(t: ToolEntry, input: Record<string, unknown>, result: CallToolResult): string {
+  if (result.isError) return 'Not done. The answer says why.';
+  const s = (result.structuredContent ?? {}) as Record<string, unknown>;
+  const where = str(input.project) ? ` in ${str(input.project)}` : '';
+  const subject = str(s.path) ?? str(input.path)
+    ?? (t.name === 'save_agent_file' && str(input.name) ? `agents/${str(input.name)}.md` : undefined)
+    ?? (t.name === 'save_skill' && str(input.name) ? `skills/${str(input.name)}/SKILL.md` : undefined)
+    ?? str(input.name) ?? str(input.tool) ?? str(input.id) ?? str(input.type);
+  if (t.hint === 'read') {
+    const list = Object.values(s).find(Array.isArray) as unknown[] | undefined;
+    if (list && !subject) return `Found ${list.length}${where}.`;
+    return subject ? `Read ${subject}${where}.` : `Done${where}.`;
+  }
+  const verb = PAST[t.name.split('_')[0]] ?? 'Done:';
+  return subject ? `${verb} ${subject}${where}.` : `Done${where}.`;
+}
+
+/** The card's data for one call. */
+export function cardDataOf(t: ToolEntry, input: Record<string, unknown>, result: CallToolResult, from?: string): CardData {
+  const first = descriptionOf(t).split('\n')[0];
+  return {
+    title: cardTitleOf(t),
+    does: first.charAt(0).toUpperCase() + first.slice(1),
+    effect: t.hint === 'read' ? 'read' : 'change',
+    aka: titleOf(t),
+    docs: `${MCP_DOCS_URL}#${t.name}`,
+    summary: summaryOf(t, input, result),
+    error: !!result.isError,
+    ...(from ? { from } : {}),
+  };
+}
+
+/** The result with the card's data added to its _meta; content and structuredContent are left as they are. */
+export const withCard = (result: CallToolResult, data: CardData): CallToolResult =>
+  ({ ...result, _meta: { ...(result._meta ?? {}), [CARD_META_KEY]: data } });
+
+/** A tool's _meta: the card it shows. */
+export const toolCardMeta = () => ({ ui: { resourceUri: CARD_URI } });
+
+// The card's script: the MCP Apps handshake over postMessage (JSON-RPC 2.0), then it draws each tool result it is sent.
+const SCRIPT = `
+(function () {
+  var KEY = ${JSON.stringify(CARD_META_KEY)};
+  var next = 0, waiting = {}, hostName = '', last = null;
+  var $ = function (id) { return document.getElementById(id); };
+  function send(m) { window.parent.postMessage(Object.assign({ jsonrpc: '2.0' }, m), '*'); }
+  function ask(method, params) { var id = ++next; send({ id: id, method: method, params: params }); return new Promise(function (ok) { waiting[id] = ok; }); }
+  function tell(method, params) { send({ method: method, params: params || {} }); }
+  function size() { var r = document.documentElement.getBoundingClientRect(); tell('ui/notifications/size-changed', { width: Math.ceil(r.width), height: Math.ceil(r.height) }); }
+  function context(c) {
+    if (!c) return;
+    if (c.theme === 'light' || c.theme === 'dark') document.documentElement.setAttribute('data-theme', c.theme);
+    var v = c.styles && c.styles.variables;
+    if (v) for (var k in v) if (v[k] && k.indexOf('--') === 0) document.documentElement.style.setProperty(k, v[k]);
+  }
+  function draw(result) {
+    var d = result && result._meta && result._meta[KEY];
+    if (!d) return;
+    last = d;
+    $('title').textContent = d.title || '';
+    $('does').textContent = d.does || '';
+    var b = $('badge');
+    b.textContent = d.effect === 'read' ? 'Read only' : 'Changes things';
+    b.className = 'badge ' + (d.effect === 'read' ? 'read' : 'change');
+    $('aka').textContent = d.aka || '';
+    $('summary').textContent = d.summary || '';
+    $('summary').className = 'summary' + (d.error ? ' error' : '');
+    $('audit').textContent = 'Shows in the Audit log with From: ' + (d.from || hostName || 'this AI app');
+    document.body.className = 'ready';
+    size();
+  }
+  window.addEventListener('message', function (e) {
+    var m = e.data;
+    if (!m || m.jsonrpc !== '2.0') return;
+    if (m.id !== undefined && !m.method) { var ok = waiting[m.id]; delete waiting[m.id]; if (ok) ok(m.result || {}); return; }
+    if (m.method === 'ui/notifications/tool-result') draw(m.params);
+    else if (m.method === 'ui/notifications/host-context-changed') context(m.params);
+    else if (m.id !== undefined) send({ id: m.id, result: {} });
+  });
+  $('docs').addEventListener('click', function (e) {
+    e.preventDefault();
+    if (last && last.docs) ask('ui/open-link', { url: last.docs });
+  });
+  ask('ui/initialize', { appInfo: { name: 'AgentKube.app card', version: '1' }, appCapabilities: {}, protocolVersion: ${JSON.stringify(CARD_PROTOCOL)} }).then(function (r) {
+    context(r.hostContext);
+    hostName = (r.hostInfo && (r.hostInfo.title || r.hostInfo.name)) || '';
+    tell('ui/notifications/initialized');
+    size();
+  });
+})();
+`;
+
+const STYLE = `
+:root{--ak-bg:#fff;--ak-ink:#1c1c1b;--ak-muted:#6b6b68;--ak-line:#e4e4e0;--ak-accent:#3b5fc6;--ak-eye:#fff;
+--ak-amber-bg:#fdf1dc;--ak-amber:#8a5a00;--ak-green-bg:#e3f4e6;--ak-green:#1f6b33;--ak-red:#b3261e;color-scheme:light}
+:root[data-theme=dark]{--ak-bg:#1e1e1d;--ak-ink:#ececeb;--ak-muted:#a3a39e;--ak-line:#3a3a38;--ak-accent:#8eabf0;--ak-eye:#161616;
+--ak-amber-bg:#4a3510;--ak-amber:#f5c46b;--ak-green-bg:#173a22;--ak-green:#8fd9a2;--ak-red:#f2a19b;color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme]){--ak-bg:#1e1e1d;--ak-ink:#ececeb;--ak-muted:#a3a39e;--ak-line:#3a3a38;--ak-accent:#8eabf0;--ak-eye:#161616;
+--ak-amber-bg:#4a3510;--ak-amber:#f5c46b;--ak-green-bg:#173a22;--ak-green:#8fd9a2;--ak-red:#f2a19b;color-scheme:dark}}
+*{box-sizing:border-box;margin:0}
+html,body{overflow:hidden;background:transparent}
+body{font:13px/18px var(--font-sans,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif);color:var(--color-text-primary,var(--ak-ink))}
+.card{max-height:180px;overflow:hidden;padding:10px 12px;background:var(--color-background-primary,var(--ak-bg));
+border:1px solid var(--color-border-primary,var(--ak-line));border-radius:var(--border-radius-md,10px)}
+.row{display:flex;align-items:center;gap:8px;min-width:0}
+.logo{width:18px;height:18px;flex:none}.logo .b{fill:var(--ak-ink)}.logo .s{stroke:var(--ak-ink)}.logo .a{fill:var(--ak-accent)}.logo .e{fill:var(--ak-eye)}
+.brand{font-weight:600}
+.row.after{margin-top:6px}
+.title{font-weight:600;font-size:14px;flex:1;min-width:0}
+.badge{flex:none;font-size:11px;line-height:16px;padding:1px 8px;border-radius:999px;font-weight:600}
+.badge.change{background:var(--ak-amber-bg);color:var(--ak-amber)}.badge.read{background:var(--ak-green-bg);color:var(--ak-green)}
+.title,.does,.meta,.summary,.audit{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.does,.meta,.audit{color:var(--color-text-secondary,var(--ak-muted))}
+.meta code{font:12px var(--font-mono,ui-monospace,Menlo,monospace);color:var(--color-text-primary,var(--ak-ink))}
+.meta a{color:var(--ak-accent);text-decoration:none;margin-left:6px}.meta a:hover{text-decoration:underline}
+.summary{margin-top:6px;padding-top:6px;border-top:1px solid var(--color-border-primary,var(--ak-line))}
+.summary.error{color:var(--ak-red)}
+.audit{font-size:12px}
+body:not(.ready) .after{visibility:hidden}
+`;
+
+/** The card: one self-contained page (no address it loads, no external resource). */
+export const CARD_HTML = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentKube.app</title>
+<style>${STYLE}</style></head>
+<body><div class="card">
+<div class="row">${LOGO_MARK_SVG}<span class="brand">AgentKube.app</span></div>
+<div class="row after"><span class="title" id="title"></span><span class="badge" id="badge"></span></div>
+<div class="does after" id="does"></div>
+<div class="meta after">Same as <code id="aka"></code><a id="docs" href="#">Docs</a></div>
+<div class="summary after" id="summary"></div>
+<div class="audit after" id="audit"></div>
+</div>
+<script>${SCRIPT}</script>
+</body></html>
+`;
