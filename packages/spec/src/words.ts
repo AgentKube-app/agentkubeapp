@@ -1870,6 +1870,7 @@ function mcpOauthWords() {
     'oauthScope.short.inbox:decide': { text: 'Work your Inbox' },
     'oauthScope.short.monitor:read': { text: 'Monitor your workspace' },
     'oauthScope.short.gateways:write': { text: 'Manage your gateways' },
+    'oauthScope.short.members:write': { text: 'Manage members and groups' },
     'oauthScope.short.org:settings:read': { text: 'See organization settings' },
     // Settings › Models and providers › Connected apps, the console tab (models-tab-connected-apps.html); its questions,
     // results and refusals are the oauthApps.* words above (the CLI's)
@@ -1904,6 +1905,7 @@ function mcpOauthWords() {
     'connectedAppsTab.scope.inbox:decide': { text: 'Approve, request changes, pick up, reply, hand back and close Inbox items.' },
     'connectedAppsTab.scope.monitor:read': { text: 'Health, usage, audit log, gateways, environments and webhook deliveries.' },
     'connectedAppsTab.scope.gateways:write': { text: 'Gateway sandbox, where tools run, gateways.yaml and installed packages.' },
+    'connectedAppsTab.scope.members:write': { text: 'Invite people, change their roles, and manage groups. Each change waits for approval in the Inbox.' },
     'connectedAppsTab.scope.org:settings:read': { text: 'Providers, members, groups, roles, policy, single sign-on, teams and webhooks.' },
     'connectedAppsTab.scope.account:read': { text: 'Name, email, role, projects. Always on: apps need it to sign in.' },
     'connectedAppsTab.addressTitle': { text: 'Server address' },
@@ -1940,6 +1942,7 @@ function mcpOauthWords() {
     'approvalRules.title.groupsRemove': { text: 'take {who} out of group {id}' },
     'approvalRules.title.groupsRole': { text: 'set the roles of group {id} to {roles}' },
     'approvalRules.title.knowledgeRemove': { text: 'remove knowledge source {source}' },
+    'approvalRules.title.agentPublish': { text: 'publish agent {name} to the organization Gallery' },
     'approvalRules.unnamed': { text: '(see Command)' },
     'approvalRules.currentProject': { text: 'current' },
     'approvalRules.fact.command': { text: 'Command' },

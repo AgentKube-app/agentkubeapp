@@ -3,8 +3,16 @@
 // answer, never as files on the door's machine; publish refuses everyone and unverified.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createDoor, runTool, TOOLS, type ToolEntry } from '../src/index.js';
+
+/** While on (runPastGate only), the approval rules are empty for the door: the gate is approvals.test.ts's. */
+let gateOff = false;
+vi.mock('@agentkubeapp/spec', async (orig) => {
+  const spec = await orig<typeof import('@agentkubeapp/spec')>();
+  const rules = spec.APPROVAL_RULES;
+  return { ...spec, get APPROVAL_RULES() { return gateOff ? [] : rules; }, approvalRuleFor: (...a: Parameters<typeof spec.approvalRuleFor>) => (gateOff ? undefined : spec.approvalRuleFor(...a)) };
+});
 import { MORE_TOOLS } from '../src/tools/more.js';
 
 const BASE = 'http://site.test/console';
@@ -32,6 +40,12 @@ function stubSite(routes: Record<string, Route>) {
 }
 const byName = (n: string): ToolEntry => TOOLS.find((t) => t.name === n)!;
 const run = (n: string, input: Record<string, unknown>, site: ReturnType<typeof stubSite>) => runTool(byName(n), input, 'live', { base: BASE, secret: SECRET, fetch: site.fetch });
+/** The same tool past the door's approval gate (approval-rules.ts holds it from AI apps): only its line → route mapping is
+ *  checked here; the gate itself is approvals.test.ts's. */
+const runPastGate = async (n: string, input: Record<string, unknown>, site: ReturnType<typeof stubSite>) => {
+  gateOff = true;
+  try { return await run(n, input, site); } finally { gateOff = false; }
+};
 const writes = (site: ReturnType<typeof stubSite>) => site.calls.filter((c) => c.method !== 'GET');
 const textOf = (r: Awaited<ReturnType<typeof run>>) => (r.result.content[0] as { text: string }).text;
 const sse = (events: unknown[]) => ({ raw: events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(''), type: 'text/event-stream' });
@@ -162,13 +176,13 @@ describe('approval-gated tools: the command asks first, no --yes is given, so no
 describe('inputs become the command\'s routes', () => {
   it('set_project: PATCH /api/projects/<slug> with only what is named', async () => {
     const site = stubSite({ 'PATCH /api/projects/support': { body: { project: { slug: 'support' } } } });
-    const r = await run('set_project', { project: 'support', approval: 'off', agents: 'support,triage' }, site);
+    const r = await runPastGate('set_project', { project: 'support', approval: 'off', agents: 'support,triage' }, site);
     expect(r.result.isError, textOf(r)).toBeFalsy();
     expect(writes(site)).toEqual([expect.objectContaining({ method: 'PATCH', path: '/api/projects/support', body: { requireApproval: false, agents: ['support', 'triage'] } })]);
   });
   it('add_project_member: PUT …/projects/<slug>/roles', async () => {
     const site = stubSite({ 'PUT /api/org/projects/support/roles': { body: { ok: true, role: { subject: 'bo@acme.test', subjectType: 'person', roles: ['reviewer'] } } } });
-    const r = await run('add_project_member', { project: 'support', who: 'bo@acme.test', roles: 'reviewer', env: 'prod' }, site);
+    const r = await runPastGate('add_project_member', { project: 'support', who: 'bo@acme.test', roles: 'reviewer', env: 'prod' }, site);
     expect(r.result.isError, textOf(r)).toBeFalsy();
     expect(writes(site)[0]).toMatchObject({ method: 'PUT', path: '/api/org/projects/support/roles', body: { subjectType: 'person', subject: 'bo@acme.test', roles: ['reviewer'], environments: ['prod'] } });
   });
@@ -181,7 +195,7 @@ describe('inputs become the command\'s routes', () => {
     const group = { group: { id: 'g1', name: 'Reviewers', members: ['ana@acme.test', 'bo@acme.test'], roles: ['reviewer'] } };
     const site = stubSite({ 'POST /api/org/members': { body: { ok: true, emailed: true } }, 'PATCH /api/org/members/bo@acme.test': { body: { ok: true, member: { email: 'bo@acme.test', labels: ['Builder'] } } }, 'POST /api/org/groups': { body: { ok: true, group: { ...group.group, members: [] } } }, 'GET /api/org/groups/g1': { body: group }, 'PATCH /api/org/groups/g1': { body: group } });
     for (const [n, i] of [['invite_member', { email: 'bo@acme.test', role: 'builder' }], ['set_member_roles', { email: 'bo@acme.test', roles: 'builder,reviewer', env: 'all' }], ['create_group', { name: 'Reviewers', roles: 'reviewer', members: 'ana@acme.test' }], ['add_group_member', { id: 'g1', email: 'cy@acme.test' }], ['remove_group_member', { id: 'g1', email: 'bo@acme.test' }], ['set_group_roles', { id: 'g1', roles: 'release-manager', env: 'prod' }]] as const) {
-      const r = await run(n, i, site);
+      const r = await runPastGate(n, i, site);
       expect(r.result.isError, `${n}: ${textOf(r)}`).toBeFalsy();
     }
     expect(writes(site).map((c) => [c.method, c.path, c.body])).toEqual([

@@ -4,8 +4,8 @@ import { OAUTH_SCOPES } from '@agentkubeapp/spec';
 import { SCOPES } from '../src/index.js';
 
 describe('the MCP door\'s scopes', () => {
-  it('are spec\'s nine, in its order', () => {
+  it('are spec\'s ten, in its order', () => {
     expect([...SCOPES]).toEqual([...OAUTH_SCOPES]);
-    expect(SCOPES).toHaveLength(9);
+    expect(SCOPES).toHaveLength(10);
   });
 });

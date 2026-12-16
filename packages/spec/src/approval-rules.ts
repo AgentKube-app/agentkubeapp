@@ -72,6 +72,8 @@ export const APPROVAL_RULES: readonly ApprovalRule[] = [
   { command: 'groups remove', channels: AI_APP, title: 'approvalRules.title.groupsRemove', vars: (l) => ({ id: wordAfter(l, 'remove'), who: wordAfter(l, 'remove', 2) }), facts: FACTS, gate: 'team.editGroup' },
   { command: 'groups role', channels: AI_APP, title: 'approvalRules.title.groupsRole', vars: (l) => ({ id: wordAfter(l, 'role'), roles: wordAfter(l, 'role', 2) }), facts: FACTS, gate: 'team.editGroup' },
   { command: 'knowledge remove', channels: AI_APP, title: 'approvalRules.title.knowledgeRemove', vars: (l) => ({ source: wordAfter(l, 'remove') }), facts: FACTS, gate: 'knowledge.remove' },
+  // aka agent <name> publish (AI apps: --scope org only); the console's Publish to Gallery gate
+  { command: 'publish', channels: AI_APP, title: 'approvalRules.title.agentPublish', vars: (l) => ({ name: wordAfter(l, 'agent') }), facts: FACTS, gate: 'gallery.publish' },
 ];
 
 /** The rule that makes `command` (a registry name) on `line` need approval when asked from `channel`, else undefined.
