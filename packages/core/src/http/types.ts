@@ -70,7 +70,9 @@ export interface AiAppsView {
 }
 /** One connection: an app signed in as a person. `email`, `role` only in the Owner's and Admin's all-connections list. */
 export interface ConnectedApp { id: string; app: string; client_id: string; client_host?: string; scopes: string[]; connected: string; last_used: string; email?: string; role?: string; role_label?: string; [k: string]: unknown }
-export interface ConnectedAppsView extends AiAppsView { all?: boolean; apps: ConnectedApp[] }
+/** `mcp_url`: the server address AI apps add (the site's `<public origin>/mcp`, as its protected-resource metadata); an
+ *  older server does not send it. */
+export interface ConnectedAppsView extends AiAppsView { all?: boolean; apps: ConnectedApp[]; mcp_url?: string }
 export interface ConnectedAppRevoked { revoked: { id: string; app: string; email: string } }
 /** PUT /api/org/ai-apps's answer: `removed` connections (of `people`) when turned off. */
 export interface AiAppsChanged { allowed: boolean; scopes_allowed: string[]; removed?: number; people?: number; [k: string]: unknown }
