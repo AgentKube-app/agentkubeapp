@@ -1921,6 +1921,32 @@ function mcpOauthWords() {
     'repository.newEditorPreview': { text: 'The file editor is coming soon here, so the console offers no Save yet.' },
     // the Repository editor's fixed Save message (the server knows its Save by it)
     'repository.saveMessage': { text: 'Edited in file view' },
+    // The approval rules (approval-rules.ts): each rule's Inbox title, the facts' labels, and what the AI app is told
+    'approvalRules.title.agentDelete': { text: 'delete agent {name}' },
+    'approvalRules.title.conversationReset': { text: 'reset conversation {id}' },
+    'approvalRules.title.conversationDelete': { text: 'delete conversation {id}' },
+    'approvalRules.title.conversationDeleteUnsaved': { text: 'delete the unsaved files of conversation {id}' },
+    'approvalRules.title.projectApprovalOff': { text: 'turn approval off for the {project} project' },
+    'approvalRules.title.projectConnectGithub': { text: 'connect GitHub for the {project} project' },
+    'approvalRules.title.projectDisconnect': { text: 'disconnect the repository of the {project} project' },
+    'approvalRules.title.projectTeamAdd': { text: 'give {who} roles {roles} on the {project} project' },
+    'approvalRules.title.projectTeamRemove': { text: 'take the roles of {who} on the {project} project away' },
+    'approvalRules.title.membersInvite': { text: 'invite {who} to the organization' },
+    'approvalRules.title.membersRole': { text: 'set the organization roles of {who} to {roles}' },
+    'approvalRules.title.membersRemove': { text: 'remove {who} from the organization' },
+    'approvalRules.title.groupsCreate': { text: 'create group {name}' },
+    'approvalRules.title.groupsDelete': { text: 'delete group {id}' },
+    'approvalRules.title.groupsAdd': { text: 'add {who} to group {id}' },
+    'approvalRules.title.groupsRemove': { text: 'take {who} out of group {id}' },
+    'approvalRules.title.groupsRole': { text: 'set the roles of group {id} to {roles}' },
+    'approvalRules.title.knowledgeRemove': { text: 'remove knowledge source {source}' },
+    'approvalRules.unnamed': { text: '(see Command)' },
+    'approvalRules.currentProject': { text: 'current' },
+    'approvalRules.fact.command': { text: 'Command' },
+    'approvalRules.fact.project': { text: 'Project' },
+    'approvalRules.fact.from': { text: 'Asked from' },
+    'approvalRules.waiting': { text: 'Waiting for approval in the Inbox on AgentKube.app: {title}.' },
+    'approvalRules.notAvailable': { text: 'Needs approval in the Inbox on AgentKube.app: not available yet ({title}).' },
   } satisfies Record<string, WordEntry>;
 }
 // ==== end: mcp-oauth ====
