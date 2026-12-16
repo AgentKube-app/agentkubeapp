@@ -159,6 +159,21 @@ describe('the agents group: run as the caller against the stub site', () => {
     expect(textOf(r)).toContain('Only a Builder can save the steps.');
     expect(site.sent().some((c) => c.method === 'PUT')).toBe(false);
   });
+  it('a 403 insufficient_scope with no scope (a route AI apps may not call) → a plain tool error in the site\'s words, no re-auth', async () => {
+    const site = stubSite({ 'GET /api/features': { status: 403, body: { error: 'insufficient_scope', error_description: 'AI apps cannot use this.' } } });
+    const r = await run('save_agent_file', { name: 'support', markdown: GOOD, new: true }, site);
+    expect(r.result.isError).toBe(true);
+    expect(textOf(r)).toBe('AI apps cannot use this.');
+    expect(r.refusal).toBeUndefined();
+    expect(site.sent().some((c) => c.method !== 'GET')).toBe(false);
+  });
+  it('a 403 insufficient_scope naming a scope → the re-auth refusal with that scope (as today)', async () => {
+    const site = stubSite({ 'GET /api/features': { status: 403, body: { error: 'insufficient_scope', error_description: 'This needs the agents:read scope.', scope: 'agents:read' } } });
+    const r = await run('save_agent_file', { name: 'support', markdown: GOOD, new: true }, site);
+    expect(r.result.isError).toBe(true);
+    expect(textOf(r)).toBe(words('account.aiAppNeedsScope', 'sdk', { scope: 'agents:read' }));
+    expect(r.refusal).toEqual({ status: 403, scope: 'agents:read' });
+  });
   it('save_skill: an existing SKILL.md saved with the editor\'s message', async () => {
     const skill = { path: 'skills/explain-charge/SKILL.md', mtime: '2026-12-14T10:00:00Z', content: 'old\n', view: { save: { offered: true, allowed: true, message: 'Edited in file view' } } };
     const site = stubSite({ 'GET /api/files/skills/explain-charge/SKILL.md?view=1': { status: 200, body: skill }, 'PUT /api/files/skills/explain-charge/SKILL.md': { status: 200, body: { path: skill.path, mtime: 'now', diagnostics: [] } } });

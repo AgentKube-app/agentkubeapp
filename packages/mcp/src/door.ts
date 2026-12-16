@@ -20,7 +20,12 @@ export interface DoorOptions extends DoorCalls {
 }
 
 /** The paths the metadata is served at: the contract's, RFC 9728's for the /mcp resource, and the bare one. */
-export const METADATA_PATHS = ['/mcp/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource'];
+/** The product's website, as the server's websiteUrl. */
+export const WEBSITE_URL = 'https://agentkube.app';
+/** Where the site serves the AgentKube.app logo (an SVG) for AI apps: the server's icon is `<publicUrl>/mcp/logo.svg`. */
+export const LOGO_PATH = '/mcp/logo.svg';
+
+export const METADATA_PATHS =['/mcp/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource'];
 
 const NO_STORE = { 'cache-control': 'no-store' };
 const jsonAnswer = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -31,6 +36,8 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
   const tools = o.tools ?? TOOLS;
   const cacheMs = o.cacheMs ?? 10_000;
   const metadataUrl = `${base}${METADATA_PATHS[0]}`;
+  // the logo AI apps show next to the server: the site's mark (the favicon), served by the site next to /mcp/install
+  const icons = [{ src: `${base}${LOGO_PATH}`, mimeType: 'image/svg+xml', sizes: ['any'] }];
   const metadata = { resource: `${base}/mcp`, authorization_servers: [base], scopes_supported: [...SCOPES], bearer_methods_supported: ['header'], resource_name: 'AgentKube.app' };
 
   const challenge = (error?: string) => `Bearer resource_metadata="${metadataUrl}", scope="${SCOPES.join(' ')}"${error ? `, error="${error}"` : ''}`;
@@ -61,7 +68,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
   }
 
   function server(token: string, refusal: { value?: Refusal }): McpServer {
-    const s = new McpServer({ name: 'agentkubeapp', title: 'AgentKube.app', version: DOOR_VERSION });
+    const s = new McpServer({ name: 'agentkubeapp', title: 'AgentKube.app', version: DOOR_VERSION, websiteUrl: WEBSITE_URL, icons });
     for (const t of tools) {
       const title = titleOf(t);
       s.registerTool(t.name, {

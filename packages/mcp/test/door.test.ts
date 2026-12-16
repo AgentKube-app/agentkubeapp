@@ -1,7 +1,10 @@
 // The door: metadata, 401 without a live token, 403 for a missing scope, and whoami run as the caller against a stub site.
 import { describe, expect, it } from 'vitest';
 import { CLI_HEADERS, words } from '@agentkubeapp/core';
-import { createDoor, DOOR_CLIENT, DOOR_HEADER, METADATA_PATHS, runTool, TOOLS } from '../src/index.js';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { command } from 'agentkubeapp/dist/commands.js';
+import { createDoor, descriptionOf, DOOR_CLIENT, DOOR_HEADER, MCP_DOCS_URL, METADATA_PATHS, runTool, titleOf, TOOLS } from '../src/index.js';
 
 const BASE = 'http://site.test/console';
 const PUBLIC = 'https://agentkube.app';
@@ -77,12 +80,35 @@ describe('sign-in check', () => {
     const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: stubSite({ live: { status: 200, body: ME } }).fetch });
     const res = await door.fetch(rpc(init, 'live'));
     expect(res.status).toBe(200);
-    expect(((await res.json()) as { result: { serverInfo: { name: string } } }).result.serverInfo.name).toBe('agentkubeapp');
+    const info = ((await res.json()) as { result: { serverInfo: { name: string; title: string; websiteUrl: string; icons: unknown } } }).result.serverInfo;
+    expect(info.name).toBe('agentkubeapp');
+    expect(info.title).toBe('AgentKube.app');
+    expect(info.websiteUrl).toBe('https://agentkube.app');
+    expect(info.icons).toEqual([{ src: 'https://agentkube.app/mcp/logo.svg', mimeType: 'image/svg+xml', sizes: ['any'] }]);
     const list = await (await door.fetch(rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, 'live'))).json() as { result: { tools: Array<{ name: string; title: string; description: string; annotations: Record<string, unknown> }> } };
     const w = list.result.tools.find((t) => t.name === 'whoami')!;
     expect(w.title).toBe('aka whoami');
-    expect(w.description).toBe('who and where you are: email, workspace, role, server');
+    expect(w.description).toBe('who and where you are: email, workspace, role, server.\nRead only. Same as `aka whoami` in the CLI. Docs: https://github.com/AgentKube-app/agentkubeapp/blob/main/docs/mcp.md#whoami');
     expect(w.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    const a = list.result.tools.find((t) => t.name === 'approve_inbox_item')!;
+    expect(a.description).toContain(`approve an Inbox item.\nChanges things; asks first. Same as \`${a.title}\` in the CLI.`);
+    expect(a.description).toContain(' in the CLI. Docs: https://github.com/AgentKube-app/agentkubeapp/blob/main/docs/mcp.md#approve_inbox_item');
+  });
+
+  it('every tool: the registry\'s does-line, read only or changes things, the CLI form and its docs anchor; at most 300 characters', () => {
+    const docs = readFileSync(fileURLToPath(new URL('../../../docs/mcp.md', import.meta.url)), 'utf8');
+    for (const t of TOOLS) {
+      const d = descriptionOf(t);
+      const c = command(t.command)!;
+      const first = d.split('\n')[0];
+      expect(first.length, t.name).toBeGreaterThan(5);
+      expect(c.does.startsWith(first.replace(/[.…]$/, '')), t.name).toBe(true);
+      expect(d, t.name).toContain(t.hint === 'read' ? '\nRead only. ' : '\nChanges things; asks first. ');
+      expect(d, t.name).toContain(` Same as \`${titleOf(t)}\` in the CLI.`);
+      expect(d.endsWith(` Docs: ${MCP_DOCS_URL}#${t.name}`), t.name).toBe(true);
+      expect(d.length, t.name).toBeLessThanOrEqual(300);
+      expect(docs, t.name).toContain(`<a id="${t.name}"></a>`);
+    }
   });
 });
 
