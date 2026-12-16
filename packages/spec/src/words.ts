@@ -1826,7 +1826,7 @@ function topPriorityWords() {
 // ==== end: top-priority ====
 
 // ==== section: mcp-oauth ====
-// AgentKube.app in Claude and ChatGPT (MCP sign-in): Settings › Connected apps and the organization's "AI apps allowed"
+// AgentKube.app in Claude and ChatGPT (MCP sign-in): Settings › Models and providers › Connected apps and the organization's "AI apps allowed"
 // switch, the same words in the console, `aka org apps` and the server's refusals (design/console-review/mcp-oauth, W1–W11).
 // Also `aka files save --new` (G1). A function (hoisted), so WORDS above can take it in.
 function mcpOauthWords() {

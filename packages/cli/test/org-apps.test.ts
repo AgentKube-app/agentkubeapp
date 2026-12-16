@@ -1,5 +1,5 @@
-// MCP sign-in in the terminal: `aka org apps [--all]`, `aka org apps revoke`, `aka org apps allowed` (Settings › Connected
-// apps, design/console-review/mcp-oauth/connected-apps-cli.txt), `aka files save --new` (G1) and `--json` on
+// MCP sign-in in the terminal: `aka org apps [--all]`, `aka org apps revoke`, `aka org apps allowed` (Settings › Models and
+// providers › Connected apps, design/console-review/mcp-oauth/connected-apps-cli.txt), `aka files save --new` (G1) and `--json` on
 // `aka inbox approve|changes` (J1), each against a mock of the API: the calls and bodies, the words, the y/N, --json, a role
 // the server refuses, and a server without the routes ("not available on this server"). Every request is signed.
 import { createServer, type Server } from 'node:http';

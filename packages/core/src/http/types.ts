@@ -56,7 +56,7 @@ export interface SsoGroupSearch { directory: string | null; groups: Array<{ id: 
 export interface TrustedApp { app: string; added: string; by: string }
 export interface TrustedAppsView { apps: TrustedApp[]; sso: boolean; app?: string }
 
-// ---- MCP sign-in: Settings › Connected apps and the "AI apps allowed" switch (hosted; the same for console, CLI, SDK) ----
+// ---- MCP sign-in: Settings › Models and providers › Connected apps and the "AI apps allowed" switch (hosted; the same for console, CLI, SDK) ----
 /** The scopes an AI app may ask for (spec's one list). */
 export { OAUTH_SCOPES, type OAuthScope } from '@agentkubeapp/spec';
 /** The organization's switch: on or off, the scopes apps may ask for, who set it, the Owners to ask, who may do what. */

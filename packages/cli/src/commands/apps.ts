@@ -1,4 +1,4 @@
-// Settings › Connected apps in the terminal (MCP sign-in; design/console-review/mcp-oauth/connected-apps-cli.txt):
+// Settings › Models and providers › Connected apps in the terminal (MCP sign-in; design/console-review/mcp-oauth/connected-apps-cli.txt):
 //   aka org apps [--all] [--json]                                   your AI apps; --all: everyone's (Owner or Admin)
 //   aka org apps revoke <app>|<id> [--yes] [--json]                 Revoke (asks first)
 //   aka org apps allowed [on|off] [--scopes <scope>,…] [--yes] [--json]   the AI apps allowed switch (Owner)
