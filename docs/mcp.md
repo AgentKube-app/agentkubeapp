@@ -7,7 +7,7 @@ The AI app acts as you, with your role. It never gets more than your role allows
 | | |
 |---|---|
 | Server address | `https://agentkube.app/mcp` |
-| Server name | `agentkube` |
+| Server name | `agentkube.app` |
 | Sign-in | Your AgentKube.app account (or your organization's SSO) in the browser. No key to copy. |
 | Install page | [agentkube.app/mcp/install](https://agentkube.app/mcp/install) |
 
@@ -23,13 +23,19 @@ While off, no one can connect an AI app, and the sign-in shows "Your organizatio
 ## Connect Claude Code
 
 ```sh
-claude mcp add --transport http agentkube https://agentkube.app/mcp
+claude mcp add --transport http agentkube.app https://agentkube.app/mcp
 ```
 
-Add `--scope user` to use it in every folder. Then:
+Add `--scope user` to use it in every folder. To share it with everyone working in a folder, put it in the folder's `.mcp.json` instead:
+
+```json
+{ "mcpServers": { "agentkube.app": { "type": "http", "url": "https://agentkube.app/mcp" } } }
+```
+
+Then:
 
 1. Start Claude Code and run `/mcp`.
-2. Choose **agentkube**, then **Authenticate**.
+2. Choose **agentkube.app**, then **Authenticate**.
 3. Sign in to AgentKube.app in the browser and choose **Allow**.
 
 ## Connect Claude (web and desktop)
@@ -64,26 +70,26 @@ Each tool runs the `aka` command shown, as you.
 
 | Tool | `aka` command | Scope |
 |---|---|---|
-| `whoami` | `aka whoami` | `account:read` |
-| `list_projects` | `aka projects` | `account:read` |
-| `list_agents` | `aka agents` | `agents:read` |
-| `show_agent` | `aka agent <name> show` | `agents:read` |
-| `agent_type_rules` | `aka agent-types` | `agents:read` |
-| `get_agent_file` | `aka files show` | `agents:read` |
-| `save_agent_file` | `aka steps set` | `agents:write` |
-| `save_skill` | `aka files save` | `agents:write` |
-| `save_tool` | `aka tools save` | `agents:write` |
-| `test_tool` | `aka tools test` | `agents:write` |
-| `list_knowledge` | `aka agent knowledge` | `agents:read` |
-| `test_knowledge` | `aka agent knowledge test` | `agents:read` |
-| `attach_knowledge` | `aka agent knowledge attach` | `agents:write` |
-| `list_conversations` | `aka conversations` | `agents:read` |
-| `show_conversation` | `aka conversation` | `agents:read` |
-| `golive_snippet` | `aka golive` | `agents:read` |
-| `list_inbox` | `aka inbox` | `inbox:read` |
-| `show_inbox_item` | `aka inbox item` | `inbox:read` |
-| `approve_inbox_item` | `aka approve` | `inbox:decide` |
-| `request_changes` | `aka changes` | `inbox:decide` |
+| <a id="whoami"></a>`whoami` | `aka whoami` | `account:read` |
+| <a id="list_projects"></a>`list_projects` | `aka projects` | `account:read` |
+| <a id="list_agents"></a>`list_agents` | `aka agents` | `agents:read` |
+| <a id="show_agent"></a>`show_agent` | `aka agent <name> show` | `agents:read` |
+| <a id="agent_type_rules"></a>`agent_type_rules` | `aka agent-types` | `agents:read` |
+| <a id="get_agent_file"></a>`get_agent_file` | `aka files show` | `agents:read` |
+| <a id="save_agent_file"></a>`save_agent_file` | `aka steps set` | `agents:write` |
+| <a id="save_skill"></a>`save_skill` | `aka files save` | `agents:write` |
+| <a id="save_tool"></a>`save_tool` | `aka tools save` | `agents:write` |
+| <a id="test_tool"></a>`test_tool` | `aka tools test` | `agents:write` |
+| <a id="list_knowledge"></a>`list_knowledge` | `aka agent knowledge` | `agents:read` |
+| <a id="test_knowledge"></a>`test_knowledge` | `aka agent knowledge test` | `agents:read` |
+| <a id="attach_knowledge"></a>`attach_knowledge` | `aka agent knowledge attach` | `agents:write` |
+| <a id="list_conversations"></a>`list_conversations` | `aka conversations` | `agents:read` |
+| <a id="show_conversation"></a>`show_conversation` | `aka conversation` | `agents:read` |
+| <a id="golive_snippet"></a>`golive_snippet` | `aka golive` | `agents:read` |
+| <a id="list_inbox"></a>`list_inbox` | `aka inbox` | `inbox:read` |
+| <a id="show_inbox_item"></a>`show_inbox_item` | `aka inbox item` | `inbox:read` |
+| <a id="approve_inbox_item"></a>`approve_inbox_item` | `aka approve` | `inbox:decide` |
+| <a id="request_changes"></a>`request_changes` | `aka changes` | `inbox:decide` |
 
 ## Revoke an app
 

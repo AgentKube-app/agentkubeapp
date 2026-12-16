@@ -51,9 +51,9 @@ export function registryEntry(t: ToolEntry): CommandInfo {
   if (!c) throw new Error(`tool ${t.name}: no command "${t.command}" in the aka registry`);
   return c;
 }
-/** The tool's title and description: the registry entry's own. */
+/** The tool's title and description: the registry entry's own (the description adds read/changes, the CLI form and the docs link). */
 export const titleOf = (t: ToolEntry) => `aka ${helpLabel(registryEntry(t))}`;
-export const descriptionOf = (t: ToolEntry) => registryEntry(t).does;
+export { descriptionOf } from './describe.js';
 
 // ---- the name guard: every tool's inputs that become words of the command line, checked before anything is sent ----------
 /** Every word aka reads as a command: the first words of the registry's commands, every word of their names (`approve`,
@@ -146,7 +146,14 @@ export async function runTool(t: ToolEntry, input: Record<string, unknown>, toke
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) return { result: refusedText(words('account.aiAppSignIn', 'sdk')), refusal: { status: 401 } };
     if (e instanceof ApiError && e.status === 403 && (e.body as { error?: unknown } | undefined)?.error === 'insufficient_scope') {
-      const scope = String((e.body as { scope?: unknown }).scope ?? t.scope);
+      const given = (e.body as { scope?: unknown; error_description?: unknown }).scope;
+      // no scope named: AI apps may not call that route at all, so connecting again cannot help: a plain tool error in the
+      // site's words, no re-auth answer
+      if (typeof given !== 'string' || !given) {
+        const said = (e.body as { error_description?: unknown }).error_description;
+        return { result: refusedText(typeof said === 'string' && said.trim() ? said : 'AI apps cannot use this.') };
+      }
+      const scope = given;
       return { result: refusedText(words('account.aiAppNeedsScope', 'sdk', { scope })), refusal: { status: 403, scope } };
     }
     if (e instanceof ApiError) {
