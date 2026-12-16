@@ -19,10 +19,15 @@ function firstClause(does: string, room: number): string {
   return `${s.slice(0, room - 1).replace(/\s+\S*$/, '').replace(/[.:,\s]+$/, '')}…`;
 }
 
+/** The same command in the CLI, e.g. `aka whoami`. */
+export const cliFormOf = (t: ToolEntry): string => `aka ${helpLabel(registryEntry(t))}`;
+/** The tool's place in docs/mcp.md. */
+export const docsLinkOf = (t: ToolEntry): string => `${MCP_DOCS_URL}#${t.name}`;
+
 /** The tool's description: the first clause of `does` and, on the next line, read only or changes things, the CLI form and
  *  the docs link; at most DESCRIPTION_MAX characters. */
 export const descriptionOf = (t: ToolEntry): string => {
   const c = registryEntry(t);
-  const rest = `\n${EFFECT[t.hint]} Same as \`aka ${helpLabel(c)}\` in the CLI. Docs: ${MCP_DOCS_URL}#${t.name}`;
+  const rest = `\n${EFFECT[t.hint]} Same as \`${cliFormOf(t)}\` in the CLI. Docs: ${docsLinkOf(t)}`;
   return `${firstClause(c.does, DESCRIPTION_MAX - rest.length)}${rest}`;
 };

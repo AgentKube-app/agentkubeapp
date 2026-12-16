@@ -28,6 +28,8 @@ function stubSite(routes: Record<string, Answer>) {
 const byName = (n: string): ToolEntry => TOOLS.find((t) => t.name === n)!;
 const run = (n: string, input: Record<string, unknown>, site: ReturnType<typeof stubSite>) => runTool(byName(n), input, 'live', { base: BASE, secret: SECRET, fetch: site.fetch });
 const writes = (site: ReturnType<typeof stubSite>) => site.calls.filter((c) => c.method !== 'GET');
+/** The command's output: the result text after the AgentKube.app header (branding.ts). */
+const output = (r: { result: { content: unknown[] } }) => (r.result.content[0] as { text: string }).text.split('\n\n').slice(1).join('\n\n');
 
 describe('work tools: the contract\'s command, scope and hint', () => {
   const contract: Array<[string, string, string, 'read' | 'write' | 'destructive']> = [
@@ -146,7 +148,7 @@ describe('the Inbox', () => {
     const r = await run('approve_inbox_item', { id: '42', note: 'Looks good' }, site);
     expect(r.result.isError).toBeFalsy();
     expect(r.result.structuredContent).toEqual(answer);
-    expect(JSON.parse((r.result.content[0] as { text: string }).text)).toEqual(answer);
+    expect(JSON.parse(output(r))).toEqual(answer);
     expect(writes(site)).toEqual([expect.objectContaining({ path: '/api/inbox/42/decision', body: expect.objectContaining({ decision: 'approved', note: 'Looks good' }) })]);
   });
   it('request_changes: aka inbox changes <id> [note] → POST …/decision changes, the route\'s JSON back', async () => {
@@ -155,7 +157,7 @@ describe('the Inbox', () => {
     const r = await run('request_changes', { id: '42', note: 'Use the first name' }, site);
     expect(r.result.isError).toBeFalsy();
     expect(r.result.structuredContent).toEqual(answer);
-    expect(JSON.parse((r.result.content[0] as { text: string }).text)).toEqual(answer);
+    expect(JSON.parse(output(r))).toEqual(answer);
     expect(writes(site)).toEqual([expect.objectContaining({ path: '/api/inbox/42/decision', body: expect.objectContaining({ decision: 'changes', note: 'Use the first name' }) })]);
   });
   it('approve without a note sends none', async () => {
