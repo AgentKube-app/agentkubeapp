@@ -251,6 +251,13 @@ export async function deploy(ctx: Ctx): Promise<number> {
   const components = row?.components.length ? row.components : ['runtime'];
   let r;
   try { r = await renderDeploy(c, card.id, { port: 4000, components, environment: envName }); } catch (e) { return failed(ctx, e); }
+  const version = latest.version ? `v${latest.version.replace(/^v/, '')}` : 'latest';
+  // the MCP door's own option (never typed: parseArgs refuses --files-inline): the files' contents in the JSON answer,
+  // nothing written on the door's machine
+  if (ctx.flags['files-inline'] === true) {
+    io.out(jsonText({ target: card.id, environment: envName, what: whatLabel, version, components, files: r.files.map((f) => ({ name: f.name, content: f.content })), commands: r.commands, steps: r.steps, deployed: false, saved: false }, io));
+    return 0;
+  }
   // save the files as the console downloads them, under one folder (never outside it)
   const outDir = path.resolve(io.cwd ?? process.cwd(), ctx.flags.out ?? path.join('out', `deploy-${card.id}-${envName}`));
   const saved: Array<{ name: string; path: string }> = [];
@@ -261,7 +268,6 @@ export async function deploy(ctx: Ctx): Promise<number> {
     writeFileSync(p, f.content, f.name.endsWith('.sh') ? { mode: 0o755 } : {});
     saved.push({ name: f.name, path: p });
   }
-  const version = latest.version ? `v${latest.version.replace(/^v/, '')}` : 'latest';
   if (json(ctx, { target: card.id, environment: envName, what: whatLabel, version, components, files: saved, commands: r.commands, steps: r.steps, deployed: false })) return 0;
   io.out(`  ${ui.white(`${card.l} · ${envName}`)} ${ui.grey(`· ${whatLabel} · ${version} · ${components.join(', ')}`)}\n`);
   if (card.placeholder) io.out(`  ${ui.amber(AWS_PLACEHOLDER_NOTE)}\n`);

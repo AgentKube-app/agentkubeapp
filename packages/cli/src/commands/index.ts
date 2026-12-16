@@ -31,6 +31,8 @@ import { gatewayCommand } from './gateway.js';
 import { alm } from './alm.js';
 import { audit } from './audit.js';
 import { github } from './github.js';
+import { projectSetCommand, projectTeamCommand } from './projects.js';
+import { projectRepository } from './repository.js';
 import type { Ctx } from './context.js';
 
 export type { Ctx } from './context.js';
@@ -45,12 +47,22 @@ Object.assign(TOP, { github } satisfies Record<string, Run>);
 /** `aka agent <name> <word>`. */
 const AGENT: Record<string, Run> = { show, delete: remove, memory, packages, steps, knowledge: agentKnowledge, schedules };
 
+/** `aka project <name> set|team|repo|connect|disconnect`: run here (so wherever the area commands run, the MCP door too);
+ *  `aka project <name>` alone and its requirements stay in main(). */
+const PROJECT: Record<string, (ctx: Ctx, slug: string, args: string[]) => Promise<number>> = {
+  set: projectSetCommand, team: projectTeamCommand,
+  repo: (ctx, slug, args) => projectRepository(ctx, slug, 'repo', args),
+  connect: (ctx, slug, args) => projectRepository(ctx, slug, 'connect', args),
+  disconnect: (ctx, slug, args) => projectRepository(ctx, slug, 'disconnect', args),
+};
+
 /** The first words of the registry's commands (and the gateway's): never an agent name in `aka agent <name> show`. */
 const reserved = () => new Set([...COMMANDS.map((c) => c.usage.split(' ')[1]).filter((w) => w && !w.startsWith('<')), 'gateway']);
 
 export async function runAreaCommand(ctx: Ctx): Promise<number | undefined> {
-  const [w0, w1] = ctx.words;
+  const [w0, w1, w2] = ctx.words;
   if (!w0) return undefined;
+  if (w0 === 'project' && w1 && w2 && Object.hasOwn(PROJECT, w2)) return await PROJECT[w2](ctx, w1, ctx.words.slice(3));
   if (Object.hasOwn(TOP, w0)) return await TOP[w0](ctx);
   if (w1 && Object.hasOwn(AGENT, w1) && !reserved().has(w0)) return await AGENT[w1](ctx);
   return undefined;

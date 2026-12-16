@@ -42,7 +42,7 @@ describe('protected-resource metadata', () => {
       const j = await res.json() as Record<string, unknown>;
       expect(j.resource).toBe('https://agentkube.app/mcp');
       expect(j.authorization_servers).toEqual(['https://agentkube.app']);
-      expect(j.scopes_supported).toEqual(['account:read', 'agents:read', 'agents:write', 'agents:run', 'inbox:read', 'inbox:decide', 'monitor:read', 'gateways:write', 'org:settings:read']);
+      expect(j.scopes_supported).toEqual(['account:read', 'agents:read', 'agents:write', 'agents:run', 'inbox:read', 'inbox:decide', 'monitor:read', 'gateways:write', 'members:write', 'org:settings:read']);
       expect(j.bearer_methods_supported).toEqual(['header']);
     }
   });
@@ -59,7 +59,7 @@ describe('sign-in check', () => {
     const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
     const res = await door.fetch(rpc(init));
     expect(res.status).toBe(401);
-    expect(res.headers.get('www-authenticate')).toBe('Bearer resource_metadata="https://agentkube.app/mcp/.well-known/oauth-protected-resource", scope="account:read agents:read agents:write agents:run inbox:read inbox:decide monitor:read gateways:write org:settings:read"');
+    expect(res.headers.get('www-authenticate')).toBe('Bearer resource_metadata="https://agentkube.app/mcp/.well-known/oauth-protected-resource", scope="account:read agents:read agents:write agents:run inbox:read inbox:decide monitor:read gateways:write members:write org:settings:read"');
     expect(((await res.json()) as { error_description: string }).error_description).toBe(words('account.aiAppSignIn', 'sdk'));
     expect(site.calls).toHaveLength(0);
   });

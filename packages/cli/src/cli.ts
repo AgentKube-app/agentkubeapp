@@ -15,8 +15,8 @@ import {
 } from '@agentkubeapp/core';
 import { COMMANDS, HELP_GROUPS, NOT_AVAILABLE, command, exampleLines, helpLabel, usageOf } from './commands.js';
 import { gatewayFlagsFor } from './commands/gateway.js';
-import { projectSetCommand, projectSummary, projectTeamCommand } from './commands/projects.js';
-import { connectGitHub, projectRepository } from './commands/repository.js';
+import { projectSummary } from './commands/projects.js';
+import { connectGitHub } from './commands/repository.js';
 import { projectRequirementsCommand } from './commands/requirements.js';
 import { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit, runAreaCommand } from './commands/index.js';
 import { UsageError, cliClient, cliSdk, lastChangeText, nearest, plural } from './commands/context.js';
@@ -152,7 +152,10 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   /** `aka github unlink --member <email>`: an Owner or Admin removes that member's linked account. */
   member?: string;
   /** MCP sign-in: `aka org apps allowed on --scopes <scope>,…` (the scopes AI apps may ask for). */
-  scopes?: string }
+  scopes?: string;
+  /** The MCP door only, never typed (not in VALUE_FLAGS or BOOL_FLAGS, so parseArgs refuses it): `aka deploy` answers the
+   *  rendered files' contents in its JSON and writes nothing. */
+  'files-inline'?: boolean }
 const VALUE_FLAGS = new Set(['sso', 'provider', 'tenant', 'issuer', 'client-id', 'client-secret-file', 'domains', 'require', 'join', 'default-role', 'groups-claim', 'team', 'base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
   'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'expires', 'ttl', 'audience', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve', 'readme', 'readme-file',
   'events', 'endpoint', 'state', 'event', 'limit', 'app-id', 'hosted-page', 'note', 'approval', 'environments', 'agents', 'region', 'secret-ref', 'members-from']);
@@ -336,12 +339,7 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         if (!w1) throw new UsageError(`Usage: ${command('project')!.usage}`);
         // capability 7: the project's requirements (the console's Requirements); approve stays "not available yet", as before
         if (rest[0] === 'requirements') return await projectRequirementsCommand(areaCtx(), w1, rest.slice(1), () => notYet('project requirements'));
-        // TP15: the project's people and groups (project roles; entra:<id> names a linked group)
-        if (rest[0] === 'team') return await projectTeamCommand(areaCtx(), w1, rest.slice(1));
-        // capability 6: the project's repository (the console's Project › Project repository)
-        if (rest[0] === 'repo' || rest[0] === 'connect' || rest[0] === 'disconnect') return await projectRepository(areaCtx(), w1, rest[0], rest.slice(1));
-        // step 3C: the project's settings (PATCH /api/projects/:slug)
-        if (rest[0] === 'set') return await projectSetCommand(areaCtx(), w1, rest.slice(1));
+        // team (TP15), repo / connect / disconnect (capability 6) and set (step 3C) run in runAreaCommand above (commands/index.ts)
         if (rest.length) throw new UsageError(`Usage: ${command('project')!.usage}`);
         needSignIn();
         const { project } = await sdk().project(w1);
