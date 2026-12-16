@@ -85,6 +85,14 @@ describe('aka org apps', () => {
     route('GET /api/oauth/apps', { ...VIEW, allowed: false, scopes_allowed: [], apps: [] });
     expect((await run(['org', 'apps'], ['GET /api/oauth/apps'])).stdout).toContain(w('oauthApps.offFor', { org: 'Example Co', owners: 'owner@example.com' }));
   });
+  it('G-a: the server address is the server\'s own mcp_url (the console shows the same); an older server: the hosted one', async () => {
+    route('GET /api/oauth/apps', { ...VIEW, apps: [], mcp_url: 'https://acme.example.test/mcp' });
+    const t = await run(['org', 'apps'], ['GET /api/oauth/apps']);
+    expect(t.stdout).toContain(w('oauthApps.none', { address: 'https://acme.example.test/mcp' }));
+    expect(t.stdout).not.toContain('https://agentkube.app/mcp');
+    route('GET /api/oauth/apps', { ...VIEW, apps: [] });
+    expect((await run(['org', 'apps'], ['GET /api/oauth/apps'])).stdout).toContain(w('oauthApps.none', { address: 'https://agentkube.app/mcp' }));
+  });
   it('--all: everyone\'s for an Owner or Admin; a Builder gets the server\'s refusal (exit 1)', async () => {
     route('GET /api/oauth/apps?all=1', { ...VIEW, all: true, apps: [{ ...CLAUDE, id: 'oac_9wq4tx', email: 'owner@example.com', role: 'owner', role_label: 'Owner' }, { ...CLAUDE, email: 'ana@example.com', role: 'builder', role_label: 'Builder' }] });
     const t = await run(['org', 'apps', '--all'], ['GET /api/oauth/apps?all=1'], { email: 'owner@example.com' });
@@ -142,6 +150,9 @@ describe('aka org apps allowed', () => {
     const t = await run(['org', 'apps', 'allowed'], ['GET /api/org/ai-apps']);
     expect(t.stdout).toContain('AI apps allowed');
     expect(t.stdout).toContain(w('oauthApps.offHint', { org: 'Example Co' }));
+    // G-b: the apps named as the console names them
+    expect(t.stdout).toContain('connect Claude and Claude Code. ChatGPT, Codex and GitHub Copilot coming soon.');
+    expect(w('oauthApps.offHint', { org: 'Example Co' })).toContain(words('oauthApps.offHint', 'console', { org: 'Example Co' }));
     expect(JSON.parse((await run(['org', 'apps', 'allowed', '--json'], ['GET /api/org/ai-apps'])).stdout)).toEqual({ allowed: false, scopes_allowed: [] });
   });
   it('an Owner turns it on (asked), with --scopes, and off (asked, with the count removed)', async () => {

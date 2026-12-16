@@ -21,6 +21,9 @@ export const scopeLabels = (scopes: readonly string[]) => [...scopes].sort((a, b
 const order = (s: string) => { const i = SHOWN_ORDER.indexOf(s); return i < 0 ? 99 : i; };
 const day = (iso: unknown) => { const d = new Date(str(iso)); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
 const people = (n: number) => plural(n, 'person', 'people');
+/** The server address AI apps add: the server's own (`mcp_url`, as the console shows it); an older server that does not
+ *  send it: the hosted address. */
+const mcpAddress = (v: ConnectedAppsView) => (typeof v.mcp_url === 'string' && v.mcp_url ? v.mcp_url : 'https://agentkube.app/mcp');
 
 /** A call that a server without Connected apps answers 404: said in its words, exit 1 (null). */
 async function available<T>(ctx: Ctx, call: () => Promise<T>): Promise<T | null> {
@@ -57,7 +60,7 @@ async function list(ctx: Ctx): Promise<number> {
     io.out(`  ${ui.needs(words('oauthApps.offFor', 'cli', { org, owners: (v.owners ?? []).join(', ') }))}\n`);
     return 0;
   }
-  if (!apps.length) { io.out(`  ${words('oauthApps.none', 'cli', { address: 'https://agentkube.app/mcp' })}\n`); return 0; }
+  if (!apps.length) { io.out(`  ${words('oauthApps.none', 'cli', { address: mcpAddress(v) })}\n`); return 0; }
   const me = ctx.cfg.email ?? '';
   const cols = [
     ...(all ? [{ head: 'PERSON', style: ui.white }] : []),
