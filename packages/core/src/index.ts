@@ -155,7 +155,7 @@ export { addSkill } from './api-tools.js';
 // remove, Gallery submissions review.
 export { recoverOwner, endRecovery, recoveryContacts, setRecoveryContacts } from './api-policy.js';
 export { saveOrg, setFilesKeepDays } from './api-account.js';
-// MCP sign-in: Settings › Connected apps and the "AI apps allowed" switch (`aka org apps`, the SDK)
+// MCP sign-in: Settings › Models and providers › Connected apps and the "AI apps allowed" switch (`aka org apps`, the SDK)
 export { OAUTH_SCOPES, isOAuthScope } from '@agentkubeapp/spec';
 export { aiAppsAllowed, connectedApps, revokeConnectedApp, setAiAppsAllowed, type AiAppsChanged, type AiAppsView, type ConnectedApp, type ConnectedAppRevoked, type ConnectedAppsView, type OAuthScope } from './api-account.js';
 export { updateProject, type ProjectPatch } from './api-projects.js';

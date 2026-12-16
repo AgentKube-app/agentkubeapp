@@ -33,14 +33,14 @@ export async function org(ctx: Ctx): Promise<number> {
   const [, sub, ...rest] = ctx.words;
   if (sub === 'set') return await orgSet(ctx, rest);
   if (sub === 'keep-days') return await keepDays(ctx, rest);
-  // MCP sign-in: Settings › Connected apps (commands/apps.ts)
+  // MCP sign-in: Settings › Models and providers › Connected apps (commands/apps.ts)
   if (sub === 'apps') return await orgApps(ctx, rest);
   if (sub) throw ctx.usage(usageOf('org', 'org set', 'org keep-days', 'org apps'));
   const c = client(ctx);
   const v = await read(c);
   if (json(ctx, { org: v.org ?? null, files_keep_days: v.files_keep_days ?? 0 })) return 0;
   ctx.io.out(orgLines(ctx, v));
-  // MCP sign-in: the AI apps allowed switch (Settings › Connected apps), as `aka org apps allowed` shows it; a server
+  // MCP sign-in: the AI apps allowed switch (Settings › Models and providers › Connected apps), as `aka org apps allowed` shows it; a server
   // without it (404) shows no line
   let ai: AiAppsView | null = null;
   try { ai = await aiAppsAllowed(c); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; }

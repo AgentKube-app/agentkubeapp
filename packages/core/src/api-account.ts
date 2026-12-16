@@ -176,7 +176,7 @@ export const addTrustedApp = (c: Client, app: string) => R.addTrustedApp<Trusted
 /** DELETE /api/org/sso/trusted-apps/<app>: an Owner only. */
 export const removeTrustedApp = (c: Client, app: string) => R.removeTrustedApp<TrustedAppsView>(c, app);
 
-// ---- MCP sign-in: Settings › Connected apps and "AI apps allowed" (the console's, `aka org apps`'s and the SDK's calls) ----
+// ---- MCP sign-in: Settings › Models and providers › Connected apps and "AI apps allowed" (the console's, `aka org apps`'s and the SDK's calls) ----
 export type { AiAppsChanged, AiAppsView, ConnectedApp, ConnectedAppRevoked, ConnectedAppsView, OAuthScope } from './http/index.js';
 /** GET /api/oauth/apps: your connected apps (`all`: everyone's in the organization, an Owner or Admin). */
 export const connectedApps = (c: Client, o: { all?: boolean } = {}) => R.connectedApps<ConnectedAppsView>(c, o);
