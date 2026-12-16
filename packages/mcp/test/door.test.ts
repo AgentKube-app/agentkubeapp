@@ -144,7 +144,9 @@ describe('adapter: whoami runs `aka whoami --json` as the caller', () => {
     const j = await res.json() as { result: { structuredContent: unknown; content: Array<{ text: string }>; isError?: boolean } };
     expect(j.result.isError).toBeFalsy();
     expect(j.result.structuredContent).toEqual(ME);
-    expect(JSON.parse(j.result.content[0].text)).toEqual(ME);
+    const [head, out] = j.result.content[0].text.split('\n\n');
+    expect(head.startsWith('AgentKube.app · Whoami\nRead only · Same as `aka whoami`')).toBe(true);
+    expect(JSON.parse(out)).toEqual(ME);
     expect(site.calls.length).toBeGreaterThanOrEqual(2);
     for (const c of site.calls) {
       expect(c.url).toBe(`${BASE}/api/auth/me`);

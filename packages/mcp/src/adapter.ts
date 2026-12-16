@@ -14,6 +14,8 @@ import { UsageError, type Ctx } from 'agentkubeapp/dist/commands/context.js';
 import { makeUi } from 'agentkubeapp/dist/ui/index.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { CommandLine, NameKind, Scope, ToolEntry } from './tool.js';
+import { NOT_DONE, branded, confirmMessageOf, projectNameOf } from './branding.js';
+import type { Ask } from './confirm.js';
 
 /** This package's version: the door's client tag is `mcp/<version>`. */
 export const DOOR_VERSION: string = (createRequire(import.meta.url)('../package.json') as { version: string }).version;
@@ -79,13 +81,20 @@ const refusedText = (s: string): CallToolResult => ({ content: text(s), isError:
 /** At most this much JSON in the text part; all of it is in structuredContent. */
 const SHORT = 2000;
 
-/** Runs one tool call as the caller. */
-export async function runTool(t: ToolEntry, input: Record<string, unknown>, token: string, calls: DoorCalls): Promise<ToolRun> {
+/** Runs one tool call as the caller. `ask`: the confirm question for a change (confirm.ts), when the client can be asked. */
+export async function runTool(t: ToolEntry, input: Record<string, unknown>, token: string, calls: DoorCalls, ask?: Ask): Promise<ToolRun> {
   const named = namesProblems(t, input);
   const problems = named.length ? named : t.check?.(input) ?? [];
   if (problems.length) return { result: refusedText(problems.join('\n')) };
   const project = t.project && typeof input.project === 'string' && input.project.trim() ? input.project.trim() : undefined;
   const sdk = callerSdk(calls, token, project);
+  // a change: where it happens (the project's name), asked first when the client can ask; no / cancel → nothing runs
+  const projectName = t.hint !== 'read' && t.project ? await projectNameOf(sdk, token, calls.base, project) : undefined;
+  if (t.hint !== 'read' && ask) {
+    const answer = await ask(confirmMessageOf(t, input, projectName)).catch(() => 'cancel' as const);
+    if (answer !== 'accept') return { result: { content: text(NOT_DONE) } };
+  }
+  const ok = (r: CallToolResult): ToolRun => ({ result: branded(t, r, projectName) });
   let out = '';
   let err = '';
   const folders: string[] = [];
@@ -126,7 +135,7 @@ export async function runTool(t: ToolEntry, input: Record<string, unknown>, toke
     } else {
       const code = await runLine(t.line(input), t.files?.(input), !!t.yes);
       if (code !== 0) return { result: refusedText((err || out).trim()) };
-      try { data = JSON.parse(out); } catch { return { result: { content: text(out.trim()) } }; }
+      try { data = JSON.parse(out); } catch { return ok({ content: text(out.trim()) }); }
     }
     let structured = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : { result: data };
     // further commands of the same call (`then`), in order; a refusal stops there (what ran before it stays done)
@@ -142,7 +151,7 @@ export async function runTool(t: ToolEntry, input: Record<string, unknown>, toke
       data = structured;
     }
     const json = JSON.stringify(data) ?? 'null';
-    return { result: { content: text(json.length > SHORT ? `${json.slice(0, SHORT)}…` : json), structuredContent: structured } };
+    return ok({ content: text(json.length > SHORT ? `${json.slice(0, SHORT)}…` : json), structuredContent: structured });
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) return { result: refusedText(words('account.aiAppSignIn', 'sdk')), refusal: { status: 401 } };
     if (e instanceof ApiError && e.status === 403 && (e.body as { error?: unknown } | undefined)?.error === 'insufficient_scope') {
