@@ -54,13 +54,19 @@ Ask your AI app: "Which AgentKube.app account am I connected as?"
 
 The consent screen lists what the app asks for. The Owner chooses which of these apps may ask for (Settings › Models and providers › Connected apps › What apps may ask for, or `aka org apps allowed on --scopes <scope>,…`).
 
-| Scope | Label | What it allows |
-|---|---|---|
-| `account:read` | Who you are | Name, email, role, projects. Always on: apps need it to sign in. |
-| `agents:read` | See agents | Agents, conversations and knowledge. |
-| `agents:write` | Change agents | Create and change agents, their files and knowledge. |
-| `inbox:read` | See Inbox | Items waiting for you and your team, and their files. |
-| `inbox:decide` | Inbox decisions | Approve or request changes in the Inbox. |
+| Scope | Label | What it allows | On until an Owner changes the list |
+|---|---|---|---|
+| `account:read` | Who you are | Name, email, role, projects. Always on: apps need it to sign in. | Yes (always) |
+| `agents:read` | See agents | Agents, conversations and knowledge. | Yes |
+| `agents:write` | Change agents | Create and change agents, their files and knowledge. | Yes |
+| `agents:run` | Run your agents (uses model credits) | Start conversations with your agents and run their tests. Uses model credits. | No |
+| `inbox:read` | See Inbox | Items waiting for you and your team, and their files. | Yes |
+| `inbox:decide` | Work your Inbox | Approve, request changes, pick up, reply, hand back and close Inbox items. | Yes |
+| `monitor:read` | Monitor your workspace | Health, usage, audit log, gateways, environments and webhook deliveries. | Yes |
+| `gateways:write` | Manage your gateways | Gateway sandbox, where tools run, gateways.yaml and installed packages. | No |
+| `org:settings:read` | See organization settings | Providers, members, groups, roles, policy, single sign-on, teams and webhooks. | No |
+
+An organization whose Owner already chose a list keeps it: new scopes stay off there until an Owner ticks them. An app never approves a conversation's step (Run / Skip): that stays with you in AgentKube.app.
 
 Saving files and Inbox decisions ask you first. Everything an app does shows in the Audit log, with From set to the app's name.
 

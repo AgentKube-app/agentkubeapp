@@ -4,8 +4,8 @@
 import type { ZodRawShape } from 'zod';
 import type { AgentKubeApp, Client } from '@agentkubeapp/core';
 
-/** The OAuth scopes a connection can be given (the OAuth contract; `inbox:read` for Inbox reads). */
-export const SCOPES = ['account:read', 'agents:read', 'agents:write', 'inbox:read', 'inbox:decide'] as const;
+/** The OAuth scopes a connection can be given (the OAuth contract; `inbox:read` for Inbox reads): spec's OAUTH_SCOPES. */
+export const SCOPES = ['account:read', 'agents:read', 'agents:write', 'agents:run', 'inbox:read', 'inbox:decide', 'monitor:read', 'gateways:write', 'org:settings:read'] as const;
 export type Scope = (typeof SCOPES)[number];
 
 /** What the chat app is told about a tool. `openWorldHint` is always false (every tool acts inside AgentKube.app). */
