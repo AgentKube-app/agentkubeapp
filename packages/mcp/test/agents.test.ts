@@ -90,7 +90,9 @@ describe('the agents group: arguments → the command line', () => {
   });
   it('new agent and skill files: `aka files save <path> --new --file … --yes` (the --new flag of run/mcp-p2b)', () => {
     expect(tool('save_agent_file').line({ name: 'triage', markdown: GOOD, new: true })).toEqual({ words: ['files', 'save', 'agents/triage.md'], flags: { new: true } });
-    expect(tool('save_skill').line({ name: 'explain-charge', content: 'x', new: true })).toEqual({ words: ['files', 'save', 'skills/explain-charge/SKILL.md'], flags: { new: true } });
+    // a new skill: + New skill first (`aka skills add <name> --description …`), then its SKILL.md saved
+    expect(tool('save_skill').line({ name: 'explain-charge', description: 'When a charge is unclear', content: 'x', new: true })).toEqual({ words: ['skills', 'add', 'explain-charge'], flags: { description: 'When a charge is unclear' } });
+    expect(tool('save_skill').then!({ name: 'explain-charge', description: 'd', content: 'x', new: true })).toEqual([{ line: { words: ['files', 'save', 'skills/explain-charge/SKILL.md'] }, files: { file: { name: 'SKILL.md', text: 'x' } } }]);
     expect(tool('save_agent_file').files!({ name: 'triage', markdown: GOOD })).toEqual({ file: { name: 'agent.md', text: GOOD } });
     expect(tool('save_skill').files!({ name: 'x', content: 'body' })).toEqual({ file: { name: 'SKILL.md', text: 'body' } });
     expect(tool('save_agent_file').yes && tool('save_skill').yes).toBe(true);

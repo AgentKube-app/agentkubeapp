@@ -174,8 +174,8 @@ describe('the Inbox', () => {
 });
 
 describe('the name guard (adapter.ts), for every tool', () => {
-  it('each input that becomes a word of the command line is guarded, except free text (a question, a note)', () => {
-    const FREE = new Set(['question', 'note']);
+  it('each input that becomes a word of the command line is guarded, except free text (a question, a note, a reply\'s text)', () => {
+    const FREE = new Set(['question', 'note', 'message', 'text']);
     for (const t of TOOLS) {
       const keys = Object.keys(t.input);
       const words = t.line(Object.fromEntries(keys.map((k) => [k, `v-${k}`]))).words;
