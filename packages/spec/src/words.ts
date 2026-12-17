@@ -241,6 +241,8 @@ const AGENTS_CHAT_FILES = {
   'agentChat.pending': { text: 'Tool results since your last saved turn (run on AgentKube.app after an approval)' },
   // a conversation whose model is the caller's own: AgentKube.app's model never answers in it
   'agentChat.runsInYourApp': { text: 'This conversation runs in your AI app; continue it there or start a new one.' },
+  // a conversation's model never switches to or from the caller's own (that would move who answers it, and who pays)
+  'agentChat.noModelSwitch': { text: 'This conversation\'s model can\'t be switched to or from your AI app; start a new conversation.' },
   'conversations.status.open': { text: 'open' },
   'conversations.status.waiting': { text: 'waiting on team' },
   'conversations.status.finished': { text: 'finished' },
