@@ -165,7 +165,10 @@ describe('approval-gated tools: the command asks first, no --yes is given, so no
     const site = stubSite(routes);
     const r = await run(name, input, site);
     expect(r.result.isError, textOf(r)).toBe(true);
-    expect(writes(site)).toEqual([]);
+    // the only call sent is the Inbox park (POST /api/app-actions, its gated line); the command itself never ran
+    const sent = writes(site);
+    expect(sent.filter((c) => !c.path.startsWith('/api/app-actions'))).toEqual([]);
+    expect(sent.every((c) => (c.body as { gate?: string }).gate)).toBe(true);
   });
   it('delete_agent keeps memory unless keep_memory is false', () => {
     expect(byName('delete_agent').line({ name: 'support' }).flags).toEqual({ 'keep-memory': true });

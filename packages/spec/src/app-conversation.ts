@@ -12,7 +12,9 @@ export function conversationAppOf(x: AppConversationIn | null | undefined): stri
   if (!x || typeof x !== 'object') return undefined;
   const agent = typeof x.agent === 'string' ? x.agent.trim() : '';
   if (x.kind !== 'app' && x.source !== 'ai-app' && agent) return undefined;
-  const app = typeof x.app === 'string' ? x.app.trim() : '';
+  // the app's name: a string, or the stored record's / Inbox item's `{ name }`
+  const named = x.app && typeof x.app === 'object' ? (x.app as { name?: unknown }).name : x.app;
+  const app = typeof named === 'string' ? named.trim() : '';
   return app || words('conversations.appNoName', 'console');
 }
 
