@@ -68,17 +68,27 @@ describe('run in the chat from the CLI', () => {
     t = io();
     expect(await main(['conversation', 'c1', 'tool', 'charge-card', '--args', '{"amount":"10"}'], t)).toBe(0);
     expect(t.stdout).toContain('Waiting for approval in the Inbox: Run charge-card (shop)');
+    expect(t.stdout).toContain('After it is approved, AgentKube.app runs the tool; its result shows in `aka conversation c1 setup`');
     t = io();
     expect(await main(['conversation', 'c1', 'knowledge', 'refund'], t)).toBe(0);
     expect(t.stdout).toContain('Refunds take 5 days.');
+    expect(await main(['conversation', 'c1', 'knowledge', 'refund', '--top', '3'], io())).toBe(0);
+    expect(await main(['conversation', 'c1', 'knowledge', 'refund', '--top', '99'], io())).toBe(2);
     t = io();
     expect(await main(['conversation', 'c1', 'setup'], t)).toBe(0);
     expect(t.stdout).toContain('Takes orders');
+    routes['GET /api/sessions/c1/setup'] = () => ({ json: { ...SETUP, pending: [{ tool: 'charge-card', state: 'done', output: 'charged 10' }] } });
+    t = io();
+    expect(await main(['conversation', 'c1', 'setup'], t)).toBe(0);
+    expect(t.stdout).toContain('Tool results since your last saved turn');
+    expect(t.stdout).toContain('charged 10');
     expect(seen.map((s) => [s.method, s.path, s.body])).toEqual([
       ['POST', '/api/sessions/c1/turns', { role: 'user', text: 'Where is A-1?' }],
       ['POST', '/api/sessions/c1/tools/lookup-order', { args: { order: 'A-1' } }],
       ['POST', '/api/sessions/c1/tools/charge-card', { args: { amount: '10' } }],
       ['POST', '/api/sessions/c1/knowledge', { query: 'refund' }],
+      ['POST', '/api/sessions/c1/knowledge', { query: 'refund', top: 3 }],
+      ['GET', '/api/sessions/c1/setup', undefined],
       ['GET', '/api/sessions/c1/setup', undefined],
     ]);
   });

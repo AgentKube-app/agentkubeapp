@@ -235,8 +235,12 @@ const AGENTS_CHAT_FILES = {
   // Run in the chat: the caller's own model plays the agent; AgentKube.app runs its tools and saves the conversation
   'agentChat.started': { text: 'Conversation {id} started: your own model plays {agent}; nothing is charged here.' },
   'agentChat.turnSaved': { text: 'Turn saved.' },
-  'agentChat.waiting': { text: 'Waiting for approval in the Inbox: {title}. Run the same command again after it is approved.' },
+  'agentChat.waiting': { text: 'Waiting for approval in the Inbox: {title}. After it is approved, AgentKube.app runs the tool; its result shows in `aka conversation {id} setup` or when you continue the conversation.' },
   'agentChat.noHits': { text: 'Nothing found in this agent\'s knowledge.' },
+  'agentChat.waitingInApp': { text: 'Waiting for approval in the Inbox on AgentKube.app: {title}. After it is approved, AgentKube.app runs the tool itself; its result shows when you call reload_agent_chat with conversation "{id}" or continue this conversation.' },
+  'agentChat.pending': { text: 'Tool results since your last saved turn (run on AgentKube.app after an approval)' },
+  // a conversation whose model is the caller's own: AgentKube.app's model never answers in it
+  'agentChat.runsInYourApp': { text: 'This conversation runs in your AI app; continue it there or start a new one.' },
   'conversations.status.open': { text: 'open' },
   'conversations.status.waiting': { text: 'waiting on team' },
   'conversations.status.finished': { text: 'finished' },

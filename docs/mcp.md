@@ -243,10 +243,29 @@ Each tool runs the `aka` command shown, as you.
 | <a id="remove_group_member"></a>`remove_group_member` | `aka groups remove` | `members:write` |
 | <a id="set_group_roles"></a>`set_group_roles` | `aka groups role` | `members:write` |
 | <a id="check_approvals"></a>`check_approvals` | `aka inbox` | `account:read` |
+| <a id="start_agent_chat"></a>`start_agent_chat` | `aka agent <name> chat-setup` (a new conversation and the agent's setup; no model credits) | `agents:read` |
+| <a id="reload_agent_chat"></a>`reload_agent_chat` | `aka conversation <id> setup` | `agents:read` |
+| <a id="save_chat_turn"></a>`save_chat_turn` | `aka conversation <id> turn --role user\|assistant "…"` | `agents:read` |
+| <a id="run_agent_tool"></a>`run_agent_tool` | `aka conversation <id> tool <tool> --args <json>` (only that agent's tools; an approval waits in the Inbox) | `agents:write` |
+| <a id="search_agent_knowledge"></a>`search_agent_knowledge` | `aka conversation <id> knowledge "…" [--top <n>]` | `agents:read` |
 
 The builder tools never apply a change by themselves: the app shows what was proposed and applies it only with `apply_build_proposal`. Deleting, resetting, disconnecting and changing members wait for approval in the Inbox.
 
 A change that needs an approval in the Inbox is not run when an app asks for it: it waits in the Inbox on AgentKube.app. After **Approve**, the next tool call (or `check_approvals`) runs it, as you, and says what happened; after **Request changes**, it says your note.
+
+## Chat with an agent in Claude (no model credits)
+
+You can chat with one of your agents right in Claude. Claude's own model plays the agent, on your Claude plan, so your organization's model credits are not used. AgentKube.app gives the agent's setup, runs its tools, searches its knowledge and keeps the conversation.
+
+1. Pick the agent. In Claude Code, type `/` and choose **Chat with \<agent\>** from AgentKube.app's prompts (one per agent you can see). In any app you can also ask: "Chat with my support agent from AgentKube.app".
+2. Claude calls `start_agent_chat`. The answer is the agent's setup (its steps, skills, tools and knowledge), labelled as written by your organization, and a conversation id.
+3. Claude answers as the agent. It calls `save_chat_turn` after each of your messages and each answer, so the conversation shows in Conversations on AgentKube.app.
+4. When the agent needs one of its tools, Claude calls `run_agent_tool`; only that agent's tools run. A tool that needs an approval waits in the Inbox on AgentKube.app; after **Approve**, AgentKube.app runs it, and its result shows when Claude calls `reload_agent_chat` or you continue the conversation. For its knowledge, Claude calls `search_agent_knowledge`.
+5. If Claude loses the setup in a long chat, it calls `reload_agent_chat` (it also lists the tool results since the last saved turn).
+
+`run_agent` is different: the agent runs on AgentKube.app with your organization's model, which uses model credits (the `agents:run` scope).
+
+This works only while you chat in Claude. The website widget, Slack, schedules and other people's chats still run on AgentKube.app with your organization's model.
 
 ## Revoke an app
 

@@ -153,6 +153,8 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   member?: string;
   /** MCP sign-in: `aka org apps allowed on --scopes <scope>,…` (the scopes AI apps may ask for). */
   scopes?: string;
+  /** Run in the chat: `aka conversation <id> knowledge "<query>" --top <n>` (how many passages, 1 to 20). */
+  top?: string;
   /** The MCP door only, never typed (not in VALUE_FLAGS or BOOL_FLAGS, so parseArgs refuses it): `aka deploy` answers the
    *  rendered files' contents in its JSON and writes nothing. */
   'files-inline'?: boolean }
@@ -165,6 +167,8 @@ for (const f of ['from', 'to', 'actor', 'action', 'gateway', 'cursor', 'export']
 VALUE_FLAGS.add('member');
 // `aka org apps allowed on --scopes <scope>,…`
 VALUE_FLAGS.add('scopes');
+// `aka conversation <id> knowledge "<query>" --top <n>`
+VALUE_FLAGS.add('top');
 const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats', 'accept-responsibility']);
 /** Skills import: after `skills import` or `tools import`, `--version` takes the version picked (a tag, branch or commit). */
 const takesVersion = (words: string[]) => (words[0] === 'skills' || words[0] === 'tools') && words[1] === 'import';

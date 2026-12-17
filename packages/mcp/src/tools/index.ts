@@ -8,5 +8,6 @@ import { BUILD_MORE_TOOLS } from './build-more.js';
 import { ORG_TOOLS } from './org.js';
 import { MONITOR_TOOLS } from './monitor.js';
 import { MORE_TOOLS } from './more.js';
+import { CHAT_TOOLS } from './chat.js';
 
-export const TOOLS: ToolEntry[] = [...ACCOUNT_TOOLS, ...AGENT_TOOLS, ...WORK_TOOLS, ...AGENT_MORE_TOOLS, ...BUILD_MORE_TOOLS, ...ORG_TOOLS, ...MONITOR_TOOLS, ...MORE_TOOLS];
+export const TOOLS: ToolEntry[] = [...ACCOUNT_TOOLS, ...AGENT_TOOLS, ...WORK_TOOLS, ...AGENT_MORE_TOOLS, ...BUILD_MORE_TOOLS, ...ORG_TOOLS, ...MONITOR_TOOLS, ...MORE_TOOLS, ...CHAT_TOOLS];

@@ -64,6 +64,9 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
   approvals?: boolean;
   /** Only for a door-only tool: what it does, instead of the registry entry's `does`. */
   does?: string;
+  /** The text the chat app reads instead of the answer's JSON (which stays whole in structuredContent), e.g. an agent's
+   *  setup, clearly labelled as content written by the organization. */
+  text?: (data: unknown, input: I) => string;
 }
 
 /** A tool entry, typed by its input. */
