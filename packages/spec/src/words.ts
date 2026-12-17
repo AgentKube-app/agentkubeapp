@@ -232,6 +232,11 @@ const AGENTS_CHAT_FILES = {
   'conversations.source.ai-app': { text: 'AI apps' },
   'conversations.fromApp': { text: 'From: {app}' },
   'conversations.appNoName': { text: 'AI app' },
+  // Run in the chat: the caller's own model plays the agent; AgentKube.app runs its tools and saves the conversation
+  'agentChat.started': { text: 'Conversation {id} started: your own model plays {agent}; nothing is charged here.' },
+  'agentChat.turnSaved': { text: 'Turn saved.' },
+  'agentChat.waiting': { text: 'Waiting for approval in the Inbox: {title}. Run the same command again after it is approved.' },
+  'agentChat.noHits': { text: 'Nothing found in this agent\'s knowledge.' },
   'conversations.status.open': { text: 'open' },
   'conversations.status.waiting': { text: 'waiting on team' },
   'conversations.status.finished': { text: 'finished' },

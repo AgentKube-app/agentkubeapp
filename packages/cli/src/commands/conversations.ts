@@ -8,6 +8,7 @@ import { SYM, markdownAfter, padEnd, visibleWidth, wrapLine } from '../ui/index.
 import { usageOf } from '../commands.js';
 import { client, confirm, failed, json, oneLine, str, when, type Ctx } from './context.js';
 import { conversationFiles } from './conversation-files.js';
+import { conversationChat } from './agent-chat.js';
 
 const USAGE = 'Usage: aka conversations [--source all|members|public|scheduled|try|test|ai-app] [--agent <name>] [--channel harness|<channel>] [--environment <name>] [--status all|open|waiting|finished|failed] [--date 30d|7d|today|all] [--search <words>] [--json]';
 
@@ -62,6 +63,8 @@ export async function conversation(ctx: Ctx): Promise<number> {
   if (id && extra[0] === 'reset' && extra.length === 1) return resetOne(ctx, id);
   // App preview: the app the conversation's agent built, at its local link
   if (id && extra[0] === 'preview' && extra.length === 1) return appPreview(ctx, id);
+  // run in the chat: `aka conversation <id> turn|tool|knowledge|setup`
+  if (id && extra.length) { const r = await conversationChat(ctx, id, extra); if (r !== undefined) return r; }
   if (!id || extra.length) throw ctx.usage('Usage: aka conversation <id> [--json] · aka conversation <id> delete [--yes] · aka conversation <id> preview [--open] [--json] · aka conversation <id> files [--json] · files save <name> [--path <p>] · files delete-unsaved [--yes] · files view <name> · files download [<name> | --all]');
   const s = await getConversation(client(ctx), id, { view: true });
   if (json(ctx, s)) return 0;
