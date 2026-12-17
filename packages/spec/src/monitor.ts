@@ -7,6 +7,7 @@
 // window (the daily usage totals: agents and the builder), the same figure as the caching card's "All model calls"; the
 // builder's share is in "Build and try". Hand-offs are the project's hand-offs in the window.
 import { testsStatus, type TestRunCounts } from './tests.js';
+import { CONVERSATION_SOURCE_LABELS } from './words.js';
 import { envRows, type DefinedEnvironments, type DeployTargetInfo } from './environments.js';
 
 export const DAY_MS = 86_400_000;
@@ -84,6 +85,8 @@ export interface ConversationStats {
   byAgent: Record<string, TagNumbers>;
   byDay: Record<string, number>;
   notCounted: number;
+  /** An AI app's conversations (kind 'app': no agent, no model): counted, with no model cost (absent: none). */
+  apps?: number;
 }
 export interface MonitorInput {
   /** The window's conversations by tag (absent: none read). */
@@ -102,7 +105,7 @@ export interface MonitorView {
   range: string;
   activity: Array<{ l: string; sub: string; cost: string; w: string }>;
   activityTotal: string;
-  bySource: Array<{ l: string; s: 'public' | 'members' | 'scheduled' | 'try' | 'test'; n: string; cost: string; w: string }>;
+  bySource: Array<{ l: string; s: 'public' | 'members' | 'scheduled' | 'try' | 'test' | 'ai-app'; n: string; cost: string; w: string }>;
   testCost: string;
 }
 
@@ -129,7 +132,8 @@ export function monitorView(i: MonitorInput): MonitorView {
   // "no price": a figure whose calls are all unpriced (and none priced from a test run's reported cost)
   const fig = (s: Spend, value = s.cost, digits = 2, priced = false) => (!priced && s.calls > 0 && s.unpriced >= s.calls ? NO_PRICE : money(value, digits));
   const last = testsStatus(i.runs);
-  const conversations = members.conversations + scheduled.conversations + tries.conversations + publics.conversations + suite.conversations;
+  const apps = i.conversations?.apps ?? 0;
+  const conversations = members.conversations + scheduled.conversations + tries.conversations + publics.conversations + suite.conversations + apps;
   const useSched = add(members, scheduled);
   const useSchedN = members.conversations + scheduled.conversations;
   const cats: [string, Spend, string, boolean][] = [
@@ -155,12 +159,14 @@ export function monitorView(i: MonitorInput): MonitorView {
   const catMax = Math.max(...cats.map((c) => c[1].cost), 0.01);
   const activity = cats.map(([l, s, sub, priced]) => ({ l, sub, cost: fig(s, s.cost, 2, priced), w: `${Math.round((s.cost / catMax) * 100)}%` }));
   const activityTotal = fig(activityAll, activityAll.cost, 2, runsPriced);
-  const src: [string, 'public' | 'members' | 'scheduled' | 'try' | 'test', number, Spend, boolean][] = [
+  const src: [string, 'public' | 'members' | 'scheduled' | 'try' | 'test' | 'ai-app', number, Spend, boolean][] = [
     ['Public', 'public', publics.conversations, add(publics), false],
     ['Members', 'members', members.conversations, add(members), false],
     ['Scheduled', 'scheduled', scheduled.conversations, add(scheduled), false],
     ['Try', 'try', tries.conversations, add(tries), false],
     ['Test suite', 'test', runs.length, runsSpend, runsPriced],
+    // an AI app's work (no model): its own row, only when there is some, at no cost
+    ...(apps ? [[CONVERSATION_SOURCE_LABELS['ai-app'], 'ai-app', apps, { ...ZERO }, false] as [string, 'ai-app', number, Spend, boolean]] : []),
   ];
   const srcMax = Math.max(...src.map((s) => s[3].cost), 0.01);
   const bySource = src.map(([l, s, n, sp, priced]) => ({ l, s, n: `${n} conv.`, cost: fig(sp, sp.cost, 2, priced), w: `${Math.round((sp.cost / srcMax) * 100)}%` }));

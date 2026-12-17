@@ -228,6 +228,10 @@ const AGENTS_CHAT_FILES = {
   'conversations.source.scheduled': { text: 'Scheduled' },
   'conversations.source.try': { text: 'Try' },
   'conversations.source.test': { text: 'Test suite' },
+  // An AI app's work on AgentKube.app (kind 'app', source 'ai-app'): no agent, so "From: <app>" where the agent would be
+  'conversations.source.ai-app': { text: 'AI apps' },
+  'conversations.fromApp': { text: 'From: {app}' },
+  'conversations.appNoName': { text: 'AI app' },
   'conversations.status.open': { text: 'open' },
   'conversations.status.waiting': { text: 'waiting on team' },
   'conversations.status.finished': { text: 'finished' },

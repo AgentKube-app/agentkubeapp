@@ -14,11 +14,18 @@ import { nextLine, table } from '../ui/layout.js';
 import { form } from '../grammar.js';
 import { usageOf } from '../commands.js';
 import {
-  ApiError, INBOX_FILTERS, WORDS, closeInboxItem, decideInboxItem, handBackInboxItem, inboxFiles, inboxHandlingText, inboxItem, inboxList, inboxPickerOf, inboxTookOverText, isInboxFilter, pickInboxItem, readInboxItem, replyInboxItem, words,
+  ApiError, INBOX_FILTERS, WORDS, closeInboxItem, conversationAppOf, fromAppText, decideInboxItem, handBackInboxItem, inboxFiles, inboxHandlingText, inboxItem, inboxList, inboxPickerOf, inboxTookOverText, isInboxFilter, pickInboxItem, readInboxItem, replyInboxItem, words,
   type InboxItemDetail, type InboxItemInfo, type InboxListInfo, type InboxThreadInfo, type WordKey,
 } from '@agentkubeapp/core';
 import { renderMarkdown } from '../ui/index.js';
 import { client, json, plural, shortWhen, str, when, type Ctx } from './context.js';
+
+/** Who sent an item, where the agent would be: the agent, or "From: <app>" when its conversation has no agent (an AI
+ *  app's work, kind 'app'), as the console's Inbox shows it. */
+export function senderOf(it: { agent?: unknown; app?: unknown; kind?: unknown; source?: unknown }): string {
+  const app = conversationAppOf(it);
+  return app ? fromAppText(app, 'cli') : str(it.agent);
+}
 
 const USAGE = usageOf('inbox', 'inbox item', 'inbox reply', 'inbox handback', 'inbox close');
 const HANDBACK_USAGE = usageOf('inbox handback');
@@ -77,7 +84,7 @@ async function list(ctx: Ctx): Promise<number> {
   // a table under headings; the title wraps under its column, never cut
   if (l.items.length) {
     io.out(`${table(ui, [{ head: 'ID', style: ui.white }, { head: 'STATE', style: ui.grey }, { head: 'AGENT' }, { head: 'TEAM', style: ui.grey }, { head: 'WHAT' }],
-      l.items.map((it) => [str(it.id), said('state', it.state), str(it.agent), str(it.teamName ?? it.team), str(it.title ?? it.reason)])).join('\n')}\n`);
+      l.items.map((it) => [str(it.id), said('state', it.state), senderOf(it), str(it.teamName ?? it.team), str(it.title ?? it.reason)])).join('\n')}\n`);
     io.out(`\n${nextLine(ui, ['Open one', 'aka inbox <id>'], [words('inbox.takeOver', 'cli'), form.inbox('pick', '<id>')], ['Approve', form.inbox('approve', '<id>')])}\n`);
   }
   return 0;
@@ -109,7 +116,7 @@ async function show(ctx: Ctx, id: string): Promise<number> {
   if (json(ctx, v)) return 0;
   const me = asOf(ctx).trim().toLowerCase();
   const size = v.teamSize;
-  let out = `  ${ui.white(it.id)}  ${said('state', it.state)}  ${said('type', it.type)}  ${str(it.agent)}  ${str(it.teamName ?? it.team)}\n`;
+  let out = `  ${ui.white(it.id)}  ${said('state', it.state)}  ${said('type', it.type)}  ${senderOf(it)}  ${str(it.teamName ?? it.team)}\n`;
   if (it.title) out += `  ${ui.white(str(it.title))}\n`;
   out += `  ${ui.grey(`To: ${str(it.teamName || it.team)}${size ? ` (${plural(size, 'member')})` : ''}`)}\n`;
   if (it.reason) out += `  ${ui.grey(str(it.reason))}\n`;
@@ -124,7 +131,7 @@ async function show(ctx: Ctx, id: string): Promise<number> {
   if (v.outcome) {
     const at = shortWhen(v.outcome.at);
     out += `\n  ${ui.grey(`${v.outcome.text}${at ? ` · ${at}` : ''}`)}\n`;
-    if (it.note) out += `  ${ui.grey(words('inbox.privateNote', 'cli', { agent: str(it.agent), note: it.note }))}\n`;
+    if (it.note) out += `  ${ui.grey(words('inbox.privateNote', 'cli', { agent: conversationAppOf(it) ?? str(it.agent), note: it.note }))}\n`;
   }
   const files = v.files ?? [];
   if (files.length) out += `\n  ${ui.white('Files')} ${ui.grey(String(files.length))}\n${files.map((f) => `    ${f.name}${f.from ? ` ${ui.grey(`· ${f.from}`)}` : ''}\n`).join('')}`;

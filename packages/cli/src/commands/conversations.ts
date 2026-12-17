@@ -3,13 +3,13 @@
 // it, the console's filters applied on the server), and one conversation is GET /api/sessions/:id?view=1 (its status,
 // source, who, the finished line, the team decisions and every file, worked out on the server as the console shows them).
 import { nextLine, table } from '../ui/layout.js';
-import { APP_PREVIEW_WORDS, CONVERSATION_DATE_WORDS, DELETED_CONVERSATION as DELETED, conversation as getConversation, conversationAppPreview, conversationRows, deleteConversation, resetConversation, words, type ConversationFilters, type ConversationSummary } from '@agentkubeapp/core';
+import { APP_PREVIEW_WORDS, CONVERSATION_DATE_WORDS, DELETED_CONVERSATION as DELETED, conversationAppOf, fromAppText, conversation as getConversation, conversationAppPreview, conversationRows, deleteConversation, resetConversation, words, type ConversationFilters, type ConversationSummary } from '@agentkubeapp/core';
 import { SYM, markdownAfter, padEnd, visibleWidth, wrapLine } from '../ui/index.js';
 import { usageOf } from '../commands.js';
 import { client, confirm, failed, json, oneLine, str, when, type Ctx } from './context.js';
 import { conversationFiles } from './conversation-files.js';
 
-const USAGE = 'Usage: aka conversations [--source all|members|public|scheduled|try|test] [--agent <name>] [--channel harness|<channel>] [--environment <name>] [--status all|open|waiting|finished|failed] [--date 30d|7d|today|all] [--search <words>] [--json]';
+const USAGE = 'Usage: aka conversations [--source all|members|public|scheduled|try|test|ai-app] [--agent <name>] [--channel harness|<channel>] [--environment <name>] [--status all|open|waiting|finished|failed] [--date 30d|7d|today|all] [--search <words>] [--json]';
 
 /** The console's Date steps (last 30 days, last 7 days, today, all time) as the server's `date` values. */
 const DATES: Record<string, string> = { '30d': '30', '7d': '7', today: '1', all: 'all' };
@@ -47,7 +47,7 @@ export async function conversations(ctx: Ctx): Promise<number> {
   const status = (s: ConversationSummary) => L?.statuses[s.row!.status] ?? s.row!.status;
   // a table under headings; the title (and who) wraps under its column, never cut
   io.out(`${table(ui, [{ head: 'ID', style: ui.white }, { head: 'AGENT' }, { head: 'FROM', style: ui.grey }, { head: 'STATUS', style: ui.grey }, { head: 'STARTED', style: ui.grey }, { head: 'WHAT' }],
-    list.map((s) => { const row = s.row!; return [s.id, row.agent, tag(s), status(s), when(row.created), `${row.title || row.first || words('conversations.noMessagesYet', 'cli')} · ${row.who}`]; })).join('\n')}\n`);
+    list.map((s) => { const row = s.row!; return [s.id, row.app ? fromAppText(row.app, 'cli') : row.agent, tag(s), status(s), when(row.created), `${row.title || row.first || words('conversations.noMessagesYet', 'cli')} · ${row.who}`]; })).join('\n')}\n`);
   io.out(`\n${nextLine(ui, ['Open one', 'aka conversation <id>'])}\n`);
   return 0;
 }
@@ -66,10 +66,12 @@ export async function conversation(ctx: Ctx): Promise<number> {
   const s = await getConversation(client(ctx), id, { view: true });
   if (json(ctx, s)) return 0;
   const { ui, io } = ctx;
-  const agent = str(s.agent);
   const v = s.view;
+  // an AI app's conversation (no agent): "From: <app>" where the agent would be, as the console's header
+  const app = v?.app ?? conversationAppOf(s);
+  const agent = app ?? str(s.agent);
   const meta = (v ? [v.sourceLabel, v.who, s.title, v.statusLabel] : [s.test ? 'Try' : 'Use', s.title, s.status]).filter(Boolean).join(' · ');
-  io.out(`${ui.blue(SYM.agent)} ${ui.white(agent)}  ${ui.grey(`· ${meta} · ${s.id}`)}\n\n`);
+  io.out(`${app ? '' : `${ui.blue(SYM.agent)} `}${ui.white(app ? fromAppText(app, 'cli') : agent)}  ${ui.grey(`· ${meta} · ${s.id}`)}\n\n`);
   const decisions = new Map((v?.decisions ?? []).map((d) => [d.index, d]));
   (s.transcript ?? []).forEach((m, i) => {
     const d = decisions.get(i);

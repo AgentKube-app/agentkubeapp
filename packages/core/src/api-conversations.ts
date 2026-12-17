@@ -21,6 +21,8 @@ export interface ConversationRow {
   source: string; env: string; channel?: string; created: string;
   /** open, waiting, finished, failed. */
   status: string;
+  /** An AI app's conversation (no agent): the app's name, shown "From: <app>" where the agent would be. */
+  app?: string;
 }
 /** Capability 12: one conversation's derived view (the server's spec-cloud ConversationView). */
 export interface ConversationDerived {
@@ -29,6 +31,8 @@ export interface ConversationDerived {
   statusLabel: string;
   sourceLabel: string;
   who: string;
+  /** An AI app's conversation (no agent): the app's name. */
+  app?: string;
   finish: { finished: boolean; over: boolean; line?: string; placeholder: string; afterSend: 'send' | 'team' | 'new' };
   decisions: Array<{ index: number; team: string; approved: boolean; note: string }>;
   files: Array<{ name: string; from?: string; draft?: number; saved?: string; type?: string; [k: string]: unknown }>;

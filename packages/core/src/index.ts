@@ -31,6 +31,8 @@ export { APP_PREVIEW_PORT, APP_PREVIEW_WORDS, appPreviewRunArgs, conversationApp
 export { DOWNLOAD_ALL_ZIP, conversationZipName } from '@agentkubeapp/spec';
 // W2 (agents, chat, files): the words the CLI shows as the console does
 export { DELETED_CONVERSATION, CONVERSATION_DATE_WORDS } from '@agentkubeapp/spec';
+// An AI app's conversation (kind 'app', no agent): "From: <app>" where the agent would be, as the console shows it
+export { conversationAppOf, fromAppText } from '@agentkubeapp/spec';
 // the service state words and the needs-attention rule, the same the console's Services panel uses
 export { SERVICE_STATE_LABEL, servicesNeedingAttention } from '@agentkubeapp/spec';
 // the gateway's names (image, container, volume, words), one source for the CLI and the console
