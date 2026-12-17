@@ -80,7 +80,11 @@ describe('sign-in check', () => {
     const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: stubSite({ live: { status: 200, body: ME } }).fetch });
     const res = await door.fetch(rpc(init, 'live'));
     expect(res.status).toBe(200);
-    const info = ((await res.json()) as { result: { serverInfo: { name: string; title: string; websiteUrl: string; icons: unknown } } }).result.serverInfo;
+    const answer = ((await res.json()) as { result: { instructions?: string; serverInfo: { name: string; title: string; websiteUrl: string; icons: unknown } } }).result;
+    // how to work with AgentKube.app: the builder first, check_agent after, start_agent_chat, the Inbox
+    expect(answer.instructions).toBe(words('account.aiAppInstructions', 'sdk'));
+    for (const name of ['new_agent', 'builder_message', 'show_build_proposal', 'apply_build_proposal', 'save_agent_file', 'check_agent', 'start_agent_chat', 'check_approvals']) expect(answer.instructions, name).toContain(name);
+    const info = answer.serverInfo;
     expect(info.name).toBe('agentkubeapp');
     expect(info.title).toBe('AgentKube.app');
     expect(info.websiteUrl).toBe('https://agentkube.app');
@@ -91,11 +95,13 @@ describe('sign-in check', () => {
     expect(w.description).toBe('who and where you are: email, workspace, role, server.\nRead only. Same as `aka whoami` in the CLI. Docs: https://github.com/AgentKube-app/agentkubeapp/blob/main/docs/mcp.md#whoami');
     expect(w.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
     const a = list.result.tools.find((t) => t.name === 'approve_inbox_item')!;
-    expect(a.description).toContain(`approve an Inbox item.\nChanges things; asks first. Same as \`${a.title}\` in the CLI.`);
+    expect(a.description).toContain(`approve an Inbox item (--json: the server's answer, the item as decided).\nChanges things; asks first. Same as \`${a.title}\` in the CLI.`);
+    // the registry's whole does-line, not its first clause
+    expect(list.result.tools.find((t) => t.name === 'agent_type_rules')!.description).toContain('what each must have; with a type, what it is, its default steps and what the builder asks.');
     expect(a.description).toContain(' in the CLI. Docs: https://github.com/AgentKube-app/agentkubeapp/blob/main/docs/mcp.md#approve_inbox_item');
   });
 
-  it('every tool: the registry\'s does-line, read only or changes things, the CLI form and its docs anchor; at most 300 characters', () => {
+  it('every tool: the registry\'s does-line, read only or changes things, the CLI form and its docs anchor; at most 1024 characters', () => {
     const docs = readFileSync(fileURLToPath(new URL('../../../docs/mcp.md', import.meta.url)), 'utf8');
     for (const t of TOOLS) {
       const d = descriptionOf(t);
@@ -106,7 +112,7 @@ describe('sign-in check', () => {
       expect(d, t.name).toContain(t.hint === 'read' ? '\nRead only. ' : '\nChanges things; asks first. ');
       expect(d, t.name).toContain(` Same as \`${titleOf(t)}\` in the CLI.`);
       expect(d.endsWith(` Docs: ${MCP_DOCS_URL}#${t.name}`), t.name).toBe(true);
-      expect(d.length, t.name).toBeLessThanOrEqual(300);
+      expect(d.length, t.name).toBeLessThanOrEqual(1024);
       expect(docs, t.name).toContain(`<a id="${t.name}"></a>`);
     }
   });
@@ -119,8 +125,25 @@ describe('scopes', () => {
     const res = await door.fetch(rpc(call('whoami'), 'narrow'));
     expect(res.status).toBe(403);
     expect(res.headers.get('www-authenticate')).toContain('error="insufficient_scope", scope="account:read"');
-    expect(((await res.json()) as { error_description: string }).error_description).toBe(words('account.aiAppNeedsScope', 'sdk', { scope: 'account:read' }));
+    expect(((await res.json()) as { error_description: string }).error_description).toBe(words('account.aiAppNeedsScope', 'sdk', { label: 'Who you are' }));
     expect(site.calls).toHaveLength(1); // the sign-in check only
+  });
+  it('a scope the organization keeps off for AI apps: the tool\'s error saying who turns it on, nothing run, no re-auth', async () => {
+    const site = stubSite({ off: { status: 200, body: { ...ME, oauth: { scopes: ['account:read', 'agents:read'], orgScopes: ['account:read', 'agents:read', 'agents:write'], app: 'Claude' } } } });
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
+    const res = await door.fetch(rpc(call('run_agent', { name: 'support', message: 'hi' }), 'off'));
+    expect(res.status).toBe(200);
+    const r = ((await res.json()) as { result: { isError: boolean; content: Array<{ text: string }> } }).result;
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toBe('Run your agents (uses model credits) is off for AI apps in your organization. An Owner turns it on in Settings › Models and providers › Connected apps › What apps may ask for (CLI: aka org apps allowed on --scopes account:read,agents:read,agents:write,agents:run). Then sign in again from this app.');
+    expect(site.calls).toHaveLength(1); // the sign-in check only
+  });
+  it('a scope the organization allows but the sign-in did not give: 403, sign in again', async () => {
+    const site = stubSite({ narrow: { status: 200, body: { ...ME, oauth: { scopes: ['account:read'], orgScopes: ['account:read', 'agents:read', 'agents:run'], app: 'Claude' } } } });
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
+    const res = await door.fetch(rpc(call('run_agent', { name: 'support', message: 'hi' }), 'narrow'));
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error_description: string }).error_description).toBe('Run your agents (uses model credits) was not allowed when this app signed in. Sign in again from this app and allow it.');
   });
   it('the site refuses a scope during the call: 403 naming it', async () => {
     let n = 0;

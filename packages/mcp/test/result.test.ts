@@ -85,7 +85,7 @@ describe('errors stay plain', () => {
   it('insufficient_scope and sign in again: the same text and refusal as before', async () => {
     const scope = await run('approve_inbox_item', { id: '42' }, stubSite({ 'POST /api/inbox/42/decision': { status: 403, body: { error: 'insufficient_scope', scope: 'inbox:decide' } } }));
     expect(scope.refusal).toEqual({ status: 403, scope: 'inbox:decide' });
-    expect(scope.result).toEqual({ content: [{ type: 'text', text: words('account.aiAppNeedsScope', 'sdk', { scope: 'inbox:decide' }) }], isError: true });
+    expect(scope.result).toEqual({ content: [{ type: 'text', text: words('account.aiAppNeedsScope', 'sdk', { label: 'Work your Inbox' }) }], isError: true });
     const signIn = await run('approve_inbox_item', { id: '42' }, stubSite({ 'POST /api/inbox/42/decision': { status: 401, body: { error: 'unauthorized' } } }));
     expect(signIn.refusal).toEqual({ status: 401 });
     expect(signIn.result).toEqual({ content: [{ type: 'text', text: words('account.aiAppSignIn', 'sdk') }], isError: true });

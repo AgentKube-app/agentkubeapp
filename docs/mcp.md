@@ -98,6 +98,7 @@ Each tool runs the `aka` command shown, as you.
 | <a id="approve_inbox_item"></a>`approve_inbox_item` | `aka approve` | `inbox:decide` |
 | <a id="request_changes"></a>`request_changes` | `aka changes` | `inbox:decide` |
 | <a id="agent_steps"></a>`agent_steps` | `aka agent <name> steps` | `agents:read` |
+| <a id="check_agent"></a>`check_agent` | `aka agent <name> check` | `agents:read` |
 | <a id="agent_packages"></a>`agent_packages` | `aka agent <name> packages` | `agents:read` |
 | <a id="list_schedules"></a>`list_schedules` | `aka agent <name> schedules` | `agents:read` |
 | <a id="pause_schedule"></a>`pause_schedule` | `aka agent <name> schedules pause` | `agents:write` |

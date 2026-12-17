@@ -146,6 +146,8 @@ export { parseDirectoryRef, directoryRefText, membersFromProblem, DIRECTORY_REF,
 export * from './words.js';
 // MCP sign-in: the scopes AI apps may ask for
 export * from './oauth-scopes.js';
+// What an agent file's steps use (skills, tools, knowledge): `aka agent <name> check`
+export * from './agent-uses.js';
 // The approval rules: which commands need an Inbox approval before they run, from which channel, with what title and facts
 export * from './approval-rules.js';
 // The release contract: install targets, ALM, gateway deploys, audit,

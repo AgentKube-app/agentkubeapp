@@ -454,6 +454,24 @@ describe('§7.2–7.3 show and delete', () => {
     t = await run(['agent', 'hours-bot', 'show'], ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/agents/hours-bot/steps']);
     expect(t.stdout).toMatch(/Access +Teams: hr, finance · people in the named teams only/);
   });
+  it('check: what the steps use but does not exist, or that all exists; --json the same answer', async () => {
+    const raw = '---\nname: hours-bot\ndescription: Answers hours\nskills: [tone]\ntools: [lookup_hours, workday.get_rates]\nknowledge: [faq, handbook]\n---\n\n# Step 1: Ask\nAsk.\n- else -> resolve\n';
+    const want = ['GET /api/agents', 'GET /api/agents/hours-bot', 'GET /api/skills', 'GET /api/tools', 'GET /api/actions', 'GET /api/knowledge'];
+    route({ 'GET /api/agents': AGENTS, 'GET /api/agents/hours-bot': { raw }, 'GET /api/skills': { skills: [] }, 'GET /api/tools': { tools: [{ name: 'lookup_hours' }] }, 'GET /api/actions': { servers: [] }, 'GET /api/knowledge': { sources: [{ id: 'faq' }] } });
+    let t = await run(['agent', 'hours-bot', 'check'], want);
+    expect(t.stdout).toContain('hours-bot uses what does not exist:');
+    expect(t.stdout).toMatch(/Skills +tone/);
+    expect(t.stdout).toMatch(/Knowledge +handbook/);
+    expect(t.stdout).toMatch(/MCP servers missing or not connected +workday/);
+    expect(t.stdout).not.toMatch(/Tools +/);
+    expect(t.stdout).toContain('Ask the builder to create them: aka agent hours-bot edit');
+    seen = [];
+    expect(await runJson(['agent', 'hours-bot', 'check'])).toEqual({ agent: 'hours-bot', ok: false, missing: { skills: ['tone'], tools: [], knowledge: ['handbook'], mcp: ['workday'] } });
+    seen = [];
+    route({ 'GET /api/skills': { skills: [{ name: 'tone' }] }, 'GET /api/knowledge': { sources: [{ id: 'faq' }, { id: 'handbook' }] }, 'GET /api/actions': { servers: [{ name: 'workday', status: 'ok', tools: [{ name: 'get_rates' }] }] } });
+    t = await run(['agent', 'hours-bot', 'check'], want);
+    expect(t.stdout).toContain('All skills, tools and knowledge exist.');
+  });
   it('packages: the console\'s Tool packages rows; remove asks nothing (as the console) and sends the console\'s call', async () => {
     const P = { agent: 'hours-bot', remove: { allowed: true, title: 'Remove package from this tool' }, packages: [
       { tool: 'pdf', npm: ['pdf-lib@1.17.1'], pip: [], labels: [], hash: 'h', installed: true, installedAt: '2026-11-19T10:00:00Z', status: 'ok', state: 'Installed 2026-11-19', removable: true },

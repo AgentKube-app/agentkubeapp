@@ -35,6 +35,7 @@ const frames = (...evs: unknown[]) => evs.map((e) => `data: ${JSON.stringify(e)}
 describe('agents-more: the command, scope and hint of each tool', () => {
   const contract: Array<[string, string, string, 'read' | 'write' | 'destructive']> = [
     ['agent_steps', 'steps', 'agents:read', 'read'],
+    ['check_agent', 'check', 'agents:read', 'read'],
     ['agent_packages', 'packages', 'agents:read', 'read'],
     ['list_schedules', 'schedules', 'agents:read', 'read'],
     ['pause_schedule', 'schedule', 'agents:write', 'write'],
@@ -104,6 +105,18 @@ describe('an agent\'s steps, packages and schedules', () => {
     const r = await run('agent_steps', { name: 'support', project: 'billing' }, site);
     expect(r.result.structuredContent).toEqual(v);
     expect(site.calls.every((c) => c.project === 'billing')).toBe(true);
+    expect(writes(site)).toEqual([]);
+  });
+  it('check_agent: aka agent <name> check --json, read only: what the steps use but does not exist', async () => {
+    const raw = '---\nname: support\ndescription: Helps\nskills: [explain-charge, tone]\ntools: [lookup_order, save_files]\nknowledge: [faq]\n---\n\n# Step 1: Ask\nAsk.\n- do refund_order(id=?)\n- else -> resolve\n';
+    const site = stubSite({
+      'GET /api/agents': AGENTS, 'GET /api/agents/support': { body: { raw } },
+      'GET /api/skills': { body: { skills: [{ name: 'tone' }] } }, 'GET /api/tools': { body: { tools: [{ name: 'lookup_order' }] } },
+      'GET /api/actions': { body: { servers: [] } }, 'GET /api/knowledge': { body: { sources: [{ id: 'faq' }] } },
+    });
+    const r = await run('check_agent', { name: 'support' }, site);
+    expect(r.result.isError).toBeFalsy();
+    expect(r.result.structuredContent).toEqual({ agent: 'support', ok: false, missing: { skills: ['explain-charge'], tools: ['refund_order'], knowledge: [], mcp: [] } });
     expect(writes(site)).toEqual([]);
   });
   it('agent_packages: GET …/packages', async () => {

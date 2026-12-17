@@ -531,7 +531,19 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'account.signedOutRun': { text: "You're signed out. Run {login}" },
   // The MCP door (AI apps such as Claude): its sign-in and scope refusals
   'account.aiAppSignIn': { text: 'Sign in to AgentKube.app again from your AI app.' },
-  'account.aiAppNeedsScope': { text: 'This connection was not allowed {scope}. Connect the app again and allow it.' },
+  // a tool refused for a scope: the sign-in did not give it (the organization allows it), or the organization does not allow it
+  'account.aiAppNeedsScope': { text: '{label} was not allowed when this app signed in. Sign in again from this app and allow it.' },
+  // `aka agent <name> check` and the MCP tool check_agent: what an agent's steps use that does not exist
+  'agentCheck.ok': { text: 'All skills, tools and knowledge exist.' },
+  'agentCheck.missing': { text: '{agent} uses what does not exist:' },
+  'agentCheck.skills': { text: 'Skills' },
+  'agentCheck.tools': { text: 'Tools' },
+  'agentCheck.knowledge': { text: 'Knowledge' },
+  'agentCheck.mcp': { text: 'MCP servers missing or not connected' },
+  'agentCheck.fix': { text: 'Ask the builder to create them: aka agent {agent} edit' },
+  // the MCP door's server instructions (the initialize result): how an AI app works with AgentKube.app
+  'account.aiAppInstructions': { text: 'How to work with AgentKube.app:\n- To create an agent or change what it does, use the AgentKube.app builder: new_agent (or edit_agent, then builder_message for each next message), then show_build_proposal, then apply_build_proposal. Like the console, it creates the agent\'s steps, skills and tools.\n- save_agent_file, save_skill and save_tool are for small edits to files that already exist.\n- After building, run check_agent: it lists the skills, tools, knowledge and MCP servers the agent\'s steps use that do not exist.\n- To chat with an agent without using model credits, use start_agent_chat.\n- Risky actions wait for approval in the Inbox: check_approvals picks up what was approved.' },
+  'account.aiAppScopeOff': { text: '{label} is off for AI apps in your organization. An Owner turns it on in Settings › Models and providers › Connected apps › What apps may ask for (CLI: aka org apps allowed on --scopes {scopes}). Then sign in again from this app.' },
   'account.aiAppNoToken': { text: 'Send the token in the Authorization header, never in the address.' },
   // The MCP door's agents and files tools: refused before anything is sent
   'account.aiAppAgentFileErrors': { text: 'The agent file has errors; nothing was saved.' },

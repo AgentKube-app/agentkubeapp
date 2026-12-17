@@ -1,12 +1,14 @@
 // The MCP door: streamable HTTP at /mcp (stateless, JSON answers) and the OAuth protected-resource metadata (RFC 9728).
 // Sign-in is the site's: the door only checks that a Bearer token is sent and that the site accepts it (the route
 // `aka whoami` calls), then runs each tool as that caller (adapter.ts). Without a live token: 401 with
-// WWW-Authenticate naming the metadata, so the AI app starts its OAuth sign-in. A scope the connection lacks: 403.
+// WWW-Authenticate naming the metadata, so the AI app starts its OAuth sign-in. A scope the connection lacks: 403 when
+// signing in again can give it; a scope the organization keeps off for AI apps: the tool's error, saying who turns it on.
 import { createHash } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 import { ApiError, whoAmI, words } from '@agentkubeapp/core';
+import { aiAppScopeRefusal, mcpServerInstructions } from '@agentkubeapp/spec';
 import { DOOR_VERSION, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal } from './adapter.js';
 import { CARD_HTML, CARD_MIME, CARD_URI, cardDataOf, toolCardMeta, withCard } from './card.js';
 import { SCOPES, annotationsOf, type ToolEntry } from './tool.js';
@@ -44,24 +46,26 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
   const challenge = (error?: string) => `Bearer resource_metadata="${metadataUrl}", scope="${SCOPES.join(' ')}"${error ? `, error="${error}"` : ''}`;
   const unauthorized = (sent: boolean) => jsonAnswer(401, { error: sent ? 'invalid_token' : 'unauthorized', error_description: words('account.aiAppSignIn', 'sdk') }, { 'www-authenticate': challenge(sent ? 'invalid_token' : undefined) });
   const scopeHeader = (scope: string) => `Bearer error="insufficient_scope", scope="${scope}", resource_metadata="${metadataUrl}"`;
-  const forbidden = (scope: string) => jsonAnswer(403, { error: 'insufficient_scope', error_description: words('account.aiAppNeedsScope', 'sdk', { scope }) }, { 'www-authenticate': scopeHeader(scope) });
+  const forbidden = (scope: string, text: string) => jsonAnswer(403, { error: 'insufficient_scope', error_description: text }, { 'www-authenticate': scopeHeader(scope) });
 
   // the site's answer per token (by its hash, never the value), reused for cacheMs
-  const seen = new Map<string, { at: number; ok: boolean; scopes?: string[]; app?: string; connection?: string }>();
+  const seen = new Map<string, { at: number; ok: boolean; scopes?: string[]; orgScopes?: string[]; app?: string; connection?: string }>();
   const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
-  async function check(token: string): Promise<{ ok: boolean; scopes?: string[]; app?: string; connection?: string } | 'down'> {
+  async function check(token: string): Promise<{ ok: boolean; scopes?: string[]; orgScopes?: string[]; app?: string; connection?: string } | 'down'> {
     const key = hashOf(token);
     const hit = seen.get(key);
     if (hit && Date.now() - hit.at < cacheMs) return hit;
-    let entry: { at: number; ok: boolean; scopes?: string[]; app?: string; connection?: string };
+    let entry: { at: number; ok: boolean; scopes?: string[]; orgScopes?: string[]; app?: string; connection?: string };
     try {
-      const me = (await whoAmI(callerSdk(o, token).client)) as { oauth?: { scopes?: unknown; app?: unknown; connection?: unknown } };
+      const me = (await whoAmI(callerSdk(o, token).client)) as { oauth?: { scopes?: unknown; orgScopes?: unknown; app?: unknown; connection?: unknown } };
       const scopes = Array.isArray(me.oauth?.scopes) ? me.oauth.scopes.map(String) : undefined;
+      // what the organization lets AI apps ask for, when the site says: tells "off in your organization" from "not given"
+      const orgScopes = Array.isArray(me.oauth?.orgScopes) ? me.oauth.orgScopes.map(String) : undefined;
       // the connection's app, as the Audit log's From names it (the tool card says so)
       const app = typeof me.oauth?.app === 'string' && me.oauth.app.trim() ? me.oauth.app.trim() : undefined;
       // the connection's id, when the site says: the AI-app actions parked through it are picked up by it
       const connection = typeof me.oauth?.connection === 'string' && me.oauth.connection.trim() ? me.oauth.connection.trim() : undefined;
-      entry = { at: Date.now(), ok: true, ...(scopes ? { scopes } : {}), ...(app ? { app } : {}), ...(connection ? { connection } : {}) };
+      entry = { at: Date.now(), ok: true, ...(scopes ? { scopes } : {}), ...(orgScopes ? { orgScopes } : {}), ...(app ? { app } : {}), ...(connection ? { connection } : {}) };
     } catch (e) {
       // 401, or 403 (an organization that now requires its single sign-on): the app signs in again
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) entry = { at: Date.now(), ok: false };
@@ -72,8 +76,9 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
     return entry;
   }
 
-  function server(token: string, refusal: { value?: Refusal }, app?: string, connection?: string): McpServer {
-    const s = new McpServer({ name: 'agentkubeapp', title: 'AgentKube.app', version: DOOR_VERSION, websiteUrl: WEBSITE_URL, icons });
+  function server(token: string, refusal: { value?: Refusal }, app?: string, connection?: string, scopeOff?: (t: ToolEntry) => string | undefined): McpServer {
+    // how to work with AgentKube.app (the initialize result's instructions): spec's words, one source
+    const s = new McpServer({ name: 'agentkubeapp', title: 'AgentKube.app', version: DOOR_VERSION, websiteUrl: WEBSITE_URL, icons }, { instructions: mcpServerInstructions() });
     // the one tool card AI apps that show MCP Apps draw after a tool runs (card.ts); others never read it
     const cardMeta = { ui: { prefersBorder: false } };
     s.registerResource('card', CARD_URI, { title: 'AgentKube.app tool card', mimeType: CARD_MIME, _meta: cardMeta },
@@ -87,6 +92,9 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
         annotations: { title, ...annotationsOf(t.hint) },
         _meta: toolCardMeta(),
       }, async (args: Record<string, unknown>) => {
+        // a scope the organization keeps off for AI apps: nothing runs; the tool's error says who turns it on and where
+        const off = scopeOff?.(t);
+        if (off) { const r = { content: [{ type: 'text' as const, text: off }], isError: true }; return withCard(r, cardDataOf(t, args, r, app)); }
         // every call on the connection first picks up what was approved in the Inbox (adapter.ts pickUpApprovals)
         const run = await runTool(t, args, token, o, undefined, { ...(app ? { app } : {}), ...(connection ? { id: connection } : {}) });
         if (run.refusal) refusal.value = run.refusal;
@@ -109,17 +117,23 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
     if (req.method !== 'POST') return jsonAnswer(405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }, { allow: 'POST' });
     let body: unknown;
     try { body = await req.json(); } catch { return jsonAnswer(400, { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null }); }
-    // a tool whose scope the connection was not given: refused before anything is called
+    // a tool whose scope the connection was not given: refused before anything is called. Not given at sign-in: 403, so
+    // the app signs in again; off for AI apps in the organization: the tool's error (signing in again cannot give it)
+    const scopeOff = (t: ToolEntry): string | undefined => {
+      if (!who.scopes || who.scopes.includes(t.scope)) return undefined;
+      const why = aiAppScopeRefusal(t.scope, who.orgScopes);
+      return why.reason === 'org' ? why.text : undefined;
+    };
     if (who.scopes) {
       for (const msg of Array.isArray(body) ? body : [body]) {
         const call = msg as { method?: unknown; params?: { name?: unknown } };
         if (call?.method !== 'tools/call') continue;
         const t = tools.find((x) => x.name === call.params?.name);
-        if (t && !who.scopes.includes(t.scope)) return forbidden(t.scope);
+        if (t && !who.scopes.includes(t.scope) && !scopeOff(t)) return forbidden(t.scope, aiAppScopeRefusal(t.scope, who.orgScopes).text);
       }
     }
     const refusal: { value?: Refusal } = {};
-    const s = server(token, refusal, who.app, who.connection);
+    const s = server(token, refusal, who.app, who.connection, scopeOff);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     try {
       await s.connect(transport);

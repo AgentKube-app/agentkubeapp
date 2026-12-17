@@ -72,6 +72,8 @@ export {
   type ProviderSettingsSchema, type ProviderSettingField,
 } from './api-models.js';
 export { agentDetail, deleteAgent, agentPackages, removeAgentPackages, type AgentAccess, AGENT_ACCESS_DEFAULT, AGENT_ACCESS_LABELS, agentAccessOf, AGENT_ACCESS_VALUES, AGENT_ACCESS_MEANING, type AgentAccessRule, agentAccessRuleOf, agentAccessText, type AgentDetail, type AgentTarget, type AgentLastChange, type AgentDeleteView, type AgentDeleted, type AgentToolPackages, type AgentPackagesView } from './api-agents.js';
+// what an agent's steps use that does not exist (`aka agent <name> check`, the MCP tool check_agent)
+export { checkAgent, type AgentCheck } from './api-agent-check.js';
 export { agentSteps, saveAgentSteps, agentKnowledge, attachAgentKnowledge, detachAgentKnowledge, type AgentStepsView, type StepCard, type AgentConfigWrite, type KnowledgeRow, type AgentKnowledgeView } from './api-agent-config.js';
 export { conversation, conversations, conversationRows, deleteConversation, type ConversationSummary, type ConversationView, type ConversationRow, type ConversationPerson, type ConversationDerived, type ConversationFilters, type ConversationRowsView } from './api-conversations.js';
 export { conversationFileList, conversationZip, deleteUnsavedFiles, saveConversationFile, viewConversationFile, type ConversationFileEntry, type DeleteUnsavedView, type ViewAnswer } from './api-conversation-files.js';

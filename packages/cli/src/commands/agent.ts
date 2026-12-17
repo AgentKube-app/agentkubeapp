@@ -1,12 +1,13 @@
 // `aka agent <name> show` (§7.2), `aka agent <name> delete` (§7.3) and `aka agent <name> packages` (capability 8, Agents).
 //   aka agent <name> show [--json]                                              the agent, with the console's Committed line
 //   aka agent <name> delete [--yes] [--keep-memory | --remove-memory]           Agent actions › Delete agent (asks first; keeps memory by default)
+//   aka agent <name> check [--json]                                             what its steps use but does not exist (read only)
 //   aka agent <name> packages [--json]                                          Steps › Tool packages
 //   aka agent <name> packages remove <tool>                                     Tool packages › Remove (asks nothing, as the console)
 // Who may delete or remove, the dialog's words and the Committed line are the server's (GET /api/agents/:name, …/packages).
 import { usageOf } from '../commands.js';
 import { form } from '../grammar.js';
-import { AGENT_ACCESS_LABELS, AGENT_ACCESS_MEANING, agentAccessText, agentDetail, agentPackages, agentSteps, deleteAgent, removeAgentPackages } from '@agentkubeapp/core';
+import { AGENT_ACCESS_LABELS, AGENT_ACCESS_MEANING, agentAccessText, agentDetail, agentPackages, agentSteps, checkAgent, deleteAgent, removeAgentPackages, words } from '@agentkubeapp/core';
 import { client, confirm, fields, json, lastChangeText, noAgent, plural, str, type Ctx } from './context.js';
 import { card } from './agent-config.js';
 import { heading, nextLine } from '../ui/layout.js';
@@ -106,6 +107,27 @@ export async function remove(ctx: Ctx): Promise<number> {
     r.inboxClosed ? `${plural(r.inboxClosed, 'Inbox item')} closed` : '',
   ].filter(Boolean);
   io.out(`  ${ui.ok(`Deleted ${name}`)} ${ui.grey(`· ${extraInfo.join(' · ')}`)}\n`);
+  return 0;
+}
+
+/** `aka agent <name> check`: what the agent's steps use but does not exist (core's checkAgent), read only. */
+export async function check(ctx: Ctx): Promise<number> {
+  const [name, , ...extra] = ctx.words;
+  if (extra.length) throw ctx.usage(usageOf('check'));
+  await listed(ctx, name);
+  const v = await checkAgent(client(ctx), name);
+  if (json(ctx, v)) return 0;
+  const { ui, io } = ctx;
+  if (v.ok) { io.out(`  ${ui.ok(words('agentCheck.ok', 'cli'))}\n`); return 0; }
+  io.out(`  ${ui.fail(words('agentCheck.missing', 'cli', { agent: name }))}\n`);
+  const rows: Array<[string, string]> = [
+    [words('agentCheck.skills', 'cli'), v.missing.skills.join(', ')],
+    [words('agentCheck.tools', 'cli'), v.missing.tools.join(', ')],
+    [words('agentCheck.knowledge', 'cli'), v.missing.knowledge.join(', ')],
+    [words('agentCheck.mcp', 'cli'), v.missing.mcp.join(', ')],
+  ];
+  io.out(fields(ui, rows.filter(([, x]) => x)));
+  io.out(`\n  ${ui.grey(words('agentCheck.fix', 'cli', { agent: name }))}\n`);
   return 0;
 }
 
