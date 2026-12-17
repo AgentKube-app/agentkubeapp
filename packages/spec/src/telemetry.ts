@@ -81,6 +81,7 @@ export const TELEMETRY_FEATURES: readonly TelemetryFeature[] = [
   f('access.rotateEmbedKey', 'settings', 'POST', '/api/access/embed/rotate'),
   f('access.rolesTable', 'settings', 'GET', '/api/access/roles-table'),
   f('access.filesKeepDays', 'settings', 'PUT', '/api/access/files'),
+  f('access.accessCheck', 'settings', 'PUT', '/api/access/agent-check'),
   f('widget.createToken', 'settings', 'POST', '/api/widget/tokens'),
   f('account.salesRequest', 'settings', 'POST', '/api/sales-request'),
   // the organization: members, groups, roles

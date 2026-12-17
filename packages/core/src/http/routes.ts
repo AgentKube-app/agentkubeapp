@@ -489,6 +489,9 @@ export const setRecoveryContacts = <T = unknown>(t: Transport, org: string, cont
 export const putOrg = <T = unknown>(t: Transport, body: { id: string; name: string }) => t.call<T>('PUT', ORG_PATH, body);
 /** PUT /api/access/files: how many days a conversation's files are kept after its last activity (0: until it is deleted). */
 export const putFilesKeepDays = <T = unknown>(t: Transport, keep_days: number) => t.call<T>('PUT', '/api/access/files', { keep_days });
+/** PUT /api/access/agent-check { minutes }: Re-check agent access every (0: every call, 5, 15 or 60); an Owner or Admin.
+ *  Read back as GET /api/access's `access_check_minutes`. */
+export const putAccessCheck = <T = unknown>(t: Transport, minutes: number) => t.call<T>('PUT', '/api/access/agent-check', { minutes });
 /** GET /api/account/orgs/:org/catalog/submissions: all of them for an Owner or Admin (`approver`), else one's own. */
 export const gallerySubmissions = <T = unknown>(t: Transport, org: string) => t.call<T>('GET', accountPath(org, '/catalog/submissions'));
 /** GET /api/account/orgs/:org/catalog/submissions/:id: one submission, the template it replaces and its file changes. */

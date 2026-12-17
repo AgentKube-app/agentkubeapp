@@ -123,3 +123,11 @@ export const AGENT_TEAMS_ONLY = 'This agent answers only people in the teams it 
 export function agentAccessUnverifiedChannel(level: AgentAccess): string {
   return `This agent answers only ${level === 'signed-in' ? 'signed-in people' : level === 'teams' ? 'people in the teams it is for' : 'members of the organization'}, and this channel cannot confirm who you are. Use the chat on the organization's site, or Microsoft Teams in the organization's tenant.`;
 }
+
+/** Re-check agent access every: how long a "this person may use this agent" decision is remembered before it is checked
+ *  again, in minutes (0: every call). One organization setting; console, CLI, SDK and the server read this one list. */
+export const ACCESS_CHECK_MINUTES = [0, 5, 15, 60] as const;
+export type AccessCheckMinutes = (typeof ACCESS_CHECK_MINUTES)[number];
+/** The default, also for organizations that never set it. */
+export const ACCESS_CHECK_DEFAULT: AccessCheckMinutes = 15;
+export const isAccessCheckMinutes = (v: unknown): v is AccessCheckMinutes => typeof v === 'number' && (ACCESS_CHECK_MINUTES as readonly number[]).includes(v);

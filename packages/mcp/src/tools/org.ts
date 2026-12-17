@@ -46,7 +46,7 @@ export const ORG_TOOLS: ToolEntry[] = [
     line: (i) => ({ words: ['inbox', 'close', i.id] }),
   }),
 
-  // ---- the organization: name, id, keep-days; connected AI apps -----------------------------------------------------------
+  // ---- the organization: name, id, keep-days, re-check agent access every (show_org: `aka org --json`); connected AI apps --------------------------------------------------------
   show('show_org', 'org', 'org:settings:read', ['org']),
   // your own AI apps; everyone's is its own tool (another scope), so a connection without org:settings:read never asks for it
   show('list_connected_apps', 'org apps', 'account:read', ['org', 'apps']),
