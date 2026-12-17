@@ -62,58 +62,58 @@ export const MONITOR_TOOLS: ToolEntry[] = [
   }),
   // ---- the gateway: the server's side only -------------------------------------------------------------------------------
   tool({
-    name: 'gateway_status', command: 'gateway status', scope: 'monitor:read', hint: 'read',
+    name: 'gateway_status', command: 'gateway status', scope: 'monitor:read', hint: 'read', world: true,
     input: {}, line: () => gw(['status']),
   }),
   tool({
-    name: 'gateway_secrets', command: 'gateway secrets', scope: 'monitor:read', hint: 'read',
+    name: 'gateway_secrets', command: 'gateway secrets', scope: 'monitor:read', hint: 'read', world: true,
     input: {}, line: () => gw(['secrets']),
   }),
   tool({
-    name: 'gateway_packages', command: 'gateway packages', scope: 'monitor:read', hint: 'read',
+    name: 'gateway_packages', command: 'gateway packages', scope: 'monitor:read', hint: 'read', world: true,
     input: {}, line: () => gw(['packages']),
   }),
   tool({
-    name: 'gateway_sbom', command: 'gateway packages', scope: 'monitor:read', hint: 'read',
+    name: 'gateway_sbom', command: 'gateway packages', scope: 'monitor:read', hint: 'read', world: true,
     input: {}, line: () => gw(['packages'], { sbom: true }),
   }),
   // the command asks y/N first: run with --yes, so the chat app asks instead
   tool<{ id: string }>({
-    name: 'remove_gateway_package', command: 'gateway packages', scope: 'gateways:write', hint: 'destructive', yes: true,
+    name: 'remove_gateway_package', command: 'gateway packages', scope: 'gateways:write', hint: 'destructive', world: true, yes: true,
     input: { id }, names: { id: 'option' },
     line: (i) => gw(['packages', 'remove', i.id]),
   }),
   tool<{ name: string; tool: string }>({
-    name: 'remove_agent_packages', command: 'packages remove', scope: 'gateways:write', hint: 'destructive', project: true,
+    name: 'remove_agent_packages', command: 'packages remove', scope: 'gateways:write', hint: 'destructive', world: true, project: true,
     input: { name: z.string().min(1), tool: z.string().min(1) }, names: { name: 'agent', tool: 'name' },
     line: (i) => ({ words: ['agent', i.name, 'packages', 'remove', i.tool] }),
   }),
   tool({
-    name: 'gateway_sandbox', command: 'gateway sandbox', scope: 'monitor:read', hint: 'read',
+    name: 'gateway_sandbox', command: 'gateway sandbox', scope: 'monitor:read', hint: 'read', world: true,
     input: {}, line: () => gw(['sandbox']),
   }),
   tool<SandboxInput>({
-    name: 'set_gateway_sandbox', command: 'gateway sandbox', scope: 'gateways:write', hint: 'write',
+    name: 'set_gateway_sandbox', command: 'gateway sandbox', scope: 'gateways:write', hint: 'write', world: true,
     input: Object.fromEntries(SANDBOX.map(([k]) => [k, z.number().int().optional()])),
     line: (i) => gw(['sandbox', 'set', ...SANDBOX.filter(([k]) => typeof i[k] === 'number').map(([k, w]) => `${w}=${i[k]}`)]),
   }),
   tool({
-    name: 'gateway_tags', command: 'gateway tag', scope: 'monitor:read', hint: 'read',
+    name: 'gateway_tags', command: 'gateway tag', scope: 'monitor:read', hint: 'read', world: true,
     input: {}, line: () => gw(['tag']),
   }),
   tool<{ gateway: string; tags?: Record<string, string>; remove?: string[] }>({
-    name: 'set_gateway_tags', command: 'gateway tag', scope: 'gateways:write', hint: 'write',
+    name: 'set_gateway_tags', command: 'gateway tag', scope: 'gateways:write', hint: 'write', world: true,
     input: { gateway: id, tags: z.record(z.string()).optional(), remove: z.array(z.string().min(1)).optional() }, names: { gateway: 'option' },
     line: (i) => gw(['tag', i.gateway, ...Object.entries(i.tags && typeof i.tags === 'object' ? i.tags : {}).map(([k, v]) => `${k}=${v}`)],
       { remove: Array.isArray(i.remove) && i.remove.length ? i.remove.join(',') : undefined }),
   }),
   tool<{ gateway: string }>({
-    name: 'list_gateway_deploys', command: 'gateway deploys', scope: 'monitor:read', hint: 'read',
+    name: 'list_gateway_deploys', command: 'gateway deploys', scope: 'monitor:read', hint: 'read', world: true,
     input: { gateway: id }, names: { gateway: 'option' },
     line: (i) => gw(['deploys', i.gateway]),
   }),
   tool<{ gateway: string; deploy: string }>({
-    name: 'show_gateway_deploy', command: 'gateway deploys', scope: 'monitor:read', hint: 'read',
+    name: 'show_gateway_deploy', command: 'gateway deploys', scope: 'monitor:read', hint: 'read', world: true,
     input: { gateway: id, deploy: id }, names: { gateway: 'option', deploy: 'option' },
     line: (i) => gw(['deploys', i.gateway, i.deploy]),
   }),
@@ -137,7 +137,7 @@ export const MONITOR_TOOLS: ToolEntry[] = [
     input: {}, line: () => ({ words: ['env', 'names'] }),
   }),
   tool({
-    name: 'sso_test', command: 'sso test', scope: 'monitor:read', hint: 'read',
+    name: 'sso_test', command: 'sso test', scope: 'monitor:read', hint: 'read', world: true,
     input: {}, line: () => ({ words: ['sso', 'test'] }),
   }),
 ];

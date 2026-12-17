@@ -318,14 +318,14 @@ describe('scope refusal: 403 naming the tool\'s scope, nothing run', () => {
     expect(res.headers.get('www-authenticate')).toContain(`error="insufficient_scope", scope="${needed}"`);
     expect(site.calls.map((c) => c.path)).toEqual(['/api/auth/me']);
   });
-  it('tools/list: settings tools read only, reply / hand back / close destructive, never open-world', async () => {
+  it('tools/list: settings tools read only, reply / hand back / close destructive, open-world only when it reaches outside AgentKube.app', async () => {
     const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: stubSite({}).fetch });
     const res = await door.fetch(new Request(`${PUBLIC}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer live' }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }) }));
     const tools = ((await res.json()) as { result: { tools: Array<{ name: string; annotations: Record<string, unknown> }> } }).result.tools;
     for (const t of ORG_TOOLS) {
       const listed = tools.find((x) => x.name === t.name)!;
       expect(listed, t.name).toBeDefined();
-      expect(listed.annotations).toMatchObject({ readOnlyHint: t.hint === 'read', destructiveHint: t.hint === 'destructive', openWorldHint: false });
+      expect(listed.annotations).toMatchObject({ readOnlyHint: t.hint === 'read', destructiveHint: t.hint === 'destructive', openWorldHint: t.world === true });
     }
     for (const n of ['reply_inbox_item', 'hand_back_inbox_item', 'close_inbox_item']) expect(tools.find((x) => x.name === n)!.annotations).toMatchObject({ destructiveHint: true });
   });

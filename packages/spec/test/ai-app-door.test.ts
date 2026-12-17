@@ -22,16 +22,22 @@ describe('a tool refused for a scope', () => {
 });
 
 describe('the door\'s server instructions', () => {
-  it('steer to the builder, check_agent after it, start_agent_chat and the Inbox', () => {
+  it('steer to the builder, run_agent\'s credits, start_agent_chat, the Inbox and check_agent after building', () => {
     const s = mcpServerInstructions();
-    expect(s).toContain('use the AgentKube.app builder: new_agent');
-    expect(s).toContain('then show_build_proposal, then apply_build_proposal');
-    expect(s).toContain("creates the agent's steps, skills and tools");
-    expect(s).toContain('save_agent_file, save_skill and save_tool are for small edits to files that already exist');
+    expect(s).toContain('use the builder: new_agent or edit_agent, builder_message');
+    expect(s).toContain('then show_build_proposal and apply_build_proposal');
+    expect(s).toContain('creates the steps, skills and tools');
+    expect(s).toContain('save_agent_file, save_skill and save_tool: small edits to existing files only');
+    expect(s).toContain("run_agent uses your organization's model credits; start_agent_chat does not");
     expect(s).toContain('run check_agent');
-    expect(s).toContain('start_agent_chat');
     expect(s).toContain('check_approvals');
     expect(s).not.toMatch(/AgentKube(?!\.app)/);
+  });
+  it('the first 512 characters stand alone (some AI apps read no more): every key point but check_agent, in whole lines', () => {
+    const s = mcpServerInstructions();
+    const head = s.slice(0, 512);
+    const whole = head.slice(0, head.lastIndexOf('\n'));
+    for (const k of ['new_agent', 'apply_build_proposal', 'small edits', 'model credits', 'start_agent_chat', 'Inbox', 'check_approvals']) expect(whole, k).toContain(k);
   });
 });
 

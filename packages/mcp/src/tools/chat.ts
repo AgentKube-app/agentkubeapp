@@ -86,8 +86,9 @@ export function setupTextOf(r: SetupAnswer, conversation: string): string {
 const conversation = z.string().min(1);
 
 export const CHAT_TOOLS: ToolEntry[] = [
-  // `aka agent <name> chat-setup --json`: a new conversation and the agent's setup (the app's name is the sign-in's)
-  tool<{ name: string }>({ name: 'start_agent_chat', command: 'agent chat-setup', scope: 'agents:read', hint: 'read', project: true,
+  // `aka agent <name> chat-setup --json`: a new conversation and the agent's setup (the app's name is the sign-in's).
+  // Not read only: it starts a conversation on AgentKube.app
+  tool<{ name: string }>({ name: 'start_agent_chat', command: 'agent chat-setup', scope: 'agents:read', hint: 'write', guide: 'chat', project: true,
     does: 'Chat with an agent here without model credits: your own model plays it. Gives its setup, written by your organization',
     input: { name: z.string().min(1) }, names: { name: 'agent' },
     line: (i) => ({ words: ['agent', i.name, 'chat-setup'] }),
@@ -104,7 +105,7 @@ export const CHAT_TOOLS: ToolEntry[] = [
   // `aka conversation <id> tool <tool> --args <json> --json`: only the conversation's agent's own tools (the site checks);
   // it may reach outside systems, so the chat app asks first. One that needs approval waits in the Inbox, and the server
   // runs it after the approval.
-  tool<{ conversation: string; tool: string; args?: Record<string, unknown> }>({ name: 'run_agent_tool', command: 'conversation tool', scope: 'agents:write', hint: 'destructive', project: true,
+  tool<{ conversation: string; tool: string; args?: Record<string, unknown> }>({ name: 'run_agent_tool', command: 'conversation tool', scope: 'agents:write', hint: 'destructive', world: true, project: true,
     input: { conversation, tool: z.string().min(1), args: z.record(z.unknown()).optional() }, names: { conversation: 'option', tool: 'name' },
     line: (i) => ({ words: ['conversation', i.conversation, 'tool', i.tool], ...(i.args ? { flags: { args: JSON.stringify(i.args) } } : {}) }),
     text: (d, i) => {

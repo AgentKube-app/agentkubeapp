@@ -15,7 +15,7 @@ describe('tools ↔ the aka registry', () => {
     expect(new Set(TOOLS.map((t) => t.name)).size).toBe(TOOLS.length);
     for (const t of TOOLS) {
       expect(SCOPES).toContain(t.scope);
-      expect(annotationsOf(t.hint).openWorldHint).toBe(false);
+      expect(typeof annotationsOf(t).openWorldHint, t.name).toBe('boolean');
       if (t.yes) expect(t.hint, `${t.name} runs with --yes`).toBe('destructive');
     }
   });

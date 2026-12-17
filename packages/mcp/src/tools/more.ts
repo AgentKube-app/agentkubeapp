@@ -103,16 +103,16 @@ const oneEmail = (e: string) => (/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(e.trim(
 
 export const MORE_TOOLS: ToolEntry[] = [
   // ---- the builder ----------------------------------------------------------------------------------------------------
-  tool<{ name: string; message: string }>({ name: 'new_agent', command: 'build agent', scope: 'agents:write', hint: 'write', project: true,
+  tool<{ name: string; message: string }>({ name: 'new_agent', command: 'build agent', scope: 'agents:write', hint: 'write', guide: 'builder', project: true,
     input: { name: z.string().min(1), message: z.string().min(1) }, names: { name: 'agent' },
     line: (i) => ({ words: ['agent', 'new', i.name] }),
     core: ({ sdk, input }) => startBuild(sdk, input.name, input.message, false) }),
-  tool<{ name: string; message: string }>({ name: 'edit_agent', command: 'build', scope: 'agents:write', hint: 'write', project: true,
+  tool<{ name: string; message: string }>({ name: 'edit_agent', command: 'build', scope: 'agents:write', hint: 'write', guide: 'builder', project: true,
     input: { name: z.string().min(1), message: z.string().min(1) }, names: { name: 'agent' },
     line: (i) => ({ words: ['agent', i.name, 'edit'] }),
     core: ({ sdk, input }) => startBuild(sdk, input.name, input.message, true) }),
   // the next message of a builder conversation new_agent or edit_agent started (an answer to its questions, "go ahead" …)
-  tool<{ session: string; message: string }>({ name: 'builder_message', command: 'build', scope: 'agents:write', hint: 'write',
+  tool<{ session: string; message: string }>({ name: 'builder_message', command: 'build', scope: 'agents:write', hint: 'write', guide: 'builder',
     input: { session: id, message: z.string().min(1) }, names: { session: 'option' },
     line: (i) => ({ words: ['agent', 'edit'], flags: { session: i.session } }),
     core: ({ sdk, input }) => builderTurn(sdk, input.session, input.message) }),
@@ -150,7 +150,7 @@ export const MORE_TOOLS: ToolEntry[] = [
     line: (i) => ({ words: ['agent', i.name, 'delete'], flags: i.keep_memory === false ? { 'remove-memory': true } : { 'keep-memory': true } }) }),
   // to this organization only: everyone (global) and unverified are refused here, before anything is sent
   tool<{ name: string; title?: string; description?: string; category?: string; sample?: string; readme?: string; scope?: string; unverified?: boolean }>({
-    name: 'publish_agent', command: 'publish', scope: 'agents:write', hint: 'destructive', project: true,
+    name: 'publish_agent', command: 'publish', scope: 'agents:write', hint: 'destructive', world: true, project: true,
     input: { name: z.string().min(1), title: z.string().optional(), description: z.string().optional(), category: z.string().optional(), sample: z.string().optional(), readme: z.string().optional(), scope: z.string().optional(), unverified: z.boolean().optional() },
     names: { name: 'agent' },
     check: (i) => [
@@ -172,10 +172,10 @@ export const MORE_TOOLS: ToolEntry[] = [
     input: { project: z.string().min(1), name: z.string().optional(), type: z.string().optional(), approval: z.enum(['on', 'off']).optional(), environments: z.string().optional(), agents: z.string().optional() },
     names: { project: 'agent' },
     line: (i) => ({ words: ['project', i.project, 'set'], flags: { name: opt(i.name), type: opt(i.type), approval: i.approval, environments: opt(i.environments), agents: opt(i.agents) } }) }),
-  tool<{ project: string; repository: string; branch?: string }>({ name: 'connect_project_github', command: 'project connect github', scope: 'agents:write', hint: 'destructive',
+  tool<{ project: string; repository: string; branch?: string }>({ name: 'connect_project_github', command: 'project connect github', scope: 'agents:write', hint: 'destructive', world: true,
     input: { project: z.string().min(1), repository: z.string().min(3), branch: z.string().optional() }, names: { project: 'agent', repository: 'option' },
     line: (i) => ({ words: ['project', i.project, 'connect', 'github', i.repository], flags: { branch: opt(i.branch) } }) }),
-  tool<{ project: string }>({ name: 'disconnect_project', command: 'project disconnect', scope: 'agents:write', hint: 'destructive',
+  tool<{ project: string }>({ name: 'disconnect_project', command: 'project disconnect', scope: 'agents:write', hint: 'destructive', world: true,
     input: { project: z.string().min(1) }, names: { project: 'agent' },
     line: (i) => ({ words: ['project', i.project, 'disconnect'] }) }),
   // who: an email, group:<id> or entra:<id>; roles: one or more, comma-separated; env: environments, comma-separated, or all
@@ -240,7 +240,7 @@ export const MORE_TOOLS: ToolEntry[] = [
     } }),
 
   // ---- members and groups -----------------------------------------------------------------------------------------------
-  tool<{ email: string; role: string }>({ name: 'invite_member', command: 'members invite', scope: 'members:write', hint: 'write',
+  tool<{ email: string; role: string }>({ name: 'invite_member', command: 'members invite', scope: 'members:write', hint: 'write', world: true,
     input: { email: z.string().min(3), role: z.string().min(1) }, names: { email: 'option' }, check: (i) => oneEmail(i.email),
     line: (i) => ({ words: ['members', 'invite', i.email.trim()], flags: { role: i.role.trim() } }) }),
   tool<{ email: string; roles: string; env?: string }>({ name: 'set_member_roles', command: 'members role', scope: 'members:write', hint: 'destructive',

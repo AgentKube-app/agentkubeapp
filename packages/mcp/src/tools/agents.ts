@@ -45,14 +45,14 @@ export const AGENT_TOOLS: ToolEntry[] = [
   // an agent that exists: `aka agent <name> steps set --file agent.md --yes`; a new one: `aka files save agents/<name>.md --new`.
   // A new agent joins its project as the builder's do: the save names the project (`project`, x-agentkubeapp-project) and
   // the same PUT /api/files route lists a new agent in that project's project.yaml (the default project needs no listing).
-  tool<{ name: string; markdown: string; new?: boolean }>({ name: 'save_agent_file', command: 'steps set', scope: 'agents:write', hint: 'destructive', yes: true, project: true,
+  tool<{ name: string; markdown: string; new?: boolean }>({ name: 'save_agent_file', command: 'steps set', scope: 'agents:write', hint: 'destructive', guide: 'smallEdits', yes: true, project: true,
     input: { name: z.string(), markdown: z.string(), new: z.boolean().optional() },
     names: { name: 'agent' }, check: (i) => agentFileErrors(i.markdown),
     line: (i) => (i.new ? { words: ['files', 'save', `agents/${i.name}.md`], flags: { new: true } } : { words: ['agent', i.name, 'steps', 'set'] }),
     files: (i) => ({ file: { name: 'agent.md', text: i.markdown } }) }),
   // a skill's whole SKILL.md: `aka files save skills/<name>/SKILL.md --file SKILL.md --yes`. A new one is first made as
   // + New skill makes it (`aka skills add <name> --description …`, POST /api/skills: its folder and SKILL.md), then saved so
-  tool<{ name: string; description?: string; content: string; new?: boolean }>({ name: 'save_skill', command: 'files save', scope: 'agents:write', hint: 'destructive', yes: true, project: true,
+  tool<{ name: string; description?: string; content: string; new?: boolean }>({ name: 'save_skill', command: 'files save', scope: 'agents:write', hint: 'destructive', guide: 'smallEdits', yes: true, project: true,
     input: { name: z.string(), description: z.string().optional(), content: z.string(), new: z.boolean().optional() },
     names: { name: 'name' },
     check: (i) => (i.new && !i.description?.trim() ? ['A new skill needs a description: one line saying when it is used.'] : []),
@@ -62,7 +62,7 @@ export const AGENT_TOOLS: ToolEntry[] = [
   // the tool's form: `aka tools save <name> …`; then each script file: `aka files save tools/<name>/<path> --file <path> --yes`
   // (a new one with --new), as save_skill saves SKILL.md
   tool<{ name: string; description: string; kind?: string; method?: string; url?: string; headers?: string; body?: string; pick?: string; sql?: string; connection?: string; command?: string; notes?: string; inputs?: Array<Record<string, unknown>>; scripts?: Script[] }>({
-    name: 'save_tool', command: 'tools save', scope: 'agents:write', hint: 'destructive', project: true,
+    name: 'save_tool', command: 'tools save', scope: 'agents:write', hint: 'destructive', guide: 'smallEdits', project: true,
     input: {
       name: z.string(), description: z.string(), kind: z.enum(['http', 'sql', 'command']).optional(),
       method: z.string().optional(), url: z.string().optional(), headers: z.string().optional(), body: z.string().optional(), pick: z.string().optional(),
@@ -81,7 +81,7 @@ export const AGENT_TOOLS: ToolEntry[] = [
       files: { file: { name: s.path, text: s.content } },
     })) }),
   // runs the organization's own tool once: it may reach outside systems, so the chat app asks first
-  tool<{ tool: string; args?: Record<string, unknown> }>({ name: 'test_tool', command: 'tools test', scope: 'agents:write', hint: 'destructive', project: true,
+  tool<{ tool: string; args?: Record<string, unknown> }>({ name: 'test_tool', command: 'tools test', scope: 'agents:write', hint: 'destructive', world: true, project: true,
     input: { tool: z.string(), args: z.record(z.unknown()).optional() },
     names: { tool: 'name' },
     line: (i) => ({ words: ['tools', 'test', i.tool], ...(i.args ? { flags: { args: JSON.stringify(i.args) } } : {}) }) }),

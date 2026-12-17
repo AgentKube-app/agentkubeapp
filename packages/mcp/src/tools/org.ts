@@ -28,14 +28,14 @@ export const ORG_TOOLS: ToolEntry[] = [
   }),
   // the reply goes to the customer and cannot be taken back: the chat app asks the person first
   tool<{ id: string; text: string }>({
-    name: 'reply_inbox_item', command: 'inbox reply', scope: 'inbox:decide', hint: 'destructive',
+    name: 'reply_inbox_item', command: 'inbox reply', scope: 'inbox:decide', hint: 'destructive', world: true,
     input: { id, text: z.string().min(1) }, names: { id: 'option' },
     check: (i) => (i.text.trim() ? [] : ['Usage: aka inbox reply <id> <text>']),
     line: (i) => ({ words: ['inbox', 'reply', i.id, i.text.trim()] }),
   }),
   // Hand back resumes the agent: with a private note (the Inbox page) or at a step (the Conversation page), never both
   tool<{ id: string; note?: string; step?: number }>({
-    name: 'hand_back_inbox_item', command: 'inbox handback', scope: 'inbox:decide', hint: 'destructive',
+    name: 'hand_back_inbox_item', command: 'inbox handback', scope: 'inbox:decide', hint: 'destructive', world: true,
     input: { id, note: z.string().optional(), step: z.number().int().min(1).optional() }, names: { id: 'option' },
     check: (i) => (i.step !== undefined && i.note?.trim() ? ['Usage: aka inbox handback <id> [note] | aka inbox handback <id> --step <n>. The console offers a private note (Inbox) or a step (Conversation), not both'] : []),
     line: (i) => ({ words: ['inbox', 'handback', i.id, ...(i.note?.trim() ? [i.note.trim()] : [])], flags: { step: i.step !== undefined ? String(i.step) : undefined } }),
@@ -87,7 +87,7 @@ export const ORG_TOOLS: ToolEntry[] = [
   show('show_sso', 'sso', 'org:settings:read', ['sso']),
   show('list_sso_groups', 'sso groups', 'org:settings:read', ['sso', 'groups']),
   tool<{ name: string }>({
-    name: 'search_sso_groups', command: 'sso groups search', scope: 'org:settings:read', hint: 'read',
+    name: 'search_sso_groups', command: 'sso groups search', scope: 'org:settings:read', hint: 'read', world: true,
     input: { name: z.string().min(1) }, names: { name: 'option' },
     line: (i) => ({ words: ['sso', 'groups', 'search', i.name] }),
   }),

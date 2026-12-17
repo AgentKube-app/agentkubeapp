@@ -5,6 +5,7 @@ import { tool, type ToolEntry } from '../tool.js';
 
 export const ACCOUNT_TOOLS: ToolEntry[] = [
   tool({ name: 'whoami', command: 'whoami', scope: 'account:read', hint: 'read', input: {}, line: () => ({ words: ['whoami'] }) }),
-  tool({ name: 'check_approvals', command: 'inbox', scope: 'account:read', hint: 'read', input: {}, approvals: true,
+  // not read only: it runs the approved actions (each may reach outside AgentKube.app)
+  tool({ name: 'check_approvals', command: 'inbox', scope: 'account:read', hint: 'write', world: true, input: {}, approvals: true,
     does: words('approvalRules.checkTool', 'sdk'), line: () => ({ words: ['inbox'] }) }),
 ];

@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { ApiError, whoAmI, words } from '@agentkubeapp/core';
 import { aiAppScopeRefusal, mcpServerInstructions } from '@agentkubeapp/spec';
 import { DOOR_VERSION, agentNameProblems, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal } from './adapter.js';
-import { CARD_HTML, CARD_MIME, CARD_URI, cardDataOf, toolCardMeta, withCard } from './card.js';
+import { CARD_HTML, CARD_MIME, CARD_URI, cardDataOf, cardResourceMeta, toolCardMeta, withCard } from './card.js';
 import { SCOPES, annotationsOf, type ToolEntry } from './tool.js';
 import { TOOLS } from './tools/index.js';
 
@@ -105,7 +105,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
     // how to work with AgentKube.app (the initialize result's instructions): spec's words, one source
     const s = new McpServer({ name: 'agentkubeapp', title: 'AgentKube.app', version: DOOR_VERSION, websiteUrl: WEBSITE_URL, icons }, { instructions: mcpServerInstructions() });
     // the one tool card AI apps that show MCP Apps draw after a tool runs (card.ts); others never read it
-    const cardMeta = { ui: { prefersBorder: false } };
+    const cardMeta = cardResourceMeta();
     s.registerResource('card', CARD_URI, { title: 'AgentKube.app tool card', mimeType: CARD_MIME, _meta: cardMeta },
       async () => ({ contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: CARD_HTML, _meta: cardMeta }] }));
     // one prompt per agent the person can see, listed from the site at request time (stateless)
@@ -124,7 +124,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
         title,
         description: descriptionOf(t),
         inputSchema: { ...t.input, ...(t.project ? { project: z.string().optional() } : {}) },
-        annotations: { title, ...annotationsOf(t.hint) },
+        annotations: { title, ...annotationsOf(t) },
         _meta: toolCardMeta(),
       }, async (args: Record<string, unknown>) => {
         // a scope the organization keeps off for AI apps: nothing runs; the tool's error says who turns it on and where
