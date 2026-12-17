@@ -47,19 +47,21 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
   const forbidden = (scope: string) => jsonAnswer(403, { error: 'insufficient_scope', error_description: words('account.aiAppNeedsScope', 'sdk', { scope }) }, { 'www-authenticate': scopeHeader(scope) });
 
   // the site's answer per token (by its hash, never the value), reused for cacheMs
-  const seen = new Map<string, { at: number; ok: boolean; scopes?: string[]; app?: string }>();
+  const seen = new Map<string, { at: number; ok: boolean; scopes?: string[]; app?: string; connection?: string }>();
   const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
-  async function check(token: string): Promise<{ ok: boolean; scopes?: string[]; app?: string } | 'down'> {
+  async function check(token: string): Promise<{ ok: boolean; scopes?: string[]; app?: string; connection?: string } | 'down'> {
     const key = hashOf(token);
     const hit = seen.get(key);
     if (hit && Date.now() - hit.at < cacheMs) return hit;
-    let entry: { at: number; ok: boolean; scopes?: string[]; app?: string };
+    let entry: { at: number; ok: boolean; scopes?: string[]; app?: string; connection?: string };
     try {
-      const me = (await whoAmI(callerSdk(o, token).client)) as { oauth?: { scopes?: unknown; app?: unknown } };
+      const me = (await whoAmI(callerSdk(o, token).client)) as { oauth?: { scopes?: unknown; app?: unknown; connection?: unknown } };
       const scopes = Array.isArray(me.oauth?.scopes) ? me.oauth.scopes.map(String) : undefined;
       // the connection's app, as the Audit log's From names it (the tool card says so)
       const app = typeof me.oauth?.app === 'string' && me.oauth.app.trim() ? me.oauth.app.trim() : undefined;
-      entry = { at: Date.now(), ok: true, ...(scopes ? { scopes } : {}), ...(app ? { app } : {}) };
+      // the connection's id, when the site says: the AI-app actions parked through it are picked up by it
+      const connection = typeof me.oauth?.connection === 'string' && me.oauth.connection.trim() ? me.oauth.connection.trim() : undefined;
+      entry = { at: Date.now(), ok: true, ...(scopes ? { scopes } : {}), ...(app ? { app } : {}), ...(connection ? { connection } : {}) };
     } catch (e) {
       // 401, or 403 (an organization that now requires its single sign-on): the app signs in again
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) entry = { at: Date.now(), ok: false };
@@ -70,7 +72,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
     return entry;
   }
 
-  function server(token: string, refusal: { value?: Refusal }, app?: string): McpServer {
+  function server(token: string, refusal: { value?: Refusal }, app?: string, connection?: string): McpServer {
     const s = new McpServer({ name: 'agentkubeapp', title: 'AgentKube.app', version: DOOR_VERSION, websiteUrl: WEBSITE_URL, icons });
     // the one tool card AI apps that show MCP Apps draw after a tool runs (card.ts); others never read it
     const cardMeta = { ui: { prefersBorder: false } };
@@ -85,7 +87,8 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
         annotations: { title, ...annotationsOf(t.hint) },
         _meta: toolCardMeta(),
       }, async (args: Record<string, unknown>) => {
-        const run = await runTool(t, args, token, o);
+        // every call on the connection first picks up what was approved in the Inbox (adapter.ts pickUpApprovals)
+        const run = await runTool(t, args, token, o, undefined, { ...(app ? { app } : {}), ...(connection ? { id: connection } : {}) });
         if (run.refusal) refusal.value = run.refusal;
         return withCard(run.result, cardDataOf(t, args, run.result, app));
       });
@@ -116,7 +119,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
       }
     }
     const refusal: { value?: Refusal } = {};
-    const s = server(token, refusal, who.app);
+    const s = server(token, refusal, who.app, who.connection);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     try {
       await s.connect(transport);

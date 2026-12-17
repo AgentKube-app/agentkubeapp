@@ -97,6 +97,7 @@ export { agentMemory, memoryProposal, memoryOverview, decideMemoryProposals, typ
 export { agentSchedules, pauseAgentSchedule, type ScheduleAllowed, type ScheduleInfo, type ScheduleRunInfo, type SchedulesView, type SchedulePaused } from './api-schedules.js';
 export {
   INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, INBOX_APPROVAL_WAIT, inboxApprovalWaitText, INBOX_APPROVAL_QUEUED, inboxList, inboxItem, readInboxItem, pickInboxItem, replyInboxItem, handBackInboxItem, closeInboxItem, decideInboxItem,
+  APP_ACTION_OUTPUT_MAX, parkAppAction, appActionsList, appActionInfo, postAppActionResult, type AppActionInfo,
   type InboxFilter, type InboxItemInfo, type InboxCountsInfo, type InboxListInfo, type InboxThreadInfo, type InboxFileInfo, type InboxItemDetail,
 } from './api-inbox.js';
 export {

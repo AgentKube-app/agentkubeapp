@@ -29,5 +29,5 @@ export const docsLinkOf = (t: ToolEntry): string => `${MCP_DOCS_URL}#${t.name}`;
 export const descriptionOf = (t: ToolEntry): string => {
   const c = registryEntry(t);
   const rest = `\n${EFFECT[t.hint]} Same as \`${cliFormOf(t)}\` in the CLI. Docs: ${docsLinkOf(t)}`;
-  return `${firstClause(c.does, DESCRIPTION_MAX - rest.length)}${rest}`;
+  return `${firstClause(t.does ?? c.does, DESCRIPTION_MAX - rest.length)}${rest}`;
 };

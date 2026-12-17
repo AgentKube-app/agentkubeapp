@@ -60,6 +60,10 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
    *  destructive), their text files as `files`. Their JSON comes back as `then` in the tool's answer; a refusal stops there
    *  and comes back as the tool's error (what ran before it stays done). E.g. save_tool's script files. */
   then?: (input: I) => Array<{ line: CommandLine; files?: Record<string, { name: string; text: string }> }>;
+  /** The door's own check of approved AI-app actions (check_approvals): runs nothing but the pick-up (adapter.ts). */
+  approvals?: boolean;
+  /** Only for a door-only tool: what it does, instead of the registry entry's `does`. */
+  does?: string;
 }
 
 /** A tool entry, typed by its input. */

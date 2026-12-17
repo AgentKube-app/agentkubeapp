@@ -59,6 +59,27 @@ export const closeInboxItem = (c: Client, id: string, as: string) => R.closeInbo
 /** Approve / Request changes on an approval item, the comment (`note`) optional as in the console. */
 export const decideInboxItem = (c: Client, id: string, as: string, decision: 'approved' | 'changes', note?: string) =>
   R.decideInbox<{ item: InboxItemInfo }>(c, id, as, decision, note);
+/** An AI-app action parked in the Inbox, as GET /api/app-actions lists it. */
+export interface AppActionInfo { action: string; conversation?: string; command: string; title: string; decidedBy?: string; decidedAt?: string; note?: string; [k: string]: unknown }
+/** The most of a run's output an action's result keeps. */
+export const APP_ACTION_OUTPUT_MAX = 8 * 1024;
+/** Park a gated AI-app command in the Inbox; it runs after Approve (the MCP door runs it). */
+export const parkAppAction = (c: Client, body: { app?: string; connection?: string; project?: string; command: string; title: string; facts: Record<string, string>; gate: string }) =>
+  R.parkAppAction<{ action: string; conversation?: string; inboxItem?: string; [k: string]: unknown }>(c, body);
+/** The connection's actions in one state (`approved`, `changes`). */
+export const appActionsList = (c: Client, q: { connection?: string; state: string }) => R.appActions<AppActionInfo[]>(c, q);
+/** One action and its state. */
+export const appActionInfo = (c: Client, id: string) => R.appAction<{ state: string; [k: string]: unknown }>(c, id);
+/** What running it did: ok, and the output cut to APP_ACTION_OUTPUT_MAX. */
+export const postAppActionResult = (c: Client, id: string, ok: boolean, output: string) =>
+  R.appActionResult<unknown>(c, id, { ok, output: cutBytes(output, APP_ACTION_OUTPUT_MAX) });
+const cutBytes = (s: string, max: number): string => {
+  const enc = new TextEncoder();
+  if (enc.encode(s).length <= max) return s;
+  let out = s.slice(0, max);
+  while (enc.encode(out).length > max) out = out.slice(0, -1);
+  return out;
+};
 /** GET /api/inbox/:id/files: the item's conversation files (else the packet's), newest first, as the console's Inbox lists
  *  them. */
 export async function inboxFiles(c: Client, id: string, as: string): Promise<InboxFileInfo[]> {

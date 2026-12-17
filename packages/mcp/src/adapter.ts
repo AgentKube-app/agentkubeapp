@@ -5,8 +5,8 @@ import { createRequire } from 'node:module';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { AgentKubeApp, ApiError, words, type CliConfig } from '@agentkubeapp/core';
-import { APPROVAL_RULES, approvalRuleFor, approvalTitleOf, type ApprovalLine } from '@agentkubeapp/spec';
+import { AgentKubeApp, ApiError, appActionInfo, appActionsList, parkAppAction, postAppActionResult, words, type CliConfig } from '@agentkubeapp/core';
+import { APPROVAL_RULES, approvalFactsOf, approvalLineOf, approvalRuleFor, approvalRuleOfLine, approvalStoredCommand, approvalTitleOf, type ApprovalLine, type ApprovalRule } from '@agentkubeapp/spec';
 import { COMMANDS, command, helpLabel, type CommandInfo } from 'agentkubeapp/dist/commands.js';
 import { FIRST_WORDS, type Flags, type Io } from 'agentkubeapp/dist/cli.js';
 import { RESERVED_AGENT_NAMES, translate } from 'agentkubeapp/dist/grammar.js';
@@ -82,41 +82,36 @@ const refusedText = (s: string): CallToolResult => ({ content: text(s), isError:
 /** At most this much JSON in the text part; all of it is in structuredContent. */
 const SHORT = 2000;
 
-/** The approval gate (spec approval-rules.ts, channel `ai-app`): a tool whose command needs an Inbox approval from AI apps
- *  is never run directly. Parking a standalone action in the Inbox is not built yet, so it is refused in those words (the
- *  rule's title says what was asked). Undefined: no rule, the tool runs as before. Works for any tool by its command name. */
-export function approvalHold(t: ToolEntry, input: Record<string, unknown>, project?: string): string | undefined {
+/** A gated call (spec approval-rules.ts, channel `ai-app`): its rule, the exact line it would run, the Inbox title, and
+ *  the words it is refused in when it cannot be parked. */
+export interface Gated { rule: ApprovalRule; line?: ApprovalLine; title: string; refusal: string; parkable: boolean }
+
+/** The approval gate: a tool whose command needs an Inbox approval from AI apps is never run directly. Undefined: no rule,
+ *  the tool runs as before. Works for any tool by its command name. Parkable: one plain command line (no core call, no
+ *  local file, no further commands), so the very same line can be run after Approve. */
+export function approvalGate(t: ToolEntry, input: Record<string, unknown>, project?: string): Gated | undefined {
   if (!APPROVAL_RULES.some((r) => r.command === t.command && r.channels['ai-app'])) return undefined;
   let line: ApprovalLine | undefined;
   try { const l = t.line(input); line = { words: l.words, flags: { ...l.flags, ...(project ? { project } : {}) } }; } catch { line = undefined; }
   const rule = approvalRuleFor(t.command, 'ai-app', line);
   if (!rule) return undefined;
   const title = line ? approvalTitleOf(rule, line) : t.command;
-  return words('approvalRules.notAvailable', 'sdk', { title });
+  let parkable = !!line && !t.core;
+  try { if (Object.keys(t.files?.(input) ?? {}).length || (t.then?.(input) ?? []).length) parkable = false; } catch { parkable = false; }
+  return { rule, line, title, refusal: words('approvalRules.notAvailable', 'sdk', { title }), parkable };
 }
+/** The approval gate's refusal (when the call cannot be parked), else undefined. */
+export const approvalHold = (t: ToolEntry, input: Record<string, unknown>, project?: string): string | undefined => approvalGate(t, input, project)?.refusal;
 
-/** Runs one tool call as the caller. `ask`: the confirm question for a change (confirm.ts), when the client can be asked. */
-export async function runTool(t: ToolEntry, input: Record<string, unknown>, token: string, calls: DoorCalls, ask?: Ask): Promise<ToolRun> {
-  const named = namesProblems(t, input);
-  const problems = named.length ? named : t.check?.(input) ?? [];
-  if (problems.length) return { result: refusedText(problems.join('\n')) };
-  const project = t.project && typeof input.project === 'string' && input.project.trim() ? input.project.trim() : undefined;
-  const held = approvalHold(t, input, project);
-  if (held) return { result: refusedText(held) };
-  const sdk = callerSdk(calls, token, project);
-  // a change: where it happens (the project's name), asked first when the client can ask; no / cancel → nothing runs
-  const projectName = t.hint !== 'read' && t.project ? await projectNameOf(sdk, token, calls.base, project) : undefined;
-  if (t.hint !== 'read' && ask) {
-    const answer = await ask(confirmMessageOf(t, input, projectName)).catch(() => 'cancel' as const);
-    if (answer !== 'accept') return { result: { content: text(NOT_DONE) } };
-  }
-  const ok = (r: CallToolResult): ToolRun => ({ result: branded(t, r, projectName) });
-  let out = '';
-  let err = '';
-  const folders: string[] = [];
-  /** One command line run in-process with --json (and --yes): its exit code and what it printed. */
-  const runLine = async (line: CommandLine, fileTexts: Record<string, { name: string; text: string }> | undefined, yes: boolean): Promise<number> => {
-    out = ''; err = '';
+/** The connection a call comes through, as the site's whoami says (door.ts). */
+export interface Connection { app?: string; id?: string }
+
+/** One command line run in-process as the caller, with --json (and --yes); its exit code and what it printed. */
+type LineRunner = (line: CommandLine, fileTexts: Record<string, { name: string; text: string }> | undefined, yes: boolean) => Promise<{ code: number; out: string; err: string }>;
+/** The in-process runner for one call: the command's own code, as the caller (their token), in `project`. */
+function lineRunner(toolName: string, calls: DoorCalls, token: string, sdk: AgentKubeApp, project: string | undefined, folders: string[], printed: { out: string; err: string } = { out: '', err: '' }): LineRunner {
+  return async (line, fileTexts, yes) => {
+    printed.out = ''; printed.err = '';
     const flags: Flags = { ...(line.flags as Flags | undefined), json: true, ...(yes ? { yes: true } : {}), ...(project ? { project } : {}) };
     // text the command reads from a file: written for this call only, readable by this process only
     const texts = Object.entries(fileTexts ?? {});
@@ -130,7 +125,7 @@ export async function runTool(t: ToolEntry, input: Record<string, unknown>, toke
       }
     }
     const io: Io = {
-      out: (s) => { out += s; }, err: (s) => { err += s; },
+      out: (s) => { printed.out += s; }, err: (s) => { printed.err += s; },
       ask: async () => null, open: () => undefined, onInterrupt: () => () => undefined,
       env: {}, tty: false, interactive: false, columns: 120,
     };
@@ -141,17 +136,127 @@ export async function runTool(t: ToolEntry, input: Record<string, unknown>, toke
       sdk: () => sdk, needSignIn: () => undefined, usage: (m) => new UsageError(m),
     };
     const code = await runAreaCommand(ctx);
-    if (code === undefined) throw new Error(`tool ${t.name}: "aka ${line.words.join(' ')}" does not run in-process; give the entry the core call it makes`);
-    return code;
+    if (code === undefined) throw new Error(`tool ${toolName}: "aka ${line.words.join(' ')}" does not run in-process; give the entry the core call it makes`);
+    return { code, out: printed.out, err: printed.err };
   };
+}
+
+/** Actions that ran after approval but whose result the site did not take: never run again by this door (reported instead). */
+const RAN_UNSAVED = new Map<string, { ok: boolean; output: string }>();
+
+/** The pick-up, at the start of every tool call on a connection: the connection's approved actions are run now, as the
+ *  current caller (their token and role, checked now), each only when the stored line is still exactly what its rule
+ *  parks; the result goes back to the site. Requested changes are told once. Nothing is cached: the site is asked each time.
+ *  Returns the lines the tool's result starts with. */
+export async function pickUpApprovals(calls: DoorCalls, token: string, connection: Connection = {}): Promise<string[]> {
+  const site = callerSdk(calls, token).client;
+  const lines: string[] = [];
+  const list = async (state: string) => { try { const a = await appActionsList(site, { connection: connection.id, state }); return Array.isArray(a) ? a : []; } catch { return []; } };
+  const post = async (id: string, ok: boolean, output: string) => { try { await postAppActionResult(site, id, ok, output); return true; } catch { return false; } };
+  for (const a of await list('approved')) {
+    if (!a || typeof a.action !== 'string' || typeof a.command !== 'string') continue;
+    const title = typeof a.title === 'string' ? a.title : a.command;
+    const unsaved = RAN_UNSAVED.get(a.action);
+    if (unsaved) {
+      if (await post(a.action, unsaved.ok, unsaved.output)) { RAN_UNSAVED.delete(a.action); lines.push(words(unsaved.ok ? 'approvalRules.done' : 'approvalRules.failed', 'sdk', { title, reason: unsaved.output })); }
+      else lines.push(words('approvalRules.notSaved', 'sdk', { title }));
+      continue;
+    }
+    // never anything not parked: the stored line must read as a gated command whose title is the parked one
+    const line = approvalLineOf(a.command);
+    const rule = line ? approvalRuleOfLine(line, 'ai-app') : undefined;
+    if (!line || !rule || approvalTitleOf(rule, line) !== title) {
+      const said = words('approvalRules.notParked', 'sdk', { title });
+      await post(a.action, false, said);
+      lines.push(said);
+      continue;
+    }
+    // still approved and not yet run (another call may have picked it up)
+    try { const now = await appActionInfo(site, a.action); if (now?.state !== 'approved') continue; } catch { continue; }
+    const { project, ...flags } = line.flags;
+    const where = typeof project === 'string' ? project : undefined;
+    const folders: string[] = [];
+    let ok = false;
+    let output = '';
+    try {
+      const r = await lineRunner('check_approvals', calls, token, callerSdk(calls, token, where), where, folders)({ words: line.words, flags }, undefined, true);
+      ok = r.code === 0;
+      output = (ok ? r.out : r.err || r.out).trim();
+    } catch (e) {
+      output = e instanceof ApiError && e.status === 401 ? words('account.aiAppSignIn', 'sdk') : (e as Error).message;
+    }
+    const reason = output.split('\n')[0] || output;
+    if (await post(a.action, ok, output)) lines.push(ok ? words('approvalRules.done', 'sdk', { title }) : words('approvalRules.failed', 'sdk', { title, reason }));
+    else { RAN_UNSAVED.set(a.action, { ok, output }); lines.push(words('approvalRules.notSaved', 'sdk', { title })); }
+  }
+  for (const a of await list('changes')) {
+    if (!a || typeof a.action !== 'string') continue;
+    const said = words('approvalRules.changes', 'sdk', { title: typeof a.title === 'string' ? a.title : a.command, note: typeof a.note === 'string' && a.note.trim() ? a.note.trim() : '-' });
+    // told once: the result marks it seen (nothing ran)
+    await post(a.action, false, said);
+    lines.push(said);
+  }
+  return lines;
+}
+
+/** Parks a gated call in the Inbox (POST /api/app-actions): the waiting words and the ids, or undefined when the site
+ *  did not take it. */
+async function park(g: Gated, calls: DoorCalls, token: string, project: string | undefined, connection: Connection): Promise<CallToolResult | undefined> {
+  if (!g.parkable || !g.line) return undefined;
+  try {
+    const from = connection.app;
+    const r = await parkAppAction(callerSdk(calls, token, project).client, {
+      ...(from ? { app: from } : {}), ...(connection.id ? { connection: connection.id } : {}), ...(project ? { project } : {}),
+      command: approvalStoredCommand(g.line), title: g.title, facts: approvalFactsOf(g.rule, g.line, { from, project }), gate: g.rule.gate,
+    });
+    if (!r || typeof r.action !== 'string') return undefined;
+    const ids = { action: r.action, conversation: r.conversation, inboxItem: r.inboxItem };
+    return { content: text(`${words('approvalRules.waiting', 'sdk', { title: g.title })}\n${JSON.stringify(ids)}`), structuredContent: { waiting: true, title: g.title, ...ids } };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Runs one tool call as the caller. `ask`: the confirm question for a change (confirm.ts), when the client can be asked.
+ *  `connection`: given by the door, the call picks up the connection's approved actions first (pickUpApprovals). */
+export async function runTool(t: ToolEntry, input: Record<string, unknown>, token: string, calls: DoorCalls, ask?: Ask, connection?: Connection): Promise<ToolRun> {
+  const picked = connection || t.approvals ? await pickUpApprovals(calls, token, connection) : [];
+  const run = await runOne(t, input, token, calls, ask, connection ?? {}, picked);
+  if (!picked.length || t.approvals) return run;
+  return { ...run, result: { ...run.result, content: [{ type: 'text', text: picked.join('\n') }, ...run.result.content] } };
+}
+
+async function runOne(t: ToolEntry, input: Record<string, unknown>, token: string, calls: DoorCalls, ask: Ask | undefined, connection: Connection, picked: string[]): Promise<ToolRun> {
+  if (t.approvals) {
+    const said = picked.length ? picked : [words('approvalRules.none', 'sdk')];
+    return { result: { content: text(said.join('\n')), structuredContent: { approvals: picked } } };
+  }
+  const named = namesProblems(t, input);
+  const problems = named.length ? named : t.check?.(input) ?? [];
+  if (problems.length) return { result: refusedText(problems.join('\n')) };
+  const project = t.project && typeof input.project === 'string' && input.project.trim() ? input.project.trim() : undefined;
+  const gated = approvalGate(t, input, project);
+  if (gated) return { result: (await park(gated, calls, token, project, connection)) ?? refusedText(gated.refusal) };
+  const sdk = callerSdk(calls, token, project);
+  // a change: where it happens (the project's name), asked first when the client can ask; no / cancel → nothing runs
+  const projectName = t.hint !== 'read' && t.project ? await projectNameOf(sdk, token, calls.base, project) : undefined;
+  if (t.hint !== 'read' && ask) {
+    const answer = await ask(confirmMessageOf(t, input, projectName)).catch(() => 'cancel' as const);
+    if (answer !== 'accept') return { result: { content: text(NOT_DONE) } };
+  }
+  const ok = (r: CallToolResult): ToolRun => ({ result: branded(t, r, projectName) });
+  const folders: string[] = [];
+  const printed = { out: '', err: '' };
+  const runner = lineRunner(t.name, calls, token, sdk, project, folders, printed);
+  const runLine = async (line: CommandLine, fileTexts: Record<string, { name: string; text: string }> | undefined, yes: boolean): Promise<number> => (await runner(line, fileTexts, yes)).code;
   try {
     let data: unknown;
     if (t.core) {
       data = await t.core({ client: sdk.client, sdk, input });
     } else {
       const code = await runLine(t.line(input), t.files?.(input), !!t.yes);
-      if (code !== 0) return { result: refusedText((err || out).trim()) };
-      try { data = JSON.parse(out); } catch { return ok({ content: text(out.trim()) }); }
+      if (code !== 0) return { result: refusedText((printed.err || printed.out).trim()) };
+      try { data = JSON.parse(printed.out); } catch { return ok({ content: text(printed.out.trim()) }); }
     }
     let structured = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : { result: data };
     // further commands of the same call (`then`), in order; a refusal stops there (what ran before it stays done)
@@ -160,8 +265,8 @@ export async function runTool(t: ToolEntry, input: Record<string, unknown>, toke
       const answers: unknown[] = [];
       for (const m of more) {
         const code = await runLine(m.line, m.files, true);
-        if (code !== 0) return { result: refusedText((err || out).trim()) };
-        try { answers.push(JSON.parse(out)); } catch { answers.push(out.trim()); }
+        if (code !== 0) return { result: refusedText((printed.err || printed.out).trim()) };
+        try { answers.push(JSON.parse(printed.out)); } catch { answers.push(printed.out.trim()); }
       }
       structured = { ...structured, then: answers };
       data = structured;
@@ -185,7 +290,7 @@ export async function runTool(t: ToolEntry, input: Record<string, unknown>, toke
       const diags = (e.body as { diagnostics?: Array<{ line?: number; message?: string }> } | undefined)?.diagnostics;
       return { result: refusedText([e.message, ...(Array.isArray(diags) ? diags.map((d) => `${d.line ? `Line ${d.line}: ` : ''}${d.message ?? ''}`) : [])].join('\n')) };
     }
-    return { result: refusedText([(err || '').trim(), (e as Error).message].filter(Boolean).join('\n')) };
+    return { result: refusedText([(printed.err || '').trim(), (e as Error).message].filter(Boolean).join('\n')) };
   } finally {
     for (const folder of folders) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
   }

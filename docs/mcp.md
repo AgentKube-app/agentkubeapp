@@ -241,8 +241,11 @@ Each tool runs the `aka` command shown, as you.
 | <a id="add_group_member"></a>`add_group_member` | `aka groups add` | `members:write` |
 | <a id="remove_group_member"></a>`remove_group_member` | `aka groups remove` | `members:write` |
 | <a id="set_group_roles"></a>`set_group_roles` | `aka groups role` | `members:write` |
+| <a id="check_approvals"></a>`check_approvals` | `aka inbox` | `account:read` |
 
 The builder tools never apply a change by themselves: the app shows what was proposed and applies it only with `apply_build_proposal`. Deleting, resetting, disconnecting and changing members wait for approval in the Inbox.
+
+A change that needs an approval in the Inbox is not run when an app asks for it: it waits in the Inbox on AgentKube.app. After **Approve**, the next tool call (or `check_approvals`) runs it, as you, and says what happened; after **Request changes**, it says your note.
 
 ## Revoke an app
 

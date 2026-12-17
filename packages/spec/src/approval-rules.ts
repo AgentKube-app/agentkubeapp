@@ -97,6 +97,66 @@ export function approvalCommandText(line: ApprovalLine): string {
   return ['aka', ...line.words, ...opts].join(' ');
 }
 
+/** A word of a stored command line: plain when it has no space, quote or leading dash, else a JSON string. */
+const quoteWord = (s: string): string => (s && !/[\s"'\\]/.test(s) && !s.startsWith('-') ? s : JSON.stringify(s));
+
+/** The exact command line an AI app's gated action is parked with (POST /api/app-actions `command`): `aka <words> --<flag>
+ *  <value> …`, a word or value with a space, a quote or a leading dash written as a JSON string, so approvalLineOf reads
+ *  back the very same words and options. */
+export function approvalStoredCommand(line: ApprovalLine): string {
+  const opts = Object.entries(line.flags ?? {}).flatMap(([k, v]) => (v === undefined || v === false || v === null ? [] : v === true ? [`--${k}`] : [`--${k}`, quoteWord(String(v))]));
+  return ['aka', ...line.words.map(quoteWord), ...opts].join(' ');
+}
+
+/** The words and options of a stored command line (approvalStoredCommand), or undefined when it is not one. */
+export function approvalLineOf(text: string): { words: string[]; flags: Record<string, string | true> } | undefined {
+  const tokens: Array<{ v: string; quoted: boolean }> = [];
+  let i = 0;
+  while (i < text.length) {
+    if (/\s/.test(text[i])) { i++; continue; }
+    if (text[i] === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      if (j >= text.length) return undefined;
+      try { tokens.push({ v: JSON.parse(text.slice(i, j + 1)) as string, quoted: true }); } catch { return undefined; }
+      i = j + 1;
+    } else {
+      let j = i;
+      while (j < text.length && !/\s/.test(text[j])) j++;
+      tokens.push({ v: text.slice(i, j), quoted: false });
+      i = j;
+    }
+  }
+  if (tokens[0]?.v !== 'aka' || tokens[0].quoted) return undefined;
+  const words: string[] = [];
+  const flags: Record<string, string | true> = {};
+  let k = 1;
+  for (; k < tokens.length && !(tokens[k].v.startsWith('--') && !tokens[k].quoted); k++) words.push(tokens[k].v);
+  while (k < tokens.length) {
+    const t = tokens[k];
+    if (t.quoted || !t.v.startsWith('--') || t.v.length < 3) return undefined;
+    const next = tokens[k + 1];
+    if (next && (next.quoted || !next.v.startsWith('--'))) { flags[t.v.slice(2)] = next.v; k += 2; } else { flags[t.v.slice(2)] = true; k += 1; }
+  }
+  return words.length ? { words, flags } : undefined;
+}
+
+/** True when the line's words are the command's words in order (`agent x delete` is a `delete`). */
+const lineIsCommand = (line: ApprovalLine, command: string): boolean => {
+  let at = 0;
+  for (const w of command.split(' ')) {
+    const i = line.words.indexOf(w, at);
+    if (i < 0) return false;
+    at = i + 1;
+  }
+  return true;
+};
+/** The rule a stored line falls under from `channel` (the longest command it reads as), else undefined. */
+export function approvalRuleOfLine(line: ApprovalLine, channel: ApprovalChannel): ApprovalRule | undefined {
+  return APPROVAL_RULES.filter((r) => r.channels[channel] && lineIsCommand(line, r.command) && (!r.when || r.when(line)))
+    .sort((a, b) => b.command.split(' ').length - a.command.split(' ').length)[0];
+}
+
 /** The facts the Inbox item shows for a rule and one line, labelled in words.ts. `from`: the app's name or the channel. */
 export function approvalFactsOf(rule: ApprovalRule, line: ApprovalLine, o: { from?: string; project?: string } = {}, surface: WordSurface = 'sdk'): Record<string, string> {
   const out: Record<string, string> = {};

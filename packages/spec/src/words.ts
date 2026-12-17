@@ -1948,7 +1948,14 @@ function mcpOauthWords() {
     'approvalRules.fact.command': { text: 'Command' },
     'approvalRules.fact.project': { text: 'Project' },
     'approvalRules.fact.from': { text: 'Asked from' },
-    'approvalRules.waiting': { text: 'Waiting for approval in the Inbox on AgentKube.app: {title}.' },
+    'approvalRules.waiting': { text: 'Waiting for approval in the Inbox on AgentKube.app: {title}. It runs after approval; ask me to check, or I\'ll run it next time we talk.' },
+    'approvalRules.done': { text: 'Approved and done: {title}' },
+    'approvalRules.failed': { text: 'Approved but failed: {title}: {reason}' },
+    'approvalRules.changes': { text: 'Changes requested: {title}: {note}' },
+    'approvalRules.notSaved': { text: 'Ran after approval, but the result could not be saved (it will not run again): {title}' },
+    'approvalRules.notParked': { text: 'Approved but not run: {title}: the command no longer matches what was parked' },
+    'approvalRules.none': { text: 'Nothing approved is waiting to run.' },
+    'approvalRules.checkTool': { text: 'run the AI-app actions approved in the Inbox on AgentKube.app and say what was decided' },
     'approvalRules.notAvailable': { text: 'Needs approval in the Inbox on AgentKube.app: not available yet ({title}).' },
   } satisfies Record<string, WordEntry>;
 }
