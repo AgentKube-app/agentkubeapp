@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-233 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+234 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -859,6 +859,19 @@ Delete an agent and its files; keeps its memory unless --remove-memory (asks, de
 aka agent support delete
 aka agent support delete --yes --keep-memory
 aka agent support delete --yes --remove-memory
+```
+
+### agent <name> check
+
+```bash
+aka agent <name> check [--json]
+```
+
+What an agent's steps use but does not exist: skills, tools and knowledge sources its agent file names, and MCP servers it uses that are missing or not connected.
+
+```bash
+aka agent support check
+aka agent support check --json
 ```
 
 ### agent <name> packages

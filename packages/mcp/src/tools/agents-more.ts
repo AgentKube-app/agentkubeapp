@@ -25,6 +25,9 @@ export const AGENT_MORE_TOOLS: ToolEntry[] = [
   // ---- an agent's steps, packages and schedules ---------------------------------------------------------------------------
   tool<{ name: string }>({ name: 'agent_steps', command: 'steps', scope: 'agents:read', hint: 'read', project: true,
     input: { name }, names: { name: 'agent' }, line: (i) => ({ words: ['agent', i.name, 'steps'] }) }),
+  // what the agent's steps use but does not exist (skills, tools, knowledge, MCP servers not connected): run after building
+  tool<{ name: string }>({ name: 'check_agent', command: 'check', scope: 'agents:read', hint: 'read', project: true,
+    input: { name }, names: { name: 'agent' }, line: (i) => ({ words: ['agent', i.name, 'check'] }) }),
   tool<{ name: string }>({ name: 'agent_packages', command: 'packages', scope: 'agents:read', hint: 'read', project: true,
     input: { name }, names: { name: 'agent' }, line: (i) => ({ words: ['agent', i.name, 'packages'] }) }),
   tool<{ name: string }>({ name: 'list_schedules', command: 'schedules', scope: 'agents:read', hint: 'read', project: true,

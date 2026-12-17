@@ -1,7 +1,7 @@
 // The commands of this folder, picked by their words. main() asks here first; undefined: not one of these.
 import { COMMANDS } from '../commands.js';
 import { groups, keys, members, roles, whoami } from './account.js';
-import { packages, remove, show } from './agent.js';
+import { check, packages, remove, show } from './agent.js';
 import { knowledge as agentKnowledge, steps } from './agent-config.js';
 import { config } from './config.js';
 import { policy } from './policy.js';
@@ -45,7 +45,7 @@ Object.assign(TOP, { alm, audit } satisfies Record<string, Run>);
 // your GitHub account linked to your AgentKube account (identity only)
 Object.assign(TOP, { github } satisfies Record<string, Run>);
 /** `aka agent <name> <word>`. */
-const AGENT: Record<string, Run> = { show, delete: remove, memory, packages, steps, knowledge: agentKnowledge, schedules };
+const AGENT: Record<string, Run> = { show, delete: remove, memory, check, packages, steps, knowledge: agentKnowledge, schedules };
 
 /** `aka project <name> set|team|repo|connect|disconnect`: run here (so wherever the area commands run, the MCP door too);
  *  `aka project <name>` alone and its requirements stay in main(). */

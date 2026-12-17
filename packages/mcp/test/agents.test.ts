@@ -173,8 +173,16 @@ describe('the agents group: run as the caller against the stub site', () => {
     const site = stubSite({ 'GET /api/features': { status: 403, body: { error: 'insufficient_scope', error_description: 'This needs the agents:read scope.', scope: 'agents:read' } } });
     const r = await run('save_agent_file', { name: 'support', markdown: GOOD, new: true }, site);
     expect(r.result.isError).toBe(true);
-    expect(textOf(r)).toBe(words('account.aiAppNeedsScope', 'sdk', { scope: 'agents:read' }));
+    expect(textOf(r)).toBe(words('account.aiAppNeedsScope', 'sdk', { label: 'See agents' }));
     expect(r.refusal).toEqual({ status: 403, scope: 'agents:read' });
+  });
+  it('a 403 insufficient_scope the site says is off in the organization (reason org) → the tool error in its words, no re-auth', async () => {
+    const said = 'Change agents is off for AI apps in your organization. An Owner turns it on in Settings › Models and providers › Connected apps › What apps may ask for (CLI: aka org apps allowed on --scopes account:read,agents:read,agents:write). Then sign in again from this app.';
+    const site = stubSite({ 'GET /api/features': { status: 403, body: { error: 'insufficient_scope', error_description: said, scope: 'agents:write', reason: 'org' } } });
+    const r = await run('save_agent_file', { name: 'support', markdown: GOOD, new: true }, site);
+    expect(r.result.isError).toBe(true);
+    expect(textOf(r)).toBe(said);
+    expect(r.refusal).toBeUndefined();
   });
   it('save_skill: an existing SKILL.md saved with the editor\'s message', async () => {
     const skill = { path: 'skills/explain-charge/SKILL.md', mtime: '2026-12-14T10:00:00Z', content: 'old\n', view: { save: { offered: true, allowed: true, message: 'Edited in file view' } } };

@@ -6,7 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { AgentKubeApp, ApiError, appActionInfo, appActionsList, parkAppAction, postAppActionResult, words, type CliConfig } from '@agentkubeapp/core';
-import { APPROVAL_RULES, DEFAULT_PROJECT, approvalFactsOf, approvalLineOf, approvalRuleFor, approvalRuleOfLine, approvalStoredCommand, approvalTitleOf, type ApprovalLine, type ApprovalRule } from '@agentkubeapp/spec';
+import { APPROVAL_RULES, DEFAULT_PROJECT, aiAppScopeRefusal, approvalFactsOf, approvalLineOf, approvalRuleFor, approvalRuleOfLine, approvalStoredCommand, approvalTitleOf, type ApprovalLine, type ApprovalRule } from '@agentkubeapp/spec';
 import { COMMANDS, command, helpLabel, type CommandInfo } from 'agentkubeapp/dist/commands.js';
 import { FIRST_WORDS, type Flags, type Io } from 'agentkubeapp/dist/cli.js';
 import { RESERVED_AGENT_NAMES, translate } from 'agentkubeapp/dist/grammar.js';
@@ -285,7 +285,13 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
         return { result: refusedText(typeof said === 'string' && said.trim() ? said : 'AI apps cannot use this.') };
       }
       const scope = given;
-      return { result: refusedText(words('account.aiAppNeedsScope', 'sdk', { scope })), refusal: { status: 403, scope } };
+      // off for AI apps in the organization (the site says reason "org"): the tool's error in the site's words, no re-auth
+      // answer (signing in again cannot give it until an Owner turns it on); else not given at sign-in: sign in again
+      const body = e.body as { reason?: unknown; error_description?: unknown };
+      if (body.reason === 'org') {
+        return { result: refusedText(typeof body.error_description === 'string' && body.error_description.trim() ? body.error_description : aiAppScopeRefusal(scope, []).text) };
+      }
+      return { result: refusedText(aiAppScopeRefusal(scope).text), refusal: { status: 403, scope } };
     }
     if (e instanceof ApiError) {
       const diags = (e.body as { diagnostics?: Array<{ line?: number; message?: string }> } | undefined)?.diagnostics;
