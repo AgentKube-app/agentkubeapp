@@ -219,6 +219,18 @@ describe('slash commands (§9.2)', () => {
     expect(seen.find((s) => s.method === 'PATCH')?.body).toEqual({ model: 'c/d' });
   });
 
+  it('/model to or from the AI app\'s own model: the server\'s 409 words are shown, the setting unchanged', async () => {
+    session();
+    const NO_SWITCH = 'This conversation\'s model can\'t be switched to or from your AI app; start a new conversation.';
+    routes['GET /api/models'] = () => ({ json: { default: 'a/b', models: [{ id: 'a/b' }, { id: 'c/d' }] } });
+    routes['PATCH /api/sessions/s1/settings'] = () => ({ status: 409, json: { error: NO_SWITCH, noModelSwitch: true } });
+    const t = io(['hello', '/model caller', null]);
+    expect(await main(['agent', 'faq', 'chat'], t)).toBe(0);
+    expect(seen.find((s) => s.method === 'PATCH')?.body).toEqual({ model: 'caller' });
+    expect(t.stderr).toContain(NO_SWITCH);
+    expect(t.stdout).not.toContain('✓ Model: caller');
+  });
+
   it('/complexity and /mode: PATCH effort and mode; the defaults clear them; a wrong word is refused', async () => {
     session();
     routes['PATCH /api/sessions/s1/settings'] = (b) => ({ json: { settings: Object.fromEntries(Object.entries(b as object).filter(([, v]) => v !== null)) } });
