@@ -157,3 +157,5 @@ export * from './skill-sources.js';
 export * from './gateway-targets.js';
 // Feature telemetry: the client tag, the feature table, the counter, the events route, heartbeat schema 3, the on/off flag.
 export * from './telemetry.js';
+// An AI app's conversation (kind 'app'): "From: <app>" where the agent would be, console and CLI.
+export * from './app-conversation.js';
