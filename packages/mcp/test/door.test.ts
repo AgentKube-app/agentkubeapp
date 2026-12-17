@@ -102,7 +102,7 @@ describe('sign-in check', () => {
       const c = command(t.command)!;
       const first = d.split('\n')[0];
       expect(first.length, t.name).toBeGreaterThan(5);
-      expect(c.does.startsWith(first.replace(/[.…]$/, '')), t.name).toBe(true);
+      expect((t.does ?? c.does).startsWith(first.replace(/[.…]$/, '')), t.name).toBe(true);
       expect(d, t.name).toContain(t.hint === 'read' ? '\nRead only. ' : '\nChanges things; asks first. ');
       expect(d, t.name).toContain(` Same as \`${titleOf(t)}\` in the CLI.`);
       expect(d.endsWith(` Docs: ${MCP_DOCS_URL}#${t.name}`), t.name).toBe(true);
@@ -148,8 +148,9 @@ describe('adapter: whoami runs `aka whoami --json` as the caller', () => {
     expect(head.startsWith('AgentKube.app · Whoami\nRead only · Same as `aka whoami`')).toBe(true);
     expect(JSON.parse(out)).toEqual(ME);
     expect(site.calls.length).toBeGreaterThanOrEqual(2);
+    // the call starts with the pick-up of approved AI-app actions (adapter.ts), as the same caller
     for (const c of site.calls) {
-      expect(c.url).toBe(`${BASE}/api/auth/me`);
+      expect([`${BASE}/api/auth/me`, `${BASE}/api/app-actions?state=approved`, `${BASE}/api/app-actions?state=changes`]).toContain(c.url);
       expect(c.headers.get('authorization')).toBe('Bearer live');
       expect(c.headers.get('x-agentkubeapp-client')).toBe(DOOR_CLIENT);
       expect(c.headers.get(DOOR_HEADER)).toBe(SECRET);
