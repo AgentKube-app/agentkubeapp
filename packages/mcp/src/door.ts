@@ -6,10 +6,11 @@
 import { createHash } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { ErrorCode, GetPromptRequestSchema, ListPromptsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { ApiError, whoAmI, words } from '@agentkubeapp/core';
 import { aiAppScopeRefusal, mcpServerInstructions } from '@agentkubeapp/spec';
-import { DOOR_VERSION, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal } from './adapter.js';
+import { DOOR_VERSION, agentNameProblems, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal } from './adapter.js';
 import { CARD_HTML, CARD_MIME, CARD_URI, cardDataOf, toolCardMeta, withCard } from './card.js';
 import { SCOPES, annotationsOf, type ToolEntry } from './tool.js';
 import { TOOLS } from './tools/index.js';
@@ -29,6 +30,30 @@ export const WEBSITE_URL = 'https://agentkube.app';
 export const LOGO_PATH = '/mcp/logo.svg';
 
 export const METADATA_PATHS =['/mcp/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource'];
+
+/** The prompts: one per agent the person can see, so the person picks the agent to chat with (start_agent_chat). */
+export const CHAT_PROMPT_PREFIX = 'chat-';
+/** The agents the caller can see (GET /api/agents, read now: the door keeps nothing); none when the site refuses. */
+async function chatAgents(o: DoorCalls, token: string): Promise<Array<{ name: string; title: string }>> {
+  try {
+    const list = await callerSdk(o, token).agents();
+    return (Array.isArray(list) ? list : []).flatMap((a) => {
+      const name = typeof a?.name === 'string' ? a.name.trim() : '';
+      if (!name || agentNameProblems(name).length) return [];
+      const title = typeof a.title === 'string' && a.title.trim() ? a.title.trim() : name;
+      return [{ name, title }];
+    });
+  } catch {
+    return [];
+  }
+}
+export const chatPromptOf = (a: { name: string; title: string }) => ({
+  name: `${CHAT_PROMPT_PREFIX}${a.name}`,
+  title: `Chat with ${a.title}`,
+  description: `Chat with the ${a.name} agent here: your own model plays it, so no AgentKube.app model credits are used. AgentKube.app gives its setup, written by your organization, runs its tools and keeps the conversation.`,
+});
+/** What picking the prompt puts in the chat, as the person's own message. */
+export const chatPromptText = (name: string) => `Chat with the AgentKube.app agent "${name}": call start_agent_chat with name "${name}", then play the agent using the setup it returns.`;
 
 const NO_STORE = { 'cache-control': 'no-store' };
 const jsonAnswer = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -83,6 +108,16 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
     const cardMeta = { ui: { prefersBorder: false } };
     s.registerResource('card', CARD_URI, { title: 'AgentKube.app tool card', mimeType: CARD_MIME, _meta: cardMeta },
       async () => ({ contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: CARD_HTML, _meta: cardMeta }] }));
+    // one prompt per agent the person can see, listed from the site at request time (stateless)
+    s.server.registerCapabilities({ prompts: { listChanged: false } });
+    s.server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: (await chatAgents(o, token)).map(chatPromptOf) }));
+    s.server.setRequestHandler(GetPromptRequestSchema, async (req) => {
+      const name = req.params.name.startsWith(CHAT_PROMPT_PREFIX) ? req.params.name.slice(CHAT_PROMPT_PREFIX.length) : '';
+      const agent = name ? (await chatAgents(o, token)).find((a) => a.name === name) : undefined;
+      if (!agent) throw new McpError(ErrorCode.InvalidParams, `No prompt ${req.params.name}: no agent you can see by that name.`);
+      const p = chatPromptOf(agent);
+      return { description: p.description, messages: [{ role: 'user' as const, content: { type: 'text' as const, text: chatPromptText(agent.name) } }] };
+    });
     for (const t of tools) {
       const title = titleOf(t);
       s.registerTool(t.name, {

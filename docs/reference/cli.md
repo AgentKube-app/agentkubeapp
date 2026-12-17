@@ -1185,7 +1185,7 @@ aka conversation 42 tool lookup-order --args '{"order":"A-1001"}'
 ### conversation <id> knowledge "<query>"
 
 ```bash
-aka conversation <id> knowledge "<query>" [--json]
+aka conversation <id> knowledge "<query>" [--top <n>] [--json]
 ```
 
 Run in your chat: search the agent's knowledge.

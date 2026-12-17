@@ -272,6 +272,11 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
       structured = { ...structured, then: answers };
       data = structured;
     }
+    if (t.text) {
+      const said: CallToolResult = { content: text(t.text(data, input)), structuredContent: structured };
+      // waiting for approval in the Inbox: nothing done yet, so no "Done" header (as a parked call)
+      return structured.waiting ? { result: said } : ok(said);
+    }
     const json = JSON.stringify(data) ?? 'null';
     return ok({ content: text(json.length > SHORT ? `${json.slice(0, SHORT)}…` : json), structuredContent: structured });
   } catch (e) {

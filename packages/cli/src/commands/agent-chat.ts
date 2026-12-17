@@ -13,6 +13,8 @@ function printSetup(ctx: Ctx, s: AgentChatSetup): void {
   if (s.setup.skills.length) io.out(`\n  Skills\n${s.setup.skills.map((k) => `    ${k.name}`).join('\n')}\n`);
   if (s.setup.knowledge.length) io.out(`\n  Knowledge\n${s.setup.knowledge.map((k) => `    ${k.name}${k.description ? `: ${k.description}` : ''}`).join('\n')}\n`);
   io.out(`\n  Steps\n${s.setup.steps.split('\n').map((l) => `    ${l}`).join('\n')}\n`);
+  // the tool results decided since the last saved turn (run on AgentKube.app after an approval, or changes asked)
+  if (s.pending?.length) io.out(`\n  ${words('agentChat.pending', 'cli')}\n${s.pending.map((p) => `    ${p.tool} (${p.state})${p.state === 'changes' ? (p.note ? `: ${p.note}` : '') : `\n      ${(p.output ?? '').replace(/\n/g, '\n      ')}`}`).join('\n')}\n`);
 }
 
 /** `aka agent <name> chat-setup [--json]`. */
@@ -49,13 +51,15 @@ export async function conversationChat(ctx: Ctx, id: string, extra: string[]): P
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw ctx.usage(`--args is a JSON object. ${usageOf('conversation tool')}`);
     const r = await runAgentChatTool(c(), id, rest[0], args as Record<string, unknown>);
     if (json(ctx, r)) return 0;
-    if ('waiting' in r) { ctx.io.out(`  ${words('agentChat.waiting', 'cli', { title: r.waiting.title })}\n`); return 0; }
+    if ('waiting' in r) { ctx.io.out(`  ${words('agentChat.waiting', 'cli', { title: r.waiting.title, id })}\n`); return 0; }
     ctx.io.out(`${r.output}\n`);
     return r.ok ? 0 : 1;
   }
   if (what === 'knowledge') {
     if (rest.length !== 1 || !rest[0].trim()) throw ctx.usage(usageOf('conversation knowledge'));
-    const r = await searchAgentChatKnowledge(c(), id, rest[0]);
+    const top = ctx.flags.top !== undefined ? Number(ctx.flags.top) : undefined;
+    if (top !== undefined && (!Number.isInteger(top) || top < 1 || top > 20)) throw ctx.usage(`--top is a number from 1 to 20. ${usageOf('conversation knowledge')}`);
+    const r = await searchAgentChatKnowledge(c(), id, rest[0], top);
     if (json(ctx, r)) return 0;
     if (!r.hits.length) { ctx.io.out(`  ${words('agentChat.noHits', 'cli')}\n`); return 0; }
     ctx.io.out(`${r.hits.map((h) => `  ${ctx.ui.grey(`${h.source} · ${h.score.toFixed(2)}`)}\n  ${h.text.replace(/\n/g, '\n  ')}`).join('\n\n')}\n`);

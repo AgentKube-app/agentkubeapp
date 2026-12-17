@@ -1,0 +1,236 @@
+// Chat with an agent in the AI app (src/tools/chat.ts, the door's prompts): each tool's route, body and scope against a
+// stub site; the setup labelled as the organization's; the prompts listed per agent at request time; the waiting text; no
+// tool that runs anything other than its one action.
+import { describe, expect, it } from 'vitest';
+import { words } from '@agentkubeapp/core';
+import { KNOWLEDGE_LABEL, PENDING_LABEL, SETUP_END, SETUP_LABEL, TOOL_OUTPUT_LABEL, chatPromptText, createDoor, descriptionOf, howToOf, runTool, TOOLS, waitingTextOf, type ToolEntry } from '../src/index.js';
+
+const BASE = 'http://site.test/console';
+const PUBLIC = 'https://agentkube.app';
+const SECRET = 'door-secret-for-tests';
+const ME = { user: { email: 'ana@acme.test', org: 'acme' }, can: { labels: ['Owner'] }, access: { labels: ['Owner'] } };
+
+type Answer = { status?: number; body?: unknown };
+function stubSite(routes: Record<string, Answer>) {
+  const calls: Array<{ method: string; path: string; body: unknown; project: string | null }> = [];
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(String(input));
+    const path = u.pathname.slice(new URL(BASE).pathname.length);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) as unknown : undefined;
+    calls.push({ method, path, body, project: new Headers(init?.headers).get('x-agentkubeapp-project') });
+    const a = routes[`${method} ${path}`] ?? (path === '/api/auth/me' ? { body: ME } : { status: 404, body: { error: 'not found' } });
+    return new Response(JSON.stringify(a.body), { status: a.status ?? 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof globalThis.fetch;
+  return { fetch, calls };
+}
+const byName = (n: string): ToolEntry => { const t = TOOLS.find((x) => x.name === n); if (!t) throw new Error(`no tool ${n}`); return t; };
+const run = (n: string, input: Record<string, unknown>, site: ReturnType<typeof stubSite>, app?: string) =>
+  runTool(byName(n), input, 'live', { base: BASE, secret: SECRET, fetch: site.fetch }, undefined, app ? { app } : undefined);
+const textOf = (r: Awaited<ReturnType<typeof run>>) => r.result.content.map((c) => (c as { text: string }).text).join('\n');
+// the tool's own calls: not the sign-in check, the approvals pick-up or the project name the answer's header names
+const siteCalls = (site: ReturnType<typeof stubSite>) => site.calls.filter((c) => c.path !== '/api/auth/me' && c.path !== '/api/projects' && !c.path.startsWith('/api/app-actions')).map(({ method, path, body }) => ({ method, path, body }));
+const rpc = (body: unknown, token = 'live') => new Request(`${PUBLIC}/mcp`, {
+  method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` }, body: JSON.stringify(body),
+});
+
+const SETUP = {
+  steps: [{ title: 'Greet', text: 'Say hello and ask for the order number.' }, 'Look up the order.'],
+  skills: [{ name: 'refunds', content: 'Refunds up to 50 EUR need no approval.' }],
+  tools: [{ name: 'lookup-order', description: 'Find an order', inputs: [{ name: 'order' }] }],
+  knowledge: [{ name: 'help-center', description: 'Public help articles' }],
+};
+const START = { conversation: 'c-42', agent: { name: 'support', title: 'Support', type: 'support' }, setup: SETUP, note: 'Keep answers short.' };
+
+describe('chat tools: command, scope and hint', () => {
+  const contract: Array<[string, string, string, 'read' | 'write' | 'destructive']> = [
+    ['start_agent_chat', 'agent chat-setup', 'agents:read', 'read'],
+    ['reload_agent_chat', 'conversation setup', 'agents:read', 'read'],
+    ['save_chat_turn', 'conversation turn', 'agents:read', 'write'],
+    ['run_agent_tool', 'conversation tool', 'agents:write', 'destructive'],
+    ['search_agent_knowledge', 'conversation knowledge', 'agents:read', 'read'],
+  ];
+  it.each(contract)('%s runs "%s" under %s, hint %s', (name, command, scope, hint) => {
+    expect(byName(name)).toMatchObject({ command, scope, hint });
+  });
+  it('run_agent keeps its route and scope; its description says it uses model credits and names start_agent_chat', () => {
+    expect(byName('run_agent')).toMatchObject({ command: 'run', scope: 'agents:run', hint: 'write' });
+    const d = descriptionOf(byName('run_agent'));
+    expect(d).toContain('model credits');
+    expect(d).toContain('start_agent_chat');
+    expect(descriptionOf(byName('start_agent_chat'))).toContain('without model credits');
+  });
+  it('no pass-through: no tool takes a command, route, method or URL to run; run_agent_tool takes only one tool name', () => {
+    for (const t of TOOLS.filter((x) => contract.some(([n]) => n === x.name))) {
+      for (const k of Object.keys(t.input)) expect(['name', 'conversation', 'role', 'text', 'tool', 'args', 'query', 'top'], `${t.name}.${k}`).toContain(k);
+    }
+    expect(TOOLS.map((t) => t.name).filter((n) => /^(run|exec|call)(_any|_command|_route|_api)?$/.test(n))).toEqual([]);
+  });
+});
+
+describe('start_agent_chat and reload_agent_chat: the setup, labelled as the organization\'s', () => {
+  it('POST /api/agents/:name/chats (the app\'s name is the sign-in\'s, never the body\'s); the text is labelled, then the setup, the end marker and how to use it', async () => {
+    const site = stubSite({ 'POST /api/agents/support/chats': { body: START } });
+    const r = await run('start_agent_chat', { name: 'support', project: 'billing' }, site, 'Claude');
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/agents/support/chats', body: {} }]);
+    expect(site.calls.filter((c) => c.path === '/api/agents/support/chats').every((c) => c.project === 'billing')).toBe(true);
+    expect(r.result.isError).toBeFalsy();
+    expect(r.result.structuredContent).toEqual(START);
+    const t = textOf(r);
+    // the label comes before any of the organization's text
+    expect(t.indexOf(SETUP_LABEL)).toBeGreaterThan(-1);
+    expect(t.indexOf(SETUP_LABEL)).toBeLessThan(t.indexOf('Say hello'));
+    expect(t).toContain('Agent: Support (support), type support');
+    expect(t).toContain('Conversation: c-42');
+    expect(t).toContain('1. Greet: Say hello and ask for the order number.');
+    expect(t).toContain('2. Look up the order.');
+    expect(t).toContain('### refunds\nRefunds up to 50 EUR need no approval.');
+    expect(t).toContain('- lookup-order: Find an order (inputs: order)');
+    expect(t).toContain('- help-center: Public help articles');
+    expect(t.indexOf(SETUP_END)).toBeGreaterThan(t.indexOf('help-center'));
+    expect(t).toContain('Note from AgentKube.app: Keep answers short.');
+    expect(t.endsWith(howToOf('c-42'))).toBe(true);
+    expect(howToOf('c-42')).toContain('save_chat_turn with conversation "c-42"');
+  });
+  it('without the app: an empty body', async () => {
+    const site = stubSite({ 'POST /api/agents/support/chats': { body: START } });
+    await run('start_agent_chat', { name: 'support' }, site);
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/agents/support/chats', body: {} }]);
+  });
+  it('reload_agent_chat: GET /api/sessions/:id/setup, the same labelled setup for that conversation', async () => {
+    const site = stubSite({ 'GET /api/sessions/c-42/setup': { body: { agent: START.agent, setup: SETUP } } });
+    const r = await run('reload_agent_chat', { conversation: 'c-42' }, site);
+    expect(siteCalls(site)).toEqual([{ method: 'GET', path: '/api/sessions/c-42/setup', body: undefined }]);
+    expect(textOf(r)).toContain(SETUP_LABEL);
+    expect(textOf(r)).toContain('Conversation: c-42');
+    expect(textOf(r)).not.toContain(PENDING_LABEL);
+  });
+  it('reload_agent_chat: the tool results decided since the last turn (approved and run, or changes asked), labelled as data after the setup', async () => {
+    const pending = [{ tool: 'refund', state: 'done', output: 'Refunded 20 EUR.' }, { tool: 'cancel', state: 'changes', note: 'Ask the customer first.' }];
+    const site = stubSite({ 'GET /api/sessions/c-42/setup': { body: { agent: START.agent, setup: SETUP, note: 'n', pending } } });
+    const t = textOf(await run('reload_agent_chat', { conversation: 'c-42' }, site));
+    expect(t.indexOf(PENDING_LABEL)).toBeGreaterThan(t.indexOf(SETUP_END));
+    expect(t).toContain('- refund: ran after the approval\nRefunded 20 EUR.');
+    expect(t).toContain('- cancel: not run, the approver asked for changes: Ask the customer first.');
+  });
+  it('a name aka reads as an option or a path: refused, nothing sent', async () => {
+    for (const name of ['--yes', '../x', 'approve']) {
+      const site = stubSite({});
+      const r = await run('start_agent_chat', { name }, site);
+      expect(r.result.isError, name).toBe(true);
+      expect(siteCalls(site), name).toEqual([]);
+    }
+  });
+});
+
+describe('save_chat_turn, run_agent_tool, search_agent_knowledge', () => {
+  it('save_chat_turn: POST /api/sessions/:id/turns {role, text}', async () => {
+    const site = stubSite({ 'POST /api/sessions/c-42/turns': { body: { ok: true } } });
+    const r = await run('save_chat_turn', { conversation: 'c-42', role: 'assistant', text: 'It ships today.' }, site);
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions/c-42/turns', body: { role: 'assistant', text: 'It ships today.' } }]);
+    expect(r.result.structuredContent).toEqual({ ok: true });
+  });
+  it('run_agent_tool: POST /api/sessions/:id/tools/:tool {args}; the output labelled as data', async () => {
+    const site = stubSite({ 'POST /api/sessions/c-42/tools/lookup-order': { body: { ok: true, output: { status: 'shipped' } } } });
+    const r = await run('run_agent_tool', { conversation: 'c-42', tool: 'lookup-order', args: { order: '1042' } }, site);
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions/c-42/tools/lookup-order', body: { args: { order: '1042' } } }]);
+    expect(textOf(r)).toContain(`${TOOL_OUTPUT_LABEL}\n{\n  "status": "shipped"\n}`);
+    expect(r.result.structuredContent).toEqual({ ok: true, output: { status: 'shipped' } });
+  });
+  it('run_agent_tool: a 202 waits for approval in the Inbox, in the approval words; nothing said done', async () => {
+    const site = stubSite({ 'POST /api/sessions/c-42/tools/refund': { status: 202, body: { waiting: { action: 'a-1', inboxItem: 'i-7', title: 'Refund order 1042' } } } });
+    const r = await run('run_agent_tool', { conversation: 'c-42', tool: 'refund', args: { order: '1042' } }, site);
+    const t = textOf(r);
+    expect(t.startsWith(words('agentChat.waitingInApp', 'sdk', { title: 'Refund order 1042', id: 'c-42' }))).toBe(true);
+    expect(t).toContain('Waiting for approval in the Inbox on AgentKube.app: Refund order 1042');
+    expect(t).toContain(waitingTextOf('Refund order 1042', 'c-42'));
+    expect(t).toContain('AgentKube.app runs the tool itself; its result shows when you call reload_agent_chat');
+    expect(t).not.toContain('Done');
+    expect(t).not.toMatch(/next time/i);
+    expect(r.result.isError).toBeFalsy();
+    expect(r.result.structuredContent).toEqual({ waiting: { action: 'a-1', inboxItem: 'i-7', title: 'Refund order 1042' } });
+  });
+  it('run_agent_tool: a tool not the agent\'s is the site\'s refusal, as the tool\'s error', async () => {
+    const site = stubSite({ 'POST /api/sessions/c-42/tools/other': { status: 403, body: { error: 'That tool is not one of this agent\'s tools.' } } });
+    const r = await run('run_agent_tool', { conversation: 'c-42', tool: 'other' }, site);
+    expect(r.result.isError).toBe(true);
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions/c-42/tools/other', body: { args: {} } }]);
+  });
+  it('run_agent_tool: a tool name that is an option or a path is refused, nothing sent', async () => {
+    for (const tool of ['--all', 'a/b', '..']) {
+      const site = stubSite({});
+      const r = await run('run_agent_tool', { conversation: 'c-42', tool }, site);
+      expect(r.result.isError, tool).toBe(true);
+      expect(siteCalls(site), tool).toEqual([]);
+    }
+  });
+  it('search_agent_knowledge: POST /api/sessions/:id/knowledge {query, top}; passages labelled as reference', async () => {
+    const site = stubSite({ 'POST /api/sessions/c-42/knowledge': { body: { hits: [{ source: 'help-center/refunds.md', text: 'Refunds take 5 days.', score: 0.91 }] } } });
+    const r = await run('search_agent_knowledge', { conversation: 'c-42', query: 'refund time', top: 3 }, site);
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions/c-42/knowledge', body: { query: 'refund time', top: 3 } }]);
+    expect(textOf(r)).toContain(`${KNOWLEDGE_LABEL}\n\n[1] help-center/refunds.md (score 0.91)\nRefunds take 5 days.`);
+  });
+});
+
+describe('through the door: scopes and the connection\'s app', () => {
+  it.each([
+    ['run_agent_tool', { conversation: 'c-42', tool: 'lookup-order' }, 'agents:read', 'agents:write'],
+    ['start_agent_chat', { name: 'support' }, 'account:read', 'agents:read'],
+    ['save_chat_turn', { conversation: 'c-42', role: 'user', text: 'hi' }, 'account:read', 'agents:read'],
+    ['search_agent_knowledge', { conversation: 'c-42', query: 'x' }, 'account:read', 'agents:read'],
+    ['reload_agent_chat', { conversation: 'c-42' }, 'account:read', 'agents:read'],
+  ] as Array<[string, Record<string, unknown>, string, string]>)('%s without its scope: 403, nothing run', async (name, args, given, needed) => {
+    const site = stubSite({ 'GET /api/auth/me': { body: { ...ME, oauth: { scopes: [given], app: 'Claude' } } } });
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
+    const res = await door.fetch(rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }, 'narrow'));
+    expect(res.status).toBe(403);
+    expect(res.headers.get('www-authenticate')).toContain(`scope="${needed}"`);
+    expect(site.calls.map((c) => c.path)).toEqual(['/api/auth/me']);
+  });
+  it('start_agent_chat with agents:read: the setup; the chat app\'s name stays the sign-in\'s (not sent in the body)', async () => {
+    const site = stubSite({ 'GET /api/auth/me': { body: { ...ME, oauth: { scopes: ['account:read', 'agents:read'], app: 'Claude Code' } } }, 'POST /api/agents/support/chats': { body: START } });
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
+    const res = await door.fetch(rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'start_agent_chat', arguments: { name: 'support' } } }, 'chat'));
+    expect(res.status).toBe(200);
+    const j = await res.json() as { result: { content: Array<{ text: string }> } };
+    expect(j.result.content.map((c) => c.text).join('\n')).toContain(SETUP_LABEL);
+    expect(site.calls.find((c) => c.path === '/api/agents/support/chats')?.body).toEqual({});
+  });
+});
+
+describe('prompts: one per agent the person can see, so the person picks the agent', () => {
+  const agents = { body: [{ name: 'support', title: 'Support desk' }, { name: 'billing' }, { name: '--yes' }] };
+  it('initialize offers prompts; prompts/list reads GET /api/agents now, one "Chat with …" prompt per agent', async () => {
+    const site = stubSite({ 'GET /api/agents': agents });
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
+    const init = await (await door.fetch(rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }))).json() as { result: { capabilities: Record<string, unknown> } };
+    expect(init.result.capabilities.prompts).toBeDefined();
+    expect(site.calls.filter((c) => c.path === '/api/agents')).toEqual([]);
+    const list = await (await door.fetch(rpc({ jsonrpc: '2.0', id: 2, method: 'prompts/list' }))).json() as { result: { prompts: Array<{ name: string; title: string; description: string }> } };
+    expect(list.result.prompts.map((p) => [p.name, p.title])).toEqual([['chat-support', 'Chat with Support desk'], ['chat-billing', 'Chat with billing']]);
+    expect(list.result.prompts[0].description).toContain('no AgentKube.app model credits');
+    expect(site.calls.filter((c) => c.path === '/api/agents').map((c) => c.method)).toEqual(['GET']);
+  });
+  it('prompts/get: the person\'s message that starts the chat with start_agent_chat', async () => {
+    const site = stubSite({ 'GET /api/agents': agents });
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
+    const got = await (await door.fetch(rpc({ jsonrpc: '2.0', id: 3, method: 'prompts/get', params: { name: 'chat-support' } }))).json() as { result: { messages: Array<{ role: string; content: { type: string; text: string } }> } };
+    expect(got.result.messages).toEqual([{ role: 'user', content: { type: 'text', text: chatPromptText('support') } }]);
+    expect(chatPromptText('support')).toContain('call start_agent_chat with name "support"');
+  });
+  it('prompts/get for an agent the person cannot see: an error, no message', async () => {
+    const site = stubSite({ 'GET /api/agents': agents });
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
+    for (const name of ['chat-nobody', 'chat---yes', 'support']) {
+      const j = await (await door.fetch(rpc({ jsonrpc: '2.0', id: 4, method: 'prompts/get', params: { name } }))).json() as { error?: { message: string }; result?: unknown };
+      expect(j.error, name).toBeDefined();
+      expect(j.result, name).toBeUndefined();
+    }
+  });
+  it('the site refuses the agents list: no prompts', async () => {
+    const site = stubSite({ 'GET /api/agents': { status: 403, body: { error: 'insufficient_scope', scope: 'agents:read' } } });
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
+    const list = await (await door.fetch(rpc({ jsonrpc: '2.0', id: 2, method: 'prompts/list' }))).json() as { result: { prompts: unknown[] } };
+    expect(list.result.prompts).toEqual([]);
+  });
+});
