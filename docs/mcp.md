@@ -1,13 +1,13 @@
 # Use AgentKube.app from your AI app (MCP)
 
-AgentKube.app has an MCP server, so an AI app can work in your AgentKube.app account: build agents, check knowledge and decide Inbox items. Claude and Claude Code work today. ChatGPT, Codex and GitHub Copilot are coming soon.
+AgentKube.app has an MCP server, so an AI app can work in your AgentKube.app account: build agents, check knowledge and decide Inbox items. It works with Claude, Claude Code, Codex, ChatGPT, GitHub Copilot and Microsoft Copilot Studio.
 
 The AI app acts as you, with your role. It never gets more than your role allows, and only what you allowed on the consent screen. Your AI app's own model does the thinking; AgentKube.app stores and runs what you build.
 
 | | |
 |---|---|
 | Server address | `https://agentkube.app/mcp` |
-| Server name | `agentkube.app` |
+| Server name | `agentkube.app` (`agentkube` in Codex and GitHub Copilot) |
 | Sign-in | Your AgentKube.app account (or your organization's SSO) in the browser. No key to copy. |
 | Install page | [agentkube.app/mcp/install](https://agentkube.app/mcp/install) |
 
@@ -45,6 +45,67 @@ Then:
 3. Sign in to AgentKube.app in the browser and choose **Allow**.
 
 On Team and Enterprise plans an admin adds the connector once for everyone.
+
+## Connect Codex
+
+```sh
+codex mcp add agentkube --url https://agentkube.app/mcp
+codex mcp login agentkube
+```
+
+1. The second command opens the browser: sign in to AgentKube.app and choose **Allow**.
+2. The Codex IDE extension and the ChatGPT desktop app use the same setup. Or add it to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.agentkube]
+url = "https://agentkube.app/mcp"
+```
+
+If your admin keeps an MCP allow-list in Codex's managed configuration, it must allow the name `agentkube` with the URL `https://agentkube.app/mcp`.
+
+## Connect ChatGPT (Business, Enterprise and Edu)
+
+1. An admin opens `chatgpt.com/plugins` on the web and chooses **+** › **Add custom MCP server**.
+2. Name **AgentKube.app**, URL `https://agentkube.app/mcp`, authentication **OAuth**.
+3. Accept the warning, choose **Create as a plugin**, then publish it to the workspace.
+4. Each member signs in with their AgentKube.app account.
+
+Web only. On Enterprise, **Create plugins with MCPs** is off until an admin turns it on. Other plans: check your plan.
+
+## Connect GitHub Copilot (VS Code, Visual Studio, JetBrains)
+
+[Install in VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522agentkube%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fagentkube.app%252Fmcp%2522%257D)
+
+Or add it to `.vscode/mcp.json` (VS Code), `%USERPROFILE%\.mcp.json` (Visual Studio) or Copilot Chat › Add MCP Tools (JetBrains, Eclipse, Xcode):
+
+```json
+{ "servers": { "agentkube": { "type": "http", "url": "https://agentkube.app/mcp" } } }
+```
+
+Then start **agentkube** and sign in to AgentKube.app when asked.
+
+On Copilot Business and Enterprise, the **MCP servers in Copilot** policy is off by default: an admin turns it on and allows `https://agentkube.app/mcp`.
+
+## Connect GitHub Copilot CLI
+
+```sh
+copilot mcp add --transport http agentkube https://agentkube.app/mcp
+```
+
+Follow the sign-in steps the CLI shows. VS Code, the Copilot CLI and the Copilot app share one setup.
+
+## Connect Microsoft Copilot Studio
+
+1. In your agent: Tools › Add a tool › New tool › **Model Context Protocol**.
+2. Name **AgentKube.app**, URL `https://agentkube.app/mcp`.
+3. Authentication **OAuth 2.0**, then **Dynamic discovery**.
+4. Each person signs in with their AgentKube.app account.
+
+Your tenant's Power Platform data policies apply.
+
+## Apps with a tool limit
+
+Some apps take only so many tools at a time (VS Code takes 128). Pick the AgentKube.app tools you need in the app's tool picker.
 
 ## Check it works
 
@@ -277,4 +338,4 @@ A revoked app stops working in AgentKube.app right away. To use it again, connec
 
 ## Coming soon
 
-ChatGPT, Codex and GitHub Copilot (VS Code, the Copilot CLI and Microsoft 365 Copilot) are not available yet. The install page shows how they will connect.
+Microsoft 365 Copilot Chat needs AgentKube.app support to set up. An admin adds it as a custom federated connector in the Microsoft 365 admin center, which needs a sign-in client AgentKube.app does not offer yet.
