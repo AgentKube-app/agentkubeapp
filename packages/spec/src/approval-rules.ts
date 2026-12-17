@@ -100,7 +100,7 @@ export function approvalCommandText(line: ApprovalLine): string {
 /** A word of a stored command line: plain when it has no space, quote or leading dash, else a JSON string. */
 const quoteWord = (s: string): string => (s && !/[\s"'\\]/.test(s) && !s.startsWith('-') ? s : JSON.stringify(s));
 
-/** The exact command line an AI app's gated action is parked with (POST /api/app-actions `command`): `aka <words> --<flag>
+/** The exact command line an AI app's gated action is parked with (POST /api/inbox `command`): `aka <words> --<flag>
  *  <value> …`, a word or value with a space, a quote or a leading dash written as a JSON string, so approvalLineOf reads
  *  back the very same words and options. */
 export function approvalStoredCommand(line: ApprovalLine): string {

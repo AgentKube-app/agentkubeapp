@@ -345,14 +345,16 @@ export const handBackInbox = <T = unknown>(t: Transport, id: string, as: string,
 export const decideInbox = <T = unknown>(t: Transport, id: string, as: string, decision: 'approved' | 'changes', note?: string) => t.call<T>('POST', `/api/inbox/${enc(id)}/decision`, { as, decision, ...(note ? { note } : {}) });
 
 // ---- AI-app actions parked in the Inbox (the MCP door: a gated command waits for Approve, then the door runs it) --------
-/** POST /api/app-actions: park a gated command (the Inbox item, its conversation and the action come back). */
-export const parkAppAction = <T = unknown>(t: Transport, body: { app?: string; connection?: string; project?: string; command: string; title: string; facts: Record<string, string>; gate: string }) => t.call<T>('POST', '/api/app-actions', body);
-/** GET /api/app-actions?connection=&state=: the connection's actions in one state (`approved`: decided, not yet run). */
-export const appActions = <T = unknown>(t: Transport, q: { connection?: string; state: string }) => t.call<T>('GET', `/api/app-actions?${q.connection ? `connection=${enc(q.connection)}&` : ''}state=${enc(q.state)}`);
-/** GET /api/app-actions/:id: one action and its state. */
-export const appAction = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `/api/app-actions/${enc(id)}`);
-/** POST /api/app-actions/:id/result: what running it did (`output` at most 8 KB). */
-export const appActionResult = <T = unknown>(t: Transport, id: string, body: { ok: boolean; output: string }) => t.call<T>('POST', `/api/app-actions/${enc(id)}/result`, body);
+/** POST /api/inbox: park a gated command (the Inbox item, its conversation and the action come back; the action's id is
+ *  the item's). */
+export const parkAppAction = <T = unknown>(t: Transport, body: { app?: string; connection?: string; project?: string; command: string; title: string; facts: Record<string, string>; gate: string }) => t.call<T>('POST', '/api/inbox', body);
+/** GET /api/inbox?asked=1&connection=&state=: the items the caller asked for on a connection, in one state (`approved`:
+ *  decided, not yet run; `changes`). */
+export const appActions = <T = unknown>(t: Transport, q: { connection?: string; state: string }) => t.call<T>('GET', `/api/inbox?asked=1&${q.connection ? `connection=${enc(q.connection)}&` : ''}state=${enc(q.state)}`);
+/** GET /api/inbox/:id: one item; an AI app's carries its action's state as `action`. */
+export const appAction = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `/api/inbox/${enc(id)}`);
+/** POST /api/inbox/:id/result: what running it did (`output` at most 8 KB). */
+export const appActionResult = <T = unknown>(t: Transport, id: string, body: { ok: boolean; output: string }) => t.call<T>('POST', `/api/inbox/${enc(id)}/result`, body);
 
 // ---- teams and channels -----------------------------------------------------------------------------------------------
 const teamsQ = (o: { scope?: string; view?: boolean }) => [o.scope ? `scope=${o.scope}` : '', o.view ? 'view=1' : ''].filter(Boolean).join('&');
