@@ -146,8 +146,19 @@ export const deleteSession = <T = unknown>(t: Transport, id: string) => t.call<T
 export const sessionSettings = <T = unknown>(t: Transport, id: string, patch: unknown) => t.call<T>('PATCH', `${sessionPath(id)}/settings`, patch);
 export const sessionContext = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `${sessionPath(id)}/context`);
 export const clearSessionContext = <T = unknown>(t: Transport, id: string, what: string) => t.call<T>('POST', `${sessionPath(id)}/context/clear`, { what });
+// run in the chat: the caller's own model plays the agent; AgentKube.app runs its tools and saves the conversation
+/** POST /api/agents/:name/chats: start one; the conversation id and the agent's setup come back. */
+export const agentChats = <T = unknown>(t: Transport, agent: string, body: { app?: string } = {}) => t.call<T>('POST', `/api/agents/${enc(agent)}/chats`, body);
+/** GET /api/sessions/:id/setup: the agent's setup again (after the app compacts its context), with `pending` tool results. */
+export const sessionSetup = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `${sessionPath(id)}/setup`);
+/** POST /api/sessions/:id/turns: save one turn (`user` or `assistant`); no model is called. */
+export const sessionTurns = <T = unknown>(t: Transport, id: string, body: { role: 'user' | 'assistant'; text: string }) => t.call<T>('POST', `${sessionPath(id)}/turns`, body);
+/** POST /api/sessions/:id/tools/:tool: run one of the agent's own tools (202 `waiting` when it needs an approval). */
+export const sessionTool = <T = unknown>(t: Transport, id: string, tool: string, args: Record<string, unknown>) => t.call<T>('POST', `${sessionPath(id)}/tools/${enc(tool)}`, { args });
+/** POST /api/sessions/:id/knowledge: search the agent's knowledge. */
+export const sessionKnowledge = <T = unknown>(t: Transport, id: string, query: string, top?: number) => t.call<T>('POST', `${sessionPath(id)}/knowledge`, top ? { query, top } : { query });
 /** Cancel the in-flight turn. */
-export const stopSession = <T = unknown>(t: Transport, id: string) => t.call<T>('POST', `${sessionPath(id)}/stop`);
+export const stopSession =<T = unknown>(t: Transport, id: string) => t.call<T>('POST', `${sessionPath(id)}/stop`);
 /** Every file of the conversation, newest first. */
 export const sessionFiles = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `${sessionPath(id)}/files`);
 /** Delete unsaved files. */

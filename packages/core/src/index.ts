@@ -97,6 +97,10 @@ export {
   knowledgeJob, knowledgeSources, testKnowledge, uploadKnowledge, addKnowledgeSource, updateKnowledgeSource, removeKnowledgeSource, indexKnowledgeSource, indexAllKnowledge, knowledgeCheck,
   type IndexJob, type KnowledgeSourceInfo, type Passage, type KnowledgeList, type KnowledgeCheckRow,
 } from './api-knowledge.js';
+export {
+  startAgentChat, agentChatSetup, saveChatTurn, runAgentChatTool, searchAgentChatKnowledge,
+  type AgentChatSetup, type AgentChatStart, type AgentChatTool, type AgentChatToolRun, type AgentChatHit,
+} from './api-agent-chats.js';
 export { agentMemory, memoryProposal, memoryOverview, decideMemoryProposals, type MemoryView, type MemoryOverview, type MemoryDecideAll } from './api-memory.js';
 export { agentSchedules, pauseAgentSchedule, type ScheduleAllowed, type ScheduleInfo, type ScheduleRunInfo, type SchedulesView, type SchedulePaused } from './api-schedules.js';
 export {

@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-234 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+239 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -975,6 +975,19 @@ Knowledge › Detach: the agent no longer lists this source.
 aka agent support knowledge detach help-center
 ```
 
+### agent <name> chat-setup
+
+```bash
+aka agent <name> chat-setup [--json]
+```
+
+Run in your chat: start a conversation your own model plays (no model call on AgentKube.app) and print the agent's setup and the conversation id.
+
+```bash
+aka agent support chat-setup
+aka agent support chat-setup --json
+```
+
 ## Work
 
 ### inbox
@@ -1131,6 +1144,54 @@ One conversation: the transcript, team decisions and files.
 ```bash
 aka conversation 42
 aka conversation 42 --json
+```
+
+### conversation <id> setup
+
+```bash
+aka conversation <id> setup [--json]
+```
+
+Run in your chat: the agent's setup again (after your app compacts its context).
+
+```bash
+aka conversation 42 setup
+```
+
+### conversation <id> turn
+
+```bash
+aka conversation <id> turn --role user|assistant "<text>" [--json]
+```
+
+Run in your chat: save one turn in the conversation (no model is called).
+
+```bash
+aka conversation 42 turn --role user "Where is my order?"
+```
+
+### conversation <id> tool <tool>
+
+```bash
+aka conversation <id> tool <tool> [--args '<json>'] [--json]
+```
+
+Run in your chat: run one of the agent's own tools (its rules apply; one that needs approval waits in the Inbox).
+
+```bash
+aka conversation 42 tool lookup-order --args '{"order":"A-1001"}'
+```
+
+### conversation <id> knowledge "<query>"
+
+```bash
+aka conversation <id> knowledge "<query>" [--json]
+```
+
+Run in your chat: search the agent's knowledge.
+
+```bash
+aka conversation 42 knowledge "refund policy"
 ```
 
 ### conversation <id> delete
