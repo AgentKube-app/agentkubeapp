@@ -6,7 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { AgentKubeApp, ApiError, appActionInfo, appActionsList, parkAppAction, postAppActionResult, words, type CliConfig } from '@agentkubeapp/core';
-import { APPROVAL_RULES, approvalFactsOf, approvalLineOf, approvalRuleFor, approvalRuleOfLine, approvalStoredCommand, approvalTitleOf, type ApprovalLine, type ApprovalRule } from '@agentkubeapp/spec';
+import { APPROVAL_RULES, DEFAULT_PROJECT, approvalFactsOf, approvalLineOf, approvalRuleFor, approvalRuleOfLine, approvalStoredCommand, approvalTitleOf, type ApprovalLine, type ApprovalRule } from '@agentkubeapp/spec';
 import { COMMANDS, command, helpLabel, type CommandInfo } from 'agentkubeapp/dist/commands.js';
 import { FIRST_WORDS, type Flags, type Io } from 'agentkubeapp/dist/cli.js';
 import { RESERVED_AGENT_NAMES, translate } from 'agentkubeapp/dist/grammar.js';
@@ -206,7 +206,8 @@ async function park(g: Gated, calls: DoorCalls, token: string, project: string |
   try {
     const from = connection.app;
     const r = await parkAppAction(callerSdk(calls, token, project).client, {
-      ...(from ? { app: from } : {}), ...(connection.id ? { connection: connection.id } : {}), ...(project ? { project } : {}),
+      // the site needs the project: none named is the default one, as every other call without a project
+      ...(from ? { app: from } : {}), ...(connection.id ? { connection: connection.id } : {}), project: project ?? DEFAULT_PROJECT,
       command: approvalStoredCommand(g.line), title: g.title, facts: approvalFactsOf(g.rule, g.line, { from, project }), gate: g.rule.gate,
     });
     if (!r || typeof r.action !== 'string') return undefined;

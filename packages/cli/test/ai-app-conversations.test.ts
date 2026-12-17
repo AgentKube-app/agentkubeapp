@@ -67,5 +67,11 @@ describe('an AI app\'s conversation in the CLI', () => {
     t = io();
     expect(await main(['inbox', 'i1'], t), t.stderr).toBe(0);
     expect(t.stdout).toContain('From: Claude Code');
+    // the app as the gateway stores it on the item ({ name, project }): its name, never the "AI app" stand-in
+    routes['GET /api/inbox/i1'] = { item: { ...ITEM, app: { name: 'Claude Code', project: 'default' }, read: true }, session: null, thread: null, files: [], teamSize: 1 };
+    t = io();
+    expect(await main(['inbox', 'i1'], t), t.stderr).toBe(0);
+    expect(t.stdout).toContain('From: Claude Code');
+    expect(t.stdout).not.toContain('From: AI app');
   });
 });
