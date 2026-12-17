@@ -75,6 +75,13 @@ Who is asking: a signed-in person is themselves (an `as` naming anyone else answ
 - `POST /api/inbox/{id}/decision` body `{ as?, decision: 'approved'|'changes', note? }`: Approve / Request changes on an approval item; the step's routing decides where the agent resumes.
 - `POST /api/inbox/{id}/close` body `{ as? }` → `{ item }`. The item becomes `closed`; a session still waiting is `ended`.
 
+An AI app's action that needs approval (through the MCP door only; any other caller gets 403) is an Inbox approval item too, shown "From: <app>" with the same Approve / Request changes. The action's id is its item's id. AgentKube.app never runs it: the app runs it after Approve, as the person, and reports the result.
+
+- `POST /api/inbox` body `{ app?, connection, project, command, title, facts, gate? }` → 201 `{ action, conversation, inboxItem }`: parks the action as an approval item (and a message in the app's conversation).
+- `GET /api/inbox?asked=1&connection=<id>&state=approved|changes` → the caller's own items on that connection: approved and not yet run, or with changes requested and not yet seen (`[{ action, conversation, command, title, decidedBy, decidedAt, note }]`).
+- `GET /api/inbox/{id}` on an AI app's item also returns `action: { action, state, command, title, facts, decidedBy?, decidedAt?, note?, doneAt?, ok? }` (`state`: `waiting`, `approved`, `changes`, `expired`, `done`, `failed`). Its requester may read it through the door.
+- `POST /api/inbox/{id}/result` body `{ ok, output }` (`output` at most 8 KB) → `{ action, state }`: the requester's report of running it (`done` or `failed`, a message in the app's conversation, audited). On a `changes` item it marks the changes seen.
+
 ```ts
 interface InboxItem {
   id: string; session: string; agent: string;

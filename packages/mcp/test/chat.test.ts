@@ -29,7 +29,7 @@ const run = (n: string, input: Record<string, unknown>, site: ReturnType<typeof 
   runTool(byName(n), input, 'live', { base: BASE, secret: SECRET, fetch: site.fetch }, undefined, app ? { app } : undefined);
 const textOf = (r: Awaited<ReturnType<typeof run>>) => r.result.content.map((c) => (c as { text: string }).text).join('\n');
 // the tool's own calls: not the sign-in check, the approvals pick-up or the project name the answer's header names
-const siteCalls = (site: ReturnType<typeof stubSite>) => site.calls.filter((c) => c.path !== '/api/auth/me' && c.path !== '/api/projects' && !c.path.startsWith('/api/app-actions')).map(({ method, path, body }) => ({ method, path, body }));
+const siteCalls = (site: ReturnType<typeof stubSite>) => site.calls.filter((c) => c.path !== '/api/auth/me' && c.path !== '/api/projects' && !(c.method === 'GET' && c.path === '/api/inbox')).map(({ method, path, body }) => ({ method, path, body }));
 const rpc = (body: unknown, token = 'live') => new Request(`${PUBLIC}/mcp`, {
   method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` }, body: JSON.stringify(body),
 });

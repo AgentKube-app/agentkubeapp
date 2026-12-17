@@ -1,5 +1,5 @@
 // The door's approval gate (spec approval-rules.ts, channel ai-app): every rule names a command of the aka registry; a
-// tool whose command needs approval from AI apps never runs directly: it is parked in the Inbox (POST /api/app-actions),
+// tool whose command needs approval from AI apps never runs directly: it is parked in the Inbox (POST /api/inbox),
 // and after Approve the door picks it up at the start of the next tool call and runs it as the current caller.
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -11,7 +11,7 @@ const BASE = 'http://site.test/console';
 type Call = { method: string; path: string; query: URLSearchParams; body: unknown; auth: string | null };
 type Action = { action: string; command: string; title: string; note?: string; state: 'approved' | 'changes' | 'done' };
 
-/** A stub site with the app-actions contract: actions by state, results recorded; every other route answers 200 {}. */
+/** A stub site with the Inbox's AI-app contract: actions by state, results recorded; every other route answers 200 {}. */
 function site(o: { actions?: Action[]; park?: { status: number; body: unknown }; resultStatus?: number } = {}) {
   const calls: Call[] = [];
   const actions = o.actions ?? [];
@@ -23,13 +23,13 @@ function site(o: { actions?: Action[]; park?: { status: number; body: unknown };
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) as unknown : undefined;
     calls.push({ method, path, query: u.searchParams, body, auth: new Headers(init?.headers).get('authorization') });
     const answer = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
-    if (method === 'POST' && path === '/api/app-actions') return answer(o.park?.status ?? 201, o.park?.body ?? { action: 'a1', conversation: 'c1', inboxItem: 'i1' });
-    if (method === 'GET' && path === '/api/app-actions') return answer(200, actions.filter((a) => a.state === u.searchParams.get('state')).map(({ state: _s, ...a }) => a));
-    const one = /^\/api\/app-actions\/([^/]+)(\/result)?$/.exec(path);
+    if (method === 'POST' && path === '/api/inbox') return answer(o.park?.status ?? 201, o.park?.body ?? { action: 'a1', conversation: 'c1', inboxItem: 'a1' });
+    if (method === 'GET' && path === '/api/inbox' && u.searchParams.get('asked') === '1') return answer(200, actions.filter((a) => a.state === u.searchParams.get('state')).map(({ state: _s, ...a }) => a));
+    const one = /^\/api\/inbox\/([^/]+)(\/result)?$/.exec(path);
     if (one) {
       const a = actions.find((x) => x.action === decodeURIComponent(one[1]));
       if (!a) return answer(404, { error: 'not found' });
-      if (method === 'GET') return answer(200, { state: a.state });
+      if (method === 'GET') return answer(200, { item: { id: a.action }, action: { state: a.state } });
       if (o.resultStatus && o.resultStatus >= 400) return answer(o.resultStatus, { error: 'down' });
       results.push({ id: a.action, body });
       a.state = 'done';
@@ -38,7 +38,7 @@ function site(o: { actions?: Action[]; park?: { status: number; body: unknown };
     if (method === 'GET' && path === '/api/agents') return answer(200, [{ name: 'short-video-maker', project: 'support' }]);
     return answer(200, {});
   }) as typeof globalThis.fetch;
-  return { fetch, calls, results, ran: () => calls.filter((c) => c.method !== 'GET' && !c.path.startsWith('/api/app-actions')) };
+  return { fetch, calls, results, ran: () => calls.filter((c) => c.method !== 'GET' && c.path !== '/api/inbox' && !/^\/api\/inbox\/[^/]+\/result$/.test(c.path)) };
 }
 
 const deleteAgent = tool<{ name: string }>({ name: 'delete_agent', command: 'delete', scope: 'agents:write', hint: 'destructive', yes: true, project: true,
@@ -69,8 +69,8 @@ describe('approval rules and the door', () => {
     expect(s.ran().length).toBe(0);
     expect(asked).toBe(0);
     expect(run.result.isError).toBeFalsy();
-    expect(textOf(run)).toBe(`Waiting for approval in the Inbox on AgentKube.app: ${TITLE}. It runs after approval; ask me to check, or I'll run it next time we talk.\n{"action":"a1","conversation":"c1","inboxItem":"i1"}`);
-    const parked = s.calls.find((c) => c.method === 'POST' && c.path === '/api/app-actions')!;
+    expect(textOf(run)).toBe(`Waiting for approval in the Inbox on AgentKube.app: ${TITLE}. It runs after approval; ask me to check, or I'll run it next time we talk.\n{"action":"a1","conversation":"c1","inboxItem":"a1"}`);
+    const parked = s.calls.find((c) => c.method === 'POST' && c.path === '/api/inbox')!;
     expect(parked.auth).toBe('Bearer tok');
     expect(parked.body).toEqual({ app: 'Claude', connection: 'conn1', project: 'support', command: STORED, title: TITLE, gate: 'agent.delete',
       facts: { Command: STORED, Project: 'support', 'Asked from': 'Claude' } });
@@ -89,8 +89,8 @@ describe('approval rules and the door', () => {
     const calls = { base: BASE, secret: 's', fetch: s.fetch };
     const run = await runTool(whoami, {}, 'tok-now', calls, undefined, { id: 'conn1' });
     expect(textOf(run)).toBe(`Approved and done: ${TITLE}`);
-    const listed = s.calls.find((c) => c.method === 'GET' && c.path === '/api/app-actions')!;
-    expect([listed.query.get('connection'), listed.query.get('state')]).toEqual(['conn1', 'approved']);
+    const listed = s.calls.find((c) => c.method === 'GET' && c.path === '/api/inbox')!;
+    expect([listed.query.get('asked'), listed.query.get('connection'), listed.query.get('state')]).toEqual(['1', 'conn1', 'approved']);
     const ran = s.ran();
     expect(ran.length).toBeGreaterThan(0);
     expect(ran.every((c) => c.auth === 'Bearer tok-now')).toBe(true);

@@ -173,7 +173,7 @@ describe('adapter: whoami runs `aka whoami --json` as the caller', () => {
     expect(site.calls.length).toBeGreaterThanOrEqual(2);
     // the call starts with the pick-up of approved AI-app actions (adapter.ts), as the same caller
     for (const c of site.calls) {
-      expect([`${BASE}/api/auth/me`, `${BASE}/api/app-actions?state=approved`, `${BASE}/api/app-actions?state=changes`]).toContain(c.url);
+      expect([`${BASE}/api/auth/me`, `${BASE}/api/inbox?asked=1&state=approved`, `${BASE}/api/inbox?asked=1&state=changes`]).toContain(c.url);
       expect(c.headers.get('authorization')).toBe('Bearer live');
       expect(c.headers.get('x-agentkubeapp-client')).toBe(DOOR_CLIENT);
       expect(c.headers.get(DOOR_HEADER)).toBe(SECRET);

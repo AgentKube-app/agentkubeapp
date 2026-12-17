@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { AgentKubeApp, ApiError, appActionInfo, appActionsList, parkAppAction, postAppActionResult, words, type CliConfig } from '@agentkubeapp/core';
+import { AgentKubeApp, ApiError, appActionsList, parkAppAction, postAppActionResult, words, type CliConfig } from '@agentkubeapp/core';
 import { APPROVAL_RULES, DEFAULT_PROJECT, aiAppScopeRefusal, approvalFactsOf, approvalLineOf, approvalRuleFor, approvalRuleOfLine, approvalStoredCommand, approvalTitleOf, type ApprovalLine, type ApprovalRule } from '@agentkubeapp/spec';
 import { COMMANDS, command, helpLabel, type CommandInfo } from 'agentkubeapp/dist/commands.js';
 import { FIRST_WORDS, type Flags, type Io } from 'agentkubeapp/dist/cli.js';
@@ -171,8 +171,8 @@ export async function pickUpApprovals(calls: DoorCalls, token: string, connectio
       lines.push(said);
       continue;
     }
-    // still approved and not yet run (another call may have picked it up)
-    try { const now = await appActionInfo(site, a.action); if (now?.state !== 'approved') continue; } catch { continue; }
+    // still approved and not yet run (another call may have picked it up): still in the asked list's approved items
+    if (!(await list('approved')).some((x) => x?.action === a.action)) continue;
     const { project, ...flags } = line.flags;
     const where = typeof project === 'string' ? project : undefined;
     const folders: string[] = [];
@@ -199,7 +199,7 @@ export async function pickUpApprovals(calls: DoorCalls, token: string, connectio
   return lines;
 }
 
-/** Parks a gated call in the Inbox (POST /api/app-actions): the waiting words and the ids, or undefined when the site
+/** Parks a gated call in the Inbox (POST /api/inbox): the waiting words and the ids, or undefined when the site
  *  did not take it. */
 async function park(g: Gated, calls: DoorCalls, token: string, project: string | undefined, connection: Connection): Promise<CallToolResult | undefined> {
   if (!g.parkable || !g.line) return undefined;

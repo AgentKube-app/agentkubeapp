@@ -59,7 +59,7 @@ export const closeInboxItem = (c: Client, id: string, as: string) => R.closeInbo
 /** Approve / Request changes on an approval item, the comment (`note`) optional as in the console. */
 export const decideInboxItem = (c: Client, id: string, as: string, decision: 'approved' | 'changes', note?: string) =>
   R.decideInbox<{ item: InboxItemInfo }>(c, id, as, decision, note);
-/** An AI-app action parked in the Inbox, as GET /api/app-actions lists it. */
+/** An AI-app action parked in the Inbox, as GET /api/inbox?asked=1 lists it (`action` is its Inbox item's id). */
 export interface AppActionInfo { action: string; conversation?: string; command: string; title: string; decidedBy?: string; decidedAt?: string; note?: string; [k: string]: unknown }
 /** The most of a run's output an action's result keeps. */
 export const APP_ACTION_OUTPUT_MAX = 8 * 1024;
@@ -68,8 +68,8 @@ export const parkAppAction = (c: Client, body: { app?: string; connection?: stri
   R.parkAppAction<{ action: string; conversation?: string; inboxItem?: string; [k: string]: unknown }>(c, body);
 /** The connection's actions in one state (`approved`, `changes`). */
 export const appActionsList = (c: Client, q: { connection?: string; state: string }) => R.appActions<AppActionInfo[]>(c, q);
-/** One action and its state. */
-export const appActionInfo = (c: Client, id: string) => R.appAction<{ state: string; [k: string]: unknown }>(c, id);
+/** One action and its state (the Inbox item's `action`). */
+export const appActionInfo = async (c: Client, id: string) => (await R.appAction<{ action?: { state: string; [k: string]: unknown } }>(c, id))?.action;
 /** What running it did: ok, and the output cut to APP_ACTION_OUTPUT_MAX. */
 export const postAppActionResult = (c: Client, id: string, ok: boolean, output: string) =>
   R.appActionResult<unknown>(c, id, { ok, output: cutBytes(output, APP_ACTION_OUTPUT_MAX) });
