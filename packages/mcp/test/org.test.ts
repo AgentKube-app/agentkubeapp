@@ -272,6 +272,12 @@ describe('the settings tools read only, the routes the commands use', () => {
     const r = await run('show_org', {}, stubSite(ROUTES));
     expect(r.result.structuredContent).toEqual({ org: { id: 'acme', name: 'Acme' }, files_keep_days: 30 });
   });
+  it('show_org: Re-check agent access every, read from the same view (no tool of its own, nothing written)', async () => {
+    const site = stubSite({ ...ROUTES, 'GET /api/access': { body: { ...ACCESS, access_check_minutes: 5 } } });
+    const r = await run('show_org', {}, site);
+    expect(r.result.structuredContent).toEqual({ org: { id: 'acme', name: 'Acme' }, files_keep_days: 30, access_check_minutes: 5 });
+    expect(writes(site)).toEqual([]);
+  });
   it('list_api_keys: the masked form and id, never a value (even a widget key\'s the site sends)', async () => {
     const r = await run('list_api_keys', {}, stubSite(ROUTES));
     expect(r.result.structuredContent).toEqual({ keys: [{ id: 'k_1', masked: 'ak_…3210', label: 'website', scopes: ['widget'], agents: [], created: '2026-12-01' }] });

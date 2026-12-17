@@ -87,7 +87,7 @@ describe('the word constants moved from spec-cloud', () => {
       owner: 'Owner', admin: 'Admin', 'project-manager': 'Project manager', stakeholder: 'Stakeholder', 'business-analyst': 'Business analyst', builder: 'Builder',
       developer: 'Developer', qa: 'QA', 'release-manager': 'Release manager', infrastructure: 'Infrastructure', security: 'Security', billing: 'Billing', viewer: 'Viewer',
     });
-    expect(Object.keys(ACTION_LABEL_WORDS)).toHaveLength(109);
+    expect(Object.keys(ACTION_LABEL_WORDS)).toHaveLength(110);
     expect(ACTION_LABEL_WORDS['policy.sync']).toBe('Sync now');
     expect(ACTION_LABEL_WORDS['gateway.disconnect']).toBe('Disconnect');
     expect(ACTION_LABEL_WORDS['engine.runtime']).toBe('Agent runtime');

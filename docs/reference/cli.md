@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-239 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+240 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -403,7 +403,7 @@ aka webhooks redeliver dlv_123
 aka org [--json]
 ```
 
-Settings › Organization: the organization's name and id (fixed once API keys exist), and how long conversation files are kept (Files keep-days).
+Settings › Organization: the organization's name and id (fixed once API keys exist), how long conversation files are kept (Files keep-days) and how long a person's access to an agent is remembered (Re-check agent access every).
 
 ```bash
 aka org
@@ -435,6 +435,20 @@ Files keep-days: what agents make and people share in a conversation is kept on 
 aka org keep-days
 aka org keep-days 30
 aka org keep-days 0
+```
+
+### org access-check
+
+```bash
+aka org access-check [every-call|5|15|60] [--json]
+```
+
+Re-check agent access every: how long AgentKube.app remembers that a person may use an agent (console chats, widget, SDK, CLI, AI apps) before it checks again; every call, or 5, 15 (default) or 60 minutes. Removing a member, changing a role, making an agent private or changing project access takes effect at once. An Owner or Admin changes it.
+
+```bash
+aka org access-check
+aka org access-check 5
+aka org access-check every-call
 ```
 
 ### org apps

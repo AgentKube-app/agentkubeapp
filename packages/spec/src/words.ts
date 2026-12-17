@@ -850,6 +850,8 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'action.monitor.organization': { text: 'Cost by project' },
   // 2-12: Settings › Engine and gateway › Agent runtime's Change (`aka engine runtime set`), the organization's Owner or Admin
   'action.engine.runtime': { text: 'Agent runtime' },
+  // Settings › Organization › Re-check agent access every (PUT /api/access/agent-check), the organization's Owner or Admin
+  'action.access.check': { text: 'Re-check agent access' },
   // TP14/TP18/R7/R10 (top-priority contract): Start deploy, a gateway update, a pairing code, the Admin override, the
   // Protected switch on and off, and the audit log (spec-cloud ACTION_ROLES holds who)
   'action.gateway.startDeploy': { text: 'Start deploy' },
@@ -965,7 +967,7 @@ const S4A_WEBHOOKS = {
 // ==== end: s4a-webhooks ====
 
 /** Every message, by key. */
-export const WORDS = { ...MODELS_GATEWAY, ...AGENTS_CHAT_FILES, ...INBOX_POLICY_TESTS_KNOWLEDGE, ...ACCOUNT_KEYS_TEAMS_GALLERY, ...s3aWords(), ...s3bWords(), ...s3cWords(), ...S4A_WEBHOOKS, ...s4bWords(), ...s4cWords(), ...skillsImportWords(), ...cliMenuWords(), ...topPriorityWords(), ...mcpOauthWords() };
+export const WORDS = { ...MODELS_GATEWAY, ...AGENTS_CHAT_FILES, ...INBOX_POLICY_TESTS_KNOWLEDGE, ...ACCOUNT_KEYS_TEAMS_GALLERY, ...s3aWords(), ...s3bWords(), ...s3cWords(), ...S4A_WEBHOOKS, ...s4bWords(), ...s4cWords(), ...skillsImportWords(), ...cliMenuWords(), ...topPriorityWords(), ...mcpOauthWords(), ...accessCheckWords() };
 /** The four sections, for checks (a key is in one section only). */
 export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, WordEntry>>>> = {
   'models-gateway': MODELS_GATEWAY,
@@ -985,6 +987,8 @@ export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, Word
   'top-priority': topPriorityWords(),
   // MCP sign-in: Connected apps and the AI apps switch, before s4c too
   'mcp-oauth': mcpOauthWords(),
+  // Identity & SSO › Agent access, before s4c too
+  'access-check': accessCheckWords(),
   's4c': s4cWords(),
 };
 /** A message's key. */
@@ -1985,3 +1989,36 @@ function mcpOauthWords() {
   } satisfies Record<string, WordEntry>;
 }
 // ==== end: mcp-oauth ====
+
+// ==== section: access-check ====
+// Settings › Identity & SSO › Agent access: the organization's "Re-check agent access every" (Every call, 5, 15 default,
+// 60 minutes), read in GET /api/access (`access_check_minutes`) and saved with PUT /api/access/agent-check {minutes}.
+// The console's card words, shared with `aka org access-check` (its own wording as `cli`, and its CLI-only lines below).
+// A function (hoisted), so WORDS above can take it in.
+function accessCheckWords() {
+  return {
+    'accessCheck.title': { text: 'Agent access' },
+    'accessCheck.label': { text: 'Re-check agent access every' },
+    'accessCheck.everyCall': { text: 'Every call', cli: 'every call' },
+    'accessCheck.minutes': { text: '{n} minutes' },
+    'accessCheck.minutesDefault': { text: '{n} minutes (default)' },
+    'accessCheck.isEveryCall': { text: 'Agent access is re-checked on every call.' },
+    'accessCheck.isMinutes': { text: 'Agent access is re-checked every {n} minutes.' },
+    'accessCheck.saved': { text: 'Saved. {status}' },
+    // the card's Save button as a screen reader names it (it shows "Save"; the Identity & SSO tab has another Save)
+    'accessCheck.saveLabel': { text: 'Save agent access' },
+    'accessCheck.help': { text: 'How long AgentKube.app remembers that a person may use an agent, in console chats, the widget, the SDK, the CLI and MCP apps. Shorter is stricter; Every call checks each message.' },
+    'accessCheck.instant': { text: 'Removing a member, changing a role, making an agent private or changing project access takes effect at once, whatever you choose here. Signing in is not changed.' },
+    'accessCheck.needsRole': { text: 'needs the Owner or Admin role' },
+    'accessCheck.readOnly': { text: 'Only an Owner or an Admin can change this ({why}). You see it read-only.' },
+    // aka org access-check
+    'accessCheck.everyMinutes': { text: 'every {minutes} minutes' },
+    'accessCheck.default': { text: '(default)' },
+    'accessCheck.note': { text: 'How long AgentKube.app remembers that a person may use an agent before it checks again. Removing a member, changing a role, making an agent private or changing project access takes effect at once. Sign-in is not affected.' },
+    'accessCheck.changed': { text: 'Access re-check saved' },
+    'accessCheck.same': { text: 'Already {label}; nothing to save.' },
+    'accessCheck.badValue': { text: '<every> is every-call, 5, 15 or 60 (minutes).' },
+    'accessCheck.notAvailable': { text: 'Access re-check is not available on this server.' },
+  } satisfies Record<string, WordEntry>;
+}
+// ==== end: access-check ====

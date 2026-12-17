@@ -174,6 +174,50 @@ describe('aka org', () => {
   });
 });
 
+describe('aka org access-check', () => {
+  const ACCESS = { org: { id: 'acme', name: 'Acme' }, allowed_origins: [], keys: [], files_keep_days: 30, access_check_minutes: 15 };
+  it('shows the setting (default named) and its note; --json; aka org shows the line and carries the value in --json', async () => {
+    route({ 'GET /api/access': { ...ACCESS, can: { accessCheck: { allowed: true, title: 'Re-check agent access' } } } });
+    const t = await run(['org', 'access-check'], ['GET /api/access']);
+    expect(t.stdout).toMatch(new RegExp(`${w('accessCheck.label')}\\s+15 minutes \\(default\\)`));
+    expect(t.stdout).toContain(w('accessCheck.note'));
+    expect(JSON.parse((await run(['org', 'access-check', '--json'], ['GET /api/access'])).stdout)).toEqual({ minutes: 15, default: 15, choices: [0, 5, 15, 60], can_change: true });
+    const org = await run(['org'], ['GET /api/access', 'GET /api/org/ai-apps']);
+    const lines = org.stdout.split('\n');
+    const keep = lines.findIndex((l) => l.includes(w('keepDays.label')));
+    expect(lines[keep + 1]).toMatch(new RegExp(`^\\s+${w('accessCheck.label')}\\s+15 minutes \\(default\\)$`));
+    expect(JSON.parse((await run(['org', '--json'], ['GET /api/access'])).stdout)).toEqual({ org: { id: 'acme', name: 'Acme' }, files_keep_days: 30, access_check_minutes: 15 });
+    route({ 'GET /api/access': { ...ACCESS, access_check_minutes: 0 } });
+    expect((await run(['org', 'access-check'], ['GET /api/access'])).stdout).toMatch(new RegExp(`${w('accessCheck.label')}\\s+every call\\n`));
+  });
+
+  it('changes it (every-call and 0 both mean every call); nothing is sent when it is the same', async () => {
+    route({ 'GET /api/access': ACCESS });
+    routes['PUT /api/access/agent-check'] = (b) => ({ json: { ...ACCESS, access_check_minutes: (b as { minutes: number }).minutes } });
+    const five = await run(['org', 'access-check', '5'], ['GET /api/access', 'PUT /api/access/agent-check']);
+    expect(bodies()).toEqual([{ minutes: 5 }]);
+    expect(five.stdout).toContain(`${w('accessCheck.changed')} · every 5 minutes`);
+    const every = await run(['org', 'access-check', 'every-call'], ['GET /api/access', 'PUT /api/access/agent-check']);
+    expect(bodies()).toEqual([{ minutes: 0 }]);
+    expect(every.stdout).toContain(`${w('accessCheck.changed')} · every call`);
+    await run(['org', 'access-check', '0'], ['GET /api/access', 'PUT /api/access/agent-check']);
+    expect(bodies()).toEqual([{ minutes: 0 }]);
+    expect(JSON.parse((await run(['org', 'access-check', '60', '--json'], ['GET /api/access', 'PUT /api/access/agent-check'])).stdout)).toEqual({ minutes: 60 });
+    const same = await run(['org', 'access-check', '15'], ['GET /api/access']);
+    expect(same.stdout).toContain(w('accessCheck.same', { label: 'every 15 minutes' }));
+  });
+
+  it('a bad value is a usage error before anything is sent; the server’s refusal is printed as-is; no setting: not available', async () => {
+    for (const v of [['10'], ['30m'], ['always'], ['5', '15']]) expect((await run(['org', 'access-check', ...v], [], { code: 2 })).stderr).toContain(w('accessCheck.badValue'));
+    route({ 'GET /api/access': ACCESS });
+    refuse('PUT /api/access/agent-check', 403, { error: 'forbidden', message: 'Re-check agent access · needs an Owner or Admin (you are Member)' });
+    const r = await run(['org', 'access-check', '60'], ['GET /api/access', 'PUT /api/access/agent-check'], { code: 1 });
+    expect(r.stderr).toContain('Re-check agent access · needs an Owner or Admin (you are Member)');
+    route({ 'GET /api/access': { org: null, allowed_origins: [], keys: [] } });
+    expect((await run(['org', 'access-check'], ['GET /api/access'], { code: 1 })).stderr).toContain(w('accessCheck.notAvailable'));
+  });
+});
+
 describe('aka project <name> set', () => {
   it('sends only what the flags name, then the project as saved', async () => {
     route({ 'PATCH /api/projects/support': { project: { slug: 'support', name: 'Customer support', type: 'steps', requireApproval: true, agents: ['support'], environments: ['dev'], channels: [] } } });

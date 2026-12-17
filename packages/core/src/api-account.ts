@@ -4,7 +4,7 @@
 import { ApiError, type Client } from './client.js';
 import * as R from './http/routes.js';
 import type { AiAppsChanged, AiAppsView, ConnectedAppRevoked, ConnectedAppsView, SsoGroupSearch, SsoGroups, SsoInput, SsoTest, SsoView, TrustedAppsView } from './http/index.js';
-import type { EnvironmentScope, MemberRolesBody, ProjectRoleBody } from '@agentkubeapp/spec'; // R6: environment-scoped grants; TP15: project roles
+import type { AccessCheckMinutes, EnvironmentScope, MemberRolesBody, ProjectRoleBody } from '@agentkubeapp/spec'; // R6: environment-scoped grants; TP15: project roles
 
 export interface Me {
   user?: { email?: string; org?: string; role?: string; labels?: string[]; [k: string]: unknown };
@@ -130,6 +130,8 @@ export {
 export interface KeysAllowed { allowed: boolean; title: string }
 export interface AccessKeysView {
   org: { id: string; name: string } | null; allowed_origins: string[]; enforce_origins?: boolean; keys: ApiKeyInfo[]; files_keep_days?: number;
+  /** Re-check agent access every, in minutes (0: every call; default 15). */
+  access_check_minutes?: AccessCheckMinutes;
   origins_added?: Record<string, string>; diagnostics?: unknown[];
   /** G4: other sites (the allowed origins) may embed the builder; absent: off. */
   embed_builder?: boolean;
@@ -208,3 +210,6 @@ export const createWidgetToken = (c: Client, body: WidgetTokenRequest) => R.crea
 export const saveOrg = (c: Client, body: { id: string; name: string }) => R.putOrg<AccessKeysView>(c, body);
 /** PUT /api/access/files: days a conversation's files are kept after its last activity (0: until it is deleted). */
 export const setFilesKeepDays = (c: Client, days: number) => R.putFilesKeepDays<AccessKeysView>(c, days);
+/** PUT /api/access/agent-check: an Owner or Admin sets Re-check agent access every to 0 (every call), 5, 15 or 60 minutes.
+ *  The value is read in the same view (GET /api/access, `access_check_minutes`). */
+export const setAccessCheckEvery = (c: Client, minutes: AccessCheckMinutes) => R.putAccessCheck<AccessKeysView>(c, minutes);
