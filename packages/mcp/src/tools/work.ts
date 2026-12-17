@@ -49,12 +49,12 @@ export const WORK_TOOLS: ToolEntry[] = [
   }),
   // a decision resumes the agent and cannot be undone: the chat app asks the person first
   tool<{ id: string; note?: string }>({
-    name: 'approve_inbox_item', command: 'approve', scope: 'inbox:decide', hint: 'destructive',
+    name: 'approve_inbox_item', command: 'approve', scope: 'inbox:decide', hint: 'destructive', world: true,
     input: { id, note: z.string().optional() }, names: { id: 'option' },
     line: (i) => ({ words: ['inbox', 'approve', i.id, ...(i.note?.trim() ? [i.note.trim()] : [])] }),
   }),
   tool<{ id: string; note?: string }>({
-    name: 'request_changes', command: 'changes', scope: 'inbox:decide', hint: 'destructive',
+    name: 'request_changes', command: 'changes', scope: 'inbox:decide', hint: 'destructive', world: true,
     input: { id, note: z.string().optional() }, names: { id: 'option' },
     line: (i) => ({ words: ['inbox', 'changes', i.id, ...(i.note?.trim() ? [i.note.trim()] : [])] }),
   }),

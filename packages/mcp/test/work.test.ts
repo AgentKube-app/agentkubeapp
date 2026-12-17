@@ -47,11 +47,11 @@ describe('work tools: the contract\'s command, scope and hint', () => {
   it.each(contract)('%s runs "%s" under %s, hint %s', (name, command, scope, hint) => {
     expect(byName(name)).toMatchObject({ command, scope, hint });
   });
-  it('tools/list shows approve and request changes as destructive, never open-world', async () => {
+  it('tools/list shows approve and request changes as destructive, open-world (the agent resumes)', async () => {
     const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: stubSite({}).fetch });
     const res = await door.fetch(new Request(`${PUBLIC}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer live' }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }) }));
     const tools = ((await res.json()) as { result: { tools: Array<{ name: string; annotations: Record<string, unknown> }> } }).result.tools;
-    for (const n of ['approve_inbox_item', 'request_changes']) expect(tools.find((t) => t.name === n)!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
+    for (const n of ['approve_inbox_item', 'request_changes']) expect(tools.find((t) => t.name === n)!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
     expect(tools.find((t) => t.name === 'list_inbox')!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
     expect(tools.find((t) => t.name === 'show_inbox_item')!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
   });

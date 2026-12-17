@@ -8,7 +8,7 @@ import type { AgentKubeApp, Client } from '@agentkubeapp/core';
 export const SCOPES = ['account:read', 'agents:read', 'agents:write', 'agents:run', 'inbox:read', 'inbox:decide', 'monitor:read', 'gateways:write', 'members:write', 'org:settings:read'] as const;
 export type Scope = (typeof SCOPES)[number];
 
-/** What the chat app is told about a tool. `openWorldHint` is always false (every tool acts inside AgentKube.app). */
+/** What the chat app is told about a tool (with `world`, its openWorldHint). */
 export type Hint =
   /** reads only */
   | 'read'
@@ -39,6 +39,11 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
   command: string;
   scope: Scope;
   hint: Hint;
+  /** The tool reaches systems outside AgentKube.app (runs an agent or its tools, a gateway, a website, a model provider,
+   *  GitHub, the directory, sends a message or an email, publishes to the Gallery): its openWorldHint. Else false. */
+  world?: boolean;
+  /** How the AI app should use it, said in its description (describe.ts), for apps that never read the server instructions. */
+  guide?: Guide;
   /** The tool's arguments (zod shape). `project` is added by the adapter when `project` is true. */
   input: ZodRawShape;
   /** A project-scoped command: the tool also takes an optional `project` (the CLI's --project). */
@@ -72,7 +77,13 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
 /** A tool entry, typed by its input. */
 export const tool = <I extends Record<string, unknown>>(e: ToolEntry<I>): ToolEntry => e as unknown as ToolEntry;
 
-/** The MCP annotations of a hint. */
-export function annotationsOf(hint: Hint): { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: false } {
-  return { readOnlyHint: hint === 'read', destructiveHint: hint === 'destructive', openWorldHint: false };
+/** The guidance a tool's description carries (spec words `account.aiAppTip.<guide>`): use the builder; small edits only;
+ *  play the agent and save each turn. A gated tool's Inbox guidance comes from the approval rules (describe.ts). */
+export type Guide = 'builder' | 'smallEdits' | 'chat';
+
+/** The MCP annotations of a tool, all stated: read only, destructive and open-world. Only from the entry's `hint` and
+ *  `world` (a bare hint: not open-world). */
+export function annotationsOf(t: Hint | Pick<ToolEntry, 'hint' | 'world'>): { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean } {
+  const { hint, world } = typeof t === 'string' ? { hint: t, world: false } : t;
+  return { readOnlyHint: hint === 'read', destructiveHint: hint === 'destructive', openWorldHint: world === true };
 }

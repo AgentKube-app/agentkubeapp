@@ -66,12 +66,12 @@ describe('agents-more: the command, scope and hint of each tool', () => {
   it.each(contract)('%s runs "%s" under %s, hint %s', (name, command, scope, hint) => {
     expect(byName(name)).toMatchObject({ command, scope, hint });
   });
-  it('tools/list: reads read-only, decisions destructive, never open-world', async () => {
+  it('tools/list: reads read-only, decisions destructive, open-world only when it reaches outside AgentKube.app', async () => {
     const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: stubSite({}).fetch });
     const res = await door.fetch(new Request(`${PUBLIC}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer live' }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }) }));
     const tools = ((await res.json()) as { result: { tools: Array<{ name: string; annotations: Record<string, unknown> }> } }).result.tools;
     for (const [name, , , hint] of contract) {
-      expect(tools.find((t) => t.name === name)!.annotations, name).toMatchObject({ readOnlyHint: hint === 'read', destructiveHint: hint === 'destructive', openWorldHint: false });
+      expect(tools.find((t) => t.name === name)!.annotations, name).toMatchObject({ readOnlyHint: hint === 'read', destructiveHint: hint === 'destructive', openWorldHint: byName(name).world === true });
     }
   });
   it('only rerun_test asks y/N (run with --yes, destructive); run_agent never answers an approval', () => {

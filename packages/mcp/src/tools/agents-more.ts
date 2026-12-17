@@ -115,7 +115,7 @@ export const AGENT_MORE_TOOLS: ToolEntry[] = [
     } }),
   // `aka agent <name> run "…" --json`, never --yes: an approval is not answered; the run stops and says what it waits for
   // runs on AgentKube.app with the organization's model: the description says so, and names start_agent_chat (no credits)
-  tool<{ name: string; message: string }>({ name: 'run_agent', command: 'run', scope: 'agents:run', hint: 'write', project: true,
+  tool<{ name: string; message: string }>({ name: 'run_agent', command: 'run', scope: 'agents:run', hint: 'write', world: true, project: true,
     does: 'One message and one answer, using your organization\'s model credits. start_agent_chat chats without them',
     input: { name, message: z.string().min(1) }, names: { name: 'agent' },
     line: (i) => ({ words: ['agent', i.name, 'run', i.message] }),
@@ -138,7 +138,7 @@ export const AGENT_MORE_TOOLS: ToolEntry[] = [
     input: { case: name, run: id.optional() }, names: { case: 'name', run: 'option' },
     line: (i) => ({ words: ['tests', i.case, ...(i.run ? [i.run] : [])] }) }),
   // Re-run spends model calls: the command asks y/N first, so the chat app asks the person instead (destructive)
-  tool<{ name: string; case?: string }>({ name: 'rerun_test', command: 'test', scope: 'agents:run', hint: 'destructive', yes: true, project: true,
+  tool<{ name: string; case?: string }>({ name: 'rerun_test', command: 'test', scope: 'agents:run', hint: 'destructive', world: true, yes: true, project: true,
     input: { name, case: z.string().min(1).optional() }, names: { name: 'agent', case: 'name' },
     line: (i) => ({ words: ['agent', i.name, 'test', ...(i.case ? [i.case] : [])] }) }),
 

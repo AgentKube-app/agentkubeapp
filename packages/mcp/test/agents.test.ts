@@ -51,7 +51,7 @@ const run = (name: string, input: Record<string, unknown>, site: ReturnType<type
 const textOf = (r: Awaited<ReturnType<typeof run>>) => (r.result.content[0] as { text: string }).text;
 
 describe('the agents group: entries', () => {
-  it('scopes and hints as the contract: reads read-only, saves and the tool run destructive, never open-world', () => {
+  it('scopes and hints as the contract: reads read-only, saves and the tool run destructive, open-world only test_tool', () => {
     const want: Record<string, [string, string]> = {
       list_projects: ['account:read', 'read'], list_agents: ['agents:read', 'read'], show_agent: ['agents:read', 'read'],
       agent_type_rules: ['agents:read', 'read'], get_agent_file: ['agents:read', 'read'], save_agent_file: ['agents:write', 'destructive'],
@@ -60,7 +60,7 @@ describe('the agents group: entries', () => {
     for (const [name, [scope, hint]] of Object.entries(want)) {
       const t = tool(name);
       expect([t.scope, t.hint], name).toEqual([scope, hint]);
-      expect(annotationsOf(t.hint).openWorldHint).toBe(false);
+      expect(annotationsOf(t).openWorldHint, t.name).toBe(t.name === 'test_tool');
     }
     expect(annotationsOf(tool('save_agent_file').hint)).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
   });

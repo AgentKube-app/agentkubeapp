@@ -44,7 +44,7 @@ const START = { conversation: 'c-42', agent: { name: 'support', title: 'Support'
 
 describe('chat tools: command, scope and hint', () => {
   const contract: Array<[string, string, string, 'read' | 'write' | 'destructive']> = [
-    ['start_agent_chat', 'agent chat-setup', 'agents:read', 'read'],
+    ['start_agent_chat', 'agent chat-setup', 'agents:read', 'write'],
     ['reload_agent_chat', 'conversation setup', 'agents:read', 'read'],
     ['save_chat_turn', 'conversation turn', 'agents:read', 'write'],
     ['run_agent_tool', 'conversation tool', 'agents:write', 'destructive'],

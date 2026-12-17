@@ -550,8 +550,15 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'agentCheck.knowledge': { text: 'Knowledge' },
   'agentCheck.mcp': { text: 'MCP servers missing or not connected' },
   'agentCheck.fix': { text: 'Ask the builder to create them: aka agent {agent} edit' },
-  // the MCP door's server instructions (the initialize result): how an AI app works with AgentKube.app
-  'account.aiAppInstructions': { text: 'How to work with AgentKube.app:\n- To create an agent or change what it does, use the AgentKube.app builder: new_agent (or edit_agent, then builder_message for each next message), then show_build_proposal, then apply_build_proposal. Like the console, it creates the agent\'s steps, skills and tools.\n- save_agent_file, save_skill and save_tool are for small edits to files that already exist.\n- After building, run check_agent: it lists the skills, tools, knowledge and MCP servers the agent\'s steps use that do not exist.\n- To chat with an agent without using model credits, use start_agent_chat.\n- Risky actions wait for approval in the Inbox: check_approvals picks up what was approved.' },
+  // the MCP door's server instructions (the initialize result): how an AI app works with AgentKube.app. Some apps read
+  // only the first 512 characters: every key point is there, in whole lines; the rest only adds
+  'account.aiAppInstructions': { text: 'How to work with AgentKube.app:\n- To create an agent or change what it does, use the builder: new_agent or edit_agent, builder_message for each reply, then show_build_proposal and apply_build_proposal. It creates the steps, skills and tools.\n- save_agent_file, save_skill and save_tool: small edits to existing files only.\n- run_agent uses your organization\'s model credits; start_agent_chat does not (you play the agent).\n- Risky actions wait for approval in the Inbox; check_approvals picks them up.\n- After building, run check_agent: it lists the skills, tools, knowledge and MCP servers the agent\'s steps use that do not exist.' },
+  // the same key points in the descriptions of the tools they are about (the MCP door's describe.ts), for AI apps that do
+  // not read the server instructions
+  'account.aiAppTip.builder': { text: 'Use the builder to create an agent or change what it does: it creates the steps, skills and tools. Then show_build_proposal, and apply_build_proposal when the person agrees.' },
+  'account.aiAppTip.smallEdits': { text: 'For small edits to existing files only. To create an agent or change what it does, use the builder: new_agent or edit_agent.' },
+  'account.aiAppTip.chat': { text: 'Play the agent in this chat with its setup, and call save_chat_turn after each message and each answer.' },
+  'account.aiAppTip.approval': { text: 'Risky actions wait for approval in the Inbox; check_approvals picks up what was approved.' },
   'account.aiAppScopeOff': { text: '{label} is off for AI apps in your organization. An Owner turns it on in Settings › Models and providers › Connected apps › What apps may ask for (CLI: aka org apps allowed on --scopes {scopes}). Then sign in again from this app.' },
   'account.aiAppNoToken': { text: 'Send the token in the Authorization header, never in the address.' },
   // The MCP door's agents and files tools: refused before anything is sent

@@ -131,8 +131,8 @@ describe('approval rules and the door', () => {
     expect(s.ran().length).toBe(ranOnce);
   });
 
-  it('check_approvals: a read tool that runs the pick-up and says what was decided', async () => {
-    expect(checkApprovals).toMatchObject({ scope: 'account:read', hint: 'read' });
+  it('check_approvals: not read only, open-world: it runs the pick-up and says what was decided', async () => {
+    expect(checkApprovals).toMatchObject({ scope: 'account:read', hint: 'write', world: true });
     const none = site();
     const empty = await runTool(checkApprovals, {}, 'tok', { base: BASE, secret: 's', fetch: none.fetch });
     expect(textOf(empty)).toBe('Nothing approved is waiting to run.');

@@ -90,6 +90,15 @@ export const withCard = (result: CallToolResult, data: CardData): CallToolResult
 /** A tool's _meta: the card it shows. */
 export const toolCardMeta = () => ({ ui: { resourceUri: CARD_URI } });
 
+/** Where the card is served from (the MCP Apps `ui.domain`, the same field name in ChatGPT): AgentKube.app's site. */
+export const CARD_DOMAIN = 'https://agentkube.app';
+/** The card resource's _meta (MCP Apps `ui`, the names ChatGPT reads too): no border, its domain, and its CSP. The card
+ *  loads nothing (no fetch, no image, font or script from an address; the Docs link opens through the host), so it
+ *  allows no connect or resource domain, and no frame. */
+export const cardResourceMeta = () => ({
+  ui: { prefersBorder: false, domain: CARD_DOMAIN, csp: { connectDomains: [] as string[], resourceDomains: [] as string[] } },
+});
+
 // The card's script: the MCP Apps handshake over postMessage (JSON-RPC 2.0), then it draws each tool result it is sent.
 const SCRIPT = `
 (function () {

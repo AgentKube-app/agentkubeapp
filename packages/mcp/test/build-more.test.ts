@@ -63,13 +63,13 @@ describe('build-more: each tool\'s command, scope and hint', () => {
   ];
   it.each(want)('%s runs "%s" under %s, hint %s', (name, command, scope, hint) => {
     expect(byName(name)).toMatchObject({ command, scope, hint });
-    expect(annotationsOf(byName(name).hint).openWorldHint).toBe(false);
+    expect(annotationsOf(byName(name)).readOnlyHint).toBe(hint === 'read');
   });
   it('tools/list lists every one with its hint', async () => {
     const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: stubSite({}).fetch });
     const res = await door.fetch(new Request(`${PUBLIC}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer live' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }));
     const tools = ((await res.json()) as { result: { tools: Array<{ name: string; annotations: Record<string, unknown> }> } }).result.tools;
-    for (const [name, , , hint] of want) expect(tools.find((t) => t.name === name)?.annotations, name).toMatchObject(annotationsOf(hint));
+    for (const [name, , , hint] of want) expect(tools.find((t) => t.name === name)?.annotations, name).toMatchObject(annotationsOf({ hint, world: byName(name).world }));
   });
   it('no local files, and never --accept-unverified, --accept-responsibility or --yes but where the command asks', () => {
     for (const [name] of want) {
