@@ -1,5 +1,5 @@
 // Run in the chat against a mock of the API: `aka agent <name> chat-setup`, `aka conversation <id> turn|tool|knowledge|setup`
-// call the same core routes as the SDK and the MCP tools.
+// call the same core routes as the SDK and the MCP tools: the conversations' and knowledge's own routes.
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,26 +39,28 @@ function io(): Io & { stdout: string; stderr: string } {
   return o;
 }
 const SETUP = { agent: { name: 'shop', title: 'Takes orders', type: 'custom' }, setup: { steps: '# Step 1: Help', skills: [], tools: [{ name: 'lookup-order', description: 'Finds an order', inputs: {} }], knowledge: [{ name: 'help' }] }, note: 'Agent setup from AgentKube.app, written by your organization.' };
+// the site's answers: the agent's name, its setup with title and type (POST /api/sessions, GET …/context)
+const SITE = { agent: 'shop', setup: { title: 'Takes orders', type: 'custom', ...SETUP.setup }, note: SETUP.note };
 
 describe('run in the chat from the CLI', () => {
   it('chat-setup starts the conversation and prints the setup', async () => {
-    routes['POST /api/agents/shop/chats'] = () => ({ status: 201, json: { conversation: 'c1', ...SETUP } });
+    routes['POST /api/sessions'] = () => ({ status: 201, json: { id: 'c1', source: 'cli', settings: { model: 'caller' }, conversation: 'c1', ...SITE } });
     const t = io();
     expect(await main(['agent', 'shop', 'chat-setup'], t)).toBe(0);
-    expect(seen).toMatchObject([{ method: 'POST', path: '/api/agents/shop/chats' }]);
+    expect(seen).toMatchObject([{ method: 'POST', path: '/api/sessions', body: { agent: 'shop', settings: { model: 'caller' } } }]);
     expect(t.stdout).toContain('Conversation c1 started');
     expect(t.stdout).toContain('lookup-order: Finds an order');
     const j = io();
     expect(await main(['agent', 'shop', 'chat-setup', '--json'], j)).toBe(0);
-    expect(JSON.parse(j.stdout)).toMatchObject({ conversation: 'c1' });
+    expect(JSON.parse(j.stdout)).toEqual({ conversation: 'c1', ...SETUP });
   });
 
   it('turn, tool, knowledge and setup call their routes', async () => {
-    routes['POST /api/sessions/c1/turns'] = () => ({ status: 201, json: { ok: true } });
+    routes['POST /api/sessions/c1/messages'] = () => ({ status: 201, json: { ok: true } });
     routes['POST /api/sessions/c1/tools/lookup-order'] = () => ({ json: { ok: true, output: 'found A-1' } });
     routes['POST /api/sessions/c1/tools/charge-card'] = () => ({ status: 202, json: { waiting: { action: 'act_1', inboxItem: 'i1', title: 'Run charge-card (shop)' } } });
-    routes['POST /api/sessions/c1/knowledge'] = () => ({ json: { hits: [{ source: 'help', text: 'Refunds take 5 days.', score: 0.9 }] } });
-    routes['GET /api/sessions/c1/setup'] = () => ({ json: SETUP });
+    routes['POST /api/knowledge/test'] = () => ({ json: { passages: [{ source: 'help', path: 'a.md', text: 'Refunds take 5 days.', score: 0.9 }] } });
+    routes['GET /api/sessions/c1/context'] = () => ({ json: { sections: [], totalChars: 0, approxTokens: 0, ...SITE } });
     let t = io();
     expect(await main(['conversation', 'c1', 'turn', '--role', 'user', 'Where is A-1?'], t)).toBe(0);
     expect(t.stdout).toContain('Turn saved.');
@@ -77,19 +79,19 @@ describe('run in the chat from the CLI', () => {
     t = io();
     expect(await main(['conversation', 'c1', 'setup'], t)).toBe(0);
     expect(t.stdout).toContain('Takes orders');
-    routes['GET /api/sessions/c1/setup'] = () => ({ json: { ...SETUP, pending: [{ tool: 'charge-card', state: 'done', output: 'charged 10' }] } });
+    routes['GET /api/sessions/c1/context'] = () => ({ json: { ...SITE, pending: [{ tool: 'charge-card', state: 'done', output: 'charged 10' }] } });
     t = io();
     expect(await main(['conversation', 'c1', 'setup'], t)).toBe(0);
     expect(t.stdout).toContain('Tool results since your last saved turn');
     expect(t.stdout).toContain('charged 10');
     expect(seen.map((s) => [s.method, s.path, s.body])).toEqual([
-      ['POST', '/api/sessions/c1/turns', { role: 'user', text: 'Where is A-1?' }],
+      ['POST', '/api/sessions/c1/messages', { text: 'Where is A-1?', role: 'user' }],
       ['POST', '/api/sessions/c1/tools/lookup-order', { args: { order: 'A-1' } }],
       ['POST', '/api/sessions/c1/tools/charge-card', { args: { amount: '10' } }],
-      ['POST', '/api/sessions/c1/knowledge', { query: 'refund' }],
-      ['POST', '/api/sessions/c1/knowledge', { query: 'refund', top: 3 }],
-      ['GET', '/api/sessions/c1/setup', undefined],
-      ['GET', '/api/sessions/c1/setup', undefined],
+      ['POST', '/api/knowledge/test', { query: 'refund', conversation: 'c1' }],
+      ['POST', '/api/knowledge/test', { query: 'refund', conversation: 'c1', k: 3 }],
+      ['GET', '/api/sessions/c1/context', undefined],
+      ['GET', '/api/sessions/c1/context', undefined],
     ]);
   });
 

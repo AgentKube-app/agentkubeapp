@@ -41,6 +41,11 @@ const SETUP = {
   knowledge: [{ name: 'help-center', description: 'Public help articles' }],
 };
 const START = { conversation: 'c-42', agent: { name: 'support', title: 'Support', type: 'support' }, setup: SETUP, note: 'Keep answers short.' };
+// what the site answers: POST /api/sessions' answer and GET …/context's report, plus the setup (title and type in it)
+const SITE_SETUP = { title: 'Support', type: 'support', ...SETUP };
+const SITE_START = { id: 'c-42', agent: 'support', source: 'ai-app', settings: { model: 'caller' }, conversation: 'c-42', setup: SITE_SETUP, note: 'Keep answers short.' };
+const siteContext = (extra: Record<string, unknown> = {}) => ({ agent: 'support', sections: [], totalChars: 0, approxTokens: 0, setup: SITE_SETUP, ...extra });
+const CALLER_BODY = { agent: 'support', settings: { model: 'caller' } };
 
 describe('chat tools: command, scope and hint', () => {
   const contract: Array<[string, string, string, 'read' | 'write' | 'destructive']> = [
@@ -69,11 +74,11 @@ describe('chat tools: command, scope and hint', () => {
 });
 
 describe('start_agent_chat and reload_agent_chat: the setup, labelled as the organization\'s', () => {
-  it('POST /api/agents/:name/chats (the app\'s name is the sign-in\'s, never the body\'s); the text is labelled, then the setup, the end marker and how to use it', async () => {
-    const site = stubSite({ 'POST /api/agents/support/chats': { body: START } });
+  it('POST /api/sessions {agent, settings: {model: caller}} (the app\'s name is the sign-in\'s, never the body\'s); the text is labelled, then the setup, the end marker and how to use it', async () => {
+    const site = stubSite({ 'POST /api/sessions': { status: 201, body: SITE_START } });
     const r = await run('start_agent_chat', { name: 'support', project: 'billing' }, site, 'Claude');
-    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/agents/support/chats', body: {} }]);
-    expect(site.calls.filter((c) => c.path === '/api/agents/support/chats').every((c) => c.project === 'billing')).toBe(true);
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions', body: CALLER_BODY }]);
+    expect(site.calls.filter((c) => c.path === '/api/sessions').every((c) => c.project === 'billing')).toBe(true);
     expect(r.result.isError).toBeFalsy();
     expect(r.result.structuredContent).toEqual(START);
     const t = textOf(r);
@@ -92,22 +97,22 @@ describe('start_agent_chat and reload_agent_chat: the setup, labelled as the org
     expect(t.endsWith(howToOf('c-42'))).toBe(true);
     expect(howToOf('c-42')).toContain('save_chat_turn with conversation "c-42"');
   });
-  it('without the app: an empty body', async () => {
-    const site = stubSite({ 'POST /api/agents/support/chats': { body: START } });
+  it('without the app: the same body', async () => {
+    const site = stubSite({ 'POST /api/sessions': { status: 201, body: SITE_START } });
     await run('start_agent_chat', { name: 'support' }, site);
-    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/agents/support/chats', body: {} }]);
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions', body: CALLER_BODY }]);
   });
-  it('reload_agent_chat: GET /api/sessions/:id/setup, the same labelled setup for that conversation', async () => {
-    const site = stubSite({ 'GET /api/sessions/c-42/setup': { body: { agent: START.agent, setup: SETUP } } });
+  it('reload_agent_chat: GET /api/sessions/:id/context, the same labelled setup for that conversation', async () => {
+    const site = stubSite({ 'GET /api/sessions/c-42/context': { body: siteContext() } });
     const r = await run('reload_agent_chat', { conversation: 'c-42' }, site);
-    expect(siteCalls(site)).toEqual([{ method: 'GET', path: '/api/sessions/c-42/setup', body: undefined }]);
+    expect(siteCalls(site)).toEqual([{ method: 'GET', path: '/api/sessions/c-42/context', body: undefined }]);
     expect(textOf(r)).toContain(SETUP_LABEL);
     expect(textOf(r)).toContain('Conversation: c-42');
     expect(textOf(r)).not.toContain(PENDING_LABEL);
   });
   it('reload_agent_chat: the tool results decided since the last turn (approved and run, or changes asked), labelled as data after the setup', async () => {
     const pending = [{ tool: 'refund', state: 'done', output: 'Refunded 20 EUR.' }, { tool: 'cancel', state: 'changes', note: 'Ask the customer first.' }];
-    const site = stubSite({ 'GET /api/sessions/c-42/setup': { body: { agent: START.agent, setup: SETUP, note: 'n', pending } } });
+    const site = stubSite({ 'GET /api/sessions/c-42/context': { body: siteContext({ note: 'n', pending }) } });
     const t = textOf(await run('reload_agent_chat', { conversation: 'c-42' }, site));
     expect(t.indexOf(PENDING_LABEL)).toBeGreaterThan(t.indexOf(SETUP_END));
     expect(t).toContain('- refund: ran after the approval\nRefunded 20 EUR.');
@@ -124,10 +129,10 @@ describe('start_agent_chat and reload_agent_chat: the setup, labelled as the org
 });
 
 describe('save_chat_turn, run_agent_tool, search_agent_knowledge', () => {
-  it('save_chat_turn: POST /api/sessions/:id/turns {role, text}', async () => {
-    const site = stubSite({ 'POST /api/sessions/c-42/turns': { body: { ok: true } } });
+  it('save_chat_turn: POST /api/sessions/:id/messages {text, role}', async () => {
+    const site = stubSite({ 'POST /api/sessions/c-42/messages': { status: 201, body: { ok: true } } });
     const r = await run('save_chat_turn', { conversation: 'c-42', role: 'assistant', text: 'It ships today.' }, site);
-    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions/c-42/turns', body: { role: 'assistant', text: 'It ships today.' } }]);
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions/c-42/messages', body: { text: 'It ships today.', role: 'assistant' } }]);
     expect(r.result.structuredContent).toEqual({ ok: true });
   });
   it('run_agent_tool: POST /api/sessions/:id/tools/:tool {args}; the output labelled as data', async () => {
@@ -164,10 +169,10 @@ describe('save_chat_turn, run_agent_tool, search_agent_knowledge', () => {
       expect(siteCalls(site), tool).toEqual([]);
     }
   });
-  it('search_agent_knowledge: POST /api/sessions/:id/knowledge {query, top}; passages labelled as reference', async () => {
-    const site = stubSite({ 'POST /api/sessions/c-42/knowledge': { body: { hits: [{ source: 'help-center/refunds.md', text: 'Refunds take 5 days.', score: 0.91 }] } } });
+  it('search_agent_knowledge: POST /api/knowledge/test {query, conversation, k}; passages labelled as reference', async () => {
+    const site = stubSite({ 'POST /api/knowledge/test': { body: { passages: [{ source: 'help-center/refunds.md', text: 'Refunds take 5 days.', score: 0.91 }] } } });
     const r = await run('search_agent_knowledge', { conversation: 'c-42', query: 'refund time', top: 3 }, site);
-    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions/c-42/knowledge', body: { query: 'refund time', top: 3 } }]);
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/knowledge/test', body: { query: 'refund time', conversation: 'c-42', k: 3 } }]);
     expect(textOf(r)).toContain(`${KNOWLEDGE_LABEL}\n\n[1] help-center/refunds.md (score 0.91)\nRefunds take 5 days.`);
   });
 });
@@ -188,13 +193,13 @@ describe('through the door: scopes and the connection\'s app', () => {
     expect(site.calls.map((c) => c.path)).toEqual(['/api/auth/me']);
   });
   it('start_agent_chat with agents:read: the setup; the chat app\'s name stays the sign-in\'s (not sent in the body)', async () => {
-    const site = stubSite({ 'GET /api/auth/me': { body: { ...ME, oauth: { scopes: ['account:read', 'agents:read'], app: 'Claude Code' } } }, 'POST /api/agents/support/chats': { body: START } });
+    const site = stubSite({ 'GET /api/auth/me': { body: { ...ME, oauth: { scopes: ['account:read', 'agents:read'], app: 'Claude Code' } } }, 'POST /api/sessions': { status: 201, body: SITE_START } });
     const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
     const res = await door.fetch(rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'start_agent_chat', arguments: { name: 'support' } } }, 'chat'));
     expect(res.status).toBe(200);
     const j = await res.json() as { result: { content: Array<{ text: string }> } };
     expect(j.result.content.map((c) => c.text).join('\n')).toContain(SETUP_LABEL);
-    expect(site.calls.find((c) => c.path === '/api/agents/support/chats')?.body).toEqual({});
+    expect(site.calls.find((c) => c.path === '/api/sessions')?.body).toEqual(CALLER_BODY);
   });
 });
 

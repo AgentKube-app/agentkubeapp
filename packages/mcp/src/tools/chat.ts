@@ -47,7 +47,7 @@ const inputsOf = (v: unknown): string => {
   return names.length ? ` (inputs: ${names.join(', ')})` : '';
 };
 
-/** The setup the site answers (GET …/setup also carries `pending`), read loosely: the text never fails on a shape. */
+/** The setup the site answers (GET …/context also carries `pending`), read loosely: the text never fails on a shape. */
 export interface SetupAnswer {
   conversation?: string;
   agent?: { name?: string; title?: string; type?: string };

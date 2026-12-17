@@ -146,17 +146,12 @@ export const deleteSession = <T = unknown>(t: Transport, id: string) => t.call<T
 export const sessionSettings = <T = unknown>(t: Transport, id: string, patch: unknown) => t.call<T>('PATCH', `${sessionPath(id)}/settings`, patch);
 export const sessionContext = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `${sessionPath(id)}/context`);
 export const clearSessionContext = <T = unknown>(t: Transport, id: string, what: string) => t.call<T>('POST', `${sessionPath(id)}/context/clear`, { what });
+/** POST /api/sessions/:id/messages answered as JSON, not a stream: with `role`, one turn saved in a conversation run in
+ *  the caller's chat (`settings.model: 'caller'`); no model is called. */
+export const sessionMessage = <T = unknown>(t: Transport, id: string, body: { text: string; role: 'user' | 'assistant' }) => t.call<T>('POST', sessionMessagesPath(id), body);
 // run in the chat: the caller's own model plays the agent; AgentKube.app runs its tools and saves the conversation
-/** POST /api/agents/:name/chats: start one; the conversation id and the agent's setup come back. */
-export const agentChats = <T = unknown>(t: Transport, agent: string, body: { app?: string } = {}) => t.call<T>('POST', `/api/agents/${enc(agent)}/chats`, body);
-/** GET /api/sessions/:id/setup: the agent's setup again (after the app compacts its context), with `pending` tool results. */
-export const sessionSetup = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `${sessionPath(id)}/setup`);
-/** POST /api/sessions/:id/turns: save one turn (`user` or `assistant`); no model is called. */
-export const sessionTurns = <T = unknown>(t: Transport, id: string, body: { role: 'user' | 'assistant'; text: string }) => t.call<T>('POST', `${sessionPath(id)}/turns`, body);
 /** POST /api/sessions/:id/tools/:tool: run one of the agent's own tools (202 `waiting` when it needs an approval). */
 export const sessionTool = <T = unknown>(t: Transport, id: string, tool: string, args: Record<string, unknown>) => t.call<T>('POST', `${sessionPath(id)}/tools/${enc(tool)}`, { args });
-/** POST /api/sessions/:id/knowledge: search the agent's knowledge. */
-export const sessionKnowledge = <T = unknown>(t: Transport, id: string, query: string, top?: number) => t.call<T>('POST', `${sessionPath(id)}/knowledge`, top ? { query, top } : { query });
 /** Cancel the in-flight turn. */
 export const stopSession =<T = unknown>(t: Transport, id: string) => t.call<T>('POST', `${sessionPath(id)}/stop`);
 /** Every file of the conversation, newest first. */
@@ -213,7 +208,10 @@ export const indexKnowledgeSource = <T = unknown>(t: Transport, id: string, o: {
 /** Index now over every source the caller lists that is not indexing. */
 export const indexAllKnowledge = <T = unknown>(t: Transport, o?: CallOptions) => t.call<T>('POST', '/api/knowledge/index', {}, o);
 export const knowledgeJob = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `/api/knowledge/jobs/${enc(id)}`);
-export const testKnowledge = <T = unknown>(t: Transport, query: string, sources?: string[]) => t.call<T>('POST', '/api/knowledge/test', sources?.length ? { query, sources } : { query });
+/** `scope`: search one agent's sources under its access rule (`agent`), or those of a conversation run in the caller's
+ *  chat (`conversation`); `k`: how many passages. */
+export const testKnowledge = <T = unknown>(t: Transport, query: string, sources?: string[], scope: { agent?: string; conversation?: string; k?: number } = {}) =>
+  t.call<T>('POST', '/api/knowledge/test', { query, ...(sources?.length ? { sources } : {}), ...scope });
 /** The Knowledge and memory check: each part tried end to end. */
 export const knowledgeCheck = <T = unknown>(t: Transport) => t.call<T>('POST', '/api/knowledge/check', {});
 /** POST /api/knowledge/uploads: multipart, one `file` field each (a FormData, or its text with `bodyType`). */
