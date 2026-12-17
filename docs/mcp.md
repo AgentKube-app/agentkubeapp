@@ -324,6 +324,8 @@ You can chat with one of your agents right in Claude. Claude's own model plays t
 4. When the agent needs one of its tools, Claude calls `run_agent_tool`; only that agent's tools run. A tool that needs an approval waits in the Inbox on AgentKube.app; after **Approve**, AgentKube.app runs it, and its result shows when Claude calls `reload_agent_chat` or you continue the conversation. For its knowledge, Claude calls `search_agent_knowledge`.
 5. If Claude loses the setup in a long chat, it calls `reload_agent_chat` (it also lists the tool results since the last saved turn).
 
+These tools use the conversations' own routes: the chat starts as a conversation whose model is your app's (`settings.model: "caller"`), its setup comes back in the conversation's context, each turn is saved as a message with its role, and the knowledge search is the knowledge test limited to the agent's sources.
+
 `run_agent` is different: the agent runs on AgentKube.app with your organization's model, which uses model credits (the `agents:run` scope).
 
 This works only while you chat in Claude. The website widget, Slack, schedules and other people's chats still run on AgentKube.app with your organization's model.

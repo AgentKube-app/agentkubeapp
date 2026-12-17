@@ -178,12 +178,8 @@ export const TELEMETRY_FEATURES: readonly TelemetryFeature[] = [
   f('chat.clearContext', 'chat', 'POST', '/api/sessions/:id/context/clear'),
   f('chat.stop', 'chat', 'POST', '/api/sessions/:id/stop'),
   f('chat.reset', 'chat', 'POST', '/api/sessions/:id/reset'),
-  // run in the chat: the calling app's own model plays the agent
-  f('chat.appStart', 'chat', 'POST', '/api/agents/:name/chats'),
-  f('chat.appSetup', 'chat', 'GET', '/api/sessions/:id/setup'),
-  f('chat.appTurn', 'chat', 'POST', '/api/sessions/:id/turns'),
+  // run in the chat: the calling app's own model plays the agent (started, reloaded and saved through the rows above)
   f('chat.appTool', 'chat', 'POST', '/api/sessions/:id/tools/:tool'),
-  f('chat.appKnowledge', 'chat', 'POST', '/api/sessions/:id/knowledge'),
   f('chat.files', 'chat', 'GET', '/api/sessions/:id/files'),
   f('chat.filesZip', 'chat', 'GET', '/api/sessions/:id/files.zip'),
   f('chat.deleteUnsavedFiles', 'chat', 'POST', '/api/sessions/:id/files/delete-unsaved'),
