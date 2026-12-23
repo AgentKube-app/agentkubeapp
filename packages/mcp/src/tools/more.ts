@@ -6,6 +6,7 @@
 // calls (the same @agentkubeapp/core calls the commands make, see CoreCall).
 import { z } from 'zod';
 import { audit, conversationFileList, getBytes, getFile, viewConversationFile, viewRepositoryFile, type AgentKubeApp, type AuditRecord, type BuilderBlock, type Client, type ViewAnswer } from '@agentkubeapp/core';
+import { AI_APP_CALLER, words, type BuildFile, type NextItem } from '@agentkubeapp/spec';
 import { tool, type ToolEntry } from '../tool.js';
 
 const id = z.string().min(1);
@@ -15,15 +16,20 @@ const opt = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? v.trim()
 /** What to do next with proposals, said in the answer. */
 const PROPOSALS_NEXT = 'Proposed changes are not applied yet: show them to the person, then call apply_build_proposal to apply them all, or reject_build_proposal to dismiss them.';
 
+/** A file the AI app sends on a turn built in its chat: the whole file, or a diff for a file that exists. */
+type SentFile = { path: string; content?: string; diff?: string };
+
 /** One builder turn: the message sent, the builder's answer collected (its words, questions, notices, playback and the
- *  proposed files), as the CLI's builder chat reads the same stream. */
-export async function builderTurn(sdk: AgentKubeApp, session: string, message: string): Promise<Record<string, unknown>> {
+ *  proposed files), as the CLI's builder chat reads the same stream. Built in this chat (a session made with caller ai-app):
+ *  `files` are the AI app's files, and the answer carries what is still to build (`next`, one line each) and `ready`. */
+export async function builderTurn(sdk: AgentKubeApp, session: string, message: string, o: { files?: SentFile[]; role?: 'user' | 'assistant' } = {}): Promise<Record<string, unknown>> {
   let said = '';
   const questions: Array<{ question: string; options: string[] }> = [];
   const notices: string[] = [];
   const errors: string[] = [];
   const proposals: BuilderBlock[] = [];
   let playback: unknown;
+  let next: { items: NextItem[]; ready: boolean; text: string } | undefined;
   await sdk.builderSend(session, message, (ev) => {
     if (ev.type === 'text' && typeof ev.delta === 'string') said += ev.delta;
     if (ev.type === 'error' && typeof ev.message === 'string') errors.push(ev.message);
@@ -34,25 +40,48 @@ export async function builderTurn(sdk: AgentKubeApp, session: string, message: s
     else if (b.type === 'ask') for (const q of b.questions ?? []) questions.push({ question: q.question, options: q.options ?? [] });
     else if (b.type === 'notice') notices.push(b.text ?? '');
     else if (b.type === 'playback') playback = ev.block;
-  });
+    else if (b.type === 'next') next = ev.block as unknown as typeof next;
+  }, undefined, { ...(o.files ? { files: o.files.map((f): BuildFile => (typeof f.diff === 'string' ? { path: f.path, diff: f.diff } : { path: f.path, content: f.content ?? '' })) } : {}), ...(o.role ? { role: o.role } : {}) });
+  if (next) {
+    // built in this chat: the next list (its text is also a notice, said once here)
+    return {
+      session, ...(said.trim() ? { text: said.trim() } : {}), notices: notices.filter((n) => n !== next!.text), proposals,
+      ...(errors.length ? { errors } : {}), next: next.items.map((i) => i.text), ready: next.ready, then: next.text,
+    };
+  }
   return {
     session, text: said.trim(), questions, notices, ...(playback ? { playback } : {}), proposals,
     ...(errors.length ? { errors } : {}), ...(proposals.length ? { next: PROPOSALS_NEXT } : {}),
   };
 }
 
-/** A builder conversation on an agent (`exists`: change it; else a new one), refused as the CLI refuses it: a runtime
- *  without its builder agents, a new agent's name taken, a change to an agent that is not there. */
-async function startBuild(sdk: AgentKubeApp, name: string, message: string, exists: boolean): Promise<Record<string, unknown>> {
-  const health = await sdk.health().catch(() => undefined);
-  if (health?.builder === false) throw new Error(health.builderSource?.error || 'Our builder agents are not installed.');
+/** A builder conversation on an agent (`exists`: change it; else a new one), refused as the CLI refuses it: a new agent's
+ *  name taken, a change to an agent that is not there. Built in this chat by default (the AI app's own model: the answer
+ *  carries the build guide and what is still to build); `builder: 'agentkube'`, AgentKube.app's builder as before (refused
+ *  on a runtime without its builder agents). */
+async function startBuild(sdk: AgentKubeApp, name: string, message: string, exists: boolean, builder?: 'agentkube'): Promise<Record<string, unknown>> {
+  if (builder === 'agentkube') {
+    const health = await sdk.health().catch(() => undefined);
+    if (health?.builder === false) throw new Error(health.builderSource?.error || 'Our builder agents are not installed.');
+  }
   const there = (await sdk.agents()).some((a) => a.name === name);
   if (exists && !there) throw new Error(`No agent called "${name}". A new one: new_agent.`);
   if (!exists && there) throw new Error(`An agent called "${name}" exists already. Change it: edit_agent.`);
+  if (builder !== 'agentkube') {
+    const made = await sdk.createBuilderSession(name, { caller: AI_APP_CALLER });
+    const turn = await builderTurn(sdk, made.id, message, { role: 'user' });
+    return { agent: name, builder: 'in-chat', guide: made.guide ?? '', ...turn };
+  }
   const { id: session } = await sdk.createBuilderSession(exists ? name : undefined, { surface: 'cli' });
   const first = exists ? message : `Create a new agent named ${name}. ${message}`;
   return { agent: name, ...(await builderTurn(sdk, session, first)) };
 }
+
+/** Who builds: this chat (absent, the default) or AgentKube.app's builder ('agentkube'). */
+const builderChoice = z.enum(['agentkube']).optional();
+const sentFiles = z.array(z.object({ path: z.string().min(1), content: z.string().optional(), diff: z.string().optional() })).optional();
+/** Each file is whole or a diff, never both or neither. */
+const filesProblems = (files: SentFile[] | undefined): string[] => ((files ?? []).some((f) => (typeof f.content === 'string') === (typeof f.diff === 'string')) ? [words('buildInChat.problem.shape', 'sdk')] : []);
 
 /** The proposals a builder conversation has not applied yet (GET /api/builder/sessions/:id), as the blocks Apply all sends. */
 async function pendingOf(sdk: AgentKubeApp, session: string): Promise<BuilderBlock[]> {
@@ -103,19 +132,22 @@ const oneEmail = (e: string) => (/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(e.trim(
 
 export const MORE_TOOLS: ToolEntry[] = [
   // ---- the builder ----------------------------------------------------------------------------------------------------
-  tool<{ name: string; message: string }>({ name: 'new_agent', command: 'build agent', scope: 'agents:write', hint: 'write', guide: 'builder', project: true,
-    input: { name: z.string().min(1), message: z.string().min(1) }, names: { name: 'agent' },
+  // built in this chat by default (the answer gives the build guide); builder "agentkube": AgentKube.app's builder
+  tool<{ name: string; message: string; builder?: 'agentkube' }>({ name: 'new_agent', command: 'build agent', scope: 'agents:write', hint: 'write', guide: 'builder', project: true,
+    input: { name: z.string().min(1), message: z.string().min(1), builder: builderChoice }, names: { name: 'agent' },
     line: (i) => ({ words: ['agent', 'new', i.name] }),
-    core: ({ sdk, input }) => startBuild(sdk, input.name, input.message, false) }),
-  tool<{ name: string; message: string }>({ name: 'edit_agent', command: 'build', scope: 'agents:write', hint: 'write', guide: 'builder', project: true,
-    input: { name: z.string().min(1), message: z.string().min(1) }, names: { name: 'agent' },
+    core: ({ sdk, input }) => startBuild(sdk, input.name, input.message, false, input.builder) }),
+  tool<{ name: string; message: string; builder?: 'agentkube' }>({ name: 'edit_agent', command: 'build', scope: 'agents:write', hint: 'write', guide: 'builder', project: true,
+    input: { name: z.string().min(1), message: z.string().min(1), builder: builderChoice }, names: { name: 'agent' },
     line: (i) => ({ words: ['agent', i.name, 'edit'] }),
-    core: ({ sdk, input }) => startBuild(sdk, input.name, input.message, true) }),
-  // the next message of a builder conversation new_agent or edit_agent started (an answer to its questions, "go ahead" …)
-  tool<{ session: string; message: string }>({ name: 'builder_message', command: 'build', scope: 'agents:write', hint: 'write', guide: 'builder',
-    input: { session: id, message: z.string().min(1) }, names: { session: 'option' },
+    core: ({ sdk, input }) => startBuild(sdk, input.name, input.message, true, input.builder) }),
+  // the next message of a builder conversation new_agent or edit_agent started (an answer to its questions, "go ahead" …);
+  // built in this chat: the files (each { path, content } or { path, diff }), and whose words the message is (role)
+  tool<{ session: string; message?: string; files?: SentFile[]; role?: 'user' | 'assistant' }>({ name: 'builder_message', command: 'build', scope: 'agents:write', hint: 'write', guide: 'builder',
+    input: { session: id, message: z.string().optional(), files: sentFiles, role: z.enum(['user', 'assistant']).optional() }, names: { session: 'option' },
+    check: (i) => [...(!i.message?.trim() && !i.files?.length ? ['Send a message, files, or both.'] : []), ...filesProblems(i.files)],
     line: (i) => ({ words: ['agent', 'edit'], flags: { session: i.session } }),
-    core: ({ sdk, input }) => builderTurn(sdk, input.session, input.message) }),
+    core: ({ sdk, input }) => builderTurn(sdk, input.session, input.message ?? '', { ...(input.files ? { files: input.files } : {}), ...(input.role ? { role: input.role } : {}) }) }),
   tool<{ session: string }>({ name: 'show_build_proposal', command: 'build', scope: 'agents:write', hint: 'read',
     input: { session: id }, names: { session: 'option' },
     line: (i) => ({ words: ['agent', 'edit'], flags: { session: i.session } }),

@@ -6,9 +6,9 @@
 import { CLI_FORM } from '@agentkubeapp/core';
 
 /** What can follow `aka agent <name>`. */
-export const AGENT_VERBS = ['show', 'chat', 'run', 'edit', 'delete', 'steps', 'check', 'packages', 'knowledge', 'memory', 'schedules', 'test', 'deploy', 'promote', 'rollback', 'golive', 'publish', 'chat-setup'] as const;
+export const AGENT_VERBS = ['show', 'chat', 'run', 'edit', 'delete', 'steps', 'check', 'packages', 'knowledge', 'memory', 'schedules', 'test', 'deploy', 'promote', 'rollback', 'golive', 'publish', 'chat-setup', 'a2a'] as const;
 /** Verbs the commands below take with the agent's name first (`<agent> <verb>`). */
-const NAME_FIRST = new Set(['show', 'chat', 'run', 'delete', 'steps', 'check', 'packages', 'knowledge', 'memory', 'schedules', 'chat-setup']);
+const NAME_FIRST = new Set(['show', 'chat', 'run', 'delete', 'steps', 'check', 'packages', 'knowledge', 'memory', 'schedules', 'chat-setup', 'a2a']);
 /** Verbs the commands below take as `<verb> <agent>`. */
 const VERB_FIRST: Record<string, string> = { edit: 'build', test: 'test', deploy: 'deploy', promote: 'promote', rollback: 'rollback', golive: 'golive', publish: 'publish' };
 /** Words an agent can't be called, so `aka agent <name>` never reads as a verb. */

@@ -2,6 +2,7 @@ import YAML from 'yaml';
 import { checkSchedules } from './schedules.js';
 import { parseWait } from './wait.js';
 import { AGENT_ACCESS_INVALID, parseAgentAccess } from './agent-access.js';
+import { parseA2aFlag } from './a2a.js';
 import type {
   AgentFile, Branch, Diagnostic, DoAction, Frontmatter, Guardrail, ParseResult,
   RunRow, Sequence, Step, StepMode, Target, ToolRule,
@@ -146,6 +147,19 @@ function parseRun(rest: string, line: number): { run: RunRow | null; error?: str
   return { run: null, error: `bad run row "${left}"` };
 }
 
+/** the rounds of changes an agent reviewer may ask for before a person decides: the default and the limits. */
+export const HANDOFF_AGENT_ROUNDS = { default: 3, min: 1, max: 10 } as const;
+
+/** the part after `- handoff: agent`: `<name>` and an optional `(max N rounds)`, N 1–10 (default 3). */
+export function parseHandoffAgent(rest: string): { name: string; maxRounds: number } | { error: string } {
+  const example = '"- handoff: agent reviewer" or "- handoff: agent reviewer (max 3 rounds)"';
+  const m = rest.trim().match(/^([A-Za-z0-9_-]+)\s*(?:\(\s*max\s+(\d+)\s+rounds?\s*\))?$/i);
+  if (!m) return { error: `handoff to an agent needs the agent's name, for example ${example}` };
+  const n = m[2] === undefined ? HANDOFF_AGENT_ROUNDS.default : Number(m[2]);
+  if (!Number.isInteger(n) || n < HANDOFF_AGENT_ROUNDS.min || n > HANDOFF_AGENT_ROUNDS.max) return { error: `handoff to agent ${m[1]}: max rounds must be ${HANDOFF_AGENT_ROUNDS.min} to ${HANDOFF_AGENT_ROUNDS.max}, not ${m[2]}` };
+  return { name: m[1], maxRounds: n };
+}
+
 export function parseAgent(src: string): ParseResult {
   const diagnostics: Diagnostic[] = [];
   const { fm, body, bodyStartLine } = splitFrontmatter(src);
@@ -202,6 +216,16 @@ export function parseAgent(src: string): ParseResult {
     else {
       diagnostics.push({ level: r.error ? 'error' : 'warning', message: r.error ?? r.warning ?? AGENT_ACCESS_INVALID, line: 2 });
       delete frontmatter.access;
+    }
+  }
+
+  // A2A: `a2a: true` turns the agent's Agent Card and A2A endpoint on. Another value is a warning and is dropped (off).
+  if (frontmatter.a2a !== undefined) {
+    const r = parseA2aFlag(frontmatter.a2a);
+    if (r.value !== undefined) frontmatter.a2a = r.value;
+    else {
+      diagnostics.push({ level: 'warning', message: r.warning!, line: 2 });
+      delete frontmatter.a2a;
     }
   }
 
@@ -311,10 +335,19 @@ export function parseAgent(src: string): ParseResult {
         if (step.onFailure) diagnostics.push({ level: 'error', message: 'only one "on failure" per step', line });
         step.onFailure = m[1].toLowerCase() as Step['onFailure']; return;
       }
+      // `- handoff: agent <name> (max N rounds)`: an agent reviews instead of a team (read before the team form,
+      // which would take "agent x" as a team's name)
+      if ((m = rule.match(/^handoff:\s*agent\b\s*(.*)$/i))) {
+        const r = parseHandoffAgent(m[1]);
+        if ('error' in r) { diagnostics.push({ level: 'error', message: r.error, line }); return; }
+        if (step.handoff || step.handoffAgent) diagnostics.push({ level: 'error', message: 'only one handoff per step: a team or an agent, not both', line });
+        step.handoffAgent = r; return;
+      }
       if ((m = rule.match(/^handoff:\s*(.*)$/i))) {
         const team = m[1].trim();
         if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]*$/.test(team)) { diagnostics.push({ level: 'error', message: `handoff needs a team name, for example "- handoff: reviewers"`, line }); return; }
-        if (step.handoff) diagnostics.push({ level: 'error', message: 'only one handoff per step', line });
+        if (step.handoffAgent) diagnostics.push({ level: 'error', message: 'only one handoff per step: a team or an agent, not both', line });
+        else if (step.handoff) diagnostics.push({ level: 'error', message: 'only one handoff per step', line });
         step.handoff = team; return;
       }
       if ((m = rule.match(/^wait:\s*(.*)$/i))) {
@@ -398,9 +431,16 @@ export function validate(agent: AgentFile): Diagnostic[] {
     if (s.mode === 'scripted' && !s.sayExactly) out.push({ level: 'warning', message: `step ${s.n} is scripted but has no 'Say exactly: "..."' line`, line: s.line });
     const decisionSeqs: Sequence[] = [s.decisions?.approved, s.decisions?.changes].filter((x): x is Sequence => !!x);
     const seqs: Sequence[] = [...s.branches.map((b) => b.then), ...(s.else ? [s.else] : []), ...decisionSeqs];
-    if (decisionSeqs.length && !s.handoff) out.push({ level: 'warning', message: `step ${s.n} has "if approved" or "if changes" but no "- handoff: <team>"; the rules apply only after a team's decision`, line: s.line });
-    if (s.wait && !s.handoff && !stepHandsOff(s)) out.push({ level: 'warning', message: `step ${s.n} has "- wait:" but never hands off; the wait applies only to a hand-off`, line: s.line });
-    if (s.handoff && s.runs.length) out.push({ level: 'error', message: `step ${s.n} cannot both hand off and run workers`, line: s.line });
+    if (decisionSeqs.length && !s.handoff && !s.handoffAgent) out.push({ level: 'warning', message: `step ${s.n} has "if approved" or "if changes" but no "- handoff: <team>"; the rules apply only after a team's decision`, line: s.line });
+    if (s.wait && !s.handoff && !s.handoffAgent && !stepHandsOff(s)) out.push({ level: 'warning', message: `step ${s.n} has "- wait:" but never hands off; the wait applies only to a hand-off`, line: s.line });
+    if ((s.handoff || s.handoffAgent) && s.runs.length) out.push({ level: 'error', message: `step ${s.n} cannot both hand off and run workers`, line: s.line });
+    // an agent reviewer decides by the step's `if approved` / `if changes` rules; a person decides after it
+    if (s.handoffAgent) {
+      const ha = s.handoffAgent;
+      if (ha.name === agent.frontmatter.name) out.push({ level: 'error', message: `step ${s.n} hands off to agent ${ha.name}, which is this agent; a reviewer must be another agent`, line: s.line });
+      if (!s.decisions?.approved || !s.decisions?.changes) out.push({ level: 'error', message: `step ${s.n} hands off to agent ${ha.name} and needs both "- if approved -> …" and "- if changes -> …"`, line: s.line });
+      if (!agent.frontmatter.builder?.handoff?.team) out.push({ level: 'warning', message: `step ${s.n}: when agent ${ha.name} cannot decide (after ${ha.maxRounds} rounds of changes, or an unclear reply) the work goes to builder.handoff.team, which is not set; it goes to the owners' unassigned queue`, line: s.line });
+    }
     for (const seq of seqs) {
       const tgt = seq.target;
       if (tgt.kind === 'step' && !steps.some((x) => x.n === tgt.n)) {

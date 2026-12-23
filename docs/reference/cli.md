@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-240 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+241 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -787,14 +787,15 @@ aka agent-types --json
 ### agent new <name>
 
 ```bash
-aka agent new <name> [description] [--yes]
+aka agent new <name> [description] [--yes] [--in-chat]
 ```
 
-The builder chat for a new agent; approve proposals like Apply all.
+The builder chat for a new agent; approve proposals like Apply all. --in-chat: build it in your AI app or script with your own model (prints the build guide and the session; no model of the organization is used).
 
 ```bash
 aka agent new support "Answers customer questions about orders"
 aka agent new triage
+aka agent new marketing --in-chat
 ```
 
 ### agent <name> show
@@ -813,14 +814,15 @@ aka agent support show --json
 ### agent <name> edit
 
 ```bash
-aka agent <name> edit [description] [--yes]
+aka agent <name> edit [description] [--yes] [--session <id> --propose <file…>]
 ```
 
-The builder chat on an agent that exists; approve proposals like Apply all.
+The builder chat on an agent that exists; approve proposals like Apply all. Built in your chat: --session sends files to the conversation --in-chat started and prints what is still to build; --yes applies them.
 
 ```bash
 aka agent support edit
 aka agent support edit "also answer refund questions"
+aka agent support edit --session s_abc --propose agents/support.md tools/lookup/TOOL.md
 ```
 
 ### agent <name> edit
@@ -977,6 +979,20 @@ aka agent support knowledge test "How do I reset my password?"
 aka agent support knowledge test "What is the refund policy?" --json
 ```
 
+### agent <name> a2a on|off|card
+
+```bash
+aka agent <name> a2a on|off|card [--json]
+```
+
+A2A (Agent2Agent): turn the agent's A2A endpoint on or off (a2a: in its file, as Steps › Save saves it), or show its Agent Card and endpoint.
+
+```bash
+aka agent support a2a on
+aka agent support a2a card
+aka agent support a2a off
+```
+
 ### agent <name> knowledge detach <source>
 
 ```bash
@@ -992,14 +1008,15 @@ aka agent support knowledge detach help-center
 ### agent <name> chat-setup
 
 ```bash
-aka agent <name> chat-setup [--json]
+aka agent <name> chat-setup [--parent <id>] [--json]
 ```
 
-Run in your chat: start a conversation your own model plays (no model call on AgentKube.app) and print the agent's setup and the conversation id.
+Run in your chat: start a conversation your own model plays (no model call on AgentKube.app) and print the agent's setup and the conversation id; with --parent, a chat linked to that conversation for one of its agent's workers or reviewers.
 
 ```bash
 aka agent support chat-setup
 aka agent support chat-setup --json
+aka agent linkedin-writer chat-setup --parent 42
 ```
 
 ## Work
@@ -1175,13 +1192,15 @@ aka conversation 42 setup
 ### conversation <id> turn
 
 ```bash
-aka conversation <id> turn --role user|assistant "<text>" [--json]
+aka conversation <id> turn --role user|assistant "<text>" [--from <linked id> [--failed] [--decision approved|changes --by-agent <reviewer> [--note "<note>"]]] [--json]
 ```
 
-Run in your chat: save one turn in the conversation (no model is called).
+Run in your chat: save one turn in the conversation (no model is called); with --from, the result of a linked chat, or with --decision its reviewer's decision.
 
 ```bash
 aka conversation 42 turn --role user "Where is my order?"
+aka conversation 42 turn --role user --from 43 "The draft post: …"
+aka conversation 42 turn --role user --from 44 --decision changes --by-agent qa-reviewer --note "Shorter opening" "Review: changes"
 ```
 
 ### conversation <id> tool <tool>

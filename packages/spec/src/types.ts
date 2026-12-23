@@ -27,6 +27,9 @@ export interface Frontmatter {
   /** G9 + M7: who may talk to the agent: `public`, `signed-in`, `members` (`private` is the same) or `{ teams: [...] }`;
    *  absent: AGENT_ACCESS_DEFAULT (agent-access.ts). */
   access?: import('./agent-access.js').AgentAccessValue;
+  /** A2A (a2a.ts): true answers the agent's Agent Card and A2A endpoint (GET …/agent-card.json, POST …/a2a); absent or
+   *  false: off (both 404). */
+  a2a?: boolean;
   /** v3: the channels the agent is used through (harness, widget, teams, sms…). Informational; `builder.channels` is read when absent. */
   channels?: string[];
   builder?: {
@@ -105,6 +108,11 @@ export interface Step {
   onFailure?: 'wait' | 'continue';
   /** Harness v2: `- handoff: <team>`: arriving at this step hands the conversation to that team (Inbox, packet and files) and waits. */
   handoff?: string;
+  /** `- handoff: agent <name> (max N rounds)`: arriving at this step parks the work as a hand-off whose reviewer is
+   *  that agent (run as a worker on the server runtime). Its decision routes by `if approved` / `if changes`, as a person's;
+   *  after `maxRounds` rounds of changes (or an unclear reply) the work goes to `builder.handoff.team` in the Inbox. A step
+   *  has `handoff` (a team) or `handoffAgent`, never both. `maxRounds`: 1–10, default 3. */
+  handoffAgent?: { name: string; maxRounds: number };
   /** `- wait: 30s - 2m` (or off): the waits before the automatic follow-ups when this step hands off. Beats the
    *  frontmatter's `builder.handoff.wait` and the team's. */
   wait?: import('./wait.js').WaitSetting;

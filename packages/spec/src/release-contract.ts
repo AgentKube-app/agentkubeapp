@@ -197,8 +197,9 @@ export interface ConnectorPendingFields { pending?: PendingDeployLink[] }
 
 // ---- the organization's audit log ------------------------------------------------------------------------------------------
 /** Where an action came from. 'alm': the ALM provider (the record's `provider` names it, e.g. github). 'mcp': an AI app
- *  (Claude, ChatGPT…) through the MCP door; the record's `app` names it, from its sign-in (never from what the app sends). */
-export type AuditSurface = 'console' | 'cli' | 'sdk' | 'alm' | 'system' | 'mcp';
+ *  (Claude, ChatGPT…) through the MCP door; the record's `app` names it, from its sign-in (never from what the app sends).
+ *  'a2a': another organization's agent over A2A (the engine's writes for a conversation its A2A endpoint is answering). */
+export type AuditSurface = 'console' | 'cli' | 'sdk' | 'alm' | 'system' | 'mcp' | 'a2a';
 /** The surface an audited call came from, read from its client tag (`x-agentkubeapp-client`, telemetry's
  *  parseTelemetryClient): console, cli and sdk; any other tag, or none, has no surface (the From column shows "—"). */
 export function auditSurfaceOf(tag: string | null | undefined): AuditSurface | undefined {
@@ -209,10 +210,11 @@ export function auditSurfaceOf(tag: string | null | undefined): AuditSurface | u
  *  caller's client tag (auditSurfaceOf), passed to the hosted engine, which passes it on with its audit writes to accounts.
  *  The frontend removes any value a client sent and sets its own; accounts reads it only from the engine (its token). */
 export const AUDIT_SURFACE_HEADER = 'x-agentkubeapp-audit-surface';
-/** A relayed AUDIT_SURFACE_HEADER value: console, cli, sdk or mcp; anything else is none. */
-export function relayedAuditSurface(v: string | null | undefined): 'console' | 'cli' | 'sdk' | 'mcp' | undefined {
+/** A relayed AUDIT_SURFACE_HEADER value: console, cli, sdk, mcp or a2a (the engine's own writes for a conversation started
+ *  over A2A); anything else is none. */
+export function relayedAuditSurface(v: string | null | undefined): 'console' | 'cli' | 'sdk' | 'mcp' | 'a2a' | undefined {
   const s = v?.trim();
-  return s === 'console' || s === 'cli' || s === 'sdk' || s === 'mcp' ? s : undefined;
+  return s === 'console' || s === 'cli' || s === 'sdk' || s === 'mcp' || s === 'a2a' ? s : undefined;
 }
 /** Internal only, beside AUDIT_SURFACE_HEADER when it says `mcp`: the AI app's name, from its sign-in record (accounts set
  *  it), never from a header the app sent. The frontend removes any value a client sent. */

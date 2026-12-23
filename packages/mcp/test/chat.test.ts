@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { words } from '@agentkubeapp/core';
 import { KNOWLEDGE_LABEL, PENDING_LABEL, SETUP_END, SETUP_LABEL, TOOL_OUTPUT_LABEL, chatPromptText, createDoor, descriptionOf, howToOf, runTool, TOOLS, waitingTextOf, type ToolEntry } from '../src/index.js';
+import { linkedHowToOf, teamHowToOf } from '../src/tools/chat.js';
 
 const BASE = 'http://site.test/console';
 const PUBLIC = 'https://agentkube.app';
@@ -67,7 +68,7 @@ describe('chat tools: command, scope and hint', () => {
   });
   it('no pass-through: no tool takes a command, route, method or URL to run; run_agent_tool takes only one tool name', () => {
     for (const t of TOOLS.filter((x) => contract.some(([n]) => n === x.name))) {
-      for (const k of Object.keys(t.input)) expect(['name', 'conversation', 'role', 'text', 'tool', 'args', 'query', 'top'], `${t.name}.${k}`).toContain(k);
+      for (const k of Object.keys(t.input)) expect(['name', 'conversation', 'role', 'text', 'tool', 'args', 'query', 'top', 'parent', 'from', 'failed', 'decision'], `${t.name}.${k}`).toContain(k);
     }
     expect(TOOLS.map((t) => t.name).filter((n) => /^(run|exec|call)(_any|_command|_route|_api)?$/.test(n))).toEqual([]);
   });
@@ -174,6 +175,82 @@ describe('save_chat_turn, run_agent_tool, search_agent_knowledge', () => {
     const r = await run('search_agent_knowledge', { conversation: 'c-42', query: 'refund time', top: 3 }, site);
     expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/knowledge/test', body: { query: 'refund time', conversation: 'c-42', k: 3 } }]);
     expect(textOf(r)).toContain(`${KNOWLEDGE_LABEL}\n\n[1] help-center/refunds.md (score 0.91)\nRefunds take 5 days.`);
+  });
+});
+
+describe('a team in the chat: a scripted app plays the manager, its writer and its reviewer in linked chats', () => {
+  const TEAM = {
+    runs: [{ step: 1, stepName: 'Write', agents: ['linkedin-writer'], order: 'in-order', then: 2, onFailure: 'continue' }],
+    reviews: [{ step: 2, stepName: 'Review', agent: 'qa-reviewer', maxRounds: 2 }],
+  };
+  const managerStart = { ...SITE_START, id: 'm-1', conversation: 'm-1', agent: 'post-manager', team: TEAM };
+  const linkedStart = (id: string, agent: string) => ({ ...SITE_START, id, conversation: id, agent, parent: { conversation: 'm-1', agent: 'post-manager' } });
+
+  it('the manager\'s setup: its team inside the labelled setup, then how to run it (linked chats, parallel when it can, no questions between steps)', async () => {
+    const site = stubSite({ 'POST /api/sessions': { status: 201, body: managerStart } });
+    const t = textOf(await run('start_agent_chat', { name: 'post-manager' }, site, 'Claude Code'));
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions', body: { agent: 'post-manager', settings: { model: 'caller' } } }]);
+    const teamAt = t.indexOf(`## ${words('agentChat.team', 'sdk')}`);
+    expect(teamAt).toBeGreaterThan(t.indexOf(SETUP_LABEL));
+    expect(teamAt).toBeLessThan(t.indexOf(SETUP_END));
+    expect(t).toContain('- Step 1 (Write) runs linkedin-writer in order, then step 2. If one fails: go on without its result.');
+    expect(t).toContain('- Step 2 (Review) is reviewed by agent qa-reviewer (max 2 rounds; then a person decides in the Inbox).');
+    expect(t.indexOf(teamHowToOf('m-1'))).toBeGreaterThan(t.indexOf(SETUP_END));
+    expect(teamHowToOf('m-1')).toContain('parent "m-1"');
+    expect(teamHowToOf('m-1')).toContain('one subagent each');
+    expect(teamHowToOf('m-1')).toContain('without asking the person');
+    expect(teamHowToOf('m-1')).toContain('by: { agent: "<the reviewer>" }');
+  });
+
+  it('linked chats: start_agent_chat with parent (POST /api/sessions {…, parent}); results and the reviewer\'s decision with from on save_chat_turn', async () => {
+    const site = stubSite({
+      'POST /api/sessions': { status: 201, body: linkedStart('w-1', 'linkedin-writer') },
+      'POST /api/sessions/m-1/messages': { status: 201, body: { ok: true, review: { decision: 'changes', round: 1, maxRounds: 2, next: 'redo' } } },
+      'POST /api/sessions/w-1/messages': { status: 201, body: { ok: true } },
+    });
+    const w = await run('start_agent_chat', { name: 'linkedin-writer', parent: 'm-1' }, site, 'Claude Code');
+    expect(textOf(w)).toContain(linkedHowToOf('w-1', { conversation: 'm-1', agent: 'post-manager' }));
+    await run('save_chat_turn', { conversation: 'w-1', role: 'assistant', text: 'Draft 1' }, site);
+    await run('save_chat_turn', { conversation: 'm-1', role: 'user', text: 'Result: Draft 1', from: 'w-1' }, site);
+    const r = await run('save_chat_turn', { conversation: 'm-1', role: 'user', text: 'Review: changes', from: 'r-1', decision: { decision: 'changes', note: 'Add a call to action', by: { agent: 'qa-reviewer' } } }, site);
+    expect(siteCalls(site)).toEqual([
+      { method: 'POST', path: '/api/sessions', body: { agent: 'linkedin-writer', settings: { model: 'caller' }, parent: 'm-1' } },
+      { method: 'POST', path: '/api/sessions/w-1/messages', body: { text: 'Draft 1', role: 'assistant' } },
+      { method: 'POST', path: '/api/sessions/m-1/messages', body: { text: 'Result: Draft 1', role: 'user', from: 'w-1' } },
+      { method: 'POST', path: '/api/sessions/m-1/messages', body: { text: 'Review: changes', role: 'user', from: 'r-1', decision: { decision: 'changes', note: 'Add a call to action', by: { agent: 'qa-reviewer' } } } },
+    ]);
+    expect(textOf(r)).toContain(words('agentChat.reviewSaved', 'sdk', { agent: 'qa-reviewer', decision: 'changes', round: '1', max: '2' }));
+    expect(textOf(r)).toContain('Redo the draft');
+  });
+
+  it('the last round parks the draft in the Inbox: a waiting answer, nothing said done; the person\'s decision is read on reload', async () => {
+    const waiting = { action: 'a-9', inboxItem: 'i-9', title: 'Review of step 2: qa-reviewer asked for changes 2 times' };
+    const site = stubSite({
+      'POST /api/sessions/m-1/messages': { status: 202, body: { ok: true, review: { decision: 'changes', round: 2, maxRounds: 2, next: 'person' }, waiting } },
+      'GET /api/sessions/m-1/context': { body: siteContext({ team: TEAM, pending: [{ tool: 'review', review: 'qa-reviewer', step: 2, state: 'approved', note: 'Fine as is.' }], linked: [{ conversation: 'r-2', agent: 'qa-reviewer', status: 'done', decision: { decision: 'changes', note: 'Still long', by: { agent: 'qa-reviewer' } } }] }) },
+    });
+    const r = await run('save_chat_turn', { conversation: 'm-1', role: 'user', text: 'Review: changes', from: 'r-2', decision: { decision: 'changes', by: { agent: 'qa-reviewer' } } }, site);
+    expect(textOf(r).startsWith(words('agentChat.reviewWaitingInApp', 'sdk', { title: waiting.title, id: 'm-1' }))).toBe(true);
+    expect(textOf(r)).not.toContain('Done');
+    const t = textOf(await run('reload_agent_chat', { conversation: 'm-1' }, site));
+    expect(t).toContain('- review of step 2 (after qa-reviewer\'s rounds): a person approved it: Fine as is.');
+    expect(t).toContain('- qa-reviewer, conversation r-2: changes: Still long');
+  });
+
+  it('a decision or a failure without the linked chat it came from, or a reviewer name that is an option: refused, nothing sent', async () => {
+    for (const input of [
+      { conversation: 'm-1', role: 'user', text: 'x', decision: { decision: 'approved', by: { agent: 'qa-reviewer' } } },
+      { conversation: 'm-1', role: 'user', text: 'x', failed: true },
+      { conversation: 'm-1', role: 'user', text: 'x', from: 'r-1', failed: true, decision: { decision: 'approved', by: { agent: 'qa-reviewer' } } },
+      { conversation: 'm-1', role: 'user', text: 'x', from: 'r-1', decision: { decision: 'approved', by: { agent: '--yes' } } },
+      { conversation: 'm-1', role: 'user', text: 'x', from: '--all' },
+      { name: 'linkedin-writer', parent: '--yes' },
+    ]) {
+      const site = stubSite({});
+      const r = await run('name' in input ? 'start_agent_chat' : 'save_chat_turn', input, site);
+      expect(r.result.isError, JSON.stringify(input)).toBe(true);
+      expect(siteCalls(site), JSON.stringify(input)).toEqual([]);
+    }
   });
 });
 

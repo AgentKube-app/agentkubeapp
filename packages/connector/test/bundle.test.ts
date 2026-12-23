@@ -35,7 +35,8 @@ function plant(name: string, content: string): string {
 describe('bundle', () => {
   it('holds the connector and only the runtime files it imports by path, never the runtime index', () => {
     const runtime = built.inputs.filter((p) => p.startsWith('packages/') && !p.startsWith('packages/connector/') && !p.startsWith('packages/spec/'));
-    expect(runtime.sort()).toEqual(['packages/tools/src/demo/data.ts', 'packages/tools/src/error-text.ts', 'packages/tools/src/html.ts', 'packages/tools/src/run.ts', 'packages/tools/src/toolfile.ts']);
+    // a2a.ts: the tool kind a2a (another organization's A2A agent), imported by run.ts
+    expect(runtime.sort()).toEqual(['packages/tools/src/a2a.ts', 'packages/tools/src/demo/data.ts', 'packages/tools/src/error-text.ts', 'packages/tools/src/html.ts', 'packages/tools/src/run.ts', 'packages/tools/src/toolfile.ts']);
     expect(built.inputs.some((p) => p.includes('packages/gateway/'))).toBe(false);
     for (const p of built.inputs) expect(p, p).not.toMatch(/builder|engine|console|admin|saas|control|learning|@modelcontextprotocol|hono/);
     const text = readFileSync(built.outfile, 'utf8');

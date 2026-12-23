@@ -1,6 +1,6 @@
 # Tool files and the business MCP server
 
-A tool is one folder under `tools/` in the agent folder with a `TOOL.md`: what the tool is (frontmatter) and how it runs (body). The business MCP server serves every tool file as an MCP tool. The file format and the runner (sql, http, command) are `@agentkubeapp/tools`. Agents list the tools they may use in frontmatter `tools:` and run one from a step with `do <name>(args)`. The console lists, creates, edits and tests them under Actions. Secrets never live in the file: `${VAR}` is read from the environment at run time.
+A tool is one folder under `tools/` in the agent folder with a `TOOL.md`: what the tool is (frontmatter) and how it runs (body). The business MCP server serves every tool file as an MCP tool. The file format and the runner (sql, http, command, a2a) are `@agentkubeapp/tools`. Agents list the tools they may use in frontmatter `tools:` and run one from a step with `do <name>(args)`. The console lists, creates, edits and tests them under Actions. Secrets never live in the file: `${VAR}` is read from the environment at run time.
 
 ## TOOL.md
 
@@ -25,7 +25,7 @@ Use when the caller gives an email address. Returns the first matching contact.
 
 - `name`: lowercase letters, digits, dashes; defaults to the folder name. `description`: one line, shown to the model.
 - `args`: a mapping of argument name → `{ type: string | number | boolean, description, required }` (required defaults to true). Becomes the MCP input schema.
-- `kind`: `sql`, `http` or `command`.
+- `kind`: `sql`, `http`, `command` or `a2a`.
 - Text after the implementation is notes for the model (when to use it, what it returns), appended to the description.
 
 ### sql
@@ -76,6 +76,29 @@ http:
 
 To have your API fetch files instead of receiving them, subscribe to the `file.ready` [webhook](../../guides/webhooks.md)
 and read `GET /api/sessions/{id}/files/{name}`.
+
+### a2a
+
+Another organization's agent, over the open [A2A (Agent2Agent) protocol](https://a2a-protocol.org) (version 1.0; a 0.3 agent works too). The tool sends the step's message to the remote agent and returns its answer.
+
+```markdown
+---
+name: partner-quotes
+description: Ask our freight partner's agent for a quote
+kind: a2a
+a2a:
+  card: https://partner.example/api/agents/quotes/agent-card.json
+  key: ${PARTNER_A2A_KEY}
+  timeout: 60
+---
+```
+
+- `a2a.card`: the remote agent's Agent Card address (http or https). The tool reads the card for its JSON-RPC endpoint.
+- `a2a.key`: optional, the remote's key as a secret reference (`${NAME}`, from the organization's secrets), sent as `Authorization: Bearer`. Writing the key itself in the file is an error.
+- `a2a.timeout`: seconds to wait for the answer, 1 to 600 (default 60). While the remote task is working, the tool asks again (GetTask) until it ends or the time is up.
+- Arguments: `message` (what to say) and `task` (optional, the remote task to answer) when the file declares none.
+
+`do partner-quotes(message="Quote a 20ft container to {city}")` returns `{ state, text, artifacts?, task, context }`. `state` is `completed`, or `input-required` with `pending: true` when the remote agent asks for more (call the tool again with `task` to answer it). A remote task that failed, was canceled or rejected is an error. The agent's `rules:` (`needs-ok`, `after-confirm`…) and approvals apply as to any tool; hosted, the card and the endpoint must be public addresses. See [A2A](../../guides/a2a.md).
 
 ### command
 

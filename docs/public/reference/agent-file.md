@@ -251,6 +251,27 @@ Each is sent once per waiting period; a team reply starts over. The waits are se
 
 Worker sessions (steps with `run` rows) never create inbox items: their `handoff` becomes a question to the customer, as described under "Run rows: semantics".
 
+### An agent as the reviewer
+
+`- handoff: agent <name>` (optionally `- handoff: agent <name> (max N rounds)`, N from 1 to 10, default 3) makes another agent of the folder the reviewer of a step's work, in place of a team. Which agent reviews is set in the file, never by the model. The step needs both `- if approved -> …` and `- if changes -> …`; a step has a team hand-off or an agent one, not both, and never run rows.
+
+```markdown
+# Step 3: Review
+Tell them the draft is being reviewed.
+- handoff: agent brand-checker (max 3 rounds)
+- if approved -> step 4
+- if changes -> step 3
+- else -> step 3
+```
+
+On AgentKube.app's server runtime, arriving at the step parks the work as any hand-off does (`waiting_human`, the packet, an Inbox item for `builder.handoff.team`). Then the reviewer runs as a worker (a child session, the same machinery as run rows) with the work to review: the step's agent's latest reply, its files, the facts and the earlier rounds. It answers with a decision, `approved` or `changes` with a note, as the JSON `{"decision": "changes", "note": "…"}`, as the facts `decision` and `note` it captures, or as a reply that starts with "Approved" or "Changes:". The decision is recorded on the Inbox item exactly as a person's is (`POST /api/inbox/{id}/decision`'s state machine, the item's history and the audit trail, by `agent:<name>`), and the step's `if approved` / `if changes` rule routes it as it routes a person's. With `changes`, the note reaches the step's agent as a private comment (never shown to the customer), it redoes the work, and the reviewer looks again: a new round.
+
+A person decides instead when the reviewer cannot: after N rounds of changes, when its reply holds no clear decision, when it fails, or when the conversation's worker limit (`max_workers_per_conversation`) is reached. The item then stays in the team's Inbox as a normal hand-off, the team's channels are told, and the thread shows every round. While the reviewer works, the team sees the item but is not notified; anyone on the team may Approve, Request changes or pick it up at any time, and that person's decision wins (the reviewer's is then not recorded).
+
+What a person sees: the Inbox thread shows "<agent> handed this to agent <name> for review (round n of N)", one line per round ("agent <name> asked for changes (round 1 of 3): …"), and, when it comes to them, why. A decided item's outcome reads "Approved by agent <name>". The item carries `decidedBy: { agent }` and `packet.review` (`agent`, `maxRounds`, `rounds`, `escalated`); the CLI's `aka inbox <id>` and the MCP Inbox tools show the same thread and outcome. A caller may not send `by` with a decision: only the runtime records an agent's.
+
+Every reviewer round counts against the conversation's worker limit and its model calls are added to the conversation's usage. A reviewer's approval routes `if approved` but does not count as a team's approval for `after-approval` tool rules. The parser's `agentUses(...)` lists the reviewer under `agents`.
+
 ## Runtime contract
 
 The model returns a structured reply per turn: `text`, `routing`, `captured`. `routing` is one of the current step's declared targets by index, or `stay`. Anything else is treated as `stay`. Specific matches are decided in code before the model is called. Must-say phrases are checked after the model replies; a missing phrase is appended as a scripted line.

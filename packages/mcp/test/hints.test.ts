@@ -77,14 +77,14 @@ describe('the card resource', () => {
 
 describe('guidance in the descriptions', () => {
   const desc = (name: string) => descriptionOf(TOOLS.find((t) => t.name === name)!);
-  it('the builder tools say to use the builder, and what comes next', () => {
+  it('the builder tools say to build in this chat (AgentKube.app\'s builder on request), and what comes next', () => {
     for (const n of ['new_agent', 'edit_agent', 'builder_message']) {
       expect(desc(n)).toContain(words('account.aiAppTip.builder', 'sdk'));
-      expect(desc(n)).toMatch(/creates the steps, skills and tools.*show_build_proposal.*apply_build_proposal/);
+      expect(desc(n)).toMatch(/Build in this chat by default: the answer gives the build guide.*builder_message.*next says Ready.*show_build_proposal.*apply_build_proposal.*builder "agentkube"/);
     }
   });
-  it('the save tools are for small edits; the builder creates or changes what an agent does', () => {
-    for (const n of ['save_agent_file', 'save_skill', 'save_tool']) expect(desc(n)).toContain('For small edits to existing files only. To create an agent or change what it does, use the builder');
+  it('the save tools are for small edits; an agent is created or changed by building it in this chat', () => {
+    for (const n of ['save_agent_file', 'save_skill', 'save_tool']) expect(desc(n)).toContain('For small edits to existing files only. To create an agent or change what it does, build it in this chat: new_agent or edit_agent.');
   });
   it('run_agent uses the organization\'s model credits, start_agent_chat does not; start_agent_chat: play the agent, save each turn', () => {
     expect(desc('run_agent')).toMatch(/model credits\. start_agent_chat chats without them/);
@@ -114,7 +114,7 @@ describe('the server instructions', () => {
     const head = s.slice(0, 512);
     const whole = head.slice(0, head.lastIndexOf('\n'));
     for (const k of ['AgentKube.app', 'builder', 'new_agent', 'edit_agent', 'builder_message', 'show_build_proposal', 'apply_build_proposal',
-      "steps, skills and tools", 'save_agent_file, save_skill and save_tool: small edits', 'run_agent uses your organization\'s model credits',
+      'your own model', 'builder "agentkube"', 'save_agent_file, save_skill and save_tool: small edits', 'run_agent uses your organization\'s model credits',
       'start_agent_chat does not', 'approval in the Inbox', 'check_approvals']) expect(whole, k).toContain(k);
   });
 });

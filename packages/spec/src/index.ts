@@ -1,5 +1,5 @@
 export * from './types.js';
-export { parseAgent, validate, parseTarget, parseDo, parseSequence, splitFrontmatter, parseRule, ruleSentence } from './parse.js';
+export { parseAgent, validate, parseTarget, parseDo, parseSequence, splitFrontmatter, parseRule, ruleSentence, parseHandoffAgent, HANDOFF_AGENT_ROUNDS } from './parse.js';
 export { serializeAgent, stepToMarkdown, targetToString, doToString, sequenceToString } from './serialize.js';
 export { parseSkill, parseProviders, resolveModel } from './skill.js';
 export { PRODUCT_NAME, PRODUCT_TAGLINE } from './brand.js';
@@ -149,6 +149,7 @@ export * from './words.js';
 export * from './oauth-scopes.js';
 // What an agent file's steps use (skills, tools, knowledge): `aka agent <name> check`
 export * from './agent-uses.js';
+export * from './build-in-chat.js';
 // The approval rules: which commands need an Inbox approval before they run, from which channel, with what title and facts
 export * from './approval-rules.js';
 // The release contract: install targets, ALM, gateway deploys, audit,
@@ -162,3 +163,5 @@ export * from './gateway-targets.js';
 export * from './telemetry.js';
 // An AI app's conversation (kind 'app'): "From: <app>" where the agent would be, console and CLI.
 export * from './app-conversation.js';
+// A2A (Agent2Agent 1.0): the wire shapes of the Agent Card and the JSON-RPC endpoint, inbound and outbound.
+export * from './a2a.js';

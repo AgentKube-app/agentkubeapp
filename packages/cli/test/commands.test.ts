@@ -3187,3 +3187,46 @@ describe('the app\'s slash menu: one registry with aka help', () => {
     expect(of('org set')).toMatchObject({ words: '/org set', rest: '', needsArg: true });
   });
 });
+
+describe("A2A: aka agent <name> a2a on|off|card", () => {
+  const FILE = { frontmatter: { name: "hours-bot", description: "x" }, steps: [{ n: 1, name: "Ask" }], guardrails: [] };
+  const STEPS = { agent: "hours-bot", path: "agents/hours-bot.md", diagnostics: [], save: { allowed: true, title: "Save" }, file: FILE, steps: [], guardrails: [] };
+  const CARD = {
+    name: "hours-bot", description: "Answers hours", version: "abc123def456",
+    supportedInterfaces: [{ url: "https://agentkube.app/console/api/agents/hours-bot/a2a", protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
+    capabilities: { streaming: true }, defaultInputModes: ["text/plain"], defaultOutputModes: ["text/plain"],
+    skills: [{ id: "hours-bot", name: "hours-bot", description: "Answers hours", tags: ["support", "ask"] }],
+  };
+  it("on: a2a: true in the agent file through Steps › Save, then the card address; again: nothing to save", async () => {
+    let sent: unknown;
+    route({ "GET /api/agents": AGENTS, "GET /api/agents/hours-bot/steps": STEPS, "GET /api/agents/hours-bot/agent-card.json": CARD });
+    routes["PUT /api/agents/hours-bot/steps"] = (b) => { sent = b; return { json: { path: "agents/hours-bot.md", mtime: "now", diagnostics: [] } }; };
+    const t = await run(["agent", "hours-bot", "a2a", "on"], ["GET /api/agents", "GET /api/agents/hours-bot/steps", "PUT /api/agents/hours-bot/steps", "GET /api/agents/hours-bot/agent-card.json"]);
+    expect(sent).toEqual({ file: { ...FILE, frontmatter: { ...FILE.frontmatter, a2a: true } } });
+    expect(t.stdout).toContain("A2A is on for hours-bot. Its Agent Card: https://agentkube.app/console/api/agents/hours-bot/agent-card.json");
+    expect(t.stdout).toContain("Authorization: Bearer");
+    seen = [];
+    route({ "GET /api/agents/hours-bot/steps": { ...STEPS, file: { ...FILE, frontmatter: { ...FILE.frontmatter, a2a: true } } } });
+    expect((await run(["agent", "hours-bot", "a2a", "on"], ["GET /api/agents", "GET /api/agents/hours-bot/steps"])).stdout).toContain("already on");
+  });
+  it("off: the file without a2a", async () => {
+    let sent: { file: { frontmatter: Record<string, unknown> } } | undefined;
+    route({ "GET /api/agents": AGENTS, "GET /api/agents/hours-bot/steps": { ...STEPS, file: { ...FILE, frontmatter: { ...FILE.frontmatter, a2a: true } } } });
+    routes["PUT /api/agents/hours-bot/steps"] = (b) => { sent = b as typeof sent; return { json: { path: "agents/hours-bot.md", mtime: "now", diagnostics: [] } }; };
+    const t = await run(["agent", "hours-bot", "a2a", "off"], ["GET /api/agents", "GET /api/agents/hours-bot/steps", "PUT /api/agents/hours-bot/steps"]);
+    expect(sent?.file.frontmatter).toEqual(FILE.frontmatter);
+    expect(t.stdout).toContain("A2A is off for hours-bot.");
+  });
+  it("card: the card, its endpoint and skill; --json is the card; off says how to turn it on; a bad word is usage", async () => {
+    route({ "GET /api/agents": AGENTS, "GET /api/agents/hours-bot/agent-card.json": CARD });
+    const t = await run(["agent", "hours-bot", "a2a", "card"], ["GET /api/agents", "GET /api/agents/hours-bot/agent-card.json"]);
+    for (const s of ["hours-bot", "vabc123def456", "https://agentkube.app/console/api/agents/hours-bot/agent-card.json", "https://agentkube.app/console/api/agents/hours-bot/a2a", "JSONRPC 1.0", "(support, ask)"]) expect(t.stdout).toContain(s);
+    expect(await runJson(["agent", "hours-bot", "a2a", "card"])).toEqual(CARD);
+    delete routes["GET /api/agents/hours-bot/agent-card.json"];
+    signIn();
+    const o = io();
+    expect(await main(["agent", "hours-bot", "a2a", "card"], o)).toBe(1);
+    expect(o.stderr).toContain("aka agent hours-bot a2a on");
+    for (const argv of [["agent", "hours-bot", "a2a"], ["agent", "hours-bot", "a2a", "maybe"], ["agent", "hours-bot", "a2a", "on", "x"]]) expect(await main(argv, io()), argv.join(" ")).toBe(2);
+  });
+});

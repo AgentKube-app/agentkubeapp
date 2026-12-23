@@ -59,6 +59,7 @@ Ask for their email, then book the first free slot.
 | `knowledge` | | Source ids from `knowledge.yaml` |
 | `runtime` | | `agentkubeapp` or `claude`: what runs the agent's steps (absent: the organization's default) |
 | `access` | | Who may talk to the agent, everywhere (widget, hosted chat page, API sessions, members' own conversations, channels, approvals in a conversation). `public` (absent: `public`): anyone. `signed-in`: anyone authenticated (a widget token, an SSO or AgentKube.app sign-in, a verified channel identity). `members`: members of the organization (`private`, the earlier word, is the same). `{ teams: [hr, finance] }`: only people in those teams of `teams.yaml` (a team may take its members from a directory group, `members_from`). An API key is the organization's integration and passes every level. A channel user passes a level other than `public` only with a verified identity (Microsoft Teams on a single-tenant bot); Slack, WhatsApp, SMS and email are refused. An unknown word is a warning (the default applies); a teams form that names no team is an error (the agent does not run) |
+| `a2a` | | `true`: the agent answers the open [A2A (Agent2Agent)](../guides/a2a.md) protocol: its Agent Card at `/api/agents/<name>/agent-card.json` and its JSON-RPC endpoint at `/api/agents/<name>/a2a`, for callers with an API key (scope `api`). Absent or `false`: off, both answer 404. Another value is a warning (off). Turn it on with `aka agent <name> a2a on` |
 | `builder.type` | | The agent type: `intake`, `support`, `scheduler`, `sales`, `custom` or `workflow` ship; an organization may add its own (`aka agent-types`) |
 | `builder.handoff.team` | | A team in `teams.yaml` |
 | `builder.memory` | | `local` or `cloud`: the agent remembers accepted facts (absent: no memory) |
@@ -77,6 +78,9 @@ and rows:
 | `if like "..." -> step N` | Go to a step when the message means this |
 | `if specific "..." -> step N` | Go to a step on an exact answer |
 | `handoff` | Pause for a person in the hand-off team's Inbox |
+| `handoff: <team>` | On arrival, hand the work to that team's Inbox; `if approved -> …` and `if changes -> …` route their decision |
+| `handoff: agent <name> (max N rounds)` | On arrival, another agent reviews the work and approves it or asks for changes (routed by `if approved` / `if changes`, as a person's decision); after N rounds of changes (1–10, default 3) or an unclear reply, `builder.handoff.team` decides in the Inbox. The team sees the review and can decide at any time |
+| `if approved -> …` / `if changes -> …` | Where the reviewer's decision goes (a team's or an agent's) |
 | `knowledge: a, b` | Answer from these sources in this step |
 | `run agents [a, b] together -> step N` | Run other agents in parallel, then continue |
 | `else -> step N` | The fallback |
@@ -100,3 +104,4 @@ The full specification, with run rows, knowledge, memory and hand-off semantics:
 - [Projects and agents](../concepts/projects-and-agents.md)
 - [Files and repository](../concepts/files-and-repository.md)
 - [CLI](cli.md)
+- [A2A (Agent2Agent)](../guides/a2a.md)

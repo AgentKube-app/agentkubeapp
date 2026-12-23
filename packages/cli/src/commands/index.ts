@@ -4,6 +4,7 @@ import { groups, keys, members, roles, whoami } from './account.js';
 import { check, packages, remove, show } from './agent.js';
 import { knowledge as agentKnowledge, steps } from './agent-config.js';
 import { chatSetup } from './agent-chat.js';
+import { a2a } from './agent-a2a.js';
 import { config } from './config.js';
 import { policy } from './policy.js';
 import { files } from './files.js';
@@ -46,7 +47,7 @@ Object.assign(TOP, { alm, audit } satisfies Record<string, Run>);
 // your GitHub account linked to your AgentKube account (identity only)
 Object.assign(TOP, { github } satisfies Record<string, Run>);
 /** `aka agent <name> <word>`. */
-const AGENT: Record<string, Run> = { show, delete: remove, memory, check, packages, steps, knowledge: agentKnowledge, schedules, 'chat-setup': chatSetup };
+const AGENT: Record<string, Run> = { show, delete: remove, memory, check, packages, steps, knowledge: agentKnowledge, schedules, 'chat-setup': chatSetup, a2a };
 
 /** `aka project <name> set|team|repo|connect|disconnect`: run here (so wherever the area commands run, the MCP door too);
  *  `aka project <name>` alone and its requirements stay in main(). */

@@ -33,10 +33,12 @@ export const toolsView = (c: Client) => allProjects(c, (t) => R.tools<{ tools?: 
 export const testTool = (c: Client, name: string, args: Record<string, unknown> = {}) => R.testTool<ToolTest>(c, name, args);
 /** New tool's form as the console sends it (the server cleans it and builds TOOL.md). */
 export interface ToolForm {
-  name: string; description: string; kind: 'http' | 'sql' | 'command';
+  name: string; description: string; kind: 'http' | 'sql' | 'command' | 'a2a';
   args: Array<{ name: string; type: 'string' | 'number' | 'boolean'; description: string; required: boolean }>;
   http?: { method: string; url: string; headers: Record<string, string>; body: string; pick: string };
   sql?: string; command?: string; connection?: string; notes: string;
+  /** kind a2a: the remote agent's Agent Card, the key as a secret name (${NAME}), the timeout in seconds. */
+  a2a?: { card: string; key?: string; timeout?: number };
 }
 /** POST /api/tools: New tool's Save (an existing tool of that name is replaced, as the console's Save does). */
 export const saveTool = (c: Client, form: ToolForm) => R.saveTool<{ ok: boolean; path: string; content: string; diagnostics?: Array<{ level: string; message: string }>; message: string }>(c, form);

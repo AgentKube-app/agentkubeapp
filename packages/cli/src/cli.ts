@@ -8,6 +8,8 @@ import nodePath from 'node:path';
 import {
   AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, callbackListenOf, builderSessionKey, channelVendor, clearToken, configDir, healthView, inboxList, servicesReport, SERVICE_STATE_LABEL, servicesNeedingAttention, inboxApprovalWaitText, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig, words,
   type BuilderBlock, type BuilderSessionInfo, type PendingApproval, type StreamEvent,
+  // building in your chat (`--in-chat`, `--session`)
+  AI_APP_CALLER, type NextItem,
   // the words file (words.ts) under another name: `words` here is the command's words
   words as wordText,
   // step 3B: the builder's New conversation (`edit --new`, `/new`) keeps the last chat on the runtime first
@@ -155,9 +157,16 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   scopes?: string;
   /** Run in the chat: `aka conversation <id> knowledge "<query>" --top <n>` (how many passages, 1 to 20). */
   top?: string;
+  /** Run in the chat, a team: `aka agent <name> chat-setup --parent <id>` (a chat linked to that conversation); `aka
+   *  conversation <id> turn --from <linked id> [--failed] [--decision approved|changes --by-agent <reviewer> --note …]`
+   *  (a linked chat's result, or its reviewer's decision). */
+  parent?: string; failed?: boolean; decision?: string; 'by-agent'?: string; from?: string;
   /** The MCP door only, never typed (not in VALUE_FLAGS or BOOL_FLAGS, so parseArgs refuses it): `aka deploy` answers the
    *  rendered files' contents in its JSON and writes nothing. */
-  'files-inline'?: boolean }
+  'files-inline'?: boolean;
+  /** Building in your chat: `aka agent new <name> --in-chat` (the build guide and a session), `aka agent <name> edit --session
+   *  <id> --propose <file…>` (send the files; --yes applies them). */
+  'in-chat'?: boolean; session?: string; propose?: string }
 const VALUE_FLAGS = new Set(['sso', 'provider', 'tenant', 'issuer', 'client-id', 'client-secret-file', 'domains', 'require', 'join', 'default-role', 'groups-claim', 'team', 'base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
   'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'expires', 'ttl', 'audience', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve', 'readme', 'readme-file',
   'events', 'endpoint', 'state', 'event', 'limit', 'app-id', 'hosted-page', 'note', 'approval', 'environments', 'agents', 'region', 'secret-ref', 'members-from']);
@@ -169,7 +178,11 @@ VALUE_FLAGS.add('member');
 VALUE_FLAGS.add('scopes');
 // `aka conversation <id> knowledge "<query>" --top <n>`
 VALUE_FLAGS.add('top');
-const BOOL_FLAGS = new Set(['example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats', 'accept-responsibility']);
+// building in your chat: `aka agent <name> edit --session <id> --propose <file…>`
+VALUE_FLAGS.add('session'); VALUE_FLAGS.add('propose');
+// run in the chat, a team: `chat-setup --parent <id>`; `turn --from <id> --decision … --by-agent <name>`
+for (const f of ['parent', 'decision', 'by-agent']) VALUE_FLAGS.add(f);
+const BOOL_FLAGS = new Set(['failed', 'example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats', 'accept-responsibility', 'in-chat']);
 /** Skills import: after `skills import` or `tools import`, `--version` takes the version picked (a tag, branch or commit). */
 const takesVersion = (words: string[]) => (words[0] === 'skills' || words[0] === 'tools') && words[1] === 'import';
 
@@ -791,6 +804,74 @@ async function keepBuilderChat(api: AgentKubeApp, id: string, ui: Ui, io: Io): P
   if (r?.path) io.out(`  ${ui.grey(wordText('builder.archived', 'cli', { path: r.path }))}\n`);
 }
 
+/** The next list as the CLI prints it: Ready, or what is still to build, one line each. */
+function nextLines(ui: Ui, next: NextItem[] | undefined, text?: string): string {
+  if (!next) return '';
+  if (!next.length) return `  ${ui.ok(text || wordText('buildInChat.ready', 'cli'))}\n`;
+  return `  ${ui.needs(wordText('buildInChat.nextHeading', 'cli'))}\n${next.map((i) => `    - ${i.text}\n`).join('')}`;
+}
+
+/** Building in your chat: `aka agent new <name> --in-chat` prints the build guide and the session; `aka agent <name> edit
+ *  --session <id> --propose <file…>` sends the files (their paths in the repository are their paths here) and prints what
+ *  was taken, what was refused and what is still to build; --yes then applies them (nothing is written while something is
+ *  still to build). The same routes and fields as the MCP door's new_agent, builder_message and apply_build_proposal. */
+async function buildInChat(api: AgentKubeApp, name: string, description: string, flags: Flags, ui: Ui, io: Io, cmd: 'build' | 'build agent'): Promise<number> {
+  const usage = `Usage: ${command(cmd)!.usage}`;
+  if (!flags.session) {
+    // as the MCP door's new_agent: a new agent's name must be free
+    if (cmd === 'build agent' && (await api.agents()).some((a) => a.name === name)) throw new UsageError(`An agent called "${name}" exists already. Change it: aka agent ${name} edit --in-chat`);
+    const made = await api.createBuilderSession(name, { caller: AI_APP_CALLER });
+    let next = made.next; let text = made.text;
+    if (description) await api.builderSend(made.id, description, (ev) => {
+      const b = ev.type === 'block' ? ev.block as { type?: string; items?: NextItem[]; text?: string } : null;
+      if (b?.type === 'next') { next = b.items; text = b.text; }
+    });
+    if (flags.json) { io.out(jsonText({ id: made.id, guide: made.guide ?? '', next: next ?? [] }, io)); return 0; }
+    io.out(`${made.guide ?? ''}\n\n${ui.white(wordText('buildInChat.session', 'cli', { id: made.id }))}\n${nextLines(ui, next, text)}`);
+    io.out(`  ${ui.grey(`Send files: aka agent ${name} edit --session ${made.id} --propose <file…>`)}\n`);
+    return 0;
+  }
+  const session = flags.session;
+  const cwd = io.cwd ?? process.cwd();
+  const paths = flags.propose ? [flags.propose, ...description.split(/\s+/)].flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean) : [];
+  const text = flags.propose ? '' : description;
+  if (!paths.length && !text && !flags.yes) throw new UsageError(usage);
+  const files = paths.map((p) => {
+    const rel = nodePath.relative(cwd, nodePath.resolve(cwd, p)).split(nodePath.sep).join('/');
+    if (!rel || rel.startsWith('..') || nodePath.isAbsolute(rel)) throw new UsageError(`${p}: ${wordText('buildInChat.problem.notRelative', 'cli')}`);
+    return { path: rel, content: readFileSync(nodePath.resolve(cwd, p), 'utf8').replace(/\r\n/g, '\n') };
+  });
+  const out: { taken: string[]; refused: string[]; next?: NextItem[]; text?: string; applied?: unknown } = { taken: [], refused: [] };
+  if (files.length || text) {
+    await api.builderSend(session, text, (ev) => {
+      if (ev.type === 'error' && typeof ev.message === 'string') out.refused.push(ev.message);
+      if (ev.type !== 'block' || !ev.block || typeof ev.block !== 'object') return;
+      const b = ev.block as { type?: string; path?: string; text?: string; tone?: string; items?: NextItem[] };
+      if ((b.type === 'source' || b.type === 'diff') && b.path) out.taken.push(b.path);
+      else if (b.type === 'notice' && b.tone === 'warn' && b.text) out.refused.push(b.text);
+      else if (b.type === 'next') { out.next = b.items ?? []; out.text = b.text; }
+    }, undefined, files.length ? { files } : {});
+  }
+  if (flags.yes) {
+    const s = await api.builderSession(session);
+    const blocks = (s.pending ?? []).map((p): BuilderBlock => (p.type === 'diff' ? { type: 'diff', path: p.path, diff: p.diff, applies: true } : { type: 'source', path: p.path, content: p.content }));
+    if (blocks.length) {
+      const r = await api.applyProposals(session, blocks);
+      out.applied = r;
+      if (r.next) { out.next = r.next; out.text = r.text; }
+    }
+  }
+  if (flags.json) { io.out(jsonText(out, io)); return 0; }
+  if (out.taken.length) io.out(`  ${ui.ok(wordText('buildInChat.taken', 'cli', { paths: out.taken.join(', ') }))}\n`);
+  for (const r of out.refused) io.out(`  ${ui.fail(r)}\n`);
+  const applied = out.applied as { created?: string[]; applied?: string[]; next?: NextItem[]; notices?: Array<{ text: string }> } | undefined;
+  if (applied?.next?.length) for (const n of applied.notices ?? []) io.out(`  ${ui.fail(n.text)}\n`);
+  if (applied?.created?.length) io.out(`  ${ui.ok(`Created ${applied.created.join(', ')}`)}\n`);
+  if (applied?.applied?.length) io.out(`  ${ui.ok(`Applied ${applied.applied.join(', ')}`)}\n`);
+  io.out(nextLines(ui, out.next, out.text));
+  return out.refused.length ? 1 : 0;
+}
+
 async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, description: string, flags: Flags, ui: Ui, io: Io, needSignIn: () => void, cmd: 'build' | 'build agent' = 'build'): Promise<number> {
   needSignIn();
   const name = (nameArg ?? (await io.ask(`  ${ui.needs('Agent name:')} `)) ?? '').trim();
@@ -798,6 +879,10 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
   // one grammar: `aka agent <name> <verb>` must never read a name as a verb, so those words can't name an agent
   if (RESERVED_AGENT_NAMES.has(name.toLowerCase())) throw new UsageError(`"${name}" can't be an agent's name: it is a word of the commands (${[...RESERVED_AGENT_NAMES].join(', ')}).`);
   const api = sdk();
+  // Building in your chat: `--in-chat` starts a conversation an AI app (or a script) builds with its own model; `--session
+  // <id>` sends it files (`--propose`) and, with --yes, applies them. AgentKube.app's builder is not used, so its agents
+  // need not be installed.
+  if (flags['in-chat'] || flags.session) return buildInChat(api, name, description, flags, ui, io, cmd);
   // §22: a runtime without its builder agents can't build; say so and exit 1, before a builder session starts.
   const health = await api.health().catch(() => undefined);
   if (health?.builder === false) {

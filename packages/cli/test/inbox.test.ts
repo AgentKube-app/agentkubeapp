@@ -117,6 +117,26 @@ describe('aka inbox (capability 14)', () => {
     expect(o).toContain(`Handed back to faq by A Person · ${at}`);
     expect(o).toContain('Private note to faq: Check the ID.');
     expect(o.indexOf('first')).toBeLessThan(o.indexOf('Handed back to faq by'));
+    // an agent reviewer's decision reads "by agent <name>", its rounds on the thread (the server's words)
+    routes['GET /api/inbox/i3'] = () => ({ json: {
+      item: { ...ITEM, id: 'i3', status: 'returned', state: 'done', type: 'approval', read: true, decision: 'approved', decidedBy: { agent: 'checker' },
+        packet: { review: { agent: 'checker', maxRounds: 3, rounds: [{ round: 1, decision: 'changes', note: 'Use the new logo', at: '2026-11-30T10:01:00.000Z' }, { round: 2, decision: 'approved', at: '2026-11-30T10:03:00.000Z' }] } } },
+      session: { id: 's1', status: 'active', step: 3 },
+      thread: [
+        { kind: 'line', text: 'agent checker asked for changes (round 1 of 3): Use the new logo', ts: '2026-11-30T10:01:00.000Z' },
+        { kind: 'line', text: 'faq handed this to agent checker for review (round 2 of 3); Support can step in at any time', ts: '2026-11-30T10:02:00.000Z' },
+        { kind: 'line', text: 'agent checker approved (round 2 of 3)', ts: '2026-11-30T10:03:00.000Z' },
+      ],
+      files: [],
+      outcome: { text: 'Approved by agent checker', at: '2026-11-30T10:03:00.000Z' },
+    } });
+    const t3 = io();
+    expect(await main(['inbox', 'i3'], t3)).toBe(0);
+    expect(t3.stdout).toContain('Approved by agent checker');
+    expect(t3.stdout).toContain('agent checker asked for changes (round 1 of 3): Use the new logo');
+    const j = io();
+    expect(await main(['inbox', 'i3', '--json'], j)).toBe(0);
+    expect(JSON.parse(j.stdout).item.decidedBy).toEqual({ agent: 'checker' });
     // an open item has no outcome line
     routes['GET /api/inbox/i2'] = () => ({ json: { item: { ...ITEM, id: 'i2', read: true }, session: null, thread: null, files: [] } });
     const t2 = io();
