@@ -13,10 +13,18 @@ export interface InboxItemInfo {
   status: 'waiting' | 'picked' | 'returned' | 'closed'; state?: 'todo' | 'in_progress' | 'done'; type?: 'approval' | 'handoff' | 'schedule';
   tags?: string[]; priority?: 'high' | 'normal'; pickedBy?: string; pickedByName?: string; decisions?: boolean; decision?: 'approved' | 'changes';
   note?: string; customer?: string; createdAt: string; returnedAt?: string; closedAt?: string; read?: boolean;
-  packet?: { step?: number; summary?: string; reason?: string };
+  packet?: { step?: number; summary?: string; reason?: string; review?: InboxReviewInfo };
+  /** decided by an agent reviewer (a `- handoff: agent <name>` step), not a person. */
+  decidedBy?: { agent: string };
   /** S2-08 (step 2-2): the title the console's row shows, the step's name, the captured facts. */
   title?: string; stepName?: string; facts?: Array<{ name: string; value: string }>;
   [k: string]: unknown;
+}
+/** an agent reviewer's review on a hand-off item: the agent, its rounds (each decision `by.agent`), and why a person
+ *  decides now (`escalated`: rounds, unclear, failed, limit, noRule). */
+export interface InboxReviewInfo {
+  agent: string; maxRounds: number; step?: number; escalated?: 'rounds' | 'unclear' | 'failed' | 'limit' | 'noRule';
+  rounds: Array<{ round: number; decision: 'approved' | 'changes' | 'unclear'; note?: string; at: string; by: { agent: string } }>;
 }
 /** The counts the console's Inbox shows: its filter chips and the waiting badge (to do only). */
 export interface InboxCountsInfo { all: number; forme: number; team: number; done: number; waiting: number }

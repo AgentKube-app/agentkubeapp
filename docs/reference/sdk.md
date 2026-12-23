@@ -244,6 +244,35 @@ for (const m of c.transcript ?? []) console.log(`${m.role}: ${m.text ?? ''}`);
 
 `conversations(client, { agent })` lists past conversations. `deleteConversation(client, id)` deletes one.
 
+## Run in your chat (and a team)
+
+Your own model can play an agent: AgentKube.app gives its setup, runs its tools and keeps the conversation, and calls no
+model (nothing is charged to your organization's model credits). `startAgentChat(client, agent)` starts the conversation;
+`saveChatTurn(client, id, role, text)` saves each turn; `runAgentChatTool`, `searchAgentChatKnowledge` and
+`agentChatSetup` run a tool, search knowledge and read the setup again.
+
+A manager agent's setup has `team`: the agents its steps run and the steps an agent reviews. Play each one in a chat
+linked to the manager's with `{ parent }`, then save its result on the manager's conversation with `from`. A reviewer's
+decision goes with `decision` (`by.agent` is the reviewer); after its last round of changes the draft waits in the Inbox
+for a person, and their decision shows in `agentChatSetup(…).pending`. `agentChatLinked(client, id)` lists the linked chats.
+
+```ts
+import { startAgentChat, saveChatTurn, agentChatLinked } from '@agentkubeapp/core';
+
+const manager = await startAgentChat(aka.client, 'post-manager');
+const writer = await startAgentChat(aka.client, 'linkedin-writer', { parent: manager.conversation });
+// … your model plays the writer, saving its turns on writer.conversation …
+await saveChatTurn(aka.client, manager.conversation, 'user', 'Draft: We launched!', { from: writer.conversation });
+
+const reviewer = await startAgentChat(aka.client, 'qa-reviewer', { parent: manager.conversation });
+const r = await saveChatTurn(aka.client, manager.conversation, 'user', 'Review: approved', {
+  from: reviewer.conversation,
+  decision: { decision: 'approved', by: { agent: 'qa-reviewer' } },
+});
+console.log(r.review, r.waiting); // { decision, round, maxRounds, next }, and the Inbox item when a person decides
+console.log(await agentChatLinked(aka.client, manager.conversation));
+```
+
 ## The builder
 
 The builder makes and changes agents from a conversation, as in the console.
@@ -275,6 +304,30 @@ console.log(applied.skipped, applied.held);    // files with errors, agents wait
 
 `builderSession(id)` reads a builder conversation again: its `transcript`, and `pending`, the proposals not applied
 yet. `builderStop(id)` stops the builder's turn.
+
+### Build in your own chat
+
+Your own app or model can build the agent instead of AgentKube.app's builder. No model of your organization is used.
+The routes are the same:
+
+1. `createBuilderSession(agent, { caller: 'ai-app' })` answers with `{ id, guide, next }`. The `guide` holds the file
+   formats, your organization's agent types and how to build a team of agents.
+2. `builderSend(id, text, onEvent, signal, { files, role })` sends files (`{ path, content }` or `{ path, diff }`).
+   The stream gives each file taken (`source` or `diff`), each one refused (`notice`) and a `next` block:
+   `{ items, ready, text }`, the list of what is still to build.
+3. When `ready` is true, `applyProposals(id, blocks)` applies the files. An earlier call writes nothing and answers with
+   `ready: false` and the `next` list.
+
+```ts
+import { AI_APP_CALLER, type NextItem } from '@agentkubeapp/core';
+
+const { id, guide } = await aka.createBuilderSession('marketing', { caller: AI_APP_CALLER });
+let next: NextItem[] = [];
+await aka.builderSend(id, 'A marketing team for LinkedIn posts', (ev) => {
+  const b = ev.type === 'block' ? (ev.block as { type: string; items?: NextItem[] }) : null;
+  if (b?.type === 'next') next = b.items ?? [];
+}, undefined, { files: [{ path: 'agents/marketing.md', content: manager }] });
+```
 
 ## Gallery
 
@@ -719,6 +772,23 @@ try {
 ```
 
 `applyProposals` throws an `ApiError` too when a write stops the batch.
+
+## A2A (Agent2Agent)
+
+An agent whose file says `a2a: true` answers the open A2A protocol ([A2A](../guides/a2a.md)). From the SDK, on the same routes as the console and the CLI:
+
+```ts
+import { a2aCard, agentA2a, setAgentA2a, callA2aTool } from '@agentkubeapp/core';
+
+await setAgentA2a(aka, 'quotes', true);        // a2a: true in agents/quotes.md (Steps › Save); false removes it
+console.log(await agentA2a(aka, 'quotes'));     // true
+const card = await a2aCard(aka, 'quotes');      // the Agent Card (an ApiError 404 while A2A is off)
+console.log(card.supportedInterfaces[0].url);   // the JSON-RPC endpoint partners call with an API key
+
+// call another organization's A2A agent through a tool of kind a2a (tools/partner-quotes/TOOL.md)
+const r = await callA2aTool(aka, 'partner-quotes', 'Quote a 20ft container to Rotterdam');
+if (r.result?.state === 'input-required') await callA2aTool(aka, 'partner-quotes', 'Rotterdam, Maasvlakte', r.result.task);
+```
 
 ## Webhooks
 

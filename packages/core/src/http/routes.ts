@@ -118,6 +118,8 @@ export const agentKnowledge = <T = unknown>(t: Transport, name: string) => t.cal
 export const attachAgentKnowledge = <T = unknown>(t: Transport, name: string, source: string) => t.call<T>('POST', `/api/agents/${enc(name)}/knowledge/attach`, { source });
 export const detachAgentKnowledge = <T = unknown>(t: Transport, name: string, source: string) => t.call<T>('POST', `/api/agents/${enc(name)}/knowledge/detach`, { source });
 export const agentSchedules = <T = unknown>(t: Transport, name: string) => t.call<T>('GET', `/api/agents/${enc(name)}/schedules`);
+/** A2A: the agent's Agent Card (404 while its file does not say `a2a: true`). */
+export const agentCard = <T = unknown>(t: Transport, name: string) => t.call<T>('GET', `/api/agents/${enc(name)}/agent-card.json`);
 /** Pause or resume one schedule. */
 export const setAgentSchedule = <T = unknown>(t: Transport, name: string, id: string, action: 'pause' | 'resume') => t.call<T>('POST', `/api/agents/${enc(name)}/schedules/${enc(id)}/${action}`, {});
 
@@ -147,8 +149,9 @@ export const sessionSettings = <T = unknown>(t: Transport, id: string, patch: un
 export const sessionContext = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `${sessionPath(id)}/context`);
 export const clearSessionContext = <T = unknown>(t: Transport, id: string, what: string) => t.call<T>('POST', `${sessionPath(id)}/context/clear`, { what });
 /** POST /api/sessions/:id/messages answered as JSON, not a stream: with `role`, one turn saved in a conversation run in
- *  the caller's chat (`settings.model: 'caller'`); no model is called. */
-export const sessionMessage = <T = unknown>(t: Transport, id: string, body: { text: string; role: 'user' | 'assistant' }) => t.call<T>('POST', sessionMessagesPath(id), body);
+ *  the caller's chat (`settings.model: 'caller'`); no model is called. `from`: the linked chat the turn is the result of
+ *  (`failed`: it failed); `decision`: that linked reviewer's decision. */
+export const sessionMessage = <T = unknown>(t: Transport, id: string, body: { text: string; role: 'user' | 'assistant'; from?: string; failed?: boolean; decision?: { decision: 'approved' | 'changes'; note?: string; by: { agent: string } } }) => t.call<T>('POST', sessionMessagesPath(id), body);
 // run in the chat: the caller's own model plays the agent; AgentKube.app runs its tools and saves the conversation
 /** POST /api/sessions/:id/tools/:tool: run one of the agent's own tools (202 `waiting` when it needs an approval). */
 export const sessionTool = <T = unknown>(t: Transport, id: string, tool: string, args: Record<string, unknown>) => t.call<T>('POST', `${sessionPath(id)}/tools/${enc(tool)}`, { args });

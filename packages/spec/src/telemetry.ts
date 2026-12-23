@@ -163,6 +163,9 @@ export const TELEMETRY_FEATURES: readonly TelemetryFeature[] = [
   f('agents.schedules', 'agents', 'GET', '/api/agents/:name/schedules'),
   f('agents.pauseSchedule', 'agents', 'POST', '/api/agents/:name/schedules/:id/pause'),
   f('agents.resumeSchedule', 'agents', 'POST', '/api/agents/:name/schedules/:id/resume'),
+  // A2A: an agent's Agent Card (the SDK and `aka agent <name> a2a card`) and its JSON-RPC endpoint (another organization's agent)
+  f('agents.a2aCard', 'agents', 'GET', '/api/agents/:name/agent-card.json'),
+  f('agents.a2a', 'agents', 'POST', '/api/agents/:name/a2a'),
   f('agentTypes.list', 'agents', 'GET', '/api/agent-types'),
   f('agentTypes.get', 'agents', 'GET', '/api/agent-types/:type'),
   // conversations and their files

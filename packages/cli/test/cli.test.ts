@@ -608,6 +608,51 @@ describe('build', () => {
     expect(t3.stderr).toContain('"run" can\'t be an agent\'s name');
   });
 
+  it('built in your chat: aka agent new <name> --in-chat prints the build guide and the session; no builder health, no model', async () => {
+    signIn();
+    routes['GET /api/agents'] = () => ({ json: [{ name: 'support' }] });
+    routes['POST /api/builder/sessions'] = () => ({ status: 201, json: { id: 'c1', caller: 'ai-app', guide: 'How to build agents in this chat …', next: [{ kind: 'agent-file', name: 'marketing', agent: 'marketing', text: 'send agents/marketing.md: the agent this conversation builds has no file yet' }] } });
+    const t = io();
+    expect(await main(['agent', 'new', 'marketing', '--in-chat'], t), t.stderr).toBe(0);
+    expect(calls()).toEqual(['GET /api/agents', 'POST /api/builder/sessions']);
+    expect(seen[1].body).toEqual({ agent: 'marketing', caller: 'ai-app' });
+    expect(t.stdout).toContain('How to build agents in this chat …');
+    expect(t.stdout).toContain('Session: c1');
+    expect(t.stdout).toContain('- send agents/marketing.md: the agent this conversation builds has no file yet');
+    expect(t.stdout).toContain('aka agent marketing edit --session c1 --propose <file…>');
+    const t2 = io();
+    expect(await main(['agent', 'new', 'support', '--in-chat'], t2)).toBe(2);
+    expect(t2.stderr).toContain('An agent called "support" exists already.');
+  });
+
+  it('built in your chat: aka agent <name> edit --session <id> --propose <file…> sends the files and prints the next list; --yes applies (nothing written while something is still to build)', async () => {
+    signIn();
+    const cwd = mkdtempSync(path.join(tmpdir(), 'aka-inchat-'));
+    try {
+      writeFileSync(path.join(cwd, 'marketing.md'), '---\nname: marketing\n---\n');
+      routes['POST /api/builder/sessions/c1/messages'] = () => ({ sse: [
+        { type: 'block', block: { type: 'source', path: 'marketing.md', content: 'x', unsaved: true, diagnostics: [] } },
+        { type: 'block', block: { type: 'notice', tone: 'note', text: 'Still to build:\n- build agent linkedin-writer: step 1 of marketing runs it (run agents [linkedin-writer] in order)' } },
+        { type: 'block', block: { type: 'next', items: [{ kind: 'agent', name: 'linkedin-writer', agent: 'marketing', text: 'build agent linkedin-writer: step 1 of marketing runs it (run agents [linkedin-writer] in order)' }], ready: false, text: 'Still to build:\n- build agent linkedin-writer: step 1 of marketing runs it (run agents [linkedin-writer] in order)' } },
+        { type: 'done' }] });
+      routes['GET /api/builder/sessions/c1'] = () => ({ json: { id: 'c1', caller: 'ai-app', transcript: [], pending: [{ type: 'source', path: 'marketing.md', content: 'x' }] } });
+      routes['POST /api/builder/sessions/c1/apply'] = () => ({ json: { written: [], results: [], agents: [], broken: [], held: [], failed: [], notices: [{ text: 'Not applied: build what next names first, then apply.', tone: 'warn' }], maxAutoRounds: 0, ready: false, next: [{ kind: 'agent', name: 'linkedin-writer', agent: 'marketing', text: 'build agent linkedin-writer: step 1 of marketing runs it' }], text: 'Still to build:' } });
+      const t = Object.assign(io(), { cwd });
+      expect(await main(['agent', 'marketing', 'edit', '--session', 'c1', '--propose', 'marketing.md', '--yes'], t), t.stderr).toBe(0);
+      expect(calls()).toEqual(['POST /api/builder/sessions/c1/messages', 'GET /api/builder/sessions/c1', 'POST /api/builder/sessions/c1/apply']);
+      expect(seen[0].body).toEqual({ text: '', files: [{ path: 'marketing.md', content: '---\nname: marketing\n---\n' }] });
+      expect(t.stdout).toContain('Taken: marketing.md');
+      expect(t.stdout).toContain('Not applied: build what next names first, then apply.');
+      expect(t.stdout).toContain('Still to build:');
+      expect(t.stdout).toContain('- build agent linkedin-writer: step 1 of marketing runs it');
+      // a file outside this folder is refused before anything is sent
+      seen.length = 0;
+      const t2 = Object.assign(io(), { cwd });
+      expect(await main(['agent', 'marketing', 'edit', '--session', 'c1', '--propose', '../x.md'], t2)).toBe(2);
+      expect(seen).toEqual([]);
+    } finally { rmSync(cwd, { recursive: true, force: true }); }
+  });
+
   it('a new name opens a new-agent builder that names the agent; --yes applies without asking; n rejects', async () => {
     signIn();
     routes['GET /api/agents'] = () => ({ json: [] });

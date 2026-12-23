@@ -35,6 +35,8 @@ export function toolSecretNames(t: ToolFile): string[] {
   if (t.kind === 'sql') names.add(t.connection ?? 'DATA_DATABASE_URL');
   if (t.http) { scan(t.http.url); scan(t.http.body); for (const v of Object.values(t.http.headers ?? {})) scan(v); }
   scan(t.command);
+  // an a2a tool's key (${NAME}, the remote agent's key)
+  scan(t.a2a?.key);
   return [...names].sort();
 }
 

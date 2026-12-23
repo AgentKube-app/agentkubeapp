@@ -6,6 +6,7 @@ import { agentSchedules, pauseAgentSchedule } from './api-schedules.js';
 import { indexKnowledgeSource, knowledgeSources } from './api-knowledge.js';
 import { createWidgetToken } from './api-account.js';
 import * as R from './http/routes.js';
+import type { BuildFile, BuilderCaller, NextItem } from '@agentkubeapp/spec';
 
 export interface FileRef { name: string; [k: string]: unknown }
 export interface PendingApproval { id: string; kind: string; step: number; items: Array<{ skill: string; args: Record<string, string>; packages?: string[] }>; text?: string;
@@ -43,6 +44,8 @@ export interface BuilderSessionInfo {
   id: string;
   focus?: string;
   status?: string;
+  /** Built in your chat ('ai-app'). */
+  caller?: BuilderCaller;
   transcript: Array<{ role: string; text: string; ts?: string }>;
   /** The proposals not applied yet (an engine without them answers none). */
   pending?: Array<{ type: 'source'; path: string; content: string } | { type: 'diff'; path: string; diff: string; add?: number; del?: number }>;
@@ -61,6 +64,8 @@ interface AppliedAnswer {
   followUp?: string;
   carryOn?: string;
   maxAutoRounds: number;
+  /** Building in your chat: nothing applied while something is still to build (`ready` false, the list in `next`). */
+  ready?: boolean; next?: NextItem[]; text?: string;
 }
 /** What `applyProposals` gives the CLI: the files written, the ones with errors (`skipped`, with the reason), the agents
  *  waiting for a tool or skill, what Apply all could not apply, the notices, and the builder's follow-up texts. */
@@ -78,7 +83,13 @@ export interface AppliedProposals {
   followUp?: string;
   carryOn?: string;
   maxAutoRounds: number;
+  /** Building in your chat: Apply wrote nothing because `next` names what is still to build (`text` says it). */
+  ready?: boolean; next?: NextItem[]; text?: string;
 }
+
+/** POST /api/builder/sessions: the session; built in your chat (`caller: 'ai-app'`), with the build guide and what is still
+ *  to build. */
+export interface BuilderSessionCreated { id: string; caller?: BuilderCaller; guide?: string; next?: NextItem[]; text?: string }
 
 export class AgentKubeApp {
   readonly client: Client;
@@ -160,10 +171,13 @@ export class AgentKubeApp {
 
   // ---- builder (5) ----
   /** 2-1b: `surface: 'cli'` tells the builder it speaks to the CLI (aka commands, never the console's tabs and clicks). */
-  createBuilderSession(agent?: string, opts: { surface?: 'cli' } = {}) { return R.createBuilderSession<{ id: string }>(this.c, { ...(agent ? { agent } : {}), ...(opts.surface ? { surface: opts.surface } : {}) }); }
+  createBuilderSession(agent?: string, opts: { surface?: 'cli'; caller?: BuilderCaller } = {}) { return R.createBuilderSession<BuilderSessionCreated>(this.c, { ...(agent ? { agent } : {}), ...(opts.surface ? { surface: opts.surface } : {}), ...(opts.caller ? { caller: opts.caller } : {}) }); }
   /** 2-1b (C10): a builder conversation again: its transcript, and the proposals not applied yet (`pending`). */
   builderSession(id: string) { return R.builderSession<BuilderSessionInfo>(this.c, id); }
-  builderSend(id: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) { return this.c.stream('POST', R.builderMessagesPath(id), { text }, onEvent, signal); }
+  /** Building in your chat (a session made with `caller: 'ai-app'`): `files` are the AI app's files ({ path, content } or
+   *  { path, diff }), `role` whose words `text` is (default the person's); the stream carries each file taken (block source or
+   *  diff), each refused (block notice) and what is still to build (block next). */
+  builderSend(id: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, o: { files?: BuildFile[]; role?: 'user' | 'assistant' } = {}) { return this.c.stream('POST', R.builderMessagesPath(id), { text, ...(o.role ? { role: o.role } : {}), ...(o.files ? { files: o.files } : {}) }, onEvent, signal); }
   builderStop(id: string) { return R.stopBuilderSession<{ ok: boolean; wasRunning: boolean }>(this.c, id); }
   builderReject(id: string, body: { blockType: string; path?: string; reason?: string }) { return R.rejectProposal<{ ok: boolean }>(this.c, id, body); }
   /** Capability 10: apply what the builder proposed, as the console's Apply all, through the server's Proposals interface
@@ -199,6 +213,7 @@ export class AgentKubeApp {
       ...(r.followUp ? { followUp: r.followUp } : {}),
       ...(r.carryOn ? { carryOn: r.carryOn } : {}),
       maxAutoRounds: r.maxAutoRounds,
+      ...(r.next ? { ready: r.ready ?? !r.next.length, next: r.next, ...(r.text ? { text: r.text } : {}) } : {}),
     };
   }
 

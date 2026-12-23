@@ -1,5 +1,5 @@
 // Bundles the connector into one minified ESM file (bundle/connector.mjs): no source map, no legal comments, no notes.
-// Only the connector's own source, the five files of @agentkubeapp/tools (imported through its package exports), the spec's frontmatter parser and
+// Only the connector's own source, the six files of @agentkubeapp/tools (imported through its package exports), the spec's frontmatter parser and
 // the libraries they use may go in; anything else fails the build.
 import { build } from 'esbuild';
 import { promises as fs } from 'node:fs';
@@ -15,9 +15,10 @@ export const OUTFILE = path.join(PKG, 'bundle', 'connector.mjs');
 /** Every input of the bundle must be one of these (paths relative to the repository root). */
 const ALLOWED = [
   /^packages\/connector\/src\/[a-z-]+\.ts$/,
-  /^packages\/tools\/src\/(run|toolfile|html|error-text)\.ts$/,
+  // a2a: a tool of kind a2a (another organization's A2A agent) runs on the gateway like an http tool
+  /^packages\/tools\/src\/(run|toolfile|html|error-text|a2a)\.ts$/,
   /^packages\/tools\/src\/demo\/data\.ts$/,
-  /^packages\/spec\/src\/[a-z-]+\.ts$/,
+  /^packages\/spec\/src\/[a-z0-9-]+\.ts$/,
   /^(\.\.\/)?node_modules\/(pg|pg-[a-z0-9-]+|pgpass|postgres-[a-z-]+|split2|xtend|yaml)\//,
   /^<define:__AKC_DEMO_TOOLS__>$/,
 ];

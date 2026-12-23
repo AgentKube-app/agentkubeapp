@@ -41,6 +41,7 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
   environments, Start deploy, your linked GitHub account
 - [Go live](guides/go-live.md): the site widget and the hosted chat page
 - [Deploy](guides/deploy.md): Docker, Podman, Cloud Run, App Service
+- [A2A (Agent2Agent)](guides/a2a.md): let other organizations' agents talk to yours over the open A2A protocol, and call theirs from a step
 - [Webhooks](guides/webhooks.md): signed events to your systems (conversation waiting, decided, resolved, file ready)
 - [Keys and secrets](guides/keys-and-secrets.md): model keys, tool secrets, runtime secrets
 - [Cloudflare Workers](guides/cloudflare-workers.md): the SDK's edge entry (`@agentkubeapp/core/fetch`) in a Worker

@@ -22,11 +22,13 @@ describe('a tool refused for a scope', () => {
 });
 
 describe('the door\'s server instructions', () => {
-  it('steer to the builder, run_agent\'s credits, start_agent_chat, the Inbox and check_agent after building', () => {
+  it('steer to building in this chat (AgentKube.app\'s builder on request), run_agent\'s credits, start_agent_chat, the Inbox and check_agent after building', () => {
     const s = mcpServerInstructions();
-    expect(s).toContain('use the builder: new_agent or edit_agent, builder_message');
+    expect(s).toContain('Build agents here with your own model: new_agent or edit_agent gives the guide, builder_message sends files');
     expect(s).toContain('then show_build_proposal and apply_build_proposal');
-    expect(s).toContain('creates the steps, skills and tools');
+    expect(s).toContain('AgentKube.app\'s builder on request: builder "agentkube" (in the plan)');
+    expect(s).toContain('needs no model of your organization');
+    expect(s).toContain('runs on AgentKube.app\'s own key on agentkube.app and creates the steps, skills and tools');
     expect(s).toContain('save_agent_file, save_skill and save_tool: small edits to existing files only');
     expect(s).toContain("run_agent uses your organization's model credits; start_agent_chat does not");
     expect(s).toContain('run check_agent');
@@ -37,7 +39,7 @@ describe('the door\'s server instructions', () => {
     const s = mcpServerInstructions();
     const head = s.slice(0, 512);
     const whole = head.slice(0, head.lastIndexOf('\n'));
-    for (const k of ['new_agent', 'apply_build_proposal', 'small edits', 'model credits', 'start_agent_chat', 'Inbox', 'check_approvals']) expect(whole, k).toContain(k);
+    for (const k of ['new_agent', 'your own model', 'builder_message', 'agentkube', 'apply_build_proposal', 'small edits', 'model credits', 'start_agent_chat', 'Inbox', 'check_approvals']) expect(whole, k).toContain(k);
   });
 });
 
@@ -64,6 +66,14 @@ Hand it to finance.
 - if approved -> do pay_out, resolve
 - else -> resolve
 `);
-    expect(agentUses(agent!)).toEqual({ skills: ['tone'], tools: ['lookup_order', 'refund_order', 'crm.log_call', 'pay_out'], knowledge: ['faq', 'returns'] });
+    expect(agentUses(agent!)).toEqual({ skills: ['tone'], tools: ['lookup_order', 'refund_order', 'crm.log_call', 'pay_out'], knowledge: ['faq', 'returns'], agents: [] });
+  });
+  it('agents: the agents its run rows start, each once', () => {
+    const { agent } = parseAgent('---\nname: manager\ndescription: Runs the team\n---\n\n# Step 1: Write\nWrite it.\n- run agents [linkedin-writer, qa-reviewer] in order -> step 2\n- else -> step 2\n\n# Step 2: Check\nCheck it.\n- run agent qa-reviewer for each drafts (max 3) together -> step 3\n- else -> step 3\n\n# Step 3: Done\nDone.\n- else -> resolve\n');
+    expect(agentUses(agent!).agents).toEqual(['linkedin-writer', 'qa-reviewer']);
+  });
+  it('agents: run-row agents and handoff reviewers together, each once', () => {
+    const { agent } = parseAgent('---\nname: manager\ndescription: Runs the team\n---\n\n# Step 1: Write\nWrite it.\n- run agents [linkedin-writer] in order -> step 2\n- else -> step 2\n\n# Step 2: Check\nCheck the draft.\n- handoff: agent qa-reviewer (max 2 rounds)\n- if approved -> resolve\n- if changes -> step 1\n- else -> resolve\n');
+    expect(agentUses(agent!).agents).toEqual(['linkedin-writer', 'qa-reviewer']);
   });
 });

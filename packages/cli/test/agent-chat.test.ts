@@ -101,3 +101,63 @@ describe('run in the chat from the CLI', () => {
     expect(seen).toEqual([]);
   });
 });
+
+describe('a team run in the chat from the CLI (the same routes as the SDK and the MCP tools)', () => {
+  const TEAM = { runs: [{ step: 1, stepName: 'Write', agents: ['linkedin-writer'], order: 'in-order', then: 2, onFailure: 'continue' }], reviews: [{ step: 2, stepName: 'Review', agent: 'qa-reviewer', maxRounds: 2 }] };
+
+  it('chat-setup --parent starts a linked chat; the manager\'s setup prints its team and linked chats', async () => {
+    routes['POST /api/sessions'] = (b) => ((b as { parent?: string }).parent
+      ? { status: 201, json: { id: 'w1', conversation: 'w1', ...SITE, agent: 'linkedin-writer', parent: { conversation: 'm1', agent: 'post-manager' } } }
+      : { status: 201, json: { id: 'm1', conversation: 'm1', ...SITE, agent: 'post-manager', team: TEAM } });
+    routes['GET /api/sessions/m1/context'] = () => ({ json: { ...SITE, agent: 'post-manager', team: TEAM, linked: [{ conversation: 'w1', agent: 'linkedin-writer', status: 'done' }, { conversation: 'r1', agent: 'qa-reviewer', status: 'done', decision: { decision: 'changes', note: 'Shorter', by: { agent: 'qa-reviewer' } } }] } });
+    let t = io();
+    expect(await main(['agent', 'post-manager', 'chat-setup'], t)).toBe(0);
+    expect(t.stdout).toContain('step 1: linkedin-writer in order -> step 2');
+    expect(t.stdout).toContain('step 2: reviewed by agent qa-reviewer (max 2 rounds)');
+    t = io();
+    expect(await main(['agent', 'linkedin-writer', 'chat-setup', '--parent', 'm1'], t)).toBe(0);
+    expect(t.stdout).toContain('Conversation w1 started, linked to m1');
+    t = io();
+    expect(await main(['conversation', 'm1', 'setup'], t)).toBe(0);
+    expect(t.stdout).toContain('Linked chats');
+    expect(t.stdout).toContain('r1 qa-reviewer (changes: Shorter)');
+    const j = io();
+    expect(await main(['agent', 'linkedin-writer', 'chat-setup', '--parent', 'm1', '--json'], j)).toBe(0);
+    expect(JSON.parse(j.stdout)).toMatchObject({ conversation: 'w1', parent: { conversation: 'm1', agent: 'post-manager' } });
+    expect(seen.filter((s) => s.method === 'POST').map((s) => s.body)).toEqual([
+      { agent: 'post-manager', settings: { model: 'caller' } }, { agent: 'linkedin-writer', settings: { model: 'caller' }, parent: 'm1' }, { agent: 'linkedin-writer', settings: { model: 'caller' }, parent: 'm1' },
+    ]);
+  });
+
+  it('turn --from: a linked chat\'s result; --decision --by-agent --note: its reviewer\'s decision; the parked answer says a person decides', async () => {
+    let parked = false;
+    routes['POST /api/sessions/m1/messages'] = (b) => ((b as { decision?: unknown }).decision
+      ? (parked ? { status: 202, json: { ok: true, review: { decision: 'changes', round: 2, maxRounds: 2, next: 'person' }, waiting: { action: 'a1', inboxItem: 'i1', title: 'Review of step 2: qa-reviewer asked for changes 2 times' } } }
+        : { status: 201, json: { ok: true, review: { decision: 'changes', round: 1, maxRounds: 2, next: 'redo' } } })
+      : { status: 201, json: { ok: true } });
+    let t = io();
+    expect(await main(['conversation', 'm1', 'turn', '--role', 'user', '--from', 'w1', 'Draft 1'], t)).toBe(0);
+    expect(t.stdout).toContain('Turn saved.');
+    t = io();
+    expect(await main(['conversation', 'm1', 'turn', '--role', 'user', '--from', 'r1', '--decision', 'changes', '--by-agent', 'qa-reviewer', '--note', 'Shorter', 'Review: changes'], t)).toBe(0);
+    expect(t.stdout).toContain('Review by qa-reviewer saved: changes (round 1 of 2).');
+    parked = true; t = io();
+    expect(await main(['conversation', 'm1', 'turn', '--role', 'user', '--from', 'r2', '--decision', 'changes', '--by-agent', 'qa-reviewer', 'Review: changes'], t)).toBe(0);
+    expect(t.stdout).toContain('Waiting for a person in the Inbox: Review of step 2');
+    expect(await main(['conversation', 'm1', 'turn', '--role', 'user', '--from', 'w2', '--failed', 'timed out'], io())).toBe(0);
+    expect(seen.map((s) => s.body)).toEqual([
+      { text: 'Draft 1', role: 'user', from: 'w1' },
+      { text: 'Review: changes', role: 'user', from: 'r1', decision: { decision: 'changes', note: 'Shorter', by: { agent: 'qa-reviewer' } } },
+      { text: 'Review: changes', role: 'user', from: 'r2', decision: { decision: 'changes', by: { agent: 'qa-reviewer' } } },
+      { text: 'timed out', role: 'user', from: 'w2', failed: true },
+    ]);
+  });
+
+  it('a decision without --from or --by-agent, a bad decision, or --note alone: a usage error, nothing sent', async () => {
+    for (const extra of [['--decision', 'approved', '--by-agent', 'qa-reviewer'], ['--from', 'r1', '--decision', 'approved'], ['--from', 'r1', '--decision', 'maybe', '--by-agent', 'qa-reviewer'], ['--from', 'r1', '--note', 'x'], ['--failed']]) {
+      expect(await main(['conversation', 'm1', 'turn', '--role', 'user', ...extra, 'x'], io()), extra.join(' ')).toBe(2);
+    }
+    expect(await main(['agent', 'linkedin-writer', 'chat-setup', '--parent', ''], io())).toBe(2);
+    expect(seen).toEqual([]);
+  });
+});

@@ -6,7 +6,7 @@ import type { KeyObject } from 'node:crypto';
 import { setRequestSigner } from './client.js';
 import { signCliRequest as signWithKey } from './sign.js';
 setRequestSigner((o) => signWithKey({ ...o, privateKey: o.privateKey as KeyObject }));
-export { AgentKubeApp, type AppliedProposals, type BuilderBlock, type BuilderSessionInfo, type FileRef, type PendingApproval, type RunOptions, type TurnResult } from './api.js';
+export { AgentKubeApp, type AppliedProposals, type BuilderBlock, type BuilderSessionCreated, type BuilderSessionInfo, type FileRef, type PendingApproval, type RunOptions, type TurnResult } from './api.js';
 export { browserSignIn, listenForCallback, newState, sameState, signinUrl, deviceLabel, callbackListenOf, callbackPortInUse, CALLBACK_PORT_ENV, CALLBACK_HOST_ENV, SIGNED_IN_PAGE, SIGNIN_TIMEOUT_MS, TIMEOUT_MESSAGE, type Callback, type CallbackListen, type TokenGrant } from './auth.js';
 export { DEFAULT_BASE, builderSessionKey, clearToken, configDir, configSessionStore, keyFile, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig, writeConfig, type CliConfig } from './config.js';
 export { CLI_HEADERS, MAX_CLOCK_SKEW_MS, checkCliRequest, newCliKey, privateKeyFromPem, publicKeyFromRaw, rawPublicKey, requestText, signCliRequest, signText, verifyText } from './sign.js';
@@ -75,6 +75,8 @@ export { agentDetail, deleteAgent, agentPackages, removeAgentPackages, type Agen
 // what an agent's steps use that does not exist (`aka agent <name> check`, the MCP tool check_agent)
 export { checkAgent, type AgentCheck } from './api-agent-check.js';
 export { agentSteps, saveAgentSteps, agentKnowledge, attachAgentKnowledge, detachAgentKnowledge, type AgentStepsView, type StepCard, type AgentConfigWrite, type KnowledgeRow, type AgentKnowledgeView } from './api-agent-config.js';
+// A2A: an agent's Agent Card, A2A on/off in its file (`aka agent <name> a2a on|off|card`), and calling a remote A2A agent through its tool
+export { a2aCard, agentA2a, setAgentA2a, callA2aTool, type A2AToolAnswer } from './api-a2a.js';
 export { conversation, conversations, conversationRows, deleteConversation, type ConversationSummary, type ConversationView, type ConversationRow, type ConversationPerson, type ConversationDerived, type ConversationFilters, type ConversationRowsView } from './api-conversations.js';
 export { conversationFileList, conversationZip, deleteUnsavedFiles, saveConversationFile, viewConversationFile, type ConversationFileEntry, type DeleteUnsavedView, type ViewAnswer } from './api-conversation-files.js';
 export { handoffTeams, saveHandoffTeam, removeHandoffTeam, type HandoffTeam, type HandoffTeamInput, type HandoffTeamsView, type HandoffTeamWrite, type TeamsDiagnostic } from './api-teams.js';
@@ -92,14 +94,17 @@ export {
   monitorStats, environmentStats, type AgentStatsInfo, type EnvironmentStatsInfo,
 } from './api-monitor.js';
 export { featureFlags, featureRows, type FeaturesInfo } from './api-features.js';
-export { money } from '@agentkubeapp/spec'; // Monitor's dollars to the cent, one place
+export { money } from '@agentkubeapp/spec';
+// Building in your chat: the AI app's own model builds; the guide and the next list (createBuilderSession({ caller: 'ai-app' }))
+export { AI_APP_CALLER, buildGuide, buildNext, nextText, type BuildFile, type BuildGuideType, type BuilderCaller, type NextItem } from '@agentkubeapp/spec'; // Monitor's dollars to the cent, one place
 export {
   knowledgeJob, knowledgeSources, testKnowledge, uploadKnowledge, addKnowledgeSource, updateKnowledgeSource, removeKnowledgeSource, indexKnowledgeSource, indexAllKnowledge, knowledgeCheck,
   type IndexJob, type KnowledgeSourceInfo, type Passage, type KnowledgeList, type KnowledgeCheckRow,
 } from './api-knowledge.js';
 export {
-  startAgentChat, agentChatSetup, saveChatTurn, runAgentChatTool, searchAgentChatKnowledge,
+  startAgentChat, agentChatSetup, agentChatLinked, saveChatTurn, runAgentChatTool, searchAgentChatKnowledge,
   type AgentChatSetup, type AgentChatStart, type AgentChatTool, type AgentChatToolRun, type AgentChatHit,
+  type AgentChatTeamRun, type AgentChatTeamReview, type AgentChatLinked, type AgentReviewDecision, type AgentChatTurnSaved, type AgentChatTurnOptions,
 } from './api-agent-chats.js';
 export { agentMemory, memoryProposal, memoryOverview, decideMemoryProposals, type MemoryView, type MemoryOverview, type MemoryDecideAll } from './api-memory.js';
 export { agentSchedules, pauseAgentSchedule, type ScheduleAllowed, type ScheduleInfo, type ScheduleRunInfo, type SchedulesView, type SchedulePaused } from './api-schedules.js';

@@ -109,9 +109,9 @@ describe('more tools: command, scope, hint; none passes --yes', () => {
 
 describe('the builder: one step per tool, never applied by itself', () => {
   const turn = sse([{ type: 'message_start' }, { type: 'text', delta: 'Here is the agent.' }, { type: 'block', block: { type: 'question', text: 'Which tone?', options: ['Friendly', 'Formal'] } }, { type: 'block', block: { type: 'source', path: 'agents/triage.md', content: '---\nname: triage\n---\n' } }]);
-  it('new_agent: a new builder conversation (no agent named), the first message names the agent; proposals back, nothing applied', async () => {
+  it('new_agent builder agentkube: AgentKube.app\'s builder as before: a new builder conversation (no agent named), the first message names the agent; proposals back, nothing applied', async () => {
     const site = stubSite({ 'GET /api/agents': { body: [{ name: 'support' }] }, 'POST /api/builder/sessions': { body: { id: 'b1' } }, 'POST /api/builder/sessions/b1/messages': turn });
-    const r = await run('new_agent', { name: 'triage', message: 'Sort incoming tickets' }, site);
+    const r = await run('new_agent', { name: 'triage', message: 'Sort incoming tickets', builder: 'agentkube' }, site);
     expect(r.result.isError, textOf(r)).toBeFalsy();
     const j = r.result.structuredContent as Record<string, unknown>;
     expect(j).toMatchObject({ agent: 'triage', session: 'b1', text: 'Here is the agent.', questions: [{ question: 'Which tone?', options: ['Friendly', 'Formal'] }], proposals: [{ type: 'source', path: 'agents/triage.md' }] });
@@ -120,14 +120,42 @@ describe('the builder: one step per tool, never applied by itself', () => {
     expect(site.calls.find((c) => c.path === '/api/builder/sessions/b1/messages')!.body).toEqual({ text: 'Create a new agent named triage. Sort incoming tickets' });
     expect(site.calls.some((c) => c.path.endsWith('/apply'))).toBe(false);
   });
-  it('edit_agent: the builder on the agent; an agent that is not there is refused, nothing started', async () => {
+  it('edit_agent builder agentkube: the builder on the agent; an agent that is not there is refused, nothing started', async () => {
     const site = stubSite({ 'GET /api/agents': { body: [{ name: 'support' }] }, 'POST /api/builder/sessions': { body: { id: 'b2' } }, 'POST /api/builder/sessions/b2/messages': turn });
-    const r = await run('edit_agent', { name: 'support', message: 'Also answer refunds' }, site);
+    const r = await run('edit_agent', { name: 'support', message: 'Also answer refunds', builder: 'agentkube' }, site);
     expect(r.result.isError).toBeFalsy();
     expect(site.calls.find((c) => c.path === '/api/builder/sessions')!.body).toEqual({ agent: 'support', surface: 'cli' });
     const none = stubSite({ 'GET /api/agents': { body: [] } });
     expect((await run('edit_agent', { name: 'ghost', message: 'x' }, none)).result.isError).toBe(true);
     expect(writes(none)).toEqual([]);
+  });
+  it('new_agent and edit_agent build in this chat by default: caller ai-app, the build guide and the next list back; AgentKube.app\'s builder not asked for', async () => {
+    const inChat = sse([{ type: 'message_start' }, { type: 'block', block: { type: 'notice', text: 'Still to build:\n- build tool read_website: step 2 of marketing (Approve) uses it; then test it with test_tool', tone: 'info' } }, { type: 'block', block: { type: 'next', items: [{ kind: 'tool', name: 'read_website', agent: 'marketing', text: 'build tool read_website: step 2 of marketing (Approve) uses it; then test it with test_tool' }], ready: false, text: 'Still to build:\n- build tool read_website: step 2 of marketing (Approve) uses it; then test it with test_tool' } }, { type: 'done' }]);
+    const site = stubSite({ 'GET /api/agents': { body: [{ name: 'support' }] }, 'POST /api/builder/sessions': { body: { id: 'c1', caller: 'ai-app', guide: 'How to build agents in this chat …', next: [], text: 'x' } }, 'POST /api/builder/sessions/c1/messages': inChat });
+    const r = await run('new_agent', { name: 'marketing', message: 'A marketing team' }, site);
+    expect(r.result.isError, textOf(r)).toBeFalsy();
+    expect(r.result.structuredContent).toMatchObject({ agent: 'marketing', builder: 'in-chat', session: 'c1', guide: 'How to build agents in this chat …', next: ['build tool read_website: step 2 of marketing (Approve) uses it; then test it with test_tool'], ready: false, notices: [] });
+    // the guide is in what the AI app reads
+    expect(textOf(r)).toContain('How to build agents in this chat');
+    expect(site.calls.find((c) => c.path === '/api/builder/sessions')!.body).toEqual({ agent: 'marketing', caller: 'ai-app' });
+    expect(site.calls.find((c) => c.path === '/api/builder/sessions/c1/messages')!.body).toEqual({ text: 'A marketing team', role: 'user' });
+    // no builder health asked: the AI app builds, AgentKube.app\'s builder agents need not be installed
+    expect(site.calls.some((c) => c.path === '/api/health')).toBe(false);
+    const e = stubSite({ 'GET /api/agents': { body: [{ name: 'support' }] }, 'POST /api/builder/sessions': { body: { id: 'c2', caller: 'ai-app', guide: 'g' } }, 'POST /api/builder/sessions/c2/messages': inChat });
+    expect((await run('edit_agent', { name: 'support', message: 'Also refunds' }, e)).result.isError).toBeFalsy();
+    expect(e.calls.find((c) => c.path === '/api/builder/sessions')!.body).toEqual({ agent: 'support', caller: 'ai-app' });
+  });
+  it('builder_message sends the AI app\'s files (whole or a diff) and gives the next list; a file both or neither, or nothing at all, is refused before anything is sent', async () => {
+    const ready = sse([{ type: 'block', block: { type: 'source', path: 'tools/read_website/TOOL.md', content: 'x' } }, { type: 'block', block: { type: 'next', items: [], ready: true, text: 'Ready: show the proposal and apply it when the person agrees.' } }]);
+    const site = stubSite({ 'POST /api/builder/sessions/c1/messages': ready });
+    const r = await run('builder_message', { session: 'c1', files: [{ path: 'tools/read_website/TOOL.md', content: 'x' }, { path: 'agents/marketing.md', diff: '@@' }] }, site);
+    expect(r.result.structuredContent).toMatchObject({ session: 'c1', proposals: [{ type: 'source', path: 'tools/read_website/TOOL.md' }], next: [], ready: true, then: 'Ready: show the proposal and apply it when the person agrees.' });
+    expect(site.calls.find((c) => c.method === 'POST')!.body).toEqual({ text: '', files: [{ path: 'tools/read_website/TOOL.md', content: 'x' }, { path: 'agents/marketing.md', diff: '@@' }] });
+    for (const bad of [{ session: 'c1' }, { session: 'c1', files: [{ path: 'a.md' }] }, { session: 'c1', files: [{ path: 'a.md', content: 'x', diff: '@@' }] }]) {
+      const none = stubSite({});
+      expect((await run('builder_message', bad, none)).result.isError, JSON.stringify(bad)).toBe(true);
+      expect(writes(none)).toEqual([]);
+    }
   });
   it('builder_message continues; show, apply, reject and stop act on the pending proposals', async () => {
     const pending = { id: 'b1', status: 'idle', transcript: [], pending: [{ type: 'source', path: 'agents/triage.md', content: 'x' }, { type: 'diff', path: 'agents/support.md', diff: '@@' }] };

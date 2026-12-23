@@ -162,24 +162,24 @@ describe('the agents group: run as the caller against the stub site', () => {
     expect(site.sent().some((c) => c.method === 'PUT')).toBe(false);
   });
   it('a 403 insufficient_scope with no scope (a route AI apps may not call) → a plain tool error in the site\'s words, no re-auth', async () => {
-    const site = stubSite({ 'GET /api/features': { status: 403, body: { error: 'insufficient_scope', error_description: 'AI apps cannot use this.' } } });
-    const r = await run('save_agent_file', { name: 'support', markdown: GOOD, new: true }, site);
+    const site = stubSite({ 'GET /api/files/skills/explain-charge/SKILL.md?view=1': { status: 403, body: { error: 'insufficient_scope', error_description: 'AI apps cannot use this.' } } });
+    const r = await run('save_skill', { name: 'explain-charge', content: 'new\n' }, site);
     expect(r.result.isError).toBe(true);
     expect(textOf(r)).toBe('AI apps cannot use this.');
     expect(r.refusal).toBeUndefined();
     expect(site.sent().some((c) => c.method !== 'GET')).toBe(false);
   });
   it('a 403 insufficient_scope naming a scope → the re-auth refusal with that scope (as today)', async () => {
-    const site = stubSite({ 'GET /api/features': { status: 403, body: { error: 'insufficient_scope', error_description: 'This needs the agents:read scope.', scope: 'agents:read' } } });
-    const r = await run('save_agent_file', { name: 'support', markdown: GOOD, new: true }, site);
+    const site = stubSite({ 'GET /api/files/skills/explain-charge/SKILL.md?view=1': { status: 403, body: { error: 'insufficient_scope', error_description: 'This needs the agents:read scope.', scope: 'agents:read' } } });
+    const r = await run('save_skill', { name: 'explain-charge', content: 'new\n' }, site);
     expect(r.result.isError).toBe(true);
     expect(textOf(r)).toBe(words('account.aiAppNeedsScope', 'sdk', { label: 'See agents' }));
     expect(r.refusal).toEqual({ status: 403, scope: 'agents:read' });
   });
   it('a 403 insufficient_scope the site says is off in the organization (reason org) → the tool error in its words, no re-auth', async () => {
     const said = 'Change agents is off for AI apps in your organization. An Owner turns it on in Settings › Models and providers › Connected apps › What apps may ask for (CLI: aka org apps allowed on --scopes account:read,agents:read,agents:write). Then sign in again from this app.';
-    const site = stubSite({ 'GET /api/features': { status: 403, body: { error: 'insufficient_scope', error_description: said, scope: 'agents:write', reason: 'org' } } });
-    const r = await run('save_agent_file', { name: 'support', markdown: GOOD, new: true }, site);
+    const site = stubSite({ 'GET /api/files/skills/explain-charge/SKILL.md?view=1': { status: 403, body: { error: 'insufficient_scope', error_description: said, scope: 'agents:write', reason: 'org' } } });
+    const r = await run('save_skill', { name: 'explain-charge', content: 'new\n' }, site);
     expect(r.result.isError).toBe(true);
     expect(textOf(r)).toBe(said);
     expect(r.refusal).toBeUndefined();
@@ -248,19 +248,13 @@ describe('save_tool: the tool\'s script files (G2), as save_skill saves SKILL.md
   });
 });
 
-describe('save_agent_file new: the agent joins its project as the builder\'s new agents do', () => {
-  it('PUT /api/files/agents/<name>.md carries the project (the route lists a new agent in that project\'s project.yaml)', async () => {
-    const saved = { path: 'agents/triage.md', mtime: '2026-12-14T10:03:00Z', diagnostics: [] };
-    const site = stubSite({ 'GET /api/features': { status: 200, body: { effective: { 'repository.editor': 'on' } } }, 'PUT /api/files/agents/triage.md': { status: 200, body: saved } });
+describe('save_agent_file new: a new agent is built in this chat (new_agent), never saved here', () => {
+  it('refused with the pointer to new_agent; nothing sent', async () => {
+    const site = stubSite({});
     const r = await run('save_agent_file', { name: 'triage', markdown: GOOD.replace('name: support', 'name: triage'), new: true, project: 'billing' }, site);
-    expect(r.result.isError).toBeFalsy();
-    expect(r.result.structuredContent).toEqual(saved);
-    const put = site.sent().find((c) => c.method === 'PUT')!;
-    expect(put.path).toBe('/api/files/agents/triage.md');
-    expect(put.body).toMatchObject({ ifAbsent: true });
-    expect(put.project).toBe('billing');
-    // every call of the save names the project, as the console's and the builder's do
-    expect(site.sent().every((c) => c.project === 'billing')).toBe(true);
+    expect(r.result.isError).toBe(true);
+    expect(textOf(r)).toContain(words('buildInChat.newAgentHere', 'sdk'));
+    expect(site.calls).toHaveLength(0);
   });
 });
 

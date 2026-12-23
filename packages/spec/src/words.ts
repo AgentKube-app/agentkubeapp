@@ -239,6 +239,22 @@ const AGENTS_CHAT_FILES = {
   'agentChat.noHits': { text: 'Nothing found in this agent\'s knowledge.' },
   'agentChat.waitingInApp': { text: 'Waiting for approval in the Inbox on AgentKube.app: {title}. After it is approved, AgentKube.app runs the tool itself; its result shows when you call reload_agent_chat with conversation "{id}" or continue this conversation.' },
   'agentChat.pending': { text: 'Tool results since your last saved turn (run on AgentKube.app after an approval)' },
+  // Run in the chat, a team: a manager's workers and reviewers played in linked chats (parent), each on the app's plan
+  'agentChat.linkedStarted': { text: 'Conversation {id} started, linked to {parent}: your own model plays {agent}; nothing is charged here.' },
+  'agentChat.team': { text: 'Team (agents this agent works with: play each one in a linked chat)' },
+  'agentChat.linked': { text: 'Linked chats' },
+  'agentChat.resultSaved': { text: 'Result of {agent} saved in the conversation.' },
+  'agentChat.reviewSaved': { text: 'Review by {agent} saved: {decision} (round {round} of {max}).' },
+  // the Inbox card's title when an agent reviewer still asks for changes after its last round: a person decides
+  'agentChat.reviewParked': { text: 'Review of step {step}: {agent} asked for changes {rounds} times' },
+  'agentChat.reviewWaiting': { text: 'Waiting for a person in the Inbox: {title}. Their decision shows in `aka conversation {id} setup`.' },
+  'agentChat.reviewWaitingInApp': { text: 'Waiting for a person in the Inbox on AgentKube.app: {title}. Tell the person; their decision shows when you call reload_agent_chat with conversation "{id}" (or check_approvals).' },
+  // an agent reviewer's decision (`- handoff: agent <name>`), as both the server runtime and an AI app's chat check it
+  'agentReview.shape': { text: "decision needs { decision: 'approved' | 'changes', note?, by: { agent } }" },
+  'agentReview.decision': { text: "decision must be 'approved' or 'changes'" },
+  'agentReview.note': { text: 'note must be a string' },
+  'agentReview.by': { text: 'decision needs by: { agent: <the reviewer agent> }' },
+  'agentReview.notReviewer': { text: 'by.agent must be the step\'s reviewer ("{agent}")' },
   // a conversation whose model is the caller's own: AgentKube.app's model never answers in it
   'agentChat.runsInYourApp': { text: 'This conversation runs in your AI app; continue it there or start a new one.' },
   // a conversation's model never switches to or from the caller's own (that would move who answers it, and who pays)
@@ -256,6 +272,7 @@ const AGENTS_CHAT_FILES = {
   'conversations.channel.extension': { text: 'Extension' },
   'conversations.channel.cli': { text: 'CLI' },
   'conversations.channel.api': { text: 'API' },
+  'conversations.channel.a2a': { text: 'A2A' },
   'conversations.keepTrying': { text: 'Keep trying the agent…' },
   'conversations.askFollowUp': { text: 'Ask about this conversation…' },
   'conversations.followUpHint': { text: 'Ask about what happened here, or start a new conversation for new work.', cli: 'Ask about what happened here, or /new to start a new conversation for new work.' },
@@ -418,6 +435,17 @@ const INBOX_POLICY_TESTS_KNOWLEDGE = {
   // the old key of the CLI's wording, kept as an alias of the one entry
   'inbox.handedBackId': INBOX_HANDED_BACK,
   'inbox.closed': { text: 'Conversation closed', cli: 'Closed {id}.', ownVars: true },
+  // an agent as the reviewer on a hand-off step: who decided, each round on the thread, and the fall-back to a person
+  'inbox.byAgent': { text: 'agent {agent}' },
+  'inbox.agentReviewing': { text: '{from} handed this to agent {agent} for review (round {round} of {max}); {team} can step in at any time' },
+  'inbox.agentRound': { text: 'agent {agent} {decision} (round {round} of {max}){note}' },
+  'inbox.agentEscalated': { text: 'agent {agent} did not decide: {reason}; {team} decides now' },
+  'inbox.agentEscalated.rounds': { text: 'no rounds of changes left (max {max})' },
+  'inbox.agentEscalated.unclear': { text: 'no clear decision' },
+  'inbox.agentEscalated.failed': { text: 'the review did not finish' },
+  'inbox.agentEscalated.limit': { text: 'the worker limit was reached' },
+  'inbox.agentEscalated.noRule': { text: 'no rule for its decision' },
+  'inbox.byAgentRefused': { text: 'by.agent is set by the runtime for an agent reviewer; a person decides as themselves' },
   // Roles policy: Sync now, Import, the pending grant changes and the scheduled changes
   'policy.synced': { text: 'Synced: the latest signed policy is in force' },
   'policy.offline': { text: 'Offline: the latest signed policy could not be fetched. Import it instead.' },
@@ -554,11 +582,11 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'agentCheck.fix': { text: 'Ask the builder to create them: aka agent {agent} edit' },
   // the MCP door's server instructions (the initialize result): how an AI app works with AgentKube.app. Some apps read
   // only the first 512 characters: every key point is there, in whole lines; the rest only adds
-  'account.aiAppInstructions': { text: 'How to work with AgentKube.app:\n- To create an agent or change what it does, use the builder: new_agent or edit_agent, builder_message for each reply, then show_build_proposal and apply_build_proposal. It creates the steps, skills and tools.\n- save_agent_file, save_skill and save_tool: small edits to existing files only.\n- run_agent uses your organization\'s model credits; start_agent_chat does not (you play the agent).\n- Risky actions wait for approval in the Inbox; check_approvals picks them up.\n- After building, run check_agent: it lists the skills, tools, knowledge and MCP servers the agent\'s steps use that do not exist.' },
+  'account.aiAppInstructions': { text: 'How to work with AgentKube.app:\n- Build agents here with your own model: new_agent or edit_agent gives the guide, builder_message sends files, then show_build_proposal and apply_build_proposal.\n- AgentKube.app\'s builder on request: builder "agentkube" (in the plan).\n- save_agent_file, save_skill and save_tool: small edits to existing files only.\n- run_agent uses your organization\'s model credits; start_agent_chat does not.\n- Risky actions wait for approval in the Inbox; check_approvals picks them up.\n- Building in this chat needs no model of your organization. AgentKube.app\'s builder runs on AgentKube.app\'s own key on agentkube.app and creates the steps, skills and tools for you.\n- start_agent_chat: you play the agent.\n- After building, run check_agent: it lists the skills, tools, knowledge and MCP servers the agent\'s steps use that do not exist.' },
   // the same key points in the descriptions of the tools they are about (the MCP door's describe.ts), for AI apps that do
   // not read the server instructions
-  'account.aiAppTip.builder': { text: 'Use the builder to create an agent or change what it does: it creates the steps, skills and tools. Then show_build_proposal, and apply_build_proposal when the person agrees.' },
-  'account.aiAppTip.smallEdits': { text: 'For small edits to existing files only. To create an agent or change what it does, use the builder: new_agent or edit_agent.' },
+  'account.aiAppTip.builder': { text: 'Build in this chat by default: the answer gives the build guide; send each file with builder_message until next says Ready, then show_build_proposal, and apply_build_proposal when the person agrees. AgentKube.app\'s builder on request: builder "agentkube" (in the plan).' },
+  'account.aiAppTip.smallEdits': { text: 'For small edits to existing files only. To create an agent or change what it does, build it in this chat: new_agent or edit_agent.' },
   'account.aiAppTip.chat': { text: 'Play the agent in this chat with its setup, and call save_chat_turn after each message and each answer.' },
   'account.aiAppTip.approval': { text: 'Risky actions wait for approval in the Inbox; check_approvals picks up what was approved.' },
   'account.aiAppScopeOff': { text: '{label} is off for AI apps in your organization. An Owner turns it on in Settings › Models and providers › Connected apps › What apps may ask for (CLI: aka org apps allowed on --scopes {scopes}). Then sign in again from this app.' },
@@ -567,6 +595,46 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'account.aiAppAgentFileErrors': { text: 'The agent file has errors; nothing was saved.' },
   'account.aiAppNameIsCommand': { text: '"{name}" cannot be used as a name here: aka reads it as a command, an option or a folder.' },
   'account.aiAppNameOrPath': { text: "Give the agent's name or a file's path, not both." },
+  // Building in your chat (option B): the AI app's own model builds the agent (its plan pays); AgentKube.app's builder is not
+  // used. The build guide new_agent / edit_agent / `aka agent new <name> --in-chat` / createBuilderSession({ caller: 'ai-app' })
+  // give (spec build-in-chat.ts joins these with the organization's agent types), the next list each sent file answers, and
+  // the refusals. Never the hosted builder's own prompt or agent files.
+  'buildInChat.guide.intro': { text: '# Build this agent in your chat\nYou build it: your own model writes the files, so no model of the organization is used. AgentKube.app checks every file you send and lists what is still missing. Nothing is written until the person agrees and you call apply_build_proposal.' },
+  'buildInChat.guide.process': { text: '## How to build (analyst, then builder, then tester)\n1. Ask the person only the questions that matter, a few at a time: the goal, who it is for (the audience), the sources it reads or answers from (websites, documents, systems), and who approves the work before it goes out.\n2. Design the roles: one agent, or a team (see Teams of agents). Say the plan back in a few lines and get a yes.\n3. Pick each agent\'s type from the agent types below and follow its rules (its step count, the parts it must have).\n4. Build every agent with its skills and tools: send each file with builder_message (files: [{ path, content }], or { path, diff } for a change to a file that exists). Each answer lists what is still missing (next).\n5. Build what next names, until it says Ready. Then show the proposal (show_build_proposal) and apply it (apply_build_proposal) when the person agrees.\n6. Test each tool with test_tool once it is applied, and run check_agent.' },
+  'buildInChat.guide.agentFile': { text: '## Agent file: agents/<name>.md\nYAML frontmatter, then a body of headings.\n- Frontmatter: name (the file name without .md, lowercase with dashes), description (one line), tools: [tool names], skills: [skill folders], knowledge: [source ids from knowledge.yaml], builder: { type: <agent type>, handoff: { team: <team in teams.yaml> } }.\n- # Guardrails: bullet lines for every reply. A line `Must say: "…"` is enforced in code.\n- # Step N: Name, numbered from 1 with no gaps. The lines after the heading: mode: scripted | guided | autonomous, optional instructions: <name>/<topic>.md, then prose, then rules, one per bullet:\n  - capture: a, b (facts this step collects)\n  - do <tool>(arg={fact}) (runs a tool)\n  - if like "…" -> <target> (judged by the model) and if specific "…" -> <target> (matched in code)\n  - knowledge: a, b (answer from these sources in this step)\n  - run agents [a, b] together|in order -> step N (runs other agents as workers, then continues)\n  - run agent <name> for each <list> (max N) together -> step N, and collect: <fact> -> <name>\n  - handoff: <team> (hands the conversation to that team\'s Inbox), with if approved -> <target> and if changes -> <target>\n  - handoff: agent <name> (max N rounds) (that agent reviews the work: up to N rounds of changes, 1 to 10, default 3; then builder.handoff.team decides in the Inbox), with if approved -> <target> and if changes -> <target>\n  - else -> <target> (required, exactly once)\n  Targets: step N, end, resolve, handoff, agent <name>. A target may follow do actions: do x(…), step 3.\n- Example:\n```markdown\n---\nname: intake-desk\ndescription: Greets new patients and books a first visit\ntools: [find-patient, book-appointment]\nskills: [collect-visit-details]\nbuilder:\n  type: intake\n  handoff:\n    team: front-desk\n---\n\n# Guardrails\n- Never give medical advice.\n\n# Step 1: Greet\nmode: guided\nAsk what they need.\n- capture: reason\n- if like "appointment" -> step 2\n- else -> handoff\n\n# Step 2: Book\nmode: guided\nAsk for their email, then book the first free slot.\n- capture: email\n- do find-patient(email={email})\n- else -> resolve\n```' },
+  'buildInChat.guide.skillFile': { text: '## Skill file: skills/<name>/SKILL.md\nFrontmatter name and description (one line: when it is used), then the instructions in the body. An agent lists it under skills:.' },
+  'buildInChat.guide.toolFile': { text: '## Tool file: tools/<name>/TOOL.md\nFrontmatter: name, description (one line, shown to the model), kind: http | sql | command, args: { <arg>: { type: string | number | boolean, description, required } }.\n- http: http: { method, url, headers, body, pick } in the frontmatter; {arg} and ${VAR} are filled in.\n- sql: connection: <environment variable>, then the query in a ```sql block with :arg placeholders.\n- command: the command in a ```sh block; it gets the arguments as JSON on stdin and its output is the result. Scripts go beside TOOL.md in tools/<name>/.\nSecrets are never in the file: write ${VAR}. Text after the implementation is notes for the model. The engine\'s own read_page, save_files and read_files need no tool file. An agent lists its tools under tools: and runs one with do <name>(…).' },
+  'buildInChat.guide.teams': { text: '## Teams of agents\nWhen the work has several jobs, build a team:\n- A manager agent (type workflow) runs the workers with a run row: - run agents [writer, reviewer] in order -> step 2 (together runs them at the same time), and collects what they found with collect: <fact> -> <name>.\n- One worker agent per job, each with its own skills and tools.\n- A reviewer (QA) agent checks the work before it goes on: on the step it reviews, - handoff: agent qa-reviewer (max 2 rounds) with - if approved -> step N and - if changes -> step M; after its last round of changes a person decides (builder.handoff.team). The reviewer is a file of its own too.\n- A person approves: a step with - handoff: <team> sends it to that team\'s Inbox; - if approved -> step N and - if changes -> step M decide what happens next. The team is in teams.yaml (members are email addresses).\nEvery agent a run row names is a file of its own: send each one.' },
+  'buildInChat.guide.types': { text: '## Agent types\nSet builder.type to one of these and follow what it must have:' },
+  'buildInChat.guide.typeOnHold': { text: 'on hold: never choose it for a new agent.' },
+  'buildInChat.guide.mustHave': { text: 'Must have:' },
+  'buildInChat.guide.ask': { text: 'Ask:' },
+  'buildInChat.guide.steps': { text: 'Steps: {steps}.' },
+  'buildInChat.guide.send': { text: '## Sending files\nbuilder_message({ session, message, files: [{ path, content }] }) sends files (CLI: aka agent <name> edit --session <id> --propose <file…>). Paths: agents/<name>.md, agents/<name>/<topic>.md, skills/<name>/SKILL.md, tools/<name>/TOOL.md (and its scripts), knowledge.yaml, teams.yaml. A file with errors is not taken: the answer says why. AgentKube.app\'s own builder is there on request (new_agent with builder: "agentkube"); it is included in the plan and runs on AgentKube.app\'s own key.' },
+  // the next list: what is still missing, each with what to build and why
+  'buildInChat.next.agentFile': { text: 'send agents/{agent}.md: the agent this conversation builds has no file yet' },
+  'buildInChat.next.agent': { text: 'build agent {name}: step {step} of {agent} runs it ({row})' },
+  'buildInChat.next.reviewer': { text: 'build agent {name}: step {step} of {agent} hands its work to it for review (handoff: agent {name}, max {rounds} rounds)' },
+  'buildInChat.next.skill': { text: 'build skill {name}: {agent} lists it under skills: (how it does its work)' },
+  'buildInChat.next.toolStep': { text: 'build tool {name}: step {step} of {agent} ({stepName}) uses it; then test it with test_tool' },
+  'buildInChat.next.toolListed': { text: 'build tool {name}: {agent} lists it under tools:; then test it with test_tool' },
+  'buildInChat.next.knowledge': { text: 'add knowledge source {name} to knowledge.yaml: {agent} answers from it' },
+  'buildInChat.next.type': { text: 'fix {agent} for its type {type}: {problem}' },
+  'buildInChat.next.file': { text: 'fix {agent}: {problem}' },
+  'buildInChat.problem.instructions': { text: 'step {step} points at {path}, which is not there yet: send it' },
+  'buildInChat.problem.notRelative': { text: 'the path must be a relative path inside the repository' },
+  'buildInChat.problem.memory': { text: 'it is inside an agent memory folder, which only the memory store writes' },
+  'buildInChat.problem.agentPath': { text: 'an agent file is agents/<name>.md with a lowercase, hyphenated name' },
+  'buildInChat.problem.noFile': { text: 'a change ({ path, diff }) is for a file that exists; send a new file whole ({ path, content })' },
+  'buildInChat.problem.shape': { text: 'files is a list of { path, content } or { path, diff }' },
+  'buildInChat.ready': { text: 'Ready: show the proposal and apply it when the person agrees.' },
+  'buildInChat.notReady': { text: 'Not applied: build what next names first, then apply.' },
+  'buildInChat.nextHeading': { text: 'Still to build:' },
+  'buildInChat.refused': { text: '{path} was not taken: {problems}' },
+  'buildInChat.taken': { text: 'Taken: {paths}' },
+  'buildInChat.filesNotHere': { text: 'Files are sent only to a conversation built in your chat (new_agent or edit_agent without builder: "agentkube").' },
+  'buildInChat.newAgentHere': { text: 'A new agent is built in this chat: call new_agent (it gives the build guide), send its files with builder_message, then apply_build_proposal.' },
+  'buildInChat.session': { text: 'Session: {id}' },
   // Members (rows 88-89, and the words both sides type)
   'members.none': { text: 'No members yet.' },
   'members.removeQuestion': { text: 'Remove {who} from the organization?' },
@@ -976,7 +1044,7 @@ const S4A_WEBHOOKS = {
 // ==== end: s4a-webhooks ====
 
 /** Every message, by key. */
-export const WORDS = { ...MODELS_GATEWAY, ...AGENTS_CHAT_FILES, ...INBOX_POLICY_TESTS_KNOWLEDGE, ...ACCOUNT_KEYS_TEAMS_GALLERY, ...s3aWords(), ...s3bWords(), ...s3cWords(), ...S4A_WEBHOOKS, ...s4bWords(), ...s4cWords(), ...skillsImportWords(), ...cliMenuWords(), ...topPriorityWords(), ...mcpOauthWords(), ...accessCheckWords() };
+export const WORDS = { ...MODELS_GATEWAY, ...AGENTS_CHAT_FILES, ...INBOX_POLICY_TESTS_KNOWLEDGE, ...ACCOUNT_KEYS_TEAMS_GALLERY, ...s3aWords(), ...s3bWords(), ...s3cWords(), ...S4A_WEBHOOKS, ...s4bWords(), ...s4cWords(), ...skillsImportWords(), ...cliMenuWords(), ...topPriorityWords(), ...mcpOauthWords(), ...accessCheckWords(), ...a2aWords() };
 /** The four sections, for checks (a key is in one section only). */
 export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, WordEntry>>>> = {
   'models-gateway': MODELS_GATEWAY,
@@ -998,6 +1066,8 @@ export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, Word
   'mcp-oauth': mcpOauthWords(),
   // Identity & SSO › Agent access, before s4c too
   'access-check': accessCheckWords(),
+  // A2A (Agent2Agent): the endpoint's refusals, the card, the outbound tool and `aka agent <name> a2a`, before s4c too
+  a2a: a2aWords(),
   's4c': s4cWords(),
 };
 /** A message's key. */
@@ -1623,6 +1693,8 @@ function topPriorityWords() {
     'audit.surface.sdk': { text: 'SDK' },
     'audit.surface.alm': { text: '{provider}' },
     'audit.surface.system': { text: 'AgentKube' },
+    // an action an agent took in a conversation another organization's agent started over A2A
+    'audit.surface.a2a': { text: 'A2A' },
     // From for a row with no surface (written before From was recorded): the same on the console, the CLI and in Excel
     'audit.from.none': { text: '—' },
     // From for an AI app's row (surface mcp) whose app name is unknown; a known one shows the app's own name
@@ -2031,3 +2103,42 @@ function accessCheckWords() {
   } satisfies Record<string, WordEntry>;
 }
 // ==== end: access-check ====
+
+// ==== section: a2a ====
+// A2A (Agent2Agent 1.0, spec a2a.ts): the endpoint's answers (POST /api/agents/:name/a2a, its card), the outbound tool's
+// results (kind a2a) and `aka agent <name> a2a on|off|card`. A function (hoisted), so WORDS above can take it in.
+function a2aWords() {
+  return {
+    'a2a.off': { text: 'A2A is off for "{agent}" (or there is no such agent). Turn it on with a2a: true in its file, or aka agent {agent} a2a on.' },
+    'a2a.apiKeyOnly': { text: 'The A2A endpoint takes an AgentKube.app API key with the api scope (Authorization: Bearer …).' },
+    'a2a.securityScheme': { text: 'An AgentKube.app API key with the api scope, sent as a Bearer token.' },
+    'a2a.badRequest': { text: 'Send a JSON-RPC 2.0 request: { "jsonrpc": "2.0", "id", "method", "params" }.' },
+    'a2a.version': { text: 'This agent speaks A2A {version}: send A2A-Version: {version} and its method names (SendMessage, GetTask, CancelTask).' },
+    'a2a.unsupported': { text: '{method} is not offered here; SendMessage, SendStreamingMessage, GetTask and CancelTask are.' },
+    'a2a.unknownMethod': { text: 'There is no A2A method "{method}".' },
+    'a2a.needsMessage': { text: 'params.message needs a messageId, role ROLE_USER and at least one part with text.' },
+    'a2a.textOnly': { text: 'Only text, data and links are read; send a file as a link.' },
+    'a2a.needsTaskId': { text: 'params.id needs the task\'s id.' },
+    'a2a.taskNotFound': { text: 'No task {id} for this agent.' },
+    'a2a.taskEnded': { text: 'Task {id} has ended; send the message without taskId to start a new one.' },
+    'a2a.notCancelable': { text: 'Task {id} has already ended.' },
+    'a2a.waitingApproval': { text: 'Waiting for approval on AgentKube.app: {title}. The task goes on after it is approved; ask with GetTask.' },
+    'a2a.waitingTeam': { text: 'Waiting for a person on AgentKube.app; their answer shows in this task (GetTask).' },
+    // the outbound tool (kind a2a)
+    'a2a.remoteCard': { text: 'The remote Agent Card could not be read (HTTP {status} from {url}).' },
+    'a2a.remoteNoEndpoint': { text: 'The remote Agent Card at {url} names no JSON-RPC endpoint.' },
+    'a2a.remoteError': { text: 'The remote A2A agent answered an error ({code}): {message}' },
+    'a2a.remoteEnded': { text: 'The remote A2A agent\'s task ended {state}: {text}' },
+    'a2a.remoteTimeout': { text: 'The remote A2A agent did not answer within {seconds} s.' },
+    'a2a.keyNotSet': { text: '{name} is not set; add it to the organization\'s secrets.' },
+    // aka agent <name> a2a on|off|card
+    'a2a.on': { text: 'A2A is on for {agent}. Its Agent Card: {url}' },
+    'a2a.offDone': { text: 'A2A is off for {agent}.' },
+    'a2a.already': { text: 'A2A is already {state} for {agent}; nothing to save.' },
+    'a2a.isOff': { text: 'A2A is off for {agent}. Turn it on: aka agent {agent} a2a on' },
+    'a2a.cardLine': { text: 'Agent Card' },
+    'a2a.endpointLine': { text: 'Endpoint' },
+    'a2a.keyNote': { text: 'Callers send an API key with the api scope as Authorization: Bearer <key>.' },
+  } satisfies Record<string, WordEntry>;
+}
+// ==== end: a2a ====

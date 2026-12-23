@@ -2,7 +2,7 @@
   "name": "@agentkubeapp/tools",
   "version": "0.1.0",
   "type": "module",
-  "description": "AgentKubeApp tool files: the TOOL.md parser, the tool runner (sql, http, command), the HTML-to-text helper, and the Northwind demo tools and data. Used by the connector.",
+  "description": "AgentKubeApp tool files: the TOOL.md parser, the tool runner (sql, http, command, a2a), the HTML-to-text helper, and the Northwind demo tools and data. Used by the connector.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -23,6 +23,11 @@
       "agentkube-source": "./src/toolfile.ts",
       "types": "./dist/toolfile.d.ts",
       "default": "./dist/toolfile.js"
+    },
+    "./a2a": {
+      "agentkube-source": "./src/a2a.ts",
+      "types": "./dist/a2a.d.ts",
+      "default": "./dist/a2a.js"
     },
     "./error-text": {
       "agentkube-source": "./src/error-text.ts",

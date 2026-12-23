@@ -39,6 +39,7 @@ A project with its own repository is shown at the same paths as before: that rep
 - `GET /api/agents/{name}/steps` and `PUT /api/agents/{name}/steps` (the steps as a whole: `aka agent <name> steps set`).
 - `GET /api/agents/{name}/knowledge` (the sources it reads and those it could attach); `POST /api/agents/{name}/knowledge/attach` and `/detach` body `{ source }`.
 - `GET /api/agents/{name}/schedules`; `POST /api/agents/{name}/schedules/{id}/pause` and `/resume`.
+- A2A (Agent2Agent 1.0, an agent whose file says `a2a: true`; off: 404 on both): `GET /api/agents/{name}/agent-card.json` → the A2A Agent Card (any caller who may read Agents, an API key included); `POST /api/agents/{name}/a2a` → JSON-RPC 2.0 (`SendMessage`, `SendStreamingMessage` as server-sent events, `GetTask`, `CancelTask`; header `A2A-Version: 1.0`), an API key with the `api` scope only (anyone else 401 with `WWW-Authenticate: Bearer`). A task is a conversation with `source: a2a` and, once canceled, `canceled: <time>`. See `../../guides/a2a.md`.
 - `GET /api/agents/{name}/packages` (the packages its tools installed on your gateway); `DELETE /api/agents/{name}/packages/{tool}` (the next run installs them again).
 
 ## Sessions (talk to a customer agent: the SDK, `aka agent <name> chat|run`, the widget)

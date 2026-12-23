@@ -5,6 +5,8 @@ import { spawn } from 'node:child_process';
 import type { ToolFile } from './toolfile.js';
 import { htmlToText } from './html.js';
 import { keepErrorEnd } from './error-text.js';
+import { callA2a } from './a2a.js';
+import { words } from '@agentkubeapp/spec';
 
 export interface RunContext {
   env: Record<string, string | undefined>;
@@ -169,6 +171,18 @@ export async function runTool(t: ToolFile, rawArgs: Record<string, unknown>, ctx
         if (ctx.signal?.aborted) return { ok: false, error: STOPPED };
         throw e;
       } finally { clearTimeout(timer); ctx.signal?.removeEventListener('abort', stop); }
+    }
+    if (t.kind === 'a2a' && t.a2a) {
+      // another organization's A2A agent: the key from the secrets (${NAME}), never from the file
+      const key = t.a2a.key ? sub(t.a2a.key, {}, ctx.env).trim() : '';
+      if (t.a2a.key && !key) return { ok: false, error: words('a2a.keyNotSet', 'sdk', { name: t.a2a.key.replace(/^\$\{|\}$/g, '') }) };
+      return await callA2a({
+        card: t.a2a.card, ...(key ? { key } : {}), message: String(args.message ?? ''),
+        ...(typeof args.task === 'string' && args.task ? { task: args.task } : {}),
+        ...(typeof args.context === 'string' && args.context ? { context: args.context } : {}),
+        timeoutMs: t.a2a.timeout !== undefined ? t.a2a.timeout * 1000 : (ctx.timeoutMs ?? 60_000),
+        ...(ctx.fetchImpl ? { fetchImpl: ctx.fetchImpl } : {}), ...(ctx.checkOutbound ? { checkOutbound: ctx.checkOutbound } : {}), ...(ctx.signal ? { signal: ctx.signal } : {}),
+      });
     }
     if (t.kind === 'command' && t.command) {
       if (ctx.allowCommand === false) return { ok: false, error: `command tools do not run in hosted mode; run "${t.name}" with a connector on your own machine, or make it an http or sql tool` };

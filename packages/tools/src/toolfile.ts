@@ -1,12 +1,12 @@
 // Tool files: tools/<name>/TOOL.md in the agent folder. Frontmatter describes the tool (name, description, arguments, kind) and the body
-// holds its implementation: a SQL query, an HTTP request, or a command. The business MCP server (`agentkube mcp`) serves every tool file
+// holds its implementation: a SQL query, an HTTP request, or a command (kind a2a: another organization's A2A agent, a2a.ts). The business MCP server (`agentkube mcp`) serves every tool file
 // as an MCP tool; the console edits them under Actions. docs/public/reference/tools.md.
 
 import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { splitFrontmatter, type Diagnostic } from '@agentkubeapp/spec';
 
-export type ToolKind = 'sql' | 'http' | 'command';
+export type ToolKind = 'sql' | 'http' | 'command' | 'a2a';
 export type ArgType = 'string' | 'number' | 'boolean';
 
 export interface ToolArg { name: string; type: ArgType; description: string; required: boolean }
@@ -28,6 +28,9 @@ export interface ToolFile {
     bodyFile?: BodyFile };
   /** command: run in the agent folder with the arguments as JSON on stdin; stdout is the result. */
   command?: string;
+  /** a2a: another organization's A2A agent (a2a.ts): its Agent Card's address, the key as a ${SECRET} reference (never the
+   *  key itself), and how long to wait for its answer in seconds. */
+  a2a?: { card: string; key?: string; timeout?: number };
   /** Free text under the implementation: when to use it, what it returns. */
   notes: string;
   /** Commands it needs on the MCP server (D4), e.g. [python3, chromium]; checked against what the connector reports. */
@@ -104,7 +107,15 @@ export function packageLabels(p: ToolPackages | undefined): string[] {
 
 const strList = (v: unknown): string[] | null => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]).map((x) => x.trim()).filter(Boolean) : null);
 
-const KINDS: ToolKind[] = ['sql', 'http', 'command'];
+const KINDS: ToolKind[] = ['sql', 'http', 'command', 'a2a'];
+/** An a2a tool's default arguments, when its file declares none: the message, and the remote task it answers. */
+export const A2A_DEFAULT_ARGS: readonly ToolArg[] = [
+  { name: 'message', type: 'string', description: 'What to say to the remote agent', required: true },
+  { name: 'task', type: 'string', description: 'The remote task to continue (one that asked for more input)', required: false },
+];
+/** An a2a tool's longest wait for the remote agent, in seconds (default 60). */
+export const A2A_TIMEOUT_MAX = 600;
+const SECRET_REF = /^\$\{[A-Z0-9_]+\}$/i;
 const TYPES: ArgType[] = ['string', 'number', 'boolean'];
 
 export function parseToolFile(src: string, dirName: string): { tool: ToolFile | null; diagnostics: Diagnostic[] } {
@@ -181,6 +192,21 @@ export function parseToolFile(src: string, dirName: string): { tool: ToolFile | 
   } else if (kind === 'command') {
     tool.command = (typeof data.command === 'string' ? data.command : fence?.[2] ?? '').trim();
     if (!tool.command) diagnostics.push({ level: 'error', message: 'a command tool needs its command line in a ```sh block (or command: in the frontmatter)' });
+  } else if (kind === 'a2a') {
+    const a = data.a2a as Record<string, unknown> | undefined;
+    if (!a || typeof a !== 'object' || Array.isArray(a) || typeof a.card !== 'string' || !/^https?:\/\/\S+$/i.test(a.card.trim())) {
+      diagnostics.push({ level: 'error', message: 'an a2a tool needs a2a: { card: https://…/agent-card.json, key?: ${SECRET}, timeout?: seconds }' });
+    } else {
+      const unknown = Object.keys(a).filter((k) => !['card', 'key', 'timeout'].includes(k));
+      if (unknown.length) diagnostics.push({ level: 'error', message: `a2a: unknown key${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')} (card, key, timeout)` });
+      // the key is a secret: only a ${NAME} reference to the organization's secrets, never the key in the file
+      if (a.key !== undefined && (typeof a.key !== 'string' || !SECRET_REF.test(a.key.trim()))) diagnostics.push({ level: 'error', message: 'a2a.key must name a secret, for example ${PARTNER_A2A_KEY}; never write the key in the file' });
+      const t = a.timeout === undefined ? undefined : Number(a.timeout);
+      if (t !== undefined && (!Number.isFinite(t) || t < 1 || t > A2A_TIMEOUT_MAX)) diagnostics.push({ level: 'error', message: `a2a.timeout must be seconds between 1 and ${A2A_TIMEOUT_MAX}` });
+      tool.a2a = { card: a.card.trim(), ...(typeof a.key === 'string' ? { key: a.key.trim() } : {}), ...(t !== undefined && Number.isFinite(t) ? { timeout: t } : {}) };
+    }
+    if (!args.length) args.push(...A2A_DEFAULT_ARGS.map((x) => ({ ...x })));
+    else if (!args.some((x) => x.name === 'message')) diagnostics.push({ level: 'error', message: 'an a2a tool sends its "message" argument; declare it (or declare no args)' });
   }
   if (diagnostics.some((d) => d.level === 'error')) return { tool: null, diagnostics };
   return { tool, diagnostics };
@@ -247,6 +273,7 @@ export function serializeToolFile(t: ToolFile): string {
   if (t.limits && Object.keys(t.limits).length) fm.limits = t.limits;
   if (t.sequential) fm.sequential = true;
   if (t.kind === 'sql' && t.connection && t.connection !== 'DATA_DATABASE_URL') fm.connection = t.connection;
+  if (t.kind === 'a2a' && t.a2a) fm.a2a = { card: t.a2a.card, ...(t.a2a.key ? { key: t.a2a.key } : {}), ...(t.a2a.timeout !== undefined ? { timeout: t.a2a.timeout } : {}) };
   if (t.kind === 'http' && t.http) fm.http = { method: t.http.method, url: t.http.url, ...(t.http.headers ? { headers: t.http.headers } : {}), ...(t.http.body ? { body: t.http.body } : {}), ...(t.http.pick ? { pick: t.http.pick } : {}), ...(t.http.format ? { format: t.http.format } : {}),
     ...(t.http.bodyFile ? { body_file: { file: t.http.bodyFile.file, ...(t.http.bodyFile.as !== 'raw' ? { as: t.http.bodyFile.as } : {}), ...(t.http.bodyFile.field ? { field: t.http.bodyFile.field } : {}), ...(t.http.bodyFile.fields ? { fields: t.http.bodyFile.fields } : {}) } } : {}) };
   const parts = [`---\n${YAML.stringify(fm).trimEnd()}\n---`, ''];

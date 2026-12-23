@@ -56,6 +56,7 @@ export function stepToMarkdown(s: Step): string {
   if (s.knowledge?.length) out.push(`- knowledge: ${s.knowledge.join(', ')}`);
   if (s.onFailure) out.push(`- on failure: ${s.onFailure}`);
   if (s.handoff) out.push(`- handoff: ${s.handoff}`);
+  if (s.handoffAgent) out.push(`- handoff: agent ${s.handoffAgent.name}${s.handoffAgent.maxRounds !== 3 ? ` (max ${s.handoffAgent.maxRounds} rounds)` : ''}`);
   if (s.wait) out.push(`- wait: ${waitToString(s.wait)}`);
   if (s.decisions?.approved) out.push(`- if approved -> ${sequenceToString(s.decisions.approved)}`);
   if (s.decisions?.changes) out.push(`- if changes -> ${sequenceToString(s.decisions.changes)}`);
