@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CLI_HEADERS, words } from '@agentkubeapp/core';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { SIGNIN_UNAVAILABLE } from '@agentkubeapp/spec';
 import { command } from 'agentkubeapp/dist/commands.js';
 import { createDoor, descriptionOf, DOOR_CLIENT, DOOR_HEADER, MCP_DOCS_URL, METADATA_PATHS, runTool, titleOf, TOOLS } from '../src/index.js';
 
@@ -115,6 +116,71 @@ describe('sign-in check', () => {
       expect(d.length, t.name).toBeLessThanOrEqual(1024);
       expect(docs, t.name).toContain(`<a id="${t.name}"></a>`);
     }
+  });
+});
+
+describe('revoke takes effect on the next request', () => {
+  const LIVE = { status: 200, body: ME };
+  const GONE = { status: 401, body: { error: 'This token is not valid. Run aka login.' } };
+  const list = { jsonrpc: '2.0', id: 3, method: 'tools/list' };
+  it('an open session (initialize, tools/list answered): the next request after the revoke is 401, and so is every method', async () => {
+    const answers: Record<string, { status: number; body: unknown }> = { t: LIVE };
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: stubSite(answers).fetch });
+    expect((await door.fetch(rpc(init, 't'))).status).toBe(200);
+    expect((await door.fetch(rpc(list, 't'))).status).toBe(200);
+    answers.t = GONE;
+    for (const body of [list, init, call('whoami')]) {
+      const res = await door.fetch(rpc(body, 't'));
+      expect(res.status).toBe(401);
+      expect(res.headers.get('www-authenticate')).toContain('error="invalid_token"');
+    }
+    // opening a stream (GET) with it is refused as signed out, too; a live token has no stream to open
+    const open = (token: string) => door.fetch(new Request(`${PUBLIC}/mcp`, { headers: { accept: 'text/event-stream', authorization: `Bearer ${token}` } }));
+    expect((await open('t')).status).toBe(401);
+    answers.t = LIVE;
+    expect((await open('t')).status).toBe(405);
+  });
+  it('a request that arrives after the revoke never shares the check of one still waiting from before it', async () => {
+    let release = () => undefined as void;
+    const held = new Promise<void>((r) => { release = r; });
+    let n = 0;
+    const fetch = (async () => {
+      if (n++ === 0) { await held; return new Response(JSON.stringify(ME), { status: 200 }); }
+      return new Response(JSON.stringify(GONE.body), { status: 401 });
+    }) as typeof globalThis.fetch;
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch });
+    const before = door.fetch(rpc(list, 't'));
+    const after = await door.fetch(rpc(list, 't'));
+    expect(after.status).toBe(401);
+    release();
+    expect((await before).status).toBe(200);
+    expect((await door.fetch(rpc(list, 't'))).status).toBe(401); // the late answer from before is not kept
+  });
+  it('revoked while a tool call runs: the call itself ends 401', async () => {
+    let n = 0;
+    const fetch = (async () => (n++ === 0 ? new Response(JSON.stringify(ME), { status: 200 }) : new Response(JSON.stringify(GONE.body), { status: 401 }))) as typeof globalThis.fetch;
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch });
+    expect((await door.fetch(rpc(call('whoami'), 't'))).status).toBe(401);
+  });
+  it('the site unreachable, failing or not answering: 503 saying so, never let in on an earlier answer, never a sign-out', async () => {
+    let how: 'up' | 'refused' | 'failing' | 'silent' = 'up';
+    const fetch = (async (_u: RequestInfo | URL, i?: RequestInit) => {
+      if (how === 'refused') throw new TypeError('fetch failed');
+      if (how === 'failing') return new Response('bad gateway', { status: 502 });
+      if (how === 'silent') return new Promise<Response>((_r, no) => { i?.signal?.addEventListener('abort', () => no(i.signal!.reason as Error)); });
+      return new Response(JSON.stringify(ME), { status: 200 });
+    }) as typeof globalThis.fetch;
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch, checkTimeoutMs: 50 });
+    expect((await door.fetch(rpc(list, 't'))).status).toBe(200);
+    for (how of ['refused', 'failing', 'silent'] as const) {
+      const res = await door.fetch(rpc(list, 't'));
+      expect(res.status, how).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('5');
+      expect(res.headers.get('www-authenticate')).toBeNull();
+      expect(await res.json()).toEqual({ error: 'temporarily_unavailable', error_description: SIGNIN_UNAVAILABLE });
+    }
+    how = 'up';
+    expect((await door.fetch(rpc(list, 't'))).status).toBe(200);
   });
 });
 

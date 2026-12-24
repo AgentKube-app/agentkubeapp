@@ -139,11 +139,14 @@ The same route is also at `/api/org/audit` (with the other organization routes);
 Each record: `{ id, at, actor, roles?, action, surface?, provider?, gateway?, project?, environment?, reason?, detail? }`.
 `surface` is `console`, `cli`, `sdk`, `alm` (a deploy provider; `provider` names it, for example `github`) or `system`
 (AgentKube.app itself). `reason` is an override's reason or a refusal's text; `detail` keeps the rest of the event.
+A row about a change on GitHub that has a commit (a deploy, an update's pull request, a team list or policy file saved in a
+repository) carries it as `detail.commit` (the full 40-character hash, as GitHub gives it) and `detail.commitUrl` (its page).
+A row with no commit, or written before commits were recorded, has neither.
 CLI: `aka audit`; SDK: `audit()`; console: **Audit log** in the left rail, and **Project team** › **Audit log**.
 
 `GET /api/audit/export?format=xlsx` takes the same filters (not `cursor` or `limit`) and answers an Excel workbook
-(`.xlsx`, one sheet "Audit log": When (UTC), Who, Roles, What, From, Environment, Gateway, Project, Reason, Detail, Id;
-From is Console, CLI, SDK, the provider's id such as `github`, or "AgentKube"), newest first, at most 50,000 rows. CLI:
+(`.xlsx`, one sheet "Audit log": When (UTC), Who, Roles, What, From, Environment, Gateway, Project, Reason, Commit, Detail, Id;
+From is Console, CLI, SDK, the provider's id such as `github`, an AI app's name such as Claude Code, or "AgentKube"), newest first, at most 50,000 rows. CLI:
 `aka audit export --out <file.xlsx>`; SDK: `auditExport()`; console: **Export to Excel**. The headers `x-audit-rows` and `x-audit-truncated` say how many rows it holds and
 whether more matched. Each export is itself audited (`audit.exported`, with its filters and row count). A cell that
 starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a leading `'`, so a spreadsheet never runs it

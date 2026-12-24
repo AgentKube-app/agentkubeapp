@@ -140,7 +140,7 @@ const isSub = (w: string | undefined): w is (typeof SUBS)[number] => !!w && (SUB
 
 /** The options `aka gateway …` takes (main() parses a gateway command line with these; any other is refused). */
 export const GATEWAY_FLAGS = {
-  value: new Set(['base', 'project', 'image', 'image-tag', 'name', 'volume', 'network', 'tail', 'remove', 'port', 'target', 'out']),
+  value: new Set(['base', 'project', 'image', 'image-tag', 'name', 'volume', 'network', 'tail', 'remove', 'port', 'target', 'out', 'replace-code']),
   bool: new Set(['plain', 'follow', 'help', 'yes', 'json', 'sandbox', 'no-sandbox', 'sbom']),
 };
 // TP14–TP18: the release subcommands' own options, taken by those only (any other subcommand refuses them as before)
@@ -224,7 +224,7 @@ export async function gatewayCommand(ctx: Ctx): Promise<number> {
     // a usage mistake is main()'s (exit 2)
     if (e instanceof UsageError) throw e;
     // no Docker here: logs, start, stop and update print the commands to run where the gateway is
-    if (e instanceof NoDockerError && (sub === 'logs' || sub === 'start' || sub === 'stop' || sub === 'update')) return dockerElsewhere(c, sub, manageParams(c, sub));
+    if (e instanceof NoDockerError && (sub === 'logs' || sub === 'start' || sub === 'stop' || sub === 'update')) return manageElsewhere(c, sub);
     // 2-10: a refusal (403, 409, 422) is the server's message alone, as the console shows it
     if (e instanceof ApiError) { io.err(`${ui.fail(e.status === 401 ? `You're signed out. Run ${ui.blue('aka login')}` : e.status === 403 || e.status === 409 || e.status === 422 ? e.message : `Error ${e.status}: ${e.message}`)}\n`); return 1; }
     io.err(`${ui.fail((e as Error).message)}\n`);
@@ -268,6 +268,28 @@ function dockerElsewhere(c: GatewayCtx, action: GatewayManageAction, p: GatewayD
   c.io.out(`${commands.map((l) => `    ${l}`).join('\n')}\n${note ? `  ${c.ui.grey(note)}\n` : ''}`);
   return 1;
 }
+/** TP39: the organization's Docker gateways these commands can be about: the one called --name, else all of them. */
+const dockerGateways = (c: GatewayCtx, list: readonly GatewayView[]) => {
+  const name = str(c.f.name);
+  return list.filter((g) => (!g.deployMethod || g.deployMethod === 'docker' || g.deployMethod === 'podman') && (!name || g.container?.name === name));
+};
+/** The same for a gateway aka didn't install here: each paired gateway's own container and volume, as its command named them
+ *  (signed out, or an older server: the default names). */
+async function manageElsewhere(c: GatewayCtx, action: 'logs' | 'start' | 'stop' | 'update'): Promise<number> {
+  const p = manageParams(c, action);
+  if (current(c)) return dockerElsewhere(c, action, p);
+  let list: GatewayView[] = [];
+  try { list = dockerGateways(c, (await gatewayStatus(c.api())).connectors ?? []); } catch { /* the default names */ }
+  if (!list.some((g) => g.container)) return dockerElsewhere(c, action, p);
+  if (list.length === 1) return dockerElsewhere(c, action, { ...p, ...ownNames(list[0]) });
+  c.io.err(`${c.ui.fail(words('gateway.noDockerHere', 'cli'))}\n`);
+  for (const g of list) {
+    const { commands, note } = gatewayDockerCommands(action, { ...p, ...ownNames(g) });
+    c.io.out(`  ${c.ui.white(g.label)}\n${commands.map((l) => `    ${l}`).join('\n')}\n${note ? `  ${c.ui.grey(note)}\n` : ''}`);
+  }
+  return 1;
+}
+const ownNames = (g: GatewayView) => ({ name: g.container?.name ?? DEFAULT_NAME, volume: g.container?.volume ?? DEFAULT_VOLUME });
 /** The commands' values for logs, start, stop and update: the container, its volume, and (update) what install saved. */
 function manageParams(c: GatewayCtx, action: GatewayManageAction): GatewayDockerParams {
   const name = containerName(c);
@@ -407,6 +429,8 @@ async function add(c: GatewayCtx): Promise<number> {
   if (cloud) { for (const k of ['port', 'sandbox', 'no-sandbox'] as const) if (f[k] !== undefined) throw new UsageError(words('install.dockerOnly', 'cli', { field: k })); }
   else if (f.out !== undefined) throw new UsageError('--out is for --target aci or cloudrun');
   if (f.out === true) throw new UsageError('--out needs a folder: --out <dir>');
+  // the console's Get a new code: the unused code this one is asked for in place of
+  const previousCode = str(f['replace-code']);
   const step = (n: number, title: string) => { if (!json) io.out(`${ui.blue(`[${n}/2]`)} ${ui.white(title)}\n`); };
   // the console's Add a gateway is a new gateway: its rule is Pair's
   const ch = await chooseImage(c, (st) => st.can?.pair, () => {
@@ -415,18 +439,20 @@ async function add(c: GatewayCtx): Promise<number> {
   }, json, cloud);
   if (typeof ch === 'number') return ch;
   if (!json) io.out(`  ${ui.ok(`${ch.image.label}${cloud ? ` · ${words(`install.target.${target}`, 'cli')}` : ch.image.sandbox === 'none' ? '' : ch.sandbox ? ' · seccomp sandbox' : ' · no seccomp sandbox'}`)}\n`);
-  if (cloud) return addCloud(c, ch, target, json);
+  if (cloud) return addCloud(c, ch, target, json, previousCode);
   step(2, 'Pair');
   if (!ch.before.available) return manualPair(c, NOT_AVAILABLE);
   // where the gateway runs is another machine: no hostname, profile file or local image from here (the server's text fills
   // the machine's own name and saves the profile there)
   const s: GatewaySettings = { name: str(f.name) ?? DEFAULT_NAME, volume: str(f.volume) ?? DEFAULT_VOLUME, image: ch.image.id, ref: ch.image.ref, url: gatewayUrl(c.base), sandbox: ch.sandbox, ...(ch.port !== undefined ? { port: ch.port } : {}) };
-  const pairing = await pairOnce(c, ch, { url: s.url, name: s.name, volume: s.volume });
+  // TP39: names only when typed; else the server picks ones no other gateway of the organization uses
+  const pairing = await pairOnce(c, ch, { url: s.url, ...(str(f.name) ? { name: s.name } : {}), ...(str(f.volume) ? { volume: s.volume } : {}), ...(previousCode ? { previousCode } : {}) });
   if (typeof pairing === 'number') return pairing;
   const command = addCommand(pairing, s);
   if (json) { io.out(jsonText({ ...pairing, command }, io)); return 0; }
   io.out(`  ${ui.ok('One-time pairing code issued')}\n\n  ${words('gateway.addRunThis', 'cli')}\n\n${command.split('\n').map((l) => `    ${l}`).join('\n')}\n\n`);
-  const port = ch.port ?? APP_PREVIEW_PORT;
+  const port = pairing.install?.port ?? ch.port ?? APP_PREVIEW_PORT;
+  for (const n of pairing.notes ?? []) io.out(`  ${ui.grey(n)}\n`);
   io.out(`  ${ui.grey(`${words('gateway.portLabel', 'cli')}: ${port} · app previews at ${appPreviewLocalUrl(port)}`)}\n  ${ui.grey('Then check it is online:')} ${ui.blue('aka gateway status')}\n`);
   return 0;
 }
@@ -443,7 +469,7 @@ async function addVia(c: GatewayCtx): Promise<number> {
   const repo = str(f.repo);
   const envArg = str(f.env);
   if (!via || !repo || !envArg) throw new UsageError(`Usage: ${command('gateway add via')!.usage}`);
-  for (const k of ['port', 'sandbox', 'no-sandbox', 'image-tag', 'network', 'volume', 'out'] as const) if (f[k] !== undefined) throw new UsageError(`--${k} is not used with --via (the provider's pipeline installs the gateway)`);
+  for (const k of ['port', 'sandbox', 'no-sandbox', 'image-tag', 'network', 'volume', 'out', 'replace-code'] as const) if (f[k] !== undefined) throw new UsageError(`--${k} is not used with --via (the provider's pipeline installs the gateway)`);
   const target = f.target === undefined ? undefined : installTargetOf(f.target === true ? '' : f.target, 'cli');
   if (target !== undefined && typeof target !== 'string') throw new UsageError(target.error);
   const api = c.api();
@@ -480,11 +506,11 @@ async function addVia(c: GatewayCtx): Promise<number> {
 
 /** TP11: add for Azure Container Instances or Google Cloud Run: the server builds that target's commands with the code
  *  (POST /api/connector/pairing with `target`); printed, and with --out saved as the files the console downloads. */
-async function addCloud(c: GatewayCtx, ch: AddChoice, target: CloudTarget, json: boolean): Promise<number> {
+async function addCloud(c: GatewayCtx, ch: AddChoice, target: CloudTarget, json: boolean, previousCode?: string): Promise<number> {
   const { io, ui, f } = c;
   if (!json) io.out(`${ui.blue('[2/2]')} ${ui.white('Pair')}\n`);
   if (!ch.before.available) return manualPair(c, NOT_AVAILABLE);
-  const pairing = await pairOnce(c, ch, { target, url: gatewayUrl(c.base), name: str(f.name) ?? DEFAULT_NAME, volume: str(f.volume) ?? DEFAULT_VOLUME });
+  const pairing = await pairOnce(c, ch, { target, url: gatewayUrl(c.base), name: str(f.name) ?? DEFAULT_NAME, volume: str(f.volume) ?? DEFAULT_VOLUME, ...(previousCode ? { previousCode } : {}) });
   if (typeof pairing === 'number') return pairing;
   const saved: string[] = [];
   const out = str(f.out);
@@ -522,7 +548,7 @@ export function addCommand(pairing: GatewayPairing, s: GatewaySettings): string 
 async function install(c: GatewayCtx): Promise<number> {
   const { io, ui, f } = c;
   // TP11: install is Docker on this machine; a cloud target is aka gateway add --target
-  for (const k of ['target', 'out'] as const) if (f[k] !== undefined) throw new UsageError(`--${k} is for aka gateway add (install runs Docker on this machine)`);
+  for (const k of ['target', 'out', 'replace-code'] as const) if (f[k] !== undefined) throw new UsageError(`--${k} is for aka gateway add (install runs Docker on this machine)`);
   const step = (n: number, title: string) => io.out(`${ui.blue(`[${n}/4]`)} ${ui.white(title)}\n`);
   // 1. Image (the server's images, dev preselected) and, for dev, the seccomp sandbox when selected. S2-50: the choice comes
   // first, as the console's Pair options card asks it before anything else; Docker is checked next.
@@ -588,7 +614,8 @@ async function install(c: GatewayCtx): Promise<number> {
   const replaces = was && before.connectors.some((x) => x.id === was) ? was : undefined;
   // the same request as aka gateway add, with this machine's name, its profile file and its own names
   const pairing = await pairOnce(c, { ...ch, sandbox: !!sandbox }, {
-    url: s.url, hostname: s.hostname, name: s.name, volume: s.volume,
+    // TP39: --name without --volume: the server picks the volume, so two gateways never share one
+    url: s.url, hostname: s.hostname, name: s.name, ...(str(f.volume) || !str(f.name) ? { volume: s.volume } : {}),
     ...(s.network ? { network: s.network } : {}), ...(local ? { ref: local } : {}), ...(seccomp ? { seccompFile: seccomp } : {}), ...(replaces ? { replaces } : {}),
   });
   if (typeof pairing === 'number') return pairing;
@@ -597,7 +624,7 @@ async function install(c: GatewayCtx): Promise<number> {
   // 4. Start: the server's command (an older server sends none: the CLI's own, as before).
   step(4, 'Start');
   const args = pairing.install?.args ?? runArgs(s, pairing.code);
-  if (pairing.install) s.again = pairing.install.again;
+  if (pairing.install) { s.again = pairing.install.again; s.volume = pairing.install.volume ?? s.volume; if (pairing.install.port) s.port = pairing.install.port; }
   const started = Date.now();
   const run = await c.docker(args);
   await dockerOk(c, run, 'Could not start the gateway');
@@ -722,7 +749,7 @@ async function update(c: GatewayCtx): Promise<number> {
   const s = current(c);
   if (!s) {
     // no Docker here either: the gateway runs elsewhere, so the commands for its machine
-    if (noDocker(await c.docker(['version', '--format', '{{.Server.Version}}']))) return dockerElsewhere(c, 'update', manageParams(c, 'update'));
+    if (noDocker(await c.docker(['version', '--format', '{{.Server.Version}}']))) return manageElsewhere(c, 'update');
     throw new UsageError(`No gateway installed by aka here${str(c.f.name) ? ` called ${str(c.f.name)}` : ''}. Run ${ui.blue('aka gateway install')}`);
   }
   if (s.local) io.out(`  ${ui.blue(SYM.tool)} ${s.ref} is a local image, nothing to pull ${ui.grey('· rebuild it to change it')}\n`);
@@ -769,9 +796,12 @@ async function switchImage(c: GatewayCtx, rest: string[]): Promise<number> {
   const line = st.switchText?.[to] ?? words('gateway.switchText', 'cli', { label: offer.label });
   const s = current(c);
   if (!s) {
-    const cmds = st.images?.[to];
     io.out(`  ${line}\n`);
-    if (cmds) io.out(`\n${cmds.docker.split('\n').map((l) => `    ${l}`).join('\n')}\n\n  ${ui.grey('Podman:')}\n${cmds.podman.split('\n').map((l) => `    ${l}`).join('\n')}\n`);
+    // TP39: each gateway's own commands (its names and port); the same text once
+    const all = dockerGateways(c, st.connectors).map((g) => ({ label: g.label, cmds: (g.images ?? st.images)?.[to] }));
+    const each = all.filter((x, i) => x.cmds && all.findIndex((y) => y.cmds?.docker === x.cmds!.docker) === i);
+    if (!each.length && st.images) each.push({ label: '', cmds: st.images[to] });
+    for (const { label, cmds } of each) if (cmds) io.out(`${each.length > 1 ? `\n  ${ui.white(label)}` : ''}\n${cmds.docker.split('\n').map((l) => `    ${l}`).join('\n')}\n\n  ${ui.grey('Podman:')}\n${cmds.podman.split('\n').map((l) => `    ${l}`).join('\n')}\n`);
     io.out(`\n  ${ui.grey(`No gateway installed by aka here: run these where your gateway runs.`)}\n`);
     return 0;
   }

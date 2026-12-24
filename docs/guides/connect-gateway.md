@@ -85,6 +85,14 @@ It takes `--image dev|standard|slim`, `--sandbox` or `--no-sandbox` (for dev), `
 gateway**, so the command is the console's. `aka gateway install` is the same request followed by `docker run` on this
 machine.
 
+When your organization already has a gateway, the command for the next one gets its own container and volume name
+(`agentkubeapp-gateway-2`, then `-3`) and its own port (8801, then 8802), so both can run on one machine. `--name`,
+`--volume` and `--port` still win. If a gateway of another organization already uses the name there, change it after
+`--name` and before `:/data` to one new name. Never share the volume: it holds the gateway's identity.
+
+To replace a code you have not used, pass it: `aka gateway add --replace-code <code>` (the console's **Get a new code**). The
+old code stops working and the new command keeps the same names. Without it, each `aka gateway add` is for a further gateway.
+
 From the SDK, `addGateway()` does the same; see [the SDK reference](../reference/sdk.md#add-a-gateway).
 
 ## Add a gateway in Azure Container Instances or Google Cloud Run

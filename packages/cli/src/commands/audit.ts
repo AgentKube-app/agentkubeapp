@@ -3,7 +3,7 @@
 // (GET /api/audit, GET /api/audit/export?format=xlsx); who may read them is the server's (403 with the action's words).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { audit as auditRecords, auditExport, words, type AuditQuery, type AuditRecord } from '@agentkubeapp/core';
+import { audit as auditRecords, auditExport, auditCommitOf, auditFromOf, words, type AuditQuery, type AuditRecord } from '@agentkubeapp/core';
 import { usageOf } from '../commands.js';
 import { table } from '../ui/layout.js';
 import { json, type Ctx } from './context.js';
@@ -44,13 +44,11 @@ export async function audit(ctx: Ctx): Promise<number> {
 }
 
 /** One record as a row: when, who (with their own roles), the action and who it was about (the server's `subject`), the
- *  surface in its words, where, the reason. */
+ *  commit of a GitHub change (its first 7 characters; the whole hash in --json), the surface in its words, where, the reason. */
 function rowOf(r: AuditRecord): string[] {
   const where = [r.gateway && `gateway ${r.gateway}`, r.environment && `env ${r.environment}`, r.project && `project ${r.project}`].filter(Boolean).join(' · ');
-  // 'alm': the provider's own name for it ("{provider}"), from the record's provider id
-  // 'mcp': the AI app's own name, from its sign-in ("AI app" when the record has none)
-  const from = r.surface === 'mcp' ? r.app || words('audit.from.aiApp', 'cli') : r.surface ? words(`audit.surface.${r.surface}` as Parameters<typeof words>[0], 'cli', { provider: r.provider ?? r.surface }) : words('audit.from.none', 'cli');
-  return [r.at.replace('T', ' ').replace(/\.\d+Z$|Z$/, ''), `${r.actor}${r.roles?.length ? ` (${r.roles.join(', ')})` : ''}`, [r.action, r.subject].filter(Boolean).join(' · '), from, where || '—', r.reason ?? ''];
+  const at = auditCommitOf(r);
+  return [r.at.replace('T', ' ').replace(/\.\d+Z$|Z$/, ''), `${r.actor}${r.roles?.length ? ` (${r.roles.join(', ')})` : ''}`, [r.action, r.subject, at && words('audit.commit', 'cli', { commit: at.short })].filter(Boolean).join(' · '), auditFromOf(r, 'cli'), where || '—', r.reason ?? ''];
 }
 
 /** Export to Excel: the file the server makes from the same filters, saved where --out says. */

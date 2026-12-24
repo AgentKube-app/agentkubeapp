@@ -123,8 +123,11 @@ export {
 export { DOWNLOAD_ALL_ZIP, DOWNLOAD_ALL_ZIP_TITLE, conversationZipName, storedZip } from './files-zip.js';
 export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE } from './gateway-names.js';
 export {
-  GATEWAY_MANAGE_ACTIONS, gatewayDockerCommands, gatewayDockerText, shellWord, dockerLine, type GatewayManageAction, type GatewayDockerParams,
+  freeGatewayContainer, type GatewayContainer, GATEWAY_MANAGE_ACTIONS, gatewayDockerCommands, gatewayDockerText, shellWord, dockerLine, type GatewayManageAction, type GatewayDockerParams,
 } from './gateway-commands.js';
+export {
+  GATEWAY_MCP_SERVER, changeGatewayEntries, gatewayMcpUrl, isGatewayMcpServer, withGatewayMcp, withoutGatewayMcp, type GatewayEntryChanges,
+} from './gateway-files.js';
 export {
   GATEWAYS_FILE, ENVIRONMENT_TAG, PROJECT_TAG, GATEWAY_TAGS_WORDS, tagKeyProblem, tagValueProblem, gatewayNameProblem, parseGatewaysFile, serializeGatewaysFile, orderedTags,
   withGatewayEntry, changeGatewayTags, parseTagArgs, tagChipText, tagsLine, gatewayDisplayName, tagKeysOf, tagFilterOptions, matchesTagFilter, groupByTag, gatewaysShownText,
@@ -155,6 +158,8 @@ export * from './approval-rules.js';
 // The release contract: install targets, ALM, gateway deploys, audit,
 // protected environments, environment-scoped grants, linked groups, and the route table.
 export * from './release-contract.js';
+// How one audit row is shown on every surface.
+export * from './audit-row.js';
 // Skills import: the known sources, the limits, the source note and the helpers that show the server's answers.
 export * from './skill-sources.js';
 // TP11: the commands for Azure Container Instances and Google Cloud Run, one builder for the server, CLI and SDK.
@@ -163,5 +168,7 @@ export * from './gateway-targets.js';
 export * from './telemetry.js';
 // An AI app's conversation (kind 'app'): "From: <app>" where the agent would be, console and CLI.
 export * from './app-conversation.js';
+// The AI apps a chat can run in: name, account wording, automatic saving (one list, one entry per app).
+export * from './ai-apps.js';
 // A2A (Agent2Agent 1.0): the wire shapes of the Agent Card and the JSON-RPC endpoint, inbound and outbound.
 export * from './a2a.js';

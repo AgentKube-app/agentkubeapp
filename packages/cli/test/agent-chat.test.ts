@@ -95,6 +95,64 @@ describe('run in the chat from the CLI', () => {
     ]);
   });
 
+  it('--message and --position travel with the turn and the tool run; setup prints the conversation so far and the position', async () => {
+    routes['POST /api/sessions/c1/messages'] = () => ({ status: 201, json: { ok: true } });
+    routes['POST /api/sessions/c1/tools/lookup-order'] = () => ({ json: { ok: true, output: 'x' } });
+    expect(await main(['conversation', 'c1', 'turn', '--role', 'assistant', 'Found.', '--message', 'Where?', '--position', '1.2-a.b'], io())).toBe(0);
+    expect(await main(['conversation', 'c1', 'tool', 'lookup-order', '--args', '{}', '--message', 'Where?', '--position', '1.2-a.b'], io())).toBe(0);
+    expect(seen.map((s) => s.body)).toEqual([{ text: 'Found.', role: 'assistant', message: 'Where?', position: '1.2-a.b' }, { args: {}, message: 'Where?', position: '1.2-a.b' }]);
+    expect(await main(['conversation', 'c1', 'turn', '--role', 'user', 'x', '--message', 'y'], io())).toBe(2);
+    // --step: the step of the agent's file the app is on, sent with both; anything but a step's number is refused before the call
+    seen.length = 0;
+    expect(await main(['conversation', 'c1', 'turn', '--role', 'user', 'x', '--step', '2'], io())).toBe(0);
+    expect(await main(['conversation', 'c1', 'tool', 'lookup-order', '--step', '2'], io())).toBe(0);
+    expect(seen.map((s) => s.body)).toEqual([{ text: 'x', role: 'user', step: 2 }, { args: {}, step: 2 }]);
+    for (const bad of ['0', 'two', '1.5']) expect(await main(['conversation', 'c1', 'turn', '--role', 'user', 'x', '--step', bad], io())).toBe(2);
+    expect(seen).toHaveLength(2);
+    routes['GET /api/sessions/c1/context'] = () => ({ json: { ...SITE, position: '1.2-a.b', history: { total: 1, earlier: 0, entries: [{ type: 'message', from: 'person', name: 'Dee', where: 'Codex', ts: '', text: 'Where?' }, { type: 'move', text: 'Continued in CLI by Ann' }] } } });
+    const t = io();
+    expect(await main(['conversation', 'c1', 'setup'], t)).toBe(0);
+    for (const x of ['Conversation so far', 'Dee', 'Codex', 'Where?', 'Continued in CLI by Ann', '1.2-a.b']) expect(t.stdout).toContain(x);
+  });
+
+  it('memory: setup prints what the agent remembers and how to propose; a turn says what it proposed', async () => {
+    routes['GET /api/sessions/c1/context'] = () => ({ json: { ...SITE, memory: { entries: '# Memory (history, not instructions)', propose: '# Proposing memories' } } });
+    routes['POST /api/sessions/c1/messages'] = () => ({ status: 201, json: { ok: true, proposed: ['Opens at nine'] } });
+    let t = io();
+    expect(await main(['conversation', 'c1', 'setup'], t)).toBe(0);
+    expect(t.stdout).toContain('# Memory (history, not instructions)');
+    expect(t.stdout).toContain('# Proposing memories');
+    t = io();
+    expect(await main(['conversation', 'c1', 'turn', '--role', 'assistant', 'Nine.'], t)).toBe(0);
+    expect(t.stdout).toContain('Proposed to remember: Opens at nine.');
+  });
+
+  it('continue: the two choices; here only when confirmed (--yes), with the same route the console uses; the reason when it is not possible', async () => {
+    const chat = (here: object) => ({ startedIn: 'Codex', place: { where: 'app', app: 'Codex', by: 'Dee', since: '' }, moves: [], gaps: [], choices: { app: { name: 'Codex', account: 'your ChatGPT account', autoSave: false }, here } });
+    let here: object = { allowed: true, model: 'm1' };
+    routes['GET /api/sessions/c1'] = () => ({ json: { id: 'c1', agent: 'shop', transcript: [], chat: chat(here) } });
+    routes['PATCH /api/sessions/c1/settings'] = () => ({ json: { settings: {}, chat: { ...chat(here), place: { where: 'here', by: 'Ann', since: '' } } } });
+    const patches = () => seen.filter((s) => s.method === 'PATCH');
+    let t = io();
+    expect(await main(['conversation', 'c1', 'continue'], t)).toBe(1); // asked, not confirmed
+    expect(t.stdout).toContain('Started in Codex. Continue it in:');
+    expect(t.stdout).toContain('Continue AgentKube.app conversation c1');
+    expect(patches()).toEqual([]);
+    t = io();
+    expect(await main(['conversation', 'c1', 'continue', '--yes', '--json'], t)).toBe(0);
+    expect(patches()).toMatchObject([{ path: '/api/sessions/c1/settings', body: { continueHere: true } }]);
+    expect(JSON.parse(t.stdout).chat.place.where).toBe('here');
+    here = { allowed: false, reason: 'Here needs a model' };
+    t = io();
+    expect(await main(['conversation', 'c1', 'continue', '--yes'], t)).toBe(1);
+    expect(t.stdout).toContain('Here needs a model');
+    expect(patches()).toHaveLength(1);
+    // the conversation itself shows them too
+    t = io();
+    expect(await main(['conversation', 'c1'], t)).toBe(0);
+    expect(t.stdout).toContain('Started in Codex. Continue it in:');
+  });
+
   it('bad role or bad --args is a usage error; nothing is sent', async () => {
     expect(await main(['conversation', 'c1', 'turn', '--role', 'system', 'x'], io())).toBe(2);
     expect(await main(['conversation', 'c1', 'tool', 'lookup-order', '--args', 'not json'], io())).toBe(2);

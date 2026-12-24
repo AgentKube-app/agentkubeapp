@@ -2,7 +2,7 @@
 // both send the same, the body. Each function takes the Transport it is sent through and the answer's type as its type
 // argument; core's api-*.ts and the console's client wrap them with their own types. Fetch only, no Node.js module.
 import { enc, encPath, type CallOptions, type Transport } from './transport.js';
-import type { SkillBrowseAnswer, SkillBrowseRequest, SkillImportAnswer, SkillImportRequest, SkillSourcesAnswer } from './types.js';
+import type { SkillBrowseAnswer, SkillBrowseRequest, SkillImportAnswer, SkillImportRequest, SkillSourcesAnswer, AgentChatView } from './types.js';
 import type {
   AlmConnectAnswer, AlmDisconnectAnswer, AlmIdentity, AlmIdentityLinkAnswer, AlmIdentityUnlinkAnswer, AlmProvidersAnswer, AuditAnswer, AuditExportFormat, AuditQuery, EnvironmentProtectedAnswer, EnvironmentProtectedBody,
   GatewayChangeAnswer, GatewayChangeBody, GatewayDeployAnswer, GatewayDeploysAnswer, ProjectRoleBody, StartDeployAnswer, StartDeployBody, TelemetryEventsBody,
@@ -145,16 +145,20 @@ export const sessions = <T = unknown>(t: Transport, q: URLSearchParams) => t.cal
 export const session = <T = unknown>(t: Transport, id: string, o: { view?: boolean; raw?: boolean } = {}) => t.call<T>('GET', `${sessionPath(id, o.raw)}${o.view ? '?view=1' : ''}`);
 export const deleteSession = <T = unknown>(t: Transport, id: string) => t.call<T>('DELETE', sessionPath(id));
 /** Change any of model, effort, mode, folder for this conversation; null clears one. */
+/** The same route with the confirmation `continueHere`: a conversation that started in an app continues here, answered by
+ *  the organization's model (`model`: the one picked, else the agent's own), on its credits. */
+export const continueSessionHere = (t: Transport, id: string, model?: string | null) =>
+  t.call<{ settings: Record<string, unknown>; chat?: AgentChatView }>('PATCH', `${sessionPath(id)}/settings`, { model: model ?? null, continueHere: true });
 export const sessionSettings = <T = unknown>(t: Transport, id: string, patch: unknown) => t.call<T>('PATCH', `${sessionPath(id)}/settings`, patch);
 export const sessionContext = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `${sessionPath(id)}/context`);
 export const clearSessionContext = <T = unknown>(t: Transport, id: string, what: string) => t.call<T>('POST', `${sessionPath(id)}/context/clear`, { what });
 /** POST /api/sessions/:id/messages answered as JSON, not a stream: with `role`, one turn saved in a conversation run in
  *  the caller's chat (`settings.model: 'caller'`); no model is called. `from`: the linked chat the turn is the result of
  *  (`failed`: it failed); `decision`: that linked reviewer's decision. */
-export const sessionMessage = <T = unknown>(t: Transport, id: string, body: { text: string; role: 'user' | 'assistant'; from?: string; failed?: boolean; decision?: { decision: 'approved' | 'changes'; note?: string; by: { agent: string } } }) => t.call<T>('POST', sessionMessagesPath(id), body);
+export const sessionMessage = <T = unknown>(t: Transport, id: string, body: { text: string; role: 'user' | 'assistant'; message?: string; position?: string; step?: number; from?: string; failed?: boolean; decision?: { decision: 'approved' | 'changes'; note?: string; by: { agent: string } } }) => t.call<T>('POST', sessionMessagesPath(id), body);
 // run in the chat: the caller's own model plays the agent; AgentKube.app runs its tools and saves the conversation
 /** POST /api/sessions/:id/tools/:tool: run one of the agent's own tools (202 `waiting` when it needs an approval). */
-export const sessionTool = <T = unknown>(t: Transport, id: string, tool: string, args: Record<string, unknown>) => t.call<T>('POST', `${sessionPath(id)}/tools/${enc(tool)}`, { args });
+export const sessionTool = <T = unknown>(t: Transport, id: string, tool: string, args: Record<string, unknown>, o: { message?: string; position?: string; step?: number } = {}) => t.call<T>('POST', `${sessionPath(id)}/tools/${enc(tool)}`, { args, ...(o.message ? { message: o.message } : {}), ...(o.position ? { position: o.position } : {}), ...(o.step !== undefined ? { step: o.step } : {}) });
 /** Cancel the in-flight turn. */
 export const stopSession =<T = unknown>(t: Transport, id: string) => t.call<T>('POST', `${sessionPath(id)}/stop`);
 /** Every file of the conversation, newest first. */

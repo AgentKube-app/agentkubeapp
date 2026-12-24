@@ -77,6 +77,7 @@ export const BUILD_MORE_TOOLS: ToolEntry[] = [
   tool({ name: 'model_provider_registry', command: 'models registry', scope: 'org:settings:read', hint: 'read', input: {}, line: () => ({ words: ['models', 'registry'] }) }),
   // one tiny paid call to the provider
   tool<{ model: string }>({ name: 'test_model', command: 'models test', scope: 'agents:run', hint: 'write', world: true,
+    does: 'Test the connection to one of your organization\'s models with one tiny call, using its model credits. Only when the person asks to test a model',
     input: { model: id }, names: { model: 'option' }, line: (i) => ({ words: ['models', 'test', i.model] }) }),
 
   // ---- the Gallery ----

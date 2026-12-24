@@ -730,11 +730,55 @@ describe('aka gateway add', () => {
     const t = io(d.docker);
     expect(await main(['gateway', 'add', '--image', 'standard', '--port', '18003'], t)).toBe(0);
     expect(d.calls).toEqual([]);
-    expect(seen.find((s) => s.key === 'POST /api/connector/pairing')!.body).toEqual({ image: 'standard', url: new URL(base).origin, name: 'agentkubeapp-gateway', volume: 'agentkubeapp-gateway', port: 18003 });
+    expect(seen.find((s) => s.key === 'POST /api/connector/pairing')!.body).toEqual({ image: 'standard', url: new URL(base).origin, port: 18003 });
     expect(t.stdout).toContain("Run this on the gateway's machine.");
     expect(t.stdout).toContain('    docker run --rm … > agentkube-seccomp.json\n    docker run -d … acme.A1');
     expect(t.stdout).toContain('Port on this machine: 18003 · app previews at http://localhost:18003');
     expect(existsSync(path.join(home, 'gateway', 'gateway.json'))).toBe(false);
+  });
+
+  it('TP39: a second gateway: the server\'s names and port are printed with what to change if they are taken; --name and --volume go as typed', async () => {
+    signIn();
+    routes['GET /api/connector'] = () => offer([gw()]);
+    routes['POST /api/connector/pairing'] = () => ({ json: { code: 'acme.B1', expiresAt: now(), docker: 'docker run -d --name agentkubeapp-gateway-2 …', notes: ['Name or port already used on that machine?'], install: { port: 8801 } } });
+    const t = io(fakeDocker().docker);
+    expect(await main(['gateway', 'add', '--image', 'standard'], t)).toBe(0);
+    expect(t.stdout).toContain('--name agentkubeapp-gateway-2'); expect(t.stdout).toContain('Name or port already used on that machine?');
+    expect(t.stdout).toContain('Port on this machine: 8801 · app previews at http://localhost:8801');
+    expect(await main(['gateway', 'add', '--image', 'standard', '--name', 'gw', '--volume', 'gw-data'], io(fakeDocker().docker))).toBe(0);
+    const bodies = seen.filter((s) => s.key === 'POST /api/connector/pairing').map((s) => s.body as PairBody);
+    expect([bodies[0].name, bodies[0].volume]).toEqual([undefined, undefined]); expect(bodies[1]).toMatchObject({ name: 'gw', volume: 'gw-data' });
+    // --replace-code: the console's Get a new code; without it the code before stays good
+    expect(bodies[1]).not.toHaveProperty('previousCode');
+    expect(await main(['gateway', 'add', '--image', 'standard', '--replace-code', 'acme.B1'], io(fakeDocker().docker))).toBe(0);
+    expect(seen.filter((s) => s.key === 'POST /api/connector/pairing').at(-1)!.body).toMatchObject({ previousCode: 'acme.B1' });
+    expect(await main(['gateway', 'install', '--replace-code', 'acme.B1'], io(fakeDocker().docker))).toBe(2);
+  });
+
+  it('TP39: without Docker here, logs, start, stop and switch name each gateway\'s own container; install --name alone never shares a volume', async () => {
+    signIn();
+    const own = { container: { name: 'agentkubeapp-gateway-2', volume: 'agentkubeapp-gateway-2', port: 8801 }, images: { standard: { docker: 'docker OWN standard', podman: 'podman OWN standard' }, dev: { docker: 'docker OWN dev', podman: 'podman OWN dev' } } };
+    const images = { standard: { docker: 'docker FIRST standard', podman: 'p' }, dev: { docker: 'docker FIRST dev', podman: 'p' } };
+    const none = async () => ({ code: 127, out: '', err: '' });
+    routes['GET /api/connector'] = () => ({ json: { ...(offer([{ ...gw(), ...own }]).json), images } });
+    const one = io(none);
+    expect(await main(['gateway', 'logs'], one)).toBe(1);
+    expect(one.stdout).toContain('docker logs --tail 100 agentkubeapp-gateway-2');
+    routes['GET /api/connector'] = () => ({ json: { ...(offer([gw({ id: 'acme.c0' }), { ...gw(), label: 'second', ...own }]).json), images } });
+    const both = io(none);
+    expect(await main(['gateway', 'stop'], both)).toBe(1);
+    expect(both.stdout).toContain('mac-studio\n    docker stop agentkubeapp-gateway\n'); expect(both.stdout).toContain('second\n    docker stop agentkubeapp-gateway-2\n');
+    const up = io(none);
+    expect(await main(['gateway', 'update', '--name', 'agentkubeapp-gateway-2'], up)).toBe(1);
+    expect(up.stdout).toContain('docker rm -f agentkubeapp-gateway-2'); expect(up.stdout).toContain('the agentkubeapp-gateway-2 volume');
+    const sw = io(none);
+    expect(await main(['gateway', 'switch', 'dev'], sw)).toBe(0);
+    expect(sw.stdout).toContain('docker FIRST dev'); expect(sw.stdout).toContain('docker OWN dev');
+
+    routes['POST /api/connector/pairing'] = (body) => { const b = { ...(body as PairBody), volume: (body as PairBody).volume ?? 'agentkubeapp-gateway-2' }; return { json: { code: 'acme.B2', expiresAt: now(), install: { image: b.image, volume: b.volume, port: 8801, args: serverRun(b, 'acme.B2'), again: serverRun(b) } } }; };
+    await main(['gateway', 'install', '--image', 'standard', '--name', 'gw2'], io(fakeDocker().docker));
+    expect((seen.filter((s) => s.key === 'POST /api/connector/pairing').at(-1)!.body as PairBody).volume).toBeUndefined();
+    expect(JSON.parse(readFileSync(path.join(home, 'gateway', 'gateway.json'), 'utf8'))).toMatchObject({ name: 'gw2', volume: 'agentkubeapp-gateway-2', port: 8801 });
   });
 
   it('without the server\'s text: its argv (profile first when sealed); an older server: the CLI\'s own docker run with the port', async () => {

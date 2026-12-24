@@ -8,7 +8,7 @@ import { SYM, markdownAfter, padEnd, visibleWidth, wrapLine } from '../ui/index.
 import { usageOf } from '../commands.js';
 import { client, confirm, failed, json, oneLine, str, when, type Ctx } from './context.js';
 import { conversationFiles } from './conversation-files.js';
-import { conversationChat } from './agent-chat.js';
+import { continueLines, conversationChat } from './agent-chat.js';
 
 const USAGE = 'Usage: aka conversations [--source all|members|public|scheduled|try|test|ai-app] [--agent <name>] [--channel harness|<channel>] [--environment <name>] [--status all|open|waiting|finished|failed] [--date 30d|7d|today|all] [--search <words>] [--json]';
 
@@ -63,9 +63,9 @@ export async function conversation(ctx: Ctx): Promise<number> {
   if (id && extra[0] === 'reset' && extra.length === 1) return resetOne(ctx, id);
   // App preview: the app the conversation's agent built, at its local link
   if (id && extra[0] === 'preview' && extra.length === 1) return appPreview(ctx, id);
-  // run in the chat: `aka conversation <id> turn|tool|knowledge|setup`
+  // run in the chat: `aka conversation <id> turn|tool|knowledge|setup|continue`
   if (id && extra.length) { const r = await conversationChat(ctx, id, extra); if (r !== undefined) return r; }
-  if (!id || extra.length) throw ctx.usage('Usage: aka conversation <id> [--json] · aka conversation <id> delete [--yes] · aka conversation <id> preview [--open] [--json] · aka conversation <id> files [--json] · files save <name> [--path <p>] · files delete-unsaved [--yes] · files view <name> · files download [<name> | --all]');
+  if (!id || extra.length) throw ctx.usage('Usage: aka conversation <id> [--json] · aka conversation <id> continue [--yes] [--json] · aka conversation <id> delete [--yes] · aka conversation <id> preview [--open] [--json] · aka conversation <id> files [--json] · files save <name> [--path <p>] · files delete-unsaved [--yes] · files view <name> · files download [<name> | --all]');
   const s = await getConversation(client(ctx), id, { view: true });
   if (json(ctx, s)) return 0;
   const { ui, io } = ctx;
@@ -76,7 +76,10 @@ export async function conversation(ctx: Ctx): Promise<number> {
   const meta = (v ? [v.sourceLabel, v.who, s.title, v.statusLabel] : [s.test ? 'Try' : 'Use', s.title, s.status]).filter(Boolean).join(' · ');
   io.out(`${app ? '' : `${ui.blue(SYM.agent)} `}${ui.white(app ? fromAppText(app, 'cli') : agent)}  ${ui.grey(`· ${meta} · ${s.id}`)}\n\n`);
   const decisions = new Map((v?.decisions ?? []).map((d) => [d.index, d]));
+  // a conversation that started in an app: each switch, and where a message may be missing, before the message it came before
+  const chatNotes = (i: number) => { for (const t of [...(s.chat?.moves ?? []).filter((m) => m.at === i).map((m) => m.text), ...(s.chat?.gaps.includes(i) ? [words('agentChat.messageMissing', 'cli')] : [])]) io.out(`${ui.grey(`  — ${t} —`)}\n`); };
   (s.transcript ?? []).forEach((m, i) => {
+    chatNotes(i);
     const d = decisions.get(i);
     // a team's decision is an event, not the person's words (the console's TeamDecision line)
     if (d) { io.out(`${ui.grey(`  ${d.approved ? SYM.ok : SYM.result} ${d.team} ${words(d.approved ? 'conversations.decision.approved' : 'conversations.decision.changes', 'cli')}${d.note ? ` · ${d.note}` : ''}`)}\n`); return; }
@@ -86,6 +89,8 @@ export async function conversation(ctx: Ctx): Promise<number> {
     // the person's own words: wrapped on words (S2-112), not drawn
     io.out(ui.plain ? `${who} ${str(m.text)}\n` : m.role === 'user' ? `${who} ${wrapLine(str(m.text), ui.columns, visibleWidth(who) + 1)}\n` : `${who} ${markdownAfter(ui, str(m.text), visibleWidth(who) + 1)}\n`);
   });
+  chatNotes((s.transcript ?? []).length);
+  if (s.chat?.place.where === 'app') io.out(`\n${continueLines(s.chat, s.id).map((l) => ui.grey(`  ${l}`)).join('\n')}\n`);
   if (v?.finish.line) io.out(`${ui.grey(`  ${v.finish.line}`)}\n`);
   const files = v ? v.files.map((f) => f.name) : (s.keptFiles ?? []).map((f) => (f && typeof f === 'object' ? str((f as { name?: unknown }).name) : str(f))).filter(Boolean);
   if (files.length) io.out(`${ui.grey(`  ${SYM.result} files`)} ${files.join(', ')}\n`);

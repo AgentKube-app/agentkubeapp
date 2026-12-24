@@ -70,7 +70,8 @@ export interface GatewayPairParams extends PairingTargetBody {
   /** Re-pair: the gateway the new one replaces (it is disconnected when the code is used), so the plan's limit allows it. */
   replaces?: string;
   /** The port on the gateway's machine for app previews, 1024–65535 (default 8800). The gateway keeps 8800 inside its
-   *  container; only `-p 127.0.0.1:<port>:8800` and the preview address change. */
+   *  container; only `-p 127.0.0.1:<port>:8800` and the preview address change. TP39: without `name`, `volume` or `port`,
+   *  the server picks ones no other gateway of the organization uses (the answer's `install`). */
   port?: number;
 }
 /** `isolation`: 'sealed' or 'weak'; null while no gateway is online. */
@@ -129,7 +130,7 @@ export const gatewayPairing = addGateway;
 
 /** The `docker` commands to run on the gateway's machine for logs, start, stop, update or switch, when Docker isn't where
  *  this code runs (spec: the CLI's message and the console's gateway card show the same). */
-export { gatewayDockerCommands, gatewayDockerText, dockerLine, GATEWAY_MANAGE_ACTIONS, gatewayPortOf, GATEWAY_PORT_RANGE, appPreviewLocalUrl, type GatewayManageAction, type GatewayDockerParams } from '@agentkubeapp/spec';
+export { gatewayDockerCommands, gatewayDockerText, dockerLine, type GatewayContainer, GATEWAY_MANAGE_ACTIONS, gatewayPortOf, GATEWAY_PORT_RANGE, appPreviewLocalUrl, type GatewayManageAction, type GatewayDockerParams } from '@agentkubeapp/spec';
 import { installTargetOf, pairingAnswerProblem, pairingBodyProblem, type GatewayRowDeployFields, type InstallTarget, type PairingTargetAnswer, type PairingTargetBody } from '@agentkubeapp/spec';
 /** TP11: the server builds a cloud target's commands (one interface); `cloudTargetText` is how `aka gateway add` prints them. */
 export { cloudTargetText, installTargetOf, INSTALL_TARGETS, type InstallTarget, type CloudTarget, type PairingTargetAnswer, type PairingTargetBody, type GeneratedFile } from '@agentkubeapp/spec';

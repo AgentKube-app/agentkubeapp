@@ -102,9 +102,10 @@ export {
   type IndexJob, type KnowledgeSourceInfo, type Passage, type KnowledgeList, type KnowledgeCheckRow,
 } from './api-knowledge.js';
 export {
-  startAgentChat, agentChatSetup, agentChatLinked, saveChatTurn, runAgentChatTool, searchAgentChatKnowledge,
-  type AgentChatSetup, type AgentChatStart, type AgentChatTool, type AgentChatToolRun, type AgentChatHit,
+  startAgentChat, agentChatSetup, agentChatWaitingText, agentChatLinked, continueChatHere, continueChatText, saveChatTurn, runAgentChatTool, searchAgentChatKnowledge,
+  type AgentChatSetup, type AgentChatStart, type AgentChatTool, type AgentChatToolRun, type AgentChatWaiting, type AgentChatHit,
   type AgentChatTeamRun, type AgentChatTeamReview, type AgentChatLinked, type AgentReviewDecision, type AgentChatTurnSaved, type AgentChatTurnOptions,
+  type AgentChatSaveOptions, type AgentChatHistory, type AgentChatHistoryEntry, type AgentChatView,
 } from './api-agent-chats.js';
 export { agentMemory, memoryProposal, memoryOverview, decideMemoryProposals, type MemoryView, type MemoryOverview, type MemoryDecideAll } from './api-memory.js';
 export { agentSchedules, pauseAgentSchedule, type ScheduleAllowed, type ScheduleInfo, type ScheduleRunInfo, type SchedulesView, type SchedulePaused } from './api-schedules.js';
@@ -194,6 +195,6 @@ export {
   type DeployGatewayOptions, type StartedDeploy, type GatewayChangeOptions, type DeployRefusal, type GatewayChangeAnswer, type GatewayDeploy, type GatewayDeployStatus, type StartDeployBody,
   type DeployCan, type GatewayRowDeployFields, type GatewayDeployMethod, type UpdatedOutside,
 } from './api-deploys.js';
-export { audit, auditExport, AUDIT_ACTIONS, AUDIT_EXPORT_FORMATS, type AuditAction, type AuditAnswer, type AuditExportFormat, type AuditQuery, type AuditRecord, type AuditSurface } from './api-audit.js';
+export { audit, auditExport, auditCommitOf, auditFromOf, AUDIT_ACTIONS, AUDIT_EXPORT_FORMATS, type AuditAction, type AuditAnswer, type AuditExportFormat, type AuditQuery, type AuditRecord, type AuditSurface } from './api-audit.js';
 export { protectEnvironment, unprotectEnvironment, isProtectedEnvironment, protectedFileHint, type EnvironmentProtectedAnswer, type ProtectableEnvironment } from './api-environments.js';
 // ---- end: top-priority ----

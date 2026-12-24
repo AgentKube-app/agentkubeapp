@@ -114,9 +114,9 @@ export const AGENT_MORE_TOOLS: ToolEntry[] = [
       return services ? { ...h, services } : h;
     } }),
   // `aka agent <name> run "…" --json`, never --yes: an approval is not answered; the run stops and says what it waits for
-  // runs on AgentKube.app with the organization's model: the description says so, and names start_agent_chat (no credits)
+  // runs on AgentKube.app with the organization's model: never the default; the description sends chats to start_agent_chat
   tool<{ name: string; message: string }>({ name: 'run_agent', command: 'run', scope: 'agents:run', hint: 'write', world: true, project: true,
-    does: 'One message and one answer, using your organization\'s model credits. start_agent_chat chats without them',
+    does: 'One message and one answer on AgentKube.app, using your organization\'s model credits. Only when the person asks for exactly this. To chat with, run, ask or use an agent: start_agent_chat',
     input: { name, message: z.string().min(1) }, names: { name: 'agent' },
     line: (i) => ({ words: ['agent', i.name, 'run', i.message] }),
     core: async ({ sdk, input }) => {
@@ -139,6 +139,7 @@ export const AGENT_MORE_TOOLS: ToolEntry[] = [
     line: (i) => ({ words: ['tests', i.case, ...(i.run ? [i.run] : [])] }) }),
   // Re-run spends model calls: the command asks y/N first, so the chat app asks the person instead (destructive)
   tool<{ name: string; case?: string }>({ name: 'rerun_test', command: 'test', scope: 'agents:run', hint: 'destructive', world: true, yes: true, project: true,
+    does: 'Run a saved test case again, using your organization\'s model credits. Only when the person asks to run a test. To chat with an agent: start_agent_chat',
     input: { name, case: z.string().min(1).optional() }, names: { name: 'agent', case: 'name' },
     line: (i) => ({ words: ['agent', i.name, 'test', ...(i.case ? [i.case] : [])] }) }),
 

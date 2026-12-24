@@ -6,7 +6,7 @@ import type { AgentKubeApp } from './api.js';
 import * as R from './http/routes.js';
 
 export type { AuditAction, AuditAnswer, AuditExportFormat, AuditQuery, AuditRecord, AuditSurface } from '@agentkubeapp/spec';
-export { AUDIT_ACTIONS, AUDIT_EXPORT_FORMATS } from '@agentkubeapp/spec';
+export { AUDIT_ACTIONS, AUDIT_EXPORT_FORMATS, auditCommitOf, auditFromOf } from '@agentkubeapp/spec';
 
 /** GET /api/audit: one page of records, newest first (`from`/`to` ISO times, `actor`, `action`, `gateway`, `project`,
  *  `limit`; `cursor` from the last page's answer for the next). */

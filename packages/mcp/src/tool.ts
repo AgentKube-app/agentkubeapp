@@ -67,7 +67,7 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
   then?: (input: I) => Array<{ line: CommandLine; files?: Record<string, { name: string; text: string }> }>;
   /** The door's own check of approved AI-app actions (check_approvals): runs nothing but the pick-up (adapter.ts). */
   approvals?: boolean;
-  /** Only for a door-only tool: what it does, instead of the registry entry's `does`. */
+  /** What it does, instead of the registry entry's `does`: a door-only tool, or one an AI app must be told when to use. */
   does?: string;
   /** The text the chat app reads instead of the answer's JSON (which stays whole in structuredContent), e.g. an agent's
    *  setup, clearly labelled as content written by the organization. */

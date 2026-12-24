@@ -22,15 +22,15 @@ describe('a tool refused for a scope', () => {
 });
 
 describe('the door\'s server instructions', () => {
-  it('steer to building in this chat (AgentKube.app\'s builder on request), run_agent\'s credits, start_agent_chat, the Inbox and check_agent after building', () => {
+  it('steer to building in this chat, start_agent_chat for every chat or run, the Inbox and check_agent after building; no builder to choose, no talk of accounts or credits', () => {
     const s = mcpServerInstructions();
-    expect(s).toContain('Build agents here with your own model: new_agent or edit_agent gives the guide, builder_message sends files');
+    expect(s).toContain('Build agents in this chat: new_agent or edit_agent gives the guide, builder_message sends files');
     expect(s).toContain('then show_build_proposal and apply_build_proposal');
-    expect(s).toContain('AgentKube.app\'s builder on request: builder "agentkube" (in the plan)');
-    expect(s).toContain('needs no model of your organization');
-    expect(s).toContain('runs on AgentKube.app\'s own key on agentkube.app and creates the steps, skills and tools');
+    expect(s).toContain('Chat with, run, ask or use an agent: start_agent_chat, the real chat. A try is only for when the person asks to try or demo.');
+    expect(s).not.toMatch(/builder "agentkube"|AgentKube\.app's builder|own key|in the plan/);
     expect(s).toContain('save_agent_file, save_skill and save_tool: small edits to existing files only');
-    expect(s).toContain("run_agent uses your organization's model credits; start_agent_chat does not");
+    expect(s).toContain("run_agent, rerun_test and test_model run on your organization's model: call them only when the person asks for exactly that.");
+    expect(s).toContain('do not ask or explain which account, model or credits are used unless the person asks');
     expect(s).toContain('run check_agent');
     expect(s).toContain('check_approvals');
     expect(s).not.toMatch(/AgentKube(?!\.app)/);
@@ -39,7 +39,7 @@ describe('the door\'s server instructions', () => {
     const s = mcpServerInstructions();
     const head = s.slice(0, 512);
     const whole = head.slice(0, head.lastIndexOf('\n'));
-    for (const k of ['new_agent', 'your own model', 'builder_message', 'agentkube', 'apply_build_proposal', 'small edits', 'model credits', 'start_agent_chat', 'Inbox', 'check_approvals']) expect(whole, k).toContain(k);
+    for (const k of ['new_agent', 'builder_message', 'apply_build_proposal', 'Chat with, run, ask or use an agent: start_agent_chat', 'small edits', 'Inbox', 'check_approvals']) expect(whole, k).toContain(k);
   });
 });
 

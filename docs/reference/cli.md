@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-241 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+242 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -1183,7 +1183,7 @@ aka conversation 42 --json
 aka conversation <id> setup [--json]
 ```
 
-Run in your chat: the agent's setup again (after your app compacts its context).
+Run in your chat: the agent's setup again, the saved conversation and the position to continue it with (after your app compacts its context, or to continue in another app).
 
 ```bash
 aka conversation 42 setup
@@ -1192,10 +1192,10 @@ aka conversation 42 setup
 ### conversation <id> turn
 
 ```bash
-aka conversation <id> turn --role user|assistant "<text>" [--from <linked id> [--failed] [--decision approved|changes --by-agent <reviewer> [--note "<note>"]]] [--json]
+aka conversation <id> turn --role user|assistant "<text>" [--message "<the person's message>"] [--position <position>] [--step <n>] [--from <linked id> [--failed] [--decision approved|changes --by-agent <reviewer> [--note "<note>"]]] [--json]
 ```
 
-Run in your chat: save one turn in the conversation (no model is called); with --from, the result of a linked chat, or with --decision its reviewer's decision.
+Run in your chat: save one turn in the conversation (no model is called); with --message, the person's message an answer is to, saved with it; with --position, the one the setup gave; with --step, the number of the agent's step you are on, so it can continue elsewhere from there; with --from, the result of a linked chat, or with --decision its reviewer's decision.
 
 ```bash
 aka conversation 42 turn --role user "Where is my order?"
@@ -1206,7 +1206,7 @@ aka conversation 42 turn --role user --from 44 --decision changes --by-agent qa-
 ### conversation <id> tool <tool>
 
 ```bash
-aka conversation <id> tool <tool> [--args '<json>'] [--json]
+aka conversation <id> tool <tool> [--args '<json>'] [--message "<the person's message>"] [--position <position>] [--step <n>] [--json]
 ```
 
 Run in your chat: run one of the agent's own tools (its rules apply; one that needs approval waits in the Inbox).
@@ -1225,6 +1225,19 @@ Run in your chat: search the agent's knowledge.
 
 ```bash
 aka conversation 42 knowledge "refund policy"
+```
+
+### conversation <id> continue
+
+```bash
+aka conversation <id> continue [--yes] [--json]
+```
+
+Continue a conversation that started in an AI app: in that app (or any AI app you connected), or here with your organization's model (asks first), then chat in it.
+
+```bash
+aka conversation 42 continue
+aka conversation 42 continue --yes
 ```
 
 ### conversation <id> delete
@@ -1988,10 +2001,10 @@ aka gateway rollback acme-prod
 ### gateway add
 
 ```bash
-aka gateway add [--target docker|aci|cloudrun] [--image dev|standard|slim] [--sandbox|--no-sandbox] [--port <n>] [--name <container>] [--volume <name>] [--out <dir>] [--json]
+aka gateway add [--target docker|aci|cloudrun] [--image dev|standard|slim] [--sandbox|--no-sandbox] [--port <n>] [--name <container>] [--volume <name>] [--replace-code <code>] [--out <dir>] [--json]
 ```
 
-Settings › Execution & Gateway › Add a gateway: a one-time pairing code and the docker run command to run on the gateway's machine (Docker isn't needed here). --port is the port on that machine for app previews (default 8800). --target aci or cloudrun: the az or gcloud commands for Azure Container Instances or a Google Cloud Run worker pool instead, with the update command and the sandbox and storage notes; --out <dir> also saves them as scripts.
+Settings › Execution & Gateway › Add a gateway: a one-time pairing code and the docker run command to run on the gateway's machine (Docker isn't needed here). --port is the port on that machine for app previews (default 8800). --replace-code is an unused code to replace with a new one (the console's Get a new code): the old one stops working and the command keeps its names. --target aci or cloudrun: the az or gcloud commands for Azure Container Instances or a Google Cloud Run worker pool instead, with the update command and the sandbox and storage notes; --out <dir> also saves them as scripts.
 
 ```bash
 aka gateway add

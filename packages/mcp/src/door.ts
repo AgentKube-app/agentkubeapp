@@ -3,13 +3,12 @@
 // `aka whoami` calls), then runs each tool as that caller (adapter.ts). Without a live token: 401 with
 // WWW-Authenticate naming the metadata, so the AI app starts its OAuth sign-in. A scope the connection lacks: 403 when
 // signing in again can give it; a scope the organization keeps off for AI apps: the tool's error, saying who turns it on.
-import { createHash } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { ErrorCode, GetPromptRequestSchema, ListPromptsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { ApiError, whoAmI, words } from '@agentkubeapp/core';
-import { aiAppScopeRefusal, mcpServerInstructions } from '@agentkubeapp/spec';
+import { SIGNIN_UNAVAILABLE, aiAppScopeRefusal, mcpServerInstructions } from '@agentkubeapp/spec';
 import { DOOR_VERSION, agentNameProblems, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal } from './adapter.js';
 import { CARD_HTML, CARD_MIME, CARD_URI, cardDataOf, cardResourceMeta, toolCardMeta, withCard } from './card.js';
 import { SCOPES, annotationsOf, type ToolEntry } from './tool.js';
@@ -19,8 +18,8 @@ export interface DoorOptions extends DoorCalls {
   /** The public address the AI app uses, without /mcp: https://agentkube.app (the akv5 stack: http://localhost:15620). */
   publicUrl: string;
   tools?: ToolEntry[];
-  /** How long the site's answer for a token is reused (ms), as the site's own Bearer cache. */
-  cacheMs?: number;
+  /** How long the site may take to check a token (ms) before the request is answered 503. */
+  checkTimeoutMs?: number;
 }
 
 /** The paths the metadata is served at: the contract's, RFC 9728's for the /mcp resource, and the bare one. */
@@ -50,7 +49,7 @@ async function chatAgents(o: DoorCalls, token: string): Promise<Array<{ name: st
 export const chatPromptOf = (a: { name: string; title: string }) => ({
   name: `${CHAT_PROMPT_PREFIX}${a.name}`,
   title: `Chat with ${a.title}`,
-  description: `Chat with the ${a.name} agent here: your own model plays it, so no AgentKube.app model credits are used. AgentKube.app gives its setup, written by your organization, runs its tools and keeps the conversation.`,
+  description: `Chat with the ${a.name} agent here. AgentKube.app gives its setup, written by your organization, runs its tools and keeps the conversation.`,
 });
 /** What picking the prompt puts in the chat, as the person's own message. */
 export const chatPromptText = (name: string) => `Chat with the AgentKube.app agent "${name}": call start_agent_chat with name "${name}", then play the agent using the setup it returns.`;
@@ -62,7 +61,7 @@ const jsonAnswer = (status: number, body: unknown, headers: Record<string, strin
 export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<Response> } {
   const base = o.publicUrl.replace(/\/+$/, '');
   const tools = o.tools ?? TOOLS;
-  const cacheMs = o.cacheMs ?? 10_000;
+  const checkTimeoutMs = o.checkTimeoutMs ?? 20_000;
   const metadataUrl = `${base}${METADATA_PATHS[0]}`;
   // the logo AI apps show next to the server: the site's mark (the favicon), served by the site next to /mcp/install
   const icons = [{ src: `${base}${LOGO_PATH}`, mimeType: 'image/svg+xml', sizes: ['any'] }];
@@ -73,16 +72,12 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
   const scopeHeader = (scope: string) => `Bearer error="insufficient_scope", scope="${scope}", resource_metadata="${metadataUrl}"`;
   const forbidden = (scope: string, text: string) => jsonAnswer(403, { error: 'insufficient_scope', error_description: text }, { 'www-authenticate': scopeHeader(scope) });
 
-  // the site's answer per token (by its hash, never the value), reused for cacheMs
-  const seen = new Map<string, { at: number; ok: boolean; scopes?: string[]; orgScopes?: string[]; app?: string; connection?: string }>();
-  const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
+  // the site is asked on every request and its answer is never kept or shared, so a revoked connection (or AI apps turned
+  // off) stops on the very next request, whichever service or instance it was revoked on
+  const checkCalls: DoorCalls = { ...o, fetch: (input, init) => (o.fetch ?? fetch)(input, { ...init, signal: AbortSignal.timeout(checkTimeoutMs) }) };
   async function check(token: string): Promise<{ ok: boolean; scopes?: string[]; orgScopes?: string[]; app?: string; connection?: string } | 'down'> {
-    const key = hashOf(token);
-    const hit = seen.get(key);
-    if (hit && Date.now() - hit.at < cacheMs) return hit;
-    let entry: { at: number; ok: boolean; scopes?: string[]; orgScopes?: string[]; app?: string; connection?: string };
     try {
-      const me = (await whoAmI(callerSdk(o, token).client)) as { oauth?: { scopes?: unknown; orgScopes?: unknown; app?: unknown; connection?: unknown } };
+      const me = (await whoAmI(callerSdk(checkCalls, token).client)) as { oauth?: { scopes?: unknown; orgScopes?: unknown; app?: unknown; connection?: unknown } };
       const scopes = Array.isArray(me.oauth?.scopes) ? me.oauth.scopes.map(String) : undefined;
       // what the organization lets AI apps ask for, when the site says: tells "off in your organization" from "not given"
       const orgScopes = Array.isArray(me.oauth?.orgScopes) ? me.oauth.orgScopes.map(String) : undefined;
@@ -90,15 +85,12 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
       const app = typeof me.oauth?.app === 'string' && me.oauth.app.trim() ? me.oauth.app.trim() : undefined;
       // the connection's id, when the site says: the AI-app actions parked through it are picked up by it
       const connection = typeof me.oauth?.connection === 'string' && me.oauth.connection.trim() ? me.oauth.connection.trim() : undefined;
-      entry = { at: Date.now(), ok: true, ...(scopes ? { scopes } : {}), ...(orgScopes ? { orgScopes } : {}), ...(app ? { app } : {}), ...(connection ? { connection } : {}) };
+      return { ok: true, ...(scopes ? { scopes } : {}), ...(orgScopes ? { orgScopes } : {}), ...(app ? { app } : {}), ...(connection ? { connection } : {}) };
     } catch (e) {
       // 401, or 403 (an organization that now requires its single sign-on): the app signs in again
-      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) entry = { at: Date.now(), ok: false };
-      else return 'down';
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return { ok: false };
+      return 'down'; // the site can't say: refused for now, never let in and never "signed out"
     }
-    if (seen.size > 5000) seen.clear();
-    seen.set(key, entry);
-    return entry;
   }
 
   function server(token: string, refusal: { value?: Refusal }, app?: string, connection?: string, scopeOff?: (t: ToolEntry) => string | undefined): McpServer {
@@ -146,7 +138,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
     if (!m) return unauthorized(false);
     const token = m[1];
     const who = await check(token);
-    if (who === 'down') return jsonAnswer(503, { error: 'temporarily_unavailable' }, { 'retry-after': '5' });
+    if (who === 'down') return jsonAnswer(503, { error: 'temporarily_unavailable', error_description: SIGNIN_UNAVAILABLE }, { 'retry-after': '5' });
     if (!who.ok) return unauthorized(true);
     // stateless: no stream to open (GET) and no session to end (DELETE)
     if (req.method !== 'POST') return jsonAnswer(405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }, { allow: 'POST' });
@@ -177,7 +169,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
       const headers = new Headers(res.headers);
       headers.set('cache-control', 'no-store');
       // the site refused the token or a scope during the call: the same answer as before the call
-      if (refusal.value?.status === 401) { seen.delete(hashOf(token)); headers.set('www-authenticate', challenge('invalid_token')); return new Response(text, { status: 401, headers }); }
+      if (refusal.value?.status === 401) { headers.set('www-authenticate', challenge('invalid_token')); return new Response(text, { status: 401, headers }); }
       if (refusal.value?.status === 403) { headers.set('www-authenticate', scopeHeader(String(refusal.value.scope))); return new Response(text, { status: 403, headers }); }
       return new Response(text || null, { status: res.status, headers });
     } finally {

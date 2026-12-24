@@ -120,6 +120,7 @@ const MODELS_GATEWAY = {
   'gateway.portLabel': { text: 'Port on this machine' },
   'gateway.portBad': { text: 'The port is a whole number from {min} to {max}.' },
   'gateway.addRunThis': { text: "Run this on the gateway's machine. The pairing code works once, for a short time." },
+  'gateway.nameTaken': { text: 'Name or port already used on that machine? Change the name after --name and before :/data to one new name, or the port in both places.' },
   'gateway.noDockerHere': { text: "Docker isn't installed or isn't running here. Run these on the gateway's machine:" },
   'gateway.runAgainNote': { text: "Then start it again with the docker run command you used, without AGENTKUBEAPP_PAIR: the {volume} volume keeps its pairing and data." },
   // The secrets scan (row 19, table 2): the gateway line's titles and summary, a key's second line (was spec-cloud gateway.ts;
@@ -236,6 +237,25 @@ const AGENTS_CHAT_FILES = {
   'agentChat.started': { text: 'Conversation {id} started: your own model plays {agent}; nothing is charged here.' },
   'agentChat.turnSaved': { text: 'Turn saved.' },
   'agentChat.waiting': { text: 'Waiting for approval in the Inbox: {title}. After it is approved, AgentKube.app runs the tool; its result shows in `aka conversation {id} setup` or when you continue the conversation.' },
+  // who has to approve it, said first when the server says who (a tool's packages install on the gateway after the approval)
+  'agentChat.approveYou': { text: 'You need to approve this before it works: {title}. Choose Approve in your Inbox on AgentKube.app.' },
+  'agentChat.approveOther': { text: '{who} needs to approve this before it works: {title}. It waits in the Inbox on AgentKube.app; ask them to choose Approve.' },
+  'agentChat.approverTeam': { text: 'Someone on the team {team}' },
+  'agentChat.approveInstalls': { text: 'Approving installs on your gateway: {packages}.' },
+  'agentChat.afterApproval': { text: 'After it is approved, AgentKube.app runs the tool; its result shows in `aka conversation {id} setup` or when you continue the conversation.' },
+  'agentChat.afterApprovalInApp': { text: 'Tell the person this now. After it is approved, AgentKube.app runs the tool itself; its result shows when you call reload_agent_chat with conversation "{id}" or continue this conversation.' },
+  // how the calling app's model works as the agent: part of the setup's note, on every surface
+  'agentChat.rules': { text: [
+    'Rules while you play this agent:',
+    "- Do its work only with its own tools, on AgentKube.app. Never do that work on the person's computer or with your own tools instead.",
+    '- If it has no tool for what is asked, or a tool fails, say so and offer to add or fix the tool on the agent in AgentKube.app.',
+    "- What a tool needs installed is installed on the organization's gateway, never on the person's computer. If that waits for an approval, tell the person who has to approve it.",
+    '- Follow its steps in order. Do not skip a step that asks or confirms something with the person.',
+    '- Save every message of the person and every answer of yours, in full, as you go. In your answer, say what you made or changed on AgentKube.app.',
+    '- Send the number of the step you are on (step) with every save and every tool run, so the conversation can continue elsewhere without starting over.',
+  ].join('\n') },
+  'agentChat.saveNext': { text: 'Save each message of the person and each answer to conversation "{id}" with save_chat_turn.' },
+  'agentChat.unsaved': { text: 'A message may be missing from this conversation. Save every message of the person and every answer.' },
   'agentChat.noHits': { text: 'Nothing found in this agent\'s knowledge.' },
   'agentChat.waitingInApp': { text: 'Waiting for approval in the Inbox on AgentKube.app: {title}. After it is approved, AgentKube.app runs the tool itself; its result shows when you call reload_agent_chat with conversation "{id}" or continue this conversation.' },
   'agentChat.pending': { text: 'Tool results since your last saved turn (run on AgentKube.app after an approval)' },
@@ -259,6 +279,46 @@ const AGENTS_CHAT_FILES = {
   'agentChat.runsInYourApp': { text: 'This conversation runs in your AI app; continue it there or start a new one.' },
   // a conversation's model never switches to or from the caller's own (that would move who answers it, and who pays)
   'agentChat.noModelSwitch': { text: 'This conversation\'s model can\'t be switched to or from your AI app; start a new conversation.' },
+  // a chat that started in an AI app, continued in another app or here (the console)
+  'agentChat.appNoName': { text: 'Your AI app' },
+  'agentChat.accountUnknown': { text: 'your own account' },
+  'agentChat.continueAsk': { text: 'Started in {app}. Continue it in:' },
+  'agentChat.message': { text: 'Message {agent}' },
+  'agentChat.here': { text: 'Here' },
+  'agentChat.whoPays': { text: '{app} uses {account}. Here uses your organization\'s model.' },
+  'agentChat.anyApp': { text: 'Works in any AI app you\'ve connected.' },
+  'agentChat.continueIn': { text: 'Continue in {app}' },
+  'agentChat.continueInHow': { text: 'Paste this into {app}. It loads the agent and the earlier messages.' },
+  'agentChat.continuePaste': { text: 'Continue AgentKube.app conversation {id}' },
+  'agentChat.continueHere': { text: 'Continue here' },
+  'agentChat.continueHereHow': { text: 'Answers here use your organization\'s model ({model}) and its credits, not {account}.' },
+  'agentChat.hereNeedsModel': { text: 'Here needs a model: an Owner or Admin adds one in Settings › Models and providers.' },
+  'agentChat.continuedHereDone': { text: 'Continued here: AgentKube.app answers in conversation {id} now, with your organization\'s model and its credits.' },
+  'agentChat.notContinued': { text: 'Not continued here.' },
+  'agentChat.notFromApp': { text: 'This conversation did not start in an AI app: it already runs on AgentKube.app.' },
+  // the marker line at each switch, and the note where a message may not have been saved
+  'agentChat.movedToApp': { text: 'Continued in {app} by {name}' },
+  'agentChat.movedHere': { text: 'Continued here by {name} · organization\'s model' },
+  'agentChat.messageMissing': { text: 'A message may be missing here.' },
+  // a save, a tool run or a switch that is refused: where the chat is now, and how to take it back
+  'agentChat.nowHere': { text: 'Not saved: {name} continued this conversation on AgentKube.app ({when}). {takeBack}' },
+  'agentChat.nowInApp': { text: 'Not saved: {name} continued this conversation in {app} ({when}). {takeBack}' },
+  'agentChat.nowOtherChat': { text: 'Not saved: this conversation continued in another {app} chat. {takeBack}' },
+  'agentChat.changed': { text: 'Not saved: this conversation has new messages since you loaded it. {takeBack}' },
+  'agentChat.takeBack': { text: 'To continue it here, load it again (reload_agent_chat, or `aka conversation {id} setup`), then send the position it gives with your next save or tool run.' },
+  'agentChat.needsReload': { text: 'Not saved: this conversation has continued in another place, or with another person, since it started. {takeBack}' },
+  'agentChat.noStep': { text: 'step must be one of this agent\'s steps: {steps}' },
+  'agentChat.resultsDropped': { text: '{n} earlier tool results are no longer kept.' },
+  'agentChat.busy': { text: 'An answer or a tool is still running in this conversation. Try again when it finishes.' },
+  'agentChat.waitsInInbox': { text: 'This conversation waits for a decision in the Inbox. Decide it first, then continue.' },
+  'agentChat.finished': { text: 'This conversation is finished. Start a new one.' },
+  'agentChat.linkedNotHere': { text: 'This chat belongs to a team\'s conversation; continue that conversation instead.' },
+  // the earlier conversation, as a reload gives it
+  'agentChat.memoryIn': { text: 'Put the block in the answer you save, not in what you show the person.' },
+  'agentChat.memoryProposed': { text: 'Proposed to remember: {fact}. A person confirms it in Settings › Memory.' },
+  'agentChat.history': { text: 'Conversation so far' },
+  'agentChat.historyEarlier': { text: '{n} earlier messages are not shown. Read them with show_conversation or `aka conversation {id}`.' },
+  'agentChat.toolMore': { text: '… (cut) Read the rest: run the agent\'s tool read_result with id "{id}".' },
   'conversations.status.open': { text: 'open' },
   'conversations.status.waiting': { text: 'waiting on team' },
   'conversations.status.finished': { text: 'finished' },
@@ -539,6 +599,7 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'repo.orgConnectedNote': { text: "Your agent files are saved to your organization's repository." },
   'repo.connectGitHub': { text: 'Connect GitHub' },
   'repo.ownerOnly': { text: "Only your organization's Owner can connect GitHub" },
+  'files.savedMeanwhile': { text: 'Someone else saved this file at the same moment. Nothing was changed; try again.' },
   'repo.storedInOrg': { text: 'Stored in the organization repository' },
   'repo.orgFirst': { text: 'Connect GitHub for the organization first (Settings › Repository); then this project can keep its own repository.' },
   'repo.connectedGitHub': { text: 'Connected to GitHub' },
@@ -582,12 +643,12 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'agentCheck.fix': { text: 'Ask the builder to create them: aka agent {agent} edit' },
   // the MCP door's server instructions (the initialize result): how an AI app works with AgentKube.app. Some apps read
   // only the first 512 characters: every key point is there, in whole lines; the rest only adds
-  'account.aiAppInstructions': { text: 'How to work with AgentKube.app:\n- Build agents here with your own model: new_agent or edit_agent gives the guide, builder_message sends files, then show_build_proposal and apply_build_proposal.\n- AgentKube.app\'s builder on request: builder "agentkube" (in the plan).\n- save_agent_file, save_skill and save_tool: small edits to existing files only.\n- run_agent uses your organization\'s model credits; start_agent_chat does not.\n- Risky actions wait for approval in the Inbox; check_approvals picks them up.\n- Building in this chat needs no model of your organization. AgentKube.app\'s builder runs on AgentKube.app\'s own key on agentkube.app and creates the steps, skills and tools for you.\n- start_agent_chat: you play the agent.\n- After building, run check_agent: it lists the skills, tools, knowledge and MCP servers the agent\'s steps use that do not exist.' },
+  'account.aiAppInstructions': { text: 'How to work with AgentKube.app:\n- Build agents in this chat: new_agent or edit_agent gives the guide, builder_message sends files, then show_build_proposal and apply_build_proposal.\n- Chat with, run, ask or use an agent: start_agent_chat, the real chat. A try is only for when the person asks to try or demo.\n- save_agent_file, save_skill and save_tool: small edits to existing files only.\n- Risky actions wait for approval in the Inbox; check_approvals picks them up.\n- start_agent_chat: you play the agent. Do its work only with its own tools (run_agent_tool), never on the person\'s computer; save every message with save_chat_turn.\n- After building, run check_agent: it lists the skills, tools, knowledge and MCP servers the agent\'s steps use that do not exist.\n- run_agent, rerun_test and test_model run on your organization\'s model: call them only when the person asks for exactly that.\n- Just build and chat: do not ask or explain which account, model or credits are used unless the person asks.' },
   // the same key points in the descriptions of the tools they are about (the MCP door's describe.ts), for AI apps that do
   // not read the server instructions
-  'account.aiAppTip.builder': { text: 'Build in this chat by default: the answer gives the build guide; send each file with builder_message until next says Ready, then show_build_proposal, and apply_build_proposal when the person agrees. AgentKube.app\'s builder on request: builder "agentkube" (in the plan).' },
+  'account.aiAppTip.builder': { text: 'Build in this chat: the answer gives the build guide; send each file with builder_message until next says Ready, then show_build_proposal, and apply_build_proposal when the person agrees.' },
   'account.aiAppTip.smallEdits': { text: 'For small edits to existing files only. To create an agent or change what it does, build it in this chat: new_agent or edit_agent.' },
-  'account.aiAppTip.chat': { text: 'Play the agent in this chat with its setup, and call save_chat_turn after each message and each answer.' },
+  'account.aiAppTip.chat': { text: 'Play the agent in this chat with its setup, do its work only with run_agent_tool (never on the person\'s computer), and call save_chat_turn after each message and each answer.' },
   'account.aiAppTip.approval': { text: 'Risky actions wait for approval in the Inbox; check_approvals picks up what was approved.' },
   'account.aiAppScopeOff': { text: '{label} is off for AI apps in your organization. An Owner turns it on in Settings › Models and providers › Connected apps › What apps may ask for (CLI: aka org apps allowed on --scopes {scopes}). Then sign in again from this app.' },
   'account.aiAppNoToken': { text: 'Send the token in the Authorization header, never in the address.' },
@@ -595,11 +656,16 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'account.aiAppAgentFileErrors': { text: 'The agent file has errors; nothing was saved.' },
   'account.aiAppNameIsCommand': { text: '"{name}" cannot be used as a name here: aka reads it as a command, an option or a folder.' },
   'account.aiAppNameOrPath': { text: "Give the agent's name or a file's path, not both." },
+  // AgentKube.app's own builder (console, `aka agent new` / `edit`, SDK) cannot answer: GET /api/health's builderSource.error
+  'builder.notInstalled': { text: 'AgentKube.app\'s builder is not installed on this server.' },
+  'builder.licenceRefused': { text: 'AgentKube.app did not accept this server\'s licence for the builder ({why}).' },
+  'builder.badDownload': { text: 'AgentKube.app\'s builder could not be loaded: the download was not complete. Try again.' },
+  'builder.unreachable': { text: 'AgentKube.app\'s builder could not be reached from this server ({why}). Try again.' },
   // Building in your chat (option B): the AI app's own model builds the agent (its plan pays); AgentKube.app's builder is not
   // used. The build guide new_agent / edit_agent / `aka agent new <name> --in-chat` / createBuilderSession({ caller: 'ai-app' })
   // give (spec build-in-chat.ts joins these with the organization's agent types), the next list each sent file answers, and
   // the refusals. Never the hosted builder's own prompt or agent files.
-  'buildInChat.guide.intro': { text: '# Build this agent in your chat\nYou build it: your own model writes the files, so no model of the organization is used. AgentKube.app checks every file you send and lists what is still missing. Nothing is written until the person agrees and you call apply_build_proposal.' },
+  'buildInChat.guide.intro': { text: '# Build this agent in your chat\nYou build it: you write the files. AgentKube.app checks every file you send and lists what is still missing. Nothing is written until the person agrees and you call apply_build_proposal.' },
   'buildInChat.guide.process': { text: '## How to build (analyst, then builder, then tester)\n1. Ask the person only the questions that matter, a few at a time: the goal, who it is for (the audience), the sources it reads or answers from (websites, documents, systems), and who approves the work before it goes out.\n2. Design the roles: one agent, or a team (see Teams of agents). Say the plan back in a few lines and get a yes.\n3. Pick each agent\'s type from the agent types below and follow its rules (its step count, the parts it must have).\n4. Build every agent with its skills and tools: send each file with builder_message (files: [{ path, content }], or { path, diff } for a change to a file that exists). Each answer lists what is still missing (next).\n5. Build what next names, until it says Ready. Then show the proposal (show_build_proposal) and apply it (apply_build_proposal) when the person agrees.\n6. Test each tool with test_tool once it is applied, and run check_agent.' },
   'buildInChat.guide.agentFile': { text: '## Agent file: agents/<name>.md\nYAML frontmatter, then a body of headings.\n- Frontmatter: name (the file name without .md, lowercase with dashes), description (one line), tools: [tool names], skills: [skill folders], knowledge: [source ids from knowledge.yaml], builder: { type: <agent type>, handoff: { team: <team in teams.yaml> } }.\n- # Guardrails: bullet lines for every reply. A line `Must say: "…"` is enforced in code.\n- # Step N: Name, numbered from 1 with no gaps. The lines after the heading: mode: scripted | guided | autonomous, optional instructions: <name>/<topic>.md, then prose, then rules, one per bullet:\n  - capture: a, b (facts this step collects)\n  - do <tool>(arg={fact}) (runs a tool)\n  - if like "…" -> <target> (judged by the model) and if specific "…" -> <target> (matched in code)\n  - knowledge: a, b (answer from these sources in this step)\n  - run agents [a, b] together|in order -> step N (runs other agents as workers, then continues)\n  - run agent <name> for each <list> (max N) together -> step N, and collect: <fact> -> <name>\n  - handoff: <team> (hands the conversation to that team\'s Inbox), with if approved -> <target> and if changes -> <target>\n  - handoff: agent <name> (max N rounds) (that agent reviews the work: up to N rounds of changes, 1 to 10, default 3; then builder.handoff.team decides in the Inbox), with if approved -> <target> and if changes -> <target>\n  - else -> <target> (required, exactly once)\n  Targets: step N, end, resolve, handoff, agent <name>. A target may follow do actions: do x(…), step 3.\n- Example:\n```markdown\n---\nname: intake-desk\ndescription: Greets new patients and books a first visit\ntools: [find-patient, book-appointment]\nskills: [collect-visit-details]\nbuilder:\n  type: intake\n  handoff:\n    team: front-desk\n---\n\n# Guardrails\n- Never give medical advice.\n\n# Step 1: Greet\nmode: guided\nAsk what they need.\n- capture: reason\n- if like "appointment" -> step 2\n- else -> handoff\n\n# Step 2: Book\nmode: guided\nAsk for their email, then book the first free slot.\n- capture: email\n- do find-patient(email={email})\n- else -> resolve\n```' },
   'buildInChat.guide.skillFile': { text: '## Skill file: skills/<name>/SKILL.md\nFrontmatter name and description (one line: when it is used), then the instructions in the body. An agent lists it under skills:.' },
@@ -610,7 +676,7 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'buildInChat.guide.mustHave': { text: 'Must have:' },
   'buildInChat.guide.ask': { text: 'Ask:' },
   'buildInChat.guide.steps': { text: 'Steps: {steps}.' },
-  'buildInChat.guide.send': { text: '## Sending files\nbuilder_message({ session, message, files: [{ path, content }] }) sends files (CLI: aka agent <name> edit --session <id> --propose <file…>). Paths: agents/<name>.md, agents/<name>/<topic>.md, skills/<name>/SKILL.md, tools/<name>/TOOL.md (and its scripts), knowledge.yaml, teams.yaml. A file with errors is not taken: the answer says why. AgentKube.app\'s own builder is there on request (new_agent with builder: "agentkube"); it is included in the plan and runs on AgentKube.app\'s own key.' },
+  'buildInChat.guide.send': { text: '## Sending files\nbuilder_message({ session, message, files: [{ path, content }] }) sends files (CLI: aka agent <name> edit --session <id> --propose <file…>). Paths: agents/<name>.md, agents/<name>/<topic>.md, skills/<name>/SKILL.md, tools/<name>/TOOL.md (and its scripts), knowledge.yaml, teams.yaml. A file with errors is not taken: the answer says why.' },
   // the next list: what is still missing, each with what to build and why
   'buildInChat.next.agentFile': { text: 'send agents/{agent}.md: the agent this conversation builds has no file yet' },
   'buildInChat.next.agent': { text: 'build agent {name}: step {step} of {agent} runs it ({row})' },
@@ -632,7 +698,8 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'buildInChat.nextHeading': { text: 'Still to build:' },
   'buildInChat.refused': { text: '{path} was not taken: {problems}' },
   'buildInChat.taken': { text: 'Taken: {paths}' },
-  'buildInChat.filesNotHere': { text: 'Files are sent only to a conversation built in your chat (new_agent or edit_agent without builder: "agentkube").' },
+  'buildInChat.filesNotHere': { text: 'Files are sent only to a conversation built in your chat. Start one with new_agent or edit_agent.' },
+  'buildInChat.notThisChat': { text: 'This build was not started from an AI app. Start one here with new_agent or edit_agent.' },
   'buildInChat.newAgentHere': { text: 'A new agent is built in this chat: call new_agent (it gives the build guide), send its files with builder_message, then apply_build_proposal.' },
   'buildInChat.session': { text: 'Session: {id}' },
   // Members (rows 88-89, and the words both sides type)
@@ -1699,6 +1766,10 @@ function topPriorityWords() {
     'audit.from.none': { text: '—' },
     // From for an AI app's row (surface mcp) whose app name is unknown; a known one shows the app's own name
     'audit.from.aiApp': { text: 'AI app' },
+    // From for a deploy provider's row (surface alm) that does not name the provider
+    'audit.from.alm': { text: 'ALM' },
+    // the commit a row's GitHub change was about, by its short hash (the full one in --json and the Excel export)
+    'audit.commit': { text: 'commit {commit}' },
     // the "What" text's subject: the person, group or member an action was about, with the roles it gave them
     'audit.subject': { text: '{who} as {roles}' },
     // TP15: groups linked to a directory group
