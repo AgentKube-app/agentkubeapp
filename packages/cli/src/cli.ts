@@ -140,7 +140,7 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   'hosted-page'?: string;
   /** `aka gateway …` (commands/gateway.ts): install's image, local image, container, volume and network; logs' --tail and
    *  --follow; tag's --remove; install's seccomp sandbox; packages' SBOM. */
-  image?: string; 'image-tag'?: string; volume?: string; network?: string; tail?: string; remove?: string; follow?: boolean;
+  image?: string; 'image-tag'?: string; 'replace-code'?: string; volume?: string; network?: string; tail?: string; remove?: string; follow?: boolean;
   sandbox?: boolean; 'no-sandbox'?: boolean; sbom?: boolean;
   /** Step 3B: `aka agent <name> edit --new` (the console's New conversation on Build). */
   new?: boolean;
@@ -160,6 +160,8 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   /** Run in the chat, a team: `aka agent <name> chat-setup --parent <id>` (a chat linked to that conversation); `aka
    *  conversation <id> turn --from <linked id> [--failed] [--decision approved|changes --by-agent <reviewer> --note …]`
    *  (a linked chat's result, or its reviewer's decision). */
+  /** Run in the chat: the person's message a saved answer or a tool run is for, and the position the setup gave. */
+  message?: string; position?: string;
   parent?: string; failed?: boolean; decision?: string; 'by-agent'?: string; from?: string;
   /** The MCP door only, never typed (not in VALUE_FLAGS or BOOL_FLAGS, so parseArgs refuses it): `aka deploy` answers the
    *  rendered files' contents in its JSON and writes nothing. */
@@ -182,6 +184,8 @@ VALUE_FLAGS.add('top');
 VALUE_FLAGS.add('session'); VALUE_FLAGS.add('propose');
 // run in the chat, a team: `chat-setup --parent <id>`; `turn --from <id> --decision … --by-agent <name>`
 for (const f of ['parent', 'decision', 'by-agent']) VALUE_FLAGS.add(f);
+// run in the chat: `turn --message "<the person's message>" --position <p>`, `tool … --message … --position <p>`
+for (const f of ['message', 'position']) VALUE_FLAGS.add(f);
 const BOOL_FLAGS = new Set(['failed', 'example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats', 'accept-responsibility', 'in-chat']);
 /** Skills import: after `skills import` or `tools import`, `--version` takes the version picked (a tag, branch or commit). */
 const takesVersion = (words: string[]) => (words[0] === 'skills' || words[0] === 'tools') && words[1] === 'import';
@@ -886,7 +890,7 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
   // §22: a runtime without its builder agents can't build; say so and exit 1, before a builder session starts.
   const health = await api.health().catch(() => undefined);
   if (health?.builder === false) {
-    io.err(`${ui.fail(health.builderSource?.error || 'Our builder agents are not installed.')}\n`);
+    io.err(`${ui.fail(health.builderSource?.error || wordText('builder.notInstalled', 'cli'))}\n`);
     return 1;
   }
   // An existing agent opens the builder on it (change); a new name opens a new-agent builder, as the console's New agent

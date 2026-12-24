@@ -1,6 +1,6 @@
 // @agentkubeapp/mcp: the MCP door (door.ts), the registry-to-tool adapter (adapter.ts) and the tool entries (tools/).
 export { CHAT_PROMPT_PREFIX, chatPromptOf, chatPromptText, createDoor, LOGO_PATH, METADATA_PATHS, WEBSITE_URL, type DoorOptions } from './door.js';
-export { KNOWLEDGE_LABEL, PENDING_LABEL, SETUP_END, SETUP_LABEL, TOOL_OUTPUT_LABEL, howToOf, pendingTextOf, setupTextOf, waitingTextOf } from './tools/chat.js';
+export { HISTORY_END, HISTORY_LABEL, KNOWLEDGE_LABEL, MEMORY_END, MEMORY_LABEL, PENDING_LABEL, SETUP_END, SETUP_LABEL, TOOL_OUTPUT_LABEL, howToOf, pendingTextOf, setupTextOf, waitingTextOf } from './tools/chat.js';
 export { DESCRIPTION_MAX, MCP_DOCS_URL, guidanceOf, isGated } from './describe.js';
 export { NOT_DONE, PRODUCT, branded, confirmMessageOf, headerOf, nameTitleOf, projectNameOf } from './branding.js';
 export { confirmer, type Ask } from './confirm.js';

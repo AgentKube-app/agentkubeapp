@@ -5,6 +5,7 @@
 // @agentkubeapp/spec-cloud (alm.ts, actions.ts); the words in words.ts (section top-priority).
 
 import { isProdEnvironment } from './environments.js';
+import type { GatewayContainer } from './gateway-commands.js';
 import { parseTelemetryClient } from './telemetry.js';
 
 // ---- where a gateway is installed ----------------------------------------------------------------------------------------
@@ -19,7 +20,10 @@ export interface PairingAlm { repo: string; branch?: string; folder?: string; en
 /** What POST /api/connector/pairing gains, added to today's body (core GatewayPairParams).
  *  `target` absent = 'docker' (today). `via`: an ALM provider id from GET /api/alm/providers (a string checked by the
  *  server, never an enum of providers on a surface). `alm` only with `via`. */
-export interface PairingTargetBody { target?: InstallTarget; via?: string; alm?: PairingAlm }
+export interface PairingTargetBody { target?: InstallTarget; via?: string; alm?: PairingAlm;
+  /** The unused code this one is asked for in place of ("Get a new code"): it stops working and the new command keeps its
+   *  names. Absent: a further gateway, with names of its own. */
+  previousCode?: string }
 /** One file the server generated for a target or a provider (deploy file, workflow, gateway.env). */
 export interface GeneratedFile { path: string; content: string }
 /** A variable or secret the customer (or the provider) sets: name, value (never a secret's value), where it goes. */
@@ -182,6 +186,10 @@ export interface GatewayRowDeployFields {
   deployMethod?: GatewayDeployMethod;
   /** With deployMethod 'alm': the provider id. */
   via?: string;
+  /** TP39: its container, volume and port on its machine, as its command was built (absent: not a Docker gateway, or paired
+   *  before this was recorded: the default names), and its own Switch image commands. */
+  container?: GatewayContainer;
+  images?: Record<'standard' | 'dev', { docker: string; podman: string }>;
 }
 /** One entry of GET /api/connector's `pending[]` (the server's deploys.ts `view`): a gateway deployed through a provider
  *  that has environments not deployed yet. `id` is the deploy link (POST /api/connector/:id/deploy takes it); `can` is

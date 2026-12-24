@@ -77,19 +77,24 @@ describe('the card resource', () => {
 
 describe('guidance in the descriptions', () => {
   const desc = (name: string) => descriptionOf(TOOLS.find((t) => t.name === name)!);
-  it('the builder tools say to build in this chat (AgentKube.app\'s builder on request), and what comes next', () => {
+  it('the builder tools say to build in this chat and what comes next; no other builder to choose, in the text or the inputs', () => {
     for (const n of ['new_agent', 'edit_agent', 'builder_message']) {
       expect(desc(n)).toContain(words('account.aiAppTip.builder', 'sdk'));
-      expect(desc(n)).toMatch(/Build in this chat by default: the answer gives the build guide.*builder_message.*next says Ready.*show_build_proposal.*apply_build_proposal.*builder "agentkube"/);
+      expect(desc(n)).toMatch(/Build in this chat: the answer gives the build guide.*builder_message.*next says Ready.*show_build_proposal.*apply_build_proposal/);
+      expect(desc(n)).not.toMatch(/agentkube"|by default|on request/);
+      expect(Object.keys(TOOLS.find((t) => t.name === n)!.input)).not.toContain('builder');
     }
   });
   it('the save tools are for small edits; an agent is created or changed by building it in this chat', () => {
     for (const n of ['save_agent_file', 'save_skill', 'save_tool']) expect(desc(n)).toContain('For small edits to existing files only. To create an agent or change what it does, build it in this chat: new_agent or edit_agent.');
   });
-  it('run_agent uses the organization\'s model credits, start_agent_chat does not; start_agent_chat: play the agent, save each turn', () => {
-    expect(desc('run_agent')).toMatch(/model credits\. start_agent_chat chats without them/);
-    expect(desc('start_agent_chat')).toContain('without model credits');
-    expect(desc('start_agent_chat')).toContain('Play the agent in this chat with its setup, and call save_chat_turn after each message and each answer.');
+  it('chat with, run, ask or use: start_agent_chat (play the agent, save each turn); what spends the organization\'s credits says so and is only for when asked', () => {
+    expect(desc('start_agent_chat')).toMatch(/^Chat with, run, ask or use an agent: the real conversation, saved on AgentKube\.app\./);
+    for (const n of ['run_agent', 'rerun_test', 'test_model']) expect(desc(n), n).toMatch(/model credits\. Only when the person asks/);
+    for (const n of ['run_agent', 'rerun_test']) expect(desc(n), n).toContain('start_agent_chat');
+    // no other tool brings up credits
+    expect(TOOLS.filter((t) => /credits/.test(descriptionOf(t))).map((t) => t.name).sort()).toEqual(['rerun_test', 'run_agent', 'test_model']);
+    expect(desc('start_agent_chat')).toContain('Play the agent in this chat with its setup, do its work only with run_agent_tool (never on the person\'s computer), and call save_chat_turn after each message and each answer.');
   });
   it('every gated tool says risky actions wait in the Inbox and check_approvals picks them up; others do not', () => {
     const gated = TOOLS.filter(isGated).map((t) => t.name).sort();
@@ -114,7 +119,6 @@ describe('the server instructions', () => {
     const head = s.slice(0, 512);
     const whole = head.slice(0, head.lastIndexOf('\n'));
     for (const k of ['AgentKube.app', 'builder', 'new_agent', 'edit_agent', 'builder_message', 'show_build_proposal', 'apply_build_proposal',
-      'your own model', 'builder "agentkube"', 'save_agent_file, save_skill and save_tool: small edits', 'run_agent uses your organization\'s model credits',
-      'start_agent_chat does not', 'approval in the Inbox', 'check_approvals']) expect(whole, k).toContain(k);
+      'Chat with, run, ask or use an agent: start_agent_chat', 'asks to try or demo', 'save_agent_file, save_skill and save_tool: small edits', 'approval in the Inbox', 'check_approvals']) expect(whole, k).toContain(k);
   });
 });

@@ -141,10 +141,11 @@ GitHub accounts, linked groups and their syncs, and exports.
 
 - **Filters**: **Date** (Last 24 hours, Last 7 days, Last 30 days, Last 90 days, Any time), **Who**, **Action**,
   **Gateway**, **Project**, and **All** or **Deploys**.
-- **Columns**: **When**, **Who**, **What**, **From** (Console, CLI, SDK, GitHub, or "AgentKube" for the system's own
-  events), **Env**; tags mark refused, failed and override rows. **Show more** loads the next page.
+- **Columns**: **When**, **Who**, **What**, **From** (Console, CLI, SDK, GitHub, an AI app's name such as Claude
+  Code, or "AgentKube" for the system's own events), **Env**; tags mark refused, failed and override rows. A change on GitHub shows its
+  commit's short hash, linking to the commit. **Show more** loads the next page.
 - **Export to Excel** saves the records the filters select as an `.xlsx` file: When (UTC), Who, Roles, What, From,
-  Environment, Gateway, Project, Reason, Detail, Id (From is Console, CLI, SDK, the provider id such as `github`, or
+  Environment, Gateway, Project, Reason, Commit (the full hash), Detail, Id (From is Console, CLI, SDK, the provider id such as `github`, or
   "AgentKube"); at most 50,000 rows, newest first. Each export is itself audited.
 
 | Console | CLI | SDK |

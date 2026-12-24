@@ -1,7 +1,7 @@
 // Adding a gateway on another machine: the port chosen there (one rule, one message), and the docker commands for managing a
 // gateway from where Docker isn't.
 import { describe, expect, it } from 'vitest';
-import { GATEWAY_PORT_RANGE, appPreviewLocalUrl, appPreviewRunArgs, dockerLine, gatewayDockerCommands, gatewayDockerText, gatewayPortOf, words } from '../src/index.js';
+import { GATEWAY_PORT_RANGE, freeGatewayContainer, appPreviewLocalUrl, appPreviewRunArgs, dockerLine, gatewayDockerCommands, gatewayDockerText, gatewayPortOf, words } from '../src/index.js';
 
 const BAD = 'The port is a whole number from 1024 to 65535.';
 
@@ -51,5 +51,27 @@ describe('the docker commands for the gateway\'s machine', () => {
   it('quotes what a shell would split, and the whole text starts with the one line', () => {
     expect(dockerLine(['run', '-e', 'A=b c', "it's"])).toBe(`docker run -e 'A=b c' 'it'\\''s'`);
     expect(gatewayDockerText('stop', { name: 'gw2' })).toBe("Docker isn't installed or isn't running here. Run these on the gateway's machine:\n  docker stop gw2");
+  });
+});
+
+describe('TP39: the next gateway\'s names and port', () => {
+  const one = { name: 'agentkubeapp-gateway', volume: 'agentkubeapp-gateway', port: 8800 };
+  const two = { name: 'agentkubeapp-gateway-2', volume: 'agentkubeapp-gateway-2', port: 8801 };
+  const three = { name: 'agentkubeapp-gateway-3', volume: 'agentkubeapp-gateway-3', port: 8802 };
+  it('the first one keeps today\'s; the next ones get one free name for the container and the volume, and a free port', () => {
+    expect(freeGatewayContainer([])).toEqual(one);
+    expect(freeGatewayContainer([], [one])).toEqual(one);
+    expect(freeGatewayContainer([one])).toEqual(two);
+    expect(freeGatewayContainer([one, two])).toEqual(three);
+    expect(freeGatewayContainer([two])).toEqual(one);
+  });
+  it('gateways paired before the names were recorded hold the default ones, in order; a disconnected one\'s are not taken again', () => {
+    expect(freeGatewayContainer([undefined])).toEqual(two);
+    expect(freeGatewayContainer([undefined, undefined])).toEqual(three);
+    expect(freeGatewayContainer([undefined, two])).toEqual(three);
+    expect(freeGatewayContainer([one], [two])).toEqual(three);
+  });
+  it('a name used only as a volume, and a chosen port, are taken too', () => {
+    expect(freeGatewayContainer([{ name: 'mine', volume: 'agentkubeapp-gateway', port: 8801 }])).toEqual({ name: 'agentkubeapp-gateway-2', volume: 'agentkubeapp-gateway-2', port: 8800 });
   });
 });

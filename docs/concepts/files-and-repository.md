@@ -22,15 +22,36 @@ projects/<slug>/       one project: project.yaml, requirements.md
 skills/<name>/SKILL.md reusable instructions
 tools/<name>/TOOL.md   your tools, served by the business MCP server
 knowledge.yaml         knowledge sources; knowledge/ holds folders and uploads
-.mcp.json              MCP servers, standard format
+.mcp.json              MCP servers, standard format; with a gateway, AgentKube.app's MCP address for AI apps
+gateways.yaml          your paired gateways: name and tags, by gateway id
 providers.yaml         model connections; keys as ${VAR}
 teams.yaml             hand-off teams
-runtime.yaml           organization id, allowed origins, keys, limits, feature overrides, agent runtime
+runtime.yaml           organization id, allowed origins, keys, limits, feature overrides, agent runtime, gateways
 environments/*.yaml    environments (dev, qa, prod)
 .agentkubeapp/         signed runtime identity, licence and policy (below)
 ```
 
 `examples/northwind/` in this repository is a complete synthetic example.
+
+### Gateways in the files
+
+AgentKube.app writes a paired gateway into three files: its name in `gateways.yaml`, its machine and version in
+`runtime.yaml`, and the MCP address an AI app uses in `.mcp.json` (AgentKube.app itself skips that entry). A project with
+its own repository gets the same for the gateways tagged with it, or that its agents used. The files follow when a gateway is
+paired, renamed, tagged, updated or disconnected; what you wrote yourself stays, such as a tag you add to a gateway in a
+project's repository. There, a name or tag that the organization's `gateways.yaml` also sets follows the organization's. A
+gateway's entry goes when it is disconnected or leaves the project. No key or pairing code is ever written.
+
+```yaml
+# gateways.yaml
+gateways:
+  acme.Zk3…:
+    name: build-01
+    tags: { environment: dev }
+# runtime.yaml
+gateways:
+  acme.Zk3…: { machine: build-01, version: 2.4.0 }
+```
 
 ### Environment files
 

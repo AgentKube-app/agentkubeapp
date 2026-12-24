@@ -413,6 +413,18 @@ describe('roles per environment (--env)', () => {
 });
 
 describe('aka audit', () => {
+  it('a GitHub change names its commit: the first 7 characters in the list, the whole hash in --json; none, nothing', async () => {
+    const commit = '1a2b3c4'.padEnd(40, '0');
+    routes['GET /api/audit'] = { records: [
+      { id: 'c1', at: '2026-12-10T09:00:00Z', actor: 'priya@acme.test', action: 'gateway.deploy.started', surface: 'cli', detail: { commit } },
+      { id: 'c2', at: '2026-12-10T08:00:00Z', actor: 'priya@acme.test', action: 'alm.disconnected', surface: 'alm', provider: 'github' },
+    ] };
+    const t = await run(['audit']);
+    expect(t.stdout).toContain('gateway.deploy.started · commit 1a2b3c4');
+    expect(t.stdout).not.toContain(commit);
+    expect(t.stdout.split('\n').find((l) => l.includes('alm.disconnected'))).not.toContain('commit');
+    expect((JSON.parse((await run(['audit', '--json'])).stdout) as { records: Array<{ detail?: { commit?: string } }> }).records[0]!.detail!.commit).toBe(commit);
+  });
   const REC = { id: 'a1', at: '2026-12-13T10:01:02Z', actor: 'alex@acme.test', roles: ['Admin'], action: 'gateway.deploy.override', surface: 'cli', gateway: 'acme-prod', environment: 'prod', reason: 'Hotfix OPS-311' };
   it('lists the records with the filters as the query; a next page\'s cursor; none', async () => {
     routes['GET /api/audit'] = { records: [REC], cursor: 'c2' };

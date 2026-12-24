@@ -109,32 +109,30 @@ describe('more tools: command, scope, hint; none passes --yes', () => {
 
 describe('the builder: one step per tool, never applied by itself', () => {
   const turn = sse([{ type: 'message_start' }, { type: 'text', delta: 'Here is the agent.' }, { type: 'block', block: { type: 'question', text: 'Which tone?', options: ['Friendly', 'Formal'] } }, { type: 'block', block: { type: 'source', path: 'agents/triage.md', content: '---\nname: triage\n---\n' } }]);
-  it('new_agent builder agentkube: AgentKube.app\'s builder as before: a new builder conversation (no agent named), the first message names the agent; proposals back, nothing applied', async () => {
-    const site = stubSite({ 'GET /api/agents': { body: [{ name: 'support' }] }, 'POST /api/builder/sessions': { body: { id: 'b1' } }, 'POST /api/builder/sessions/b1/messages': turn });
-    const r = await run('new_agent', { name: 'triage', message: 'Sort incoming tickets', builder: 'agentkube' }, site);
-    expect(r.result.isError, textOf(r)).toBeFalsy();
-    const j = r.result.structuredContent as Record<string, unknown>;
-    expect(j).toMatchObject({ agent: 'triage', session: 'b1', text: 'Here is the agent.', questions: [{ question: 'Which tone?', options: ['Friendly', 'Formal'] }], proposals: [{ type: 'source', path: 'agents/triage.md' }] });
-    expect(String(j.next)).toContain('apply_build_proposal');
-    expect(site.calls.find((c) => c.path === '/api/builder/sessions')!.body).toEqual({ surface: 'cli' });
-    expect(site.calls.find((c) => c.path === '/api/builder/sessions/b1/messages')!.body).toEqual({ text: 'Create a new agent named triage. Sort incoming tickets' });
-    expect(site.calls.some((c) => c.path.endsWith('/apply'))).toBe(false);
+  it('there is no builder to choose: a call that still names one builds in this chat; AgentKube.app\'s builder is never started or asked about', async () => {
+    const site = stubSite({ 'GET /api/agents': { body: [{ name: 'support' }] }, 'POST /api/builder/sessions': { body: { id: 'c1', caller: 'ai-app', guide: 'g' } }, 'POST /api/builder/sessions/c1/messages': turn });
+    for (const [tool, name] of [['new_agent', 'triage'], ['edit_agent', 'support']]) expect((await run(tool, { name, message: 'Sort incoming tickets', builder: 'agentkube' }, site)).result.isError, tool).toBeFalsy();
+    expect(site.calls.filter((c) => c.path === '/api/builder/sessions').map((c) => c.body)).toEqual([{ agent: 'triage', caller: 'ai-app' }, { agent: 'support', caller: 'ai-app' }]);
+    expect(site.calls.some((c) => c.path === '/api/health')).toBe(false);
   });
-  it('edit_agent builder agentkube: the builder on the agent; an agent that is not there is refused, nothing started', async () => {
-    const site = stubSite({ 'GET /api/agents': { body: [{ name: 'support' }] }, 'POST /api/builder/sessions': { body: { id: 'b2' } }, 'POST /api/builder/sessions/b2/messages': turn });
-    const r = await run('edit_agent', { name: 'support', message: 'Also answer refunds', builder: 'agentkube' }, site);
-    expect(r.result.isError).toBeFalsy();
-    expect(site.calls.find((c) => c.path === '/api/builder/sessions')!.body).toEqual({ agent: 'support', surface: 'cli' });
+  it('edit_agent: an agent that is not there is refused, nothing started', async () => {
     const none = stubSite({ 'GET /api/agents': { body: [] } });
     expect((await run('edit_agent', { name: 'ghost', message: 'x' }, none)).result.isError).toBe(true);
     expect(writes(none)).toEqual([]);
   });
-  it('new_agent and edit_agent build in this chat by default: caller ai-app, the build guide and the next list back; AgentKube.app\'s builder not asked for', async () => {
+  it('builder_message on a build of the console or the CLI: refused with what to do instead, nothing sent', async () => {
+    const site = stubSite({ 'GET /api/builder/sessions/b7': { body: { id: 'b7', transcript: [], pending: [] } }, 'POST /api/builder/sessions/b7/messages': turn });
+    const r = await run('builder_message', { session: 'b7', message: 'go ahead' }, site);
+    expect(r.result.isError).toBe(true);
+    expect(textOf(r)).toContain('This build was not started from an AI app. Start one here with new_agent or edit_agent.');
+    expect(writes(site)).toEqual([]);
+  });
+  it('new_agent and edit_agent build in this chat: caller ai-app, the build guide and the next list back; AgentKube.app\'s builder not asked for', async () => {
     const inChat = sse([{ type: 'message_start' }, { type: 'block', block: { type: 'notice', text: 'Still to build:\n- build tool read_website: step 2 of marketing (Approve) uses it; then test it with test_tool', tone: 'info' } }, { type: 'block', block: { type: 'next', items: [{ kind: 'tool', name: 'read_website', agent: 'marketing', text: 'build tool read_website: step 2 of marketing (Approve) uses it; then test it with test_tool' }], ready: false, text: 'Still to build:\n- build tool read_website: step 2 of marketing (Approve) uses it; then test it with test_tool' } }, { type: 'done' }]);
     const site = stubSite({ 'GET /api/agents': { body: [{ name: 'support' }] }, 'POST /api/builder/sessions': { body: { id: 'c1', caller: 'ai-app', guide: 'How to build agents in this chat …', next: [], text: 'x' } }, 'POST /api/builder/sessions/c1/messages': inChat });
     const r = await run('new_agent', { name: 'marketing', message: 'A marketing team' }, site);
     expect(r.result.isError, textOf(r)).toBeFalsy();
-    expect(r.result.structuredContent).toMatchObject({ agent: 'marketing', builder: 'in-chat', session: 'c1', guide: 'How to build agents in this chat …', next: ['build tool read_website: step 2 of marketing (Approve) uses it; then test it with test_tool'], ready: false, notices: [] });
+    expect(r.result.structuredContent).toMatchObject({ agent: 'marketing', session: 'c1', guide: 'How to build agents in this chat …', next: ['build tool read_website: step 2 of marketing (Approve) uses it; then test it with test_tool'], ready: false, notices: [] });
     // the guide is in what the AI app reads
     expect(textOf(r)).toContain('How to build agents in this chat');
     expect(site.calls.find((c) => c.path === '/api/builder/sessions')!.body).toEqual({ agent: 'marketing', caller: 'ai-app' });
@@ -147,7 +145,7 @@ describe('the builder: one step per tool, never applied by itself', () => {
   });
   it('builder_message sends the AI app\'s files (whole or a diff) and gives the next list; a file both or neither, or nothing at all, is refused before anything is sent', async () => {
     const ready = sse([{ type: 'block', block: { type: 'source', path: 'tools/read_website/TOOL.md', content: 'x' } }, { type: 'block', block: { type: 'next', items: [], ready: true, text: 'Ready: show the proposal and apply it when the person agrees.' } }]);
-    const site = stubSite({ 'POST /api/builder/sessions/c1/messages': ready });
+    const site = stubSite({ 'GET /api/builder/sessions/c1': { body: { id: 'c1', caller: 'ai-app', transcript: [] } }, 'POST /api/builder/sessions/c1/messages': ready });
     const r = await run('builder_message', { session: 'c1', files: [{ path: 'tools/read_website/TOOL.md', content: 'x' }, { path: 'agents/marketing.md', diff: '@@' }] }, site);
     expect(r.result.structuredContent).toMatchObject({ session: 'c1', proposals: [{ type: 'source', path: 'tools/read_website/TOOL.md' }], next: [], ready: true, then: 'Ready: show the proposal and apply it when the person agrees.' });
     expect(site.calls.find((c) => c.method === 'POST')!.body).toEqual({ text: '', files: [{ path: 'tools/read_website/TOOL.md', content: 'x' }, { path: 'agents/marketing.md', diff: '@@' }] });
@@ -158,7 +156,7 @@ describe('the builder: one step per tool, never applied by itself', () => {
     }
   });
   it('builder_message continues; show, apply, reject and stop act on the pending proposals', async () => {
-    const pending = { id: 'b1', status: 'idle', transcript: [], pending: [{ type: 'source', path: 'agents/triage.md', content: 'x' }, { type: 'diff', path: 'agents/support.md', diff: '@@' }] };
+    const pending = { id: 'b1', caller: 'ai-app', status: 'idle', transcript: [], pending: [{ type: 'source', path: 'agents/triage.md', content: 'x' }, { type: 'diff', path: 'agents/support.md', diff: '@@' }] };
     const applied = { written: ['agents/triage.md'], results: [{ path: 'agents/triage.md', kind: 'file', state: 'created' }], agents: ['triage'], broken: [], held: [], failed: [], notices: [], maxAutoRounds: 5 };
     const site = stubSite({ 'POST /api/builder/sessions/b1/messages': turn, 'GET /api/builder/sessions/b1': { body: pending }, 'POST /api/builder/sessions/b1/apply': { body: applied }, 'POST /api/builder/sessions/b1/reject': { body: { ok: true } }, 'POST /api/builder/sessions/b1/stop': { body: { ok: true, wasRunning: true } } });
     expect((await run('builder_message', { session: 'b1', message: 'go ahead' }, site)).result.structuredContent).toMatchObject({ session: 'b1' });
@@ -309,16 +307,18 @@ describe('contents in the answer, never files on this machine', () => {
     expect((await run('view_repository_file', { path: 'reports/q4.csv' }, site)).result.structuredContent).toMatchObject({ kind: 'table', encoding: 'utf8', content: 'a,b\n1,2' });
   });
   it('export_audit: the records as CSV text, every page, the filters as the query', async () => {
-    const rec = (n: number) => ({ id: `r${n}`, at: `2026-12-0${n}T10:00:00Z`, actor: 'ana@acme.test', roles: ['Owner'], action: 'agent.deleted', subject: 'support, "old"', surface: 'mcp', app: 'Claude', project: 'default' });
+    const SHA = '1a2b3c4'.padEnd(40, '0');
+    const rec = (n: number) => ({ id: `r${n}`, at: `2026-12-0${n}T10:00:00Z`, actor: 'ana@acme.test', roles: ['Owner'], action: 'agent.deleted', subject: 'support, "old"', surface: 'mcp', ...(n === 1 ? { app: 'Claude', detail: { commit: SHA } } : {}), project: 'default' });
     const site = stubSite({ 'GET /api/audit': (q) => (q.get('cursor') ? { body: { records: [rec(2)] } } : { body: { records: [rec(1)], cursor: 'c2' } }) });
     const r = await run('export_audit', { action: 'agent.deleted', from: '2026-12-01' }, site);
     expect(r.result.isError, textOf(r)).toBeFalsy();
     const j = r.result.structuredContent as { csv: string; rows: number; truncated: boolean; format: string };
     expect(j).toMatchObject({ format: 'csv', rows: 2, truncated: false });
     expect(j.csv.split('\n')).toEqual([
-      'time,actor,roles,action,subject,from,gateway,environment,project,reason',
-      '2026-12-01T10:00:00Z,ana@acme.test,Owner,agent.deleted,"support, ""old""",Claude,,,default,',
-      '2026-12-02T10:00:00Z,ana@acme.test,Owner,agent.deleted,"support, ""old""",Claude,,,default,',
+      'time,actor,roles,action,subject,from,gateway,environment,project,reason,commit',
+      '2026-12-01T10:00:00Z,ana@acme.test,Owner,agent.deleted,"support, ""old""",Claude,,,default,,' + SHA,
+      // an app the record does not name: its words, never the raw code
+      '2026-12-02T10:00:00Z,ana@acme.test,Owner,agent.deleted,"support, ""old""",AI app,,,default,,',
     ]);
     expect(site.calls[0].query.get('action')).toBe('agent.deleted');
     expect(site.calls[0].query.get('from')).toBe('2026-12-01');

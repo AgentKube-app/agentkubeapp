@@ -78,7 +78,8 @@ interface State {
   waiting?: AbortController;
 }
 
-export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: Io): Promise<number> {
+/** `resume`: an existing conversation (one continued here from an AI app); its next messages go on in it. */
+export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: Io, resume?: string): Promise<number> {
   const cwd = io.cwd ?? process.cwd();
   const st: State = { id: '', settings: {}, test: false, files: 'ask', attached: [] };
   const failed = { errors: 0 };
@@ -330,7 +331,11 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
     }, ac.signal, { onReconnect: catchUp }).catch(() => undefined).finally(() => { if (st.waiting === ac) st.waiting = undefined; });
   };
 
-  await begin();
+  if (resume) {
+    st.id = resume;
+    io.out(`${ui.blue(SYM.agent)} ${ui.white(agent)}  ${ui.grey(`· ${resume}${io.setStatus ? '' : ' · / for commands · an empty line or Ctrl-D ends'}`)}\n\n`);
+    await refresh();
+  } else await begin();
   try {
     for (;;) {
       asking = true;

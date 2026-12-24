@@ -1,7 +1,29 @@
 // Managing a gateway from where Docker isn't: the exact `docker` commands to run on the gateway's machine for logs, start,
 // stop, update and switch. Built once here, so the CLI's message, the console's gateway card and the SDK show the same text.
+import { APP_PREVIEW_PORT } from './app-preview.js';
 import { GATEWAY_CONTAINER, GATEWAY_IMAGE, GATEWAY_VOLUME } from './gateway-names.js';
 import { words } from './words.js';
+
+/** What one gateway holds on its machine: its container, its /data volume (its identity is in it) and its app preview port. */
+export interface GatewayContainer { name: string; volume: string; port: number }
+/** TP39: the names and port of the next Docker or Podman gateway. `active`: the organization's gateways that run by Docker
+ *  (undefined: paired before this was recorded; each is taken to hold the next default name). None: today's names. Else a free
+ *  name for both the container and the volume (agentkubeapp-gateway-2, -3…) and a free port (8801, 8802…). `past`: what
+ *  disconnected gateways held, whose containers may still be on the machine. */
+export function freeGatewayContainer(active: ReadonlyArray<GatewayContainer | undefined>, past: readonly GatewayContainer[] = []): GatewayContainer {
+  if (!active.length) return { name: GATEWAY_CONTAINER, volume: GATEWAY_VOLUME, port: APP_PREVIEW_PORT };
+  const held = [...active.filter((c) => c !== undefined), ...past];
+  const names = new Set(held.flatMap((c) => [c.name, c.volume])); const ports = new Set(held.map((c) => c.port));
+  const next = () => {
+    let n = 1; let port: number = APP_PREVIEW_PORT;
+    const name = () => (n === 1 ? GATEWAY_CONTAINER : `${GATEWAY_CONTAINER}-${n}`);
+    while (names.has(name())) n++;
+    while (ports.has(port)) port++;
+    return { name: name(), volume: name(), port };
+  };
+  for (const c of active) if (!c) { const d = next(); names.add(d.name); ports.add(d.port); }
+  return next();
+}
 
 /** What can be done to a running gateway with Docker on its own machine. */
 export type GatewayManageAction = 'logs' | 'start' | 'stop' | 'update' | 'switch';

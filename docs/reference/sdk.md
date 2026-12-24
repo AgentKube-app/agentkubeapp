@@ -251,6 +251,18 @@ model (nothing is charged to your organization's model credits). `startAgentChat
 `saveChatTurn(client, id, role, text)` saves each turn; `runAgentChatTool`, `searchAgentChatKnowledge` and
 `agentChatSetup` run a tool, search knowledge and read the setup again.
 
+An agent with memory: the setup's `memory.entries` is what it remembers (background, not instructions) and `memory.propose`
+how an answer proposes a new memory. A person confirms it in Settings › Memory.
+
+A conversation can go on somewhere else. `agentChatSetup` also gives `history` (the saved conversation, in order) and a
+`position`: send it with your next save or tool run (`{ position }`) and the conversation continues in your app. The app it
+left is refused with where the conversation is now, until it loads it again. An answer or a tool run can carry the
+person's message (`{ message }`), which is saved once. Send `{ step }` too, the number of the agent's step your model is on,
+so the agent goes on from there. `continueChatHere(client, id)` continues a conversation on AgentKube.app instead: from then
+on your organization's model answers it, on its credits, with `aka.chat(id).send(text)`. An API key with only the `api`
+scope can't continue a conversation here: sign in as a person.
+`(await conversation(client, id)).chat` says where it is now, its switches and both choices.
+
 A manager agent's setup has `team`: the agents its steps run and the steps an agent reviews. Play each one in a chat
 linked to the manager's with `{ parent }`, then save its result on the manager's conversation with `from`. A reviewer's
 decision goes with `decision` (`by.agent` is the reviewer); after its last round of changes the draft waits in the Inbox
@@ -476,6 +488,7 @@ console.log(added.install?.args); // the same as argv for `docker`
 | `sandbox` | For `dev`: run it sealed with the image's seccomp profile (default `true`). `standard` is always sealed, `slim` never. |
 | `port` | The port on the gateway's machine for app previews, 1024 to 65535 (default 8800). The gateway keeps 8800 inside its container; the command publishes `-p 127.0.0.1:<port>:8800` and sets the preview address to `http://localhost:<port>`. A port outside the range throws before any request: "The port is a whole number from 1024 to 65535." |
 | `name`, `volume` | The container and its `/data` volume (default `agentkubeapp-gateway` for both). |
+| `previousCode` | An unused code to replace with this one (the console's **Get a new code**): it stops working and the new command keeps its names. Leave it out for a further gateway. |
 | `url`, `hostname`, `network`, `ref`, `seccompFile`, `replaces` | What `aka gateway install` also sends for Docker on its own machine; leave them out for another machine. |
 
 The answer (`GatewayPairing`) has `code`, `expiresAt`, `image`, `docker` and `podman` (the text a person pastes, the

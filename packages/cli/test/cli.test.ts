@@ -1034,7 +1034,7 @@ describe('final fix', () => {
     routes['GET /api/health'] = () => ({ json: { ok: true, builder: false, builderSource: { source: 'dir', installed: false, version: '' } } });
     const t = io(['y', null]);
     expect(await main(['agent', 'opening-hours', 'edit', 'Answers questions about opening hours'], t)).toBe(1);
-    expect(t.stderr).toBe('✗ Our builder agents are not installed.\n');
+    expect(t.stderr).toBe("✗ AgentKube.app's builder is not installed on this server.\n");
     expect(calls()).toEqual(['GET /api/health']);
   });
 

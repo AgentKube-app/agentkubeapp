@@ -190,3 +190,21 @@ export interface WebhookAttemptInfo { at: string; ms: number; status?: number; e
 export interface WebhookDeliveryInfo { id: string; endpoint: string; event: { id: string; type: string; created: string; data: Record<string, unknown> }; state: 'pending' | 'delivered' | 'failed'; attempts: WebhookAttemptInfo[]; created: string; nextAt?: string; redeliveryOf?: string; /** Its endpoint was removed (Redeliver is refused). */ endpointRemoved?: true }
 export interface WebhookEndpointInput { url?: string; events?: string[]; description?: string; enabled?: boolean }
 // ---- end: s4a-webhooks ----
+
+// ---- a conversation that started in an AI app, continued in another app or here ----
+/** One entry of the saved conversation: a message, a tool run, a switch of place, or where a message may be missing. */
+export type AgentChatHistoryEntry =
+  | { type: 'message'; from: 'person' | 'agent' | 'team'; name: string; where: string; ts: string; text: string; files?: string[] }
+  | { type: 'tool'; tool: string; args: Record<string, string>; ok: boolean; output: string; ts: string }
+  | { type: 'move' | 'missing'; text: string };
+/** `earlier`: the older messages left out of a long conversation; `more` says how to read them. */
+export interface AgentChatHistory { entries: AgentChatHistoryEntry[]; total: number; earlier: number; more?: string }
+/** Where a conversation that started in an app is now, its switches (`at`: the message it came before), where a message may
+ *  be missing, and the two ways to continue it. On GET /api/sessions/:id as `chat`, and in the reload's answer. */
+export interface AgentChatView {
+  startedIn: string;
+  place: { where: 'app' | 'here'; app?: string; by: string; since: string };
+  moves: Array<{ where: 'app' | 'here'; app?: string; by: string; ts: string; at: number; text: string }>;
+  gaps: number[];
+  choices: { app: { name: string; account: string; autoSave: boolean }; here: { allowed: boolean; model?: string; reason?: string } };
+}
