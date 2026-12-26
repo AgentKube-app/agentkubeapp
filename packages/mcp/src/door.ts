@@ -8,7 +8,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { ErrorCode, GetPromptRequestSchema, ListPromptsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { ApiError, whoAmI, words } from '@agentkubeapp/core';
-import { SIGNIN_UNAVAILABLE, aiAppScopeRefusal, mcpServerInstructions } from '@agentkubeapp/spec';
+import { SIGNIN_UNAVAILABLE, aiAppScopeRefusal, mcpServerInstructions, wayOpen } from '@agentkubeapp/spec';
 import { DOOR_VERSION, agentNameProblems, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal } from './adapter.js';
 import { CARD_HTML, CARD_MIME, CARD_URI, cardDataOf, cardResourceMeta, toolCardMeta, withCard } from './card.js';
 import { SCOPES, annotationsOf, type ToolEntry } from './tool.js';
@@ -75,9 +75,9 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
   // the site is asked on every request and its answer is never kept or shared, so a revoked connection (or AI apps turned
   // off) stops on the very next request, whichever service or instance it was revoked on
   const checkCalls: DoorCalls = { ...o, fetch: (input, init) => (o.fetch ?? fetch)(input, { ...init, signal: AbortSignal.timeout(checkTimeoutMs) }) };
-  async function check(token: string): Promise<{ ok: boolean; scopes?: string[]; orgScopes?: string[]; app?: string; connection?: string } | 'down'> {
+  async function check(token: string): Promise<{ ok: boolean; scopes?: string[]; orgScopes?: string[]; app?: string; connection?: string; consoleOpen?: boolean } | 'down'> {
     try {
-      const me = (await whoAmI(callerSdk(checkCalls, token).client)) as { oauth?: { scopes?: unknown; orgScopes?: unknown; app?: unknown; connection?: unknown } };
+      const me = (await whoAmI(callerSdk(checkCalls, token).client)) as { oauth?: { scopes?: unknown; orgScopes?: unknown; app?: unknown; connection?: unknown; access?: unknown } };
       const scopes = Array.isArray(me.oauth?.scopes) ? me.oauth.scopes.map(String) : undefined;
       // what the organization lets AI apps ask for, when the site says: tells "off in your organization" from "not given"
       const orgScopes = Array.isArray(me.oauth?.orgScopes) ? me.oauth.orgScopes.map(String) : undefined;
@@ -85,7 +85,9 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
       const app = typeof me.oauth?.app === 'string' && me.oauth.app.trim() ? me.oauth.app.trim() : undefined;
       // the connection's id, when the site says: the AI-app actions parked through it are picked up by it
       const connection = typeof me.oauth?.connection === 'string' && me.oauth.connection.trim() ? me.oauth.connection.trim() : undefined;
-      return { ok: true, ...(scopes ? { scopes } : {}), ...(orgScopes ? { orgScopes } : {}), ...(app ? { app } : {}), ...(connection ? { connection } : {}) };
+      // the ways in staff opened (AI apps sign-up only): without the console, no message sends the person there
+      const consoleOpen = wayOpen(Array.isArray(me.oauth?.access) ? me.oauth.access.map(String) : undefined, 'console');
+      return { ok: true, consoleOpen, ...(scopes ? { scopes } : {}), ...(orgScopes ? { orgScopes } : {}), ...(app ? { app } : {}), ...(connection ? { connection } : {}) };
     } catch (e) {
       // 401, or 403 (an organization that now requires its single sign-on): the app signs in again
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return { ok: false };
@@ -93,7 +95,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
     }
   }
 
-  function server(token: string, refusal: { value?: Refusal }, app?: string, connection?: string, scopeOff?: (t: ToolEntry) => string | undefined): McpServer {
+  function server(token: string, refusal: { value?: Refusal }, app?: string, connection?: string, consoleOpen?: boolean, scopeOff?: (t: ToolEntry) => string | undefined): McpServer {
     // how to work with AgentKube.app (the initialize result's instructions): spec's words, one source
     const s = new McpServer({ name: 'agentkubeapp', title: 'AgentKube.app', version: DOOR_VERSION, websiteUrl: WEBSITE_URL, icons }, { instructions: mcpServerInstructions() });
     // the one tool card AI apps that show MCP Apps draw after a tool runs (card.ts); others never read it
@@ -123,7 +125,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
         const off = scopeOff?.(t);
         if (off) { const r = { content: [{ type: 'text' as const, text: off }], isError: true }; return withCard(r, cardDataOf(t, args, r, app)); }
         // every call on the connection first picks up what was approved in the Inbox (adapter.ts pickUpApprovals)
-        const run = await runTool(t, args, token, o, undefined, { ...(app ? { app } : {}), ...(connection ? { id: connection } : {}) });
+        const run = await runTool(t, args, token, o, undefined, { ...(app ? { app } : {}), ...(connection ? { id: connection } : {}), ...(consoleOpen === false ? { consoleOpen } : {}) });
         if (run.refusal) refusal.value = run.refusal;
         return withCard(run.result, cardDataOf(t, args, run.result, app));
       });
@@ -148,7 +150,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
     // the app signs in again; off for AI apps in the organization: the tool's error (signing in again cannot give it)
     const scopeOff = (t: ToolEntry): string | undefined => {
       if (!who.scopes || who.scopes.includes(t.scope)) return undefined;
-      const why = aiAppScopeRefusal(t.scope, who.orgScopes);
+      const why = aiAppScopeRefusal(t.scope, who.orgScopes, 'sdk', who.consoleOpen);
       return why.reason === 'org' ? why.text : undefined;
     };
     if (who.scopes) {
@@ -160,7 +162,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
       }
     }
     const refusal: { value?: Refusal } = {};
-    const s = server(token, refusal, who.app, who.connection, scopeOff);
+    const s = server(token, refusal, who.app, who.connection, who.consoleOpen, scopeOff);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     try {
       await s.connect(transport);

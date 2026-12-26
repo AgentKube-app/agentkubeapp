@@ -349,3 +349,24 @@ describe('prompts: one per agent the person can see, so the person picks the age
     expect(list.result.prompts).toEqual([]);
   });
 });
+
+describe('a proposed memory, by organization', () => {
+  const save = async (oauth?: Record<string, unknown>) => {
+    const site = stubSite({ 'GET /api/auth/me': { body: { ...ME, ...(oauth ? { oauth } : {}) } }, 'POST /api/sessions/c-42/messages': { status: 201, body: { ok: true, proposed: ['Opens at nine'] } } });
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });
+    const res = await door.fetch(rpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_chat_turn', arguments: { conversation: 'c-42', role: 'assistant', text: 'Nine.' } } }));
+    return ((await res.json()) as { result: { content: Array<{ text: string }> } }).result.content.map((c) => c.text).join('\n');
+  };
+  const scopes = { scopes: ['account:read', 'agents:read', 'agents:write'], app: 'Claude' };
+  it('without the console: say yes here, which decide_agent_memory then keeps', async () => {
+    const t = await save({ ...scopes, access: [] });
+    expect(t).toContain('Proposed to remember: Opens at nine. Say yes here to keep it.');
+    expect(t).not.toContain('Settings');
+    const site = stubSite({ 'POST /api/memory/support/proposals/p1': { body: { ok: true } } });
+    await run('decide_agent_memory', { name: 'support', id: 'p1', action: 'accept' }, site);
+    expect(siteCalls(site)).toContainEqual({ method: 'POST', path: '/api/memory/support/proposals/p1', body: { action: 'accept' } });
+  });
+  it('the console open, or no access list: today\'s words', async () => {
+    for (const o of [{ ...scopes, access: ['console'] }, scopes, undefined]) expect(await save(o)).toContain('Proposed to remember: Opens at nine. A person confirms it in Settings › Memory.');
+  });
+});

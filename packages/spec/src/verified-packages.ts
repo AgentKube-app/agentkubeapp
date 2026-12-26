@@ -9,6 +9,7 @@
 // the OSV check: "verified" says the package itself is a known, maintained one (not a typosquat), never that every
 // version is safe.
 import YAML from 'yaml';
+import { NEEDS_CONSOLE } from './ways-in.js';
 
 export const ECOSYSTEMS = ['npm', 'pypi', 'nuget'] as const;
 export type Ecosystem = (typeof ECOSYSTEMS)[number];
@@ -306,8 +307,8 @@ export function installedRowText(r: InstalledRowLike): Record<(typeof INSTALLED_
 }
 
 /** The alert Monitor and the list show when the daily re-check found an advisory in something installed. */
-export function installedAlertText(n: number): string {
-  return `${n} package${n === 1 ? '' : 's'} installed on your gateway ${n === 1 ? 'has' : 'have'} a new security advisory. Review them in Settings › Engine and gateway › Installed (aka gateway packages).`;
+export function installedAlertText(n: number, consoleOpen = true): string {
+  return `${n} package${n === 1 ? '' : 's'} installed on your gateway ${n === 1 ? 'has' : 'have'} a new security advisory. ${consoleOpen ? 'Review them in Settings › Engine and gateway › Installed (aka gateway packages).' : NEEDS_CONSOLE}`;
 }
 
 /** A gateway's id, short: "gw_3f2a…" (the first 7 characters; whole when 8 or fewer). */

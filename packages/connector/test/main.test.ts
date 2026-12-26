@@ -43,6 +43,24 @@ describe('main', () => {
     expect(await main({ getuid: () => 1001, env: { AGENTKUBEAPP_DATA: tmp(), AGENTKUBEAPP_PAIR: 'x', AGENTKUBEAPP_URL: 'http://agentkube.app' }, log: () => undefined })).toBe(1);
   });
 
+  it('tells the container, volume and port its starter passed when it pairs; not all there or not valid: as before', async () => {
+    const two = { AGENTKUBEAPP_CONTAINER: 'agentkubeapp-gateway-2', AGENTKUBEAPP_VOLUME: 'agentkubeapp-gateway-2', AGENTKUBEAPP_HOST_PORT: '8801' };
+    const pairedWith = async (more: Record<string, string>) => {
+      const k = ak = await new FakeAgentKube().start();
+      const run = start({ env: { AGENTKUBEAPP_DATA: tmp(), AGENTKUBEAPP_PAIR: 'PAIR-1234', AGENTKUBEAPP_URL: k.url, ...more }, sandbox: false });
+      await until(() => k.polls.length >= 1);
+      run.ac.abort(); expect(await run.done).toBe(0);
+      await k.stop(); ak = undefined;
+      return k.pairs[0];
+    };
+    expect((await pairedWith(two)).container).toEqual({ name: 'agentkubeapp-gateway-2', volume: 'agentkubeapp-gateway-2', port: 8801 });
+    const others: Array<Record<string, string>> = [{}, { ...two, AGENTKUBEAPP_CONTAINER: 'x; rm -rf /' }, { ...two, AGENTKUBEAPP_VOLUME: 'a b' }, { ...two, AGENTKUBEAPP_HOST_PORT: '99999999' }, { ...two, AGENTKUBEAPP_HOST_PORT: '' }, { AGENTKUBEAPP_CONTAINER: 'gw' }];
+    for (const more of others) {
+      const p = await pairedWith(more);
+      expect(Object.keys(p).sort(), JSON.stringify(more)).toEqual(['code', 'label', 'publicKey', 'version']);
+    }
+  });
+
   it('stops when the pairing code is refused', async () => {
     ak = await new FakeAgentKube().start();
     const { done, logs } = start({ env: { AGENTKUBEAPP_DATA: tmp(), AGENTKUBEAPP_PAIR: 'WRONG', AGENTKUBEAPP_URL: ak.url } });

@@ -204,6 +204,15 @@ describe('scopes', () => {
     expect(r.content[0].text).toBe('Run your agents (uses model credits) is off for AI apps in your organization. An Owner turns it on in Settings › Models and providers › Connected apps › What apps may ask for (CLI: aka org apps allowed on --scopes account:read,agents:read,agents:write,agents:run). Then sign in again from this app.');
     expect(site.calls).toHaveLength(1); // the sign-in check only
   });
+  it('the same, by organization: without the console, who turns it on; with it, today\'s words', async () => {
+    const said = async (access: string[]) => {
+      const site = stubSite({ off: { status: 200, body: { ...ME, oauth: { scopes: ['account:read'], orgScopes: ['account:read'], app: 'Claude', access } } } });
+      const res = await createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch }).fetch(rpc(call('run_agent', { name: 'support', message: 'hi' }), 'off'));
+      return ((await res.json()) as { result: { content: Array<{ text: string }> } }).result.content[0].text;
+    };
+    expect(await said([])).toBe('Run your agents (uses model credits) is off for AI apps in your organization. This needs the console. Ask us to turn it on: hello@agentkube.app');
+    expect(await said(['console'])).toBe('Run your agents (uses model credits) is off for AI apps in your organization. An Owner turns it on in Settings › Models and providers › Connected apps › What apps may ask for (CLI: aka org apps allowed on --scopes account:read,agents:run). Then sign in again from this app.');
+  });
   it('a scope the organization allows but the sign-in did not give: 403, sign in again', async () => {
     const site = stubSite({ narrow: { status: 200, body: { ...ME, oauth: { scopes: ['account:read'], orgScopes: ['account:read', 'agents:read', 'agents:run'], app: 'Claude' } } } });
     const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch });

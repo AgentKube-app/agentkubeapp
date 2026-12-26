@@ -20,10 +20,12 @@ export const oauthScopeLabel = (scope: string): string => (isOAuthScope(scope) ?
 
 /** Why an AI app's call was refused for `scope`, in one message for the door, the site and the console: `org` when the
  *  organization's "What apps may ask for" does not allow it (`orgScopes`: that list, when known), else `signin` (the sign-in
- *  did not give it). The org message names the CLI line that keeps what is allowed today and adds the scope. */
-export function aiAppScopeRefusal(scope: string, orgScopes?: readonly string[] | null, surface: WordSurface = 'sdk'): { reason: 'org' | 'signin'; text: string } {
+ *  did not give it). The org message names the CLI line that keeps what is allowed today and adds the scope; without the
+ *  console (`consoleOpen` false, ways-in.ts) it says who turns that on. */
+export function aiAppScopeRefusal(scope: string, orgScopes?: readonly string[] | null, surface: WordSurface = 'sdk', consoleOpen = true): { reason: 'org' | 'signin'; text: string } {
   const label = oauthScopeLabel(scope);
   if (!orgScopes || orgScopes.includes(scope)) return { reason: 'signin', text: words('account.aiAppNeedsScope', surface, { label }) };
+  if (!consoleOpen) return { reason: 'org', text: words('account.aiAppScopeOffNoConsole', surface, { label }) };
   const keep = new Set([...orgScopes, scope]);
   const scopes = OAUTH_SCOPES.filter((s) => keep.has(s)).join(',');
   return { reason: 'org', text: words('account.aiAppScopeOff', surface, { label, scopes }) };

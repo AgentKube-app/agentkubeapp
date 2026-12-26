@@ -121,9 +121,9 @@ export {
   conversationAppPreview, safeLinkHref, appPreviewForLink, type AppPreview,
 } from './app-preview.js';
 export { DOWNLOAD_ALL_ZIP, DOWNLOAD_ALL_ZIP_TITLE, conversationZipName, storedZip } from './files-zip.js';
-export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE } from './gateway-names.js';
+export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE, gatewayOfflineText } from './gateway-names.js';
 export {
-  freeGatewayContainer, type GatewayContainer, GATEWAY_MANAGE_ACTIONS, gatewayDockerCommands, gatewayDockerText, shellWord, dockerLine, type GatewayManageAction, type GatewayDockerParams,
+  freeGatewayContainer, type GatewayContainer, gatewayContainerOf, GATEWAY_CONTAINER_ENV, GATEWAY_MANAGE_ACTIONS, gatewayDockerCommands, gatewayDockerText, shellWord, dockerLine, type GatewayManageAction, type GatewayDockerParams,
 } from './gateway-commands.js';
 export {
   GATEWAY_MCP_SERVER, changeGatewayEntries, gatewayMcpUrl, isGatewayMcpServer, withGatewayMcp, withoutGatewayMcp, type GatewayEntryChanges,
@@ -150,6 +150,7 @@ export { parseDirectoryRef, directoryRefText, membersFromProblem, DIRECTORY_REF,
 export * from './words.js';
 // MCP sign-in: the scopes AI apps may ask for
 export * from './oauth-scopes.js';
+export * from './ways-in.js';
 // What an agent file's steps use (skills, tools, knowledge): `aka agent <name> check`
 export * from './agent-uses.js';
 export * from './build-in-chat.js';

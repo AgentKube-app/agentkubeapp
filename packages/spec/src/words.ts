@@ -10,6 +10,7 @@
 // export name keeps it, as a thin alias into its entry (spec-cloud re-exports the ones that used to live there).
 
 import { INSTALLED_REMOVE_NOTE } from './verified-packages.js';
+import { NEEDS_CONSOLE } from './ways-in.js';
 
 /** One message: the shared default and each surface's own wording where it differs. */
 export interface WordEntry {
@@ -48,8 +49,11 @@ const MODELS_GATEWAY = {
   'runtime.source.default': { text: 'the default' },
   'runtime.off': { text: 'The agent runtime choice is turned off for this organization: every agent runs on AgentKubeApp.' },
   'runtime.claudeNeedsKey': { text: 'Claude needs an Anthropic key: add one in Settings › Models and providers first.' },
+  // an organization without the console (ways-in.ts)
+  'runtime.claudeNeedsKeyNoConsole': { text: `Claude needs an Anthropic key. ${NEEDS_CONSOLE}` },
   'runtime.claudeNotInEngine': { text: 'This engine has no Claude runtime.' },
   'runtime.claudeNeedsModel': { text: 'Claude needs a Claude model: list one under the Anthropic provider in Settings › Models and providers.' },
+  'runtime.claudeNeedsModelNoConsole': { text: `Claude needs a Claude model. ${NEEDS_CONSOLE}` },
   'runtime.bad': { text: 'The agent runtime is agentkubeapp or claude.' },
   // Engine builder (was spec-cloud engine-builder.ts)
   'engine.noSuchAgentType': { text: 'no such agent type' },
@@ -183,8 +187,10 @@ export const AGENT_RUNTIME_SETTING = MODELS_GATEWAY['runtime.setting'].text;
 export const AGENT_RUNTIME_SOURCE_WORDS = textsOf(MODELS_GATEWAY, 'runtime.source.');
 export const AGENT_RUNTIME_OFF = MODELS_GATEWAY['runtime.off'].text;
 export const CLAUDE_NEEDS_KEY = MODELS_GATEWAY['runtime.claudeNeedsKey'].text;
+export const CLAUDE_NEEDS_KEY_NO_CONSOLE = MODELS_GATEWAY['runtime.claudeNeedsKeyNoConsole'].text;
 export const CLAUDE_NOT_IN_ENGINE = MODELS_GATEWAY['runtime.claudeNotInEngine'].text;
 export const CLAUDE_NEEDS_MODEL = MODELS_GATEWAY['runtime.claudeNeedsModel'].text;
+export const CLAUDE_NEEDS_MODEL_NO_CONSOLE = MODELS_GATEWAY['runtime.claudeNeedsModelNoConsole'].text;
 export const AGENT_RUNTIME_BAD = MODELS_GATEWAY['runtime.bad'].text;
 export const NO_SUCH_AGENT_TYPE = MODELS_GATEWAY['engine.noSuchAgentType'].text;
 export const AGENT_TYPE_ON_HOLD = MODELS_GATEWAY['engine.agentTypeOnHold'].text;
@@ -293,6 +299,7 @@ const AGENTS_CHAT_FILES = {
   'agentChat.continueHere': { text: 'Continue here' },
   'agentChat.continueHereHow': { text: 'Answers here use your organization\'s model ({model}) and its credits, not {account}.' },
   'agentChat.hereNeedsModel': { text: 'Here needs a model: an Owner or Admin adds one in Settings › Models and providers.' },
+  'agentChat.hereNeedsModelNoConsole': { text: `Here needs a model. ${NEEDS_CONSOLE}` },
   'agentChat.continuedHereDone': { text: 'Continued here: AgentKube.app answers in conversation {id} now, with your organization\'s model and its credits.' },
   'agentChat.notContinued': { text: 'Not continued here.' },
   'agentChat.notFromApp': { text: 'This conversation did not start in an AI app: it already runs on AgentKube.app.' },
@@ -316,6 +323,7 @@ const AGENTS_CHAT_FILES = {
   // the earlier conversation, as a reload gives it
   'agentChat.memoryIn': { text: 'Put the block in the answer you save, not in what you show the person.' },
   'agentChat.memoryProposed': { text: 'Proposed to remember: {fact}. A person confirms it in Settings › Memory.' },
+  'agentChat.memoryProposedNoConsole': { text: 'Proposed to remember: {fact}. Say yes here to keep it.' },
   'agentChat.history': { text: 'Conversation so far' },
   'agentChat.historyEarlier': { text: '{n} earlier messages are not shown. Read them with show_conversation or `aka conversation {id}`.' },
   'agentChat.toolMore': { text: '… (cut) Read the rest: run the agent\'s tool read_result with id "{id}".' },
@@ -651,6 +659,11 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'account.aiAppTip.chat': { text: 'Play the agent in this chat with its setup, do its work only with run_agent_tool (never on the person\'s computer), and call save_chat_turn after each message and each answer.' },
   'account.aiAppTip.approval': { text: 'Risky actions wait for approval in the Inbox; check_approvals picks up what was approved.' },
   'account.aiAppScopeOff': { text: '{label} is off for AI apps in your organization. An Owner turns it on in Settings › Models and providers › Connected apps › What apps may ask for (CLI: aka org apps allowed on --scopes {scopes}). Then sign in again from this app.' },
+  'account.aiAppScopeOffNoConsole': { text: `{label} is off for AI apps in your organization. ${NEEDS_CONSOLE}` },
+  // an account from the AI apps sign-up: a way in that staff have not opened yet (403; the ids are console, cli, sdk)
+  'account.accessClosed.console': { text: 'Your account works in AI apps. Ask us to turn on the console: hello@agentkube.app' },
+  'account.accessClosed.cli': { text: 'Your account works in AI apps. Ask us to turn on the command line: hello@agentkube.app' },
+  'account.accessClosed.sdk': { text: 'Your account works in AI apps. Ask us to turn on the SDK: hello@agentkube.app' },
   'account.aiAppNoToken': { text: 'Send the token in the Authorization header, never in the address.' },
   // The MCP door's agents and files tools: refused before anything is sent
   'account.aiAppAgentFileErrors': { text: 'The agent file has errors; nothing was saved.' },

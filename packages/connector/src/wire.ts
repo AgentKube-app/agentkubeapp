@@ -70,7 +70,10 @@ export const HEADERS = { connector: 'x-akc-connector', time: 'x-akc-time', nonce
 // ---- messages ------------------------------------------------------------------------------------------------------
 
 /** Pairing: the code from the console, and the public half of a key pair the connector made itself. */
-export interface PairRequest { code: string; publicKey: string; version: string; /** A label the owner sees, e.g. the host name. Optional. */ label?: string }
+export interface PairRequest { code: string; publicKey: string; version: string; /** A label the owner sees, e.g. the host name. Optional. */ label?: string;
+  /** The container, volume and port on its machine it really runs with, when its starter said so (GATEWAY_CONTAINER_ENV).
+   *  Optional: older gateways send none, and a server that doesn't know it, or finds it not valid, ignores it. */
+  container?: GatewayContainer }
 export interface PairResponse { connectorId: string; org: string; /** AgentKubeApp's public key: every work item is signed with it. */ serverKey: string }
 
 /** What the connector reports with each poll. */
@@ -267,7 +270,7 @@ export interface InventoryResult { keys: SecretKeyStatus[]; scanned: number; sou
 /** A secret name: the one rule, shared with Gallery templates (@agentkubeapp/spec catalog.ts). */
 export { SECRET_NAME } from '@agentkubeapp/spec';
 import type { HeldAdvisory } from '@agentkubeapp/spec';
-import { GATEWAY_OFFLINE } from '@agentkubeapp/spec'; // one source for the gateway's names
+import { GATEWAY_OFFLINE, type GatewayContainer } from '@agentkubeapp/spec'; // one source for the gateway's names
 export type { HeldAdvisory };
 
 // ---- keys and signatures (Ed25519) ---------------------------------------------------------------------------------

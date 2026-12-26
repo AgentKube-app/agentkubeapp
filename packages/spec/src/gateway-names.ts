@@ -11,5 +11,6 @@ export const GATEWAY_VOLUME = 'agentkubeapp-gateway';
 export const GATEWAY_LABEL = 'Gateway';
 /** Where it runs, in the services list. */
 export const GATEWAY_PLACE = 'Your gateway';
-/** What an agent is told when a call can't reach it. */
-export const GATEWAY_OFFLINE = `Your gateway is offline. Start the AgentKubeApp gateway again (docker start ${GATEWAY_CONTAINER}), or run this tool on AgentKubeApp.`;
+/** What an agent is told when a call can't reach it; `container`: the gateway's own, when it is known. */
+export const gatewayOfflineText = (container: string = GATEWAY_CONTAINER) => `Your gateway is offline. Start the AgentKubeApp gateway again (docker start ${container}), or run this tool on AgentKubeApp.`;
+export const GATEWAY_OFFLINE = gatewayOfflineText();
