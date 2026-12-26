@@ -118,7 +118,7 @@ describe('the server instructions', () => {
     const s = mcpServerInstructions();
     const head = s.slice(0, 512);
     const whole = head.slice(0, head.lastIndexOf('\n'));
-    for (const k of ['AgentKube.app', 'builder', 'new_agent', 'edit_agent', 'builder_message', 'show_build_proposal', 'apply_build_proposal',
+    for (const k of ['AgentKube.app', 'builder', 'new_agent', 'edit_agent', 'builder_message', 'show_build_proposal', 'apply_build_proposal', "Never build on the person's computer",
       'Chat with, run, ask or use an agent: start_agent_chat', 'asks to try or demo', 'save_agent_file, save_skill and save_tool: small edits', 'approval in the Inbox', 'check_approvals']) expect(whole, k).toContain(k);
   });
 });

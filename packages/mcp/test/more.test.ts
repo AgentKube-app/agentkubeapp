@@ -1,6 +1,7 @@
 // The more group (src/tools/more.ts): each tool's command, scope and hint; its input as the command's route calls against a
 // stub site; no tool passes --yes (a command that asks first is refused here, nothing sent); contents come back in the
 // answer, never as files on the door's machine; publish refuses everyone and unverified.
+import { words } from '@agentkubeapp/spec';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -119,6 +120,27 @@ describe('the builder: one step per tool, never applied by itself', () => {
     const none = stubSite({ 'GET /api/agents': { body: [] } });
     expect((await run('edit_agent', { name: 'ghost', message: 'x' }, none)).result.isError).toBe(true);
     expect(writes(none)).toEqual([]);
+  });
+  it('what the AI app reads is never cut: the session, the rule and the next list before a long guide, the guide whole; the next list after big files; every file of a proposal', async () => {
+    const guide = `# Guide\n${'long guide line\n'.repeat(900)}END OF GUIDE`;
+    const big = `${'x = 1\n'.repeat(1500)}# END OF FILE`;
+    const next = { type: 'block', block: { type: 'next', items: [{ kind: 'tool', name: 'cut', agent: 'editor', text: 'build tool cut' }], ready: false, text: 'Still to build:\n- build tool cut' } };
+    const refused = { type: 'block', block: { type: 'notice', text: 'tools/bad/TOOL.md was not taken: no kind', tone: 'warn' } };
+    const sent = { type: 'block', block: { type: 'source', path: 'tools/cut/cut.py', content: big } };
+    for (const [tool, name] of [['new_agent', 'editor'], ['edit_agent', 'support']] as const) {
+      const site = stubSite({ 'GET /api/agents': { body: [{ name: 'support' }] }, 'POST /api/builder/sessions': { body: { id: 'bs_123', caller: 'ai-app', guide } }, 'POST /api/builder/sessions/bs_123/messages': sse([next]) });
+      const r = await run(tool, { name, message: 'Edit videos' }, site);
+      const said = textOf(r);
+      for (const s of ['Session: bs_123', words('buildInChat.onlyHere', 'sdk'), '- build tool cut']) { expect(said, tool).toContain(s); expect(said.indexOf(s), `${tool}: ${s}`).toBeLessThan(1500); expect(said.indexOf(s)).toBeLessThan(said.indexOf('# Guide')); }
+      expect(said).toContain('END OF GUIDE');
+      expect(r.result.structuredContent).toMatchObject({ session: 'bs_123', guide });
+    }
+    const site = stubSite({ 'GET /api/builder/sessions/bs_123': { body: { id: 'bs_123', caller: 'ai-app', status: 'idle', transcript: [], pending: [{ type: 'source', path: 'tools/cut/cut.py', content: big }, { type: 'diff', path: 'agents/editor.md', diff: '@@ LAST' }] } }, 'POST /api/builder/sessions/bs_123/messages': sse([sent, refused, next]) });
+    const m = textOf(await run('builder_message', { session: 'bs_123', files: [{ path: 'tools/cut/cut.py', content: big }] }, site));
+    for (const s of ['Session: bs_123', 'Taken: tools/cut/cut.py', 'tools/bad/TOOL.md was not taken: no kind', '- build tool cut']) expect(m).toContain(s);
+    expect(m).not.toContain('# END OF FILE');
+    const p = textOf(await run('show_build_proposal', { session: 'bs_123' }, site));
+    for (const s of ['Waiting to be applied: tools/cut/cut.py, agents/editor.md', '# END OF FILE', '@@ LAST']) expect(p).toContain(s);
   });
   it('builder_message on a build of the console or the CLI: refused with what to do instead, nothing sent', async () => {
     const site = stubSite({ 'GET /api/builder/sessions/b7': { body: { id: 'b7', transcript: [], pending: [] } }, 'POST /api/builder/sessions/b7/messages': turn });

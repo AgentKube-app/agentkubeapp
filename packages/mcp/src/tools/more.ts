@@ -73,6 +73,34 @@ async function continueBuild(sdk: AgentKubeApp, session: string, message: string
   return builderTurn(sdk, session, message, o);
 }
 
+/** What a builder turn says, in the order the AI app needs it: the session first, the files' own text never (the app sent
+ *  them), what was taken, refused or asked, then what is still to build. */
+type TurnAnswer = { session?: string; text?: string; notices?: string[]; errors?: string[]; questions?: Array<{ question: string; options: string[] }>; proposals?: BuilderBlock[]; next?: string[] | string; then?: string };
+const pathsOf = (blocks: BuilderBlock[] | undefined): string[] => (blocks ?? []).flatMap((b) => (b.type === 'proposal' ? [] : [b.path]));
+function turnLines(d: TurnAnswer): string[] {
+  const taken = pathsOf(d.proposals);
+  return [
+    ...(d.text ? [d.text] : []), ...(taken.length ? [words('buildInChat.taken', 'sdk', { paths: taken.join(', ') })] : []),
+    ...(d.notices ?? []), ...(d.errors ?? []),
+    ...(d.questions ?? []).map((q) => (q.options.length ? `${q.question} (${q.options.join(' | ')})` : q.question)),
+    ...(d.then ? [d.then] : typeof d.next === 'string' ? [d.next] : []),
+  ];
+}
+const sessionLine = (id: string | undefined) => words('buildInChat.session', 'sdk', { id: String(id ?? '') });
+const turnTextOf = (data: unknown): string => { const d = data as TurnAnswer; return [sessionLine(d.session), ...turnLines(d)].join('\n'); };
+/** new_agent and edit_agent: the session, the rule and the next list come before the guide, and the guide is whole. */
+const startTextOf = (data: unknown): string => {
+  const d = data as TurnAnswer & { guide?: string };
+  return [[sessionLine(d.session), words('buildInChat.sendWith', 'sdk'), words('buildInChat.onlyHere', 'sdk'), ...turnLines(d)].join('\n'), ...(d.guide ? [d.guide] : [])].join('\n\n');
+};
+/** The whole proposal: every path first, then each file or change in full. */
+const proposalTextOf = (data: unknown): string => {
+  const d = data as { session: string; status?: string; pending: Array<{ type: string; path: string; content?: string; diff?: string }> };
+  if (!d.pending.length) return [sessionLine(d.session), NOTHING_PENDING].join('\n');
+  return [[sessionLine(d.session), words('buildInChat.proposed', 'sdk', { paths: d.pending.map((p) => p.path).join(', ') })].join('\n'),
+    ...d.pending.map((p) => `== ${p.path}\n${p.content ?? p.diff ?? ''}`)].join('\n\n');
+};
+
 const sentFiles = z.array(z.object({ path: z.string().min(1), content: z.string().optional(), diff: z.string().optional() })).optional();
 /** Each file is whole or a diff, never both or neither. */
 const filesProblems = (files: SentFile[] | undefined): string[] => ((files ?? []).some((f) => (typeof f.content === 'string') === (typeof f.diff === 'string')) ? [words('buildInChat.problem.shape', 'sdk')] : []);
@@ -130,21 +158,21 @@ export const MORE_TOOLS: ToolEntry[] = [
   tool<{ name: string; message: string }>({ name: 'new_agent', command: 'build agent', scope: 'agents:write', hint: 'write', guide: 'builder', project: true,
     input: { name: z.string().min(1), message: z.string().min(1) }, names: { name: 'agent' },
     line: (i) => ({ words: ['agent', 'new', i.name] }),
-    core: ({ sdk, input }) => startBuild(sdk, input.name, input.message, false) }),
+    core: ({ sdk, input }) => startBuild(sdk, input.name, input.message, false), text: startTextOf }),
   tool<{ name: string; message: string }>({ name: 'edit_agent', command: 'build', scope: 'agents:write', hint: 'write', guide: 'builder', project: true,
     input: { name: z.string().min(1), message: z.string().min(1) }, names: { name: 'agent' },
     line: (i) => ({ words: ['agent', i.name, 'edit'] }),
-    core: ({ sdk, input }) => startBuild(sdk, input.name, input.message, true) }),
+    core: ({ sdk, input }) => startBuild(sdk, input.name, input.message, true), text: startTextOf }),
   // the next message of a build new_agent or edit_agent started here: the files (each { path, content } or { path, diff }), and whose words the message is (role)
   tool<{ session: string; message?: string; files?: SentFile[]; role?: 'user' | 'assistant' }>({ name: 'builder_message', command: 'build', scope: 'agents:write', hint: 'write', guide: 'builder',
     input: { session: id, message: z.string().optional(), files: sentFiles, role: z.enum(['user', 'assistant']).optional() }, names: { session: 'option' },
     check: (i) => [...(!i.message?.trim() && !i.files?.length ? ['Send a message, files, or both.'] : []), ...filesProblems(i.files)],
     line: (i) => ({ words: ['agent', 'edit'], flags: { session: i.session } }),
-    core: ({ sdk, input }) => continueBuild(sdk, input.session, input.message ?? '', { ...(input.files ? { files: input.files } : {}), ...(input.role ? { role: input.role } : {}) }) }),
+    core: ({ sdk, input }) => continueBuild(sdk, input.session, input.message ?? '', { ...(input.files ? { files: input.files } : {}), ...(input.role ? { role: input.role } : {}) }), text: turnTextOf }),
   tool<{ session: string }>({ name: 'show_build_proposal', command: 'build', scope: 'agents:write', hint: 'read',
     input: { session: id }, names: { session: 'option' },
     line: (i) => ({ words: ['agent', 'edit'], flags: { session: i.session } }),
-    core: async ({ sdk, input }) => { const s = await sdk.builderSession(input.session); return { session: s.id, status: s.status, pending: s.pending ?? [] }; } }),
+    core: async ({ sdk, input }) => { const s = await sdk.builderSession(input.session); return { session: s.id, status: s.status, pending: s.pending ?? [] }; }, text: proposalTextOf }),
   // Apply all, only when asked: the server's Proposals interface writes the files
   tool<{ session: string }>({ name: 'apply_build_proposal', command: 'build', scope: 'agents:write', hint: 'destructive',
     input: { session: id }, names: { session: 'option' },

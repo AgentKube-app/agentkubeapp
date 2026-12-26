@@ -31,6 +31,7 @@ describe('the door\'s server instructions', () => {
     expect(s).toContain('save_agent_file, save_skill and save_tool: small edits to existing files only');
     expect(s).toContain("run_agent, rerun_test and test_model run on your organization's model: call them only when the person asks for exactly that.");
     expect(s).toContain('do not ask or explain which account, model or credits are used unless the person asks');
+    expect(s).toContain(words('buildInChat.onlyHere', 'sdk'));
     expect(s).toContain('run check_agent');
     expect(s).toContain('check_approvals');
     expect(s).not.toMatch(/AgentKube(?!\.app)/);
@@ -39,7 +40,7 @@ describe('the door\'s server instructions', () => {
     const s = mcpServerInstructions();
     const head = s.slice(0, 512);
     const whole = head.slice(0, head.lastIndexOf('\n'));
-    for (const k of ['new_agent', 'builder_message', 'apply_build_proposal', 'Chat with, run, ask or use an agent: start_agent_chat', 'small edits', 'Inbox', 'check_approvals']) expect(whole, k).toContain(k);
+    for (const k of ['new_agent', 'builder_message', 'apply_build_proposal', "Never build on the person's computer", 'Chat with, run, ask or use an agent: start_agent_chat', 'small edits', 'Inbox', 'check_approvals']) expect(whole, k).toContain(k);
   });
 });
 
