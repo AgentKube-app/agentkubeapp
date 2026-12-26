@@ -27,12 +27,12 @@ export const AGENT_TOOLS: ToolEntry[] = [
   // `aka agents` runs in main(): its core call, sdk.agents()
   tool({ name: 'list_agents', command: 'agents', scope: 'agents:read', hint: 'read', project: true, input: {}, line: () => ({ words: ['agents'] }),
     core: ({ sdk }) => sdk.agents() }),
-  tool<{ name: string }>({ name: 'show_agent', command: 'show', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ name: string }>({ name: 'show_agent', whole: true, command: 'show', scope: 'agents:read', hint: 'read', project: true,
     input: { name: z.string() }, names: { name: 'agent' }, line: (i) => ({ words: ['agent', i.name, 'show'] }) }),
   tool<{ type?: string }>({ name: 'agent_type_rules', command: 'agent-types', scope: 'agents:read', hint: 'read',
     input: { type: z.string().optional() }, names: { type: 'name' }, line: (i) => ({ words: ['agent-types', ...(i.type ? [i.type] : [])] }) }),
   // an agent's file by its name (`aka agent <name> steps` names the path, then `aka files show <path>`), or any file by its path
-  tool<{ name?: string; path?: string }>({ name: 'get_agent_file', command: 'files show', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ name?: string; path?: string }>({ name: 'get_agent_file', whole: true, command: 'files show', scope: 'agents:read', hint: 'read', project: true,
     input: { name: z.string().optional(), path: z.string().optional() },
     names: { name: 'agent', path: 'path' },
     check: (i) => (!i.name === !i.path ? [words('account.aiAppNameOrPath', 'sdk')] : []),

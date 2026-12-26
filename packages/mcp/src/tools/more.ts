@@ -212,10 +212,10 @@ export const MORE_TOOLS: ToolEntry[] = [
     ],
     line: (i) => ({ words: ['agent', i.name, 'publish'], flags: { scope: 'org', title: opt(i.title), description: opt(i.description), category: opt(i.category), sample: opt(i.sample), readme: i.readme } }) }),
   // the rendered files come back in the answer (--files-inline, the door's own option): nothing is written or deployed
-  tool<{ name: string; env: string; target?: string }>({ name: 'deploy_agent', command: 'deploy', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ name: string; env: string; target?: string }>({ name: 'deploy_agent', whole: true, command: 'deploy', scope: 'agents:read', hint: 'read', project: true,
     input: { name: z.string().min(1), env: z.string().min(1), target: z.string().optional() }, names: { name: 'agent', env: 'option' },
     line: (i) => ({ words: ['agent', i.name, 'deploy', i.env], flags: { target: opt(i.target), 'files-inline': true } }) }),
-  tool<{ env: string; target?: string }>({ name: 'deploy_all', command: 'deploy', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ env: string; target?: string }>({ name: 'deploy_all', whole: true, command: 'deploy', scope: 'agents:read', hint: 'read', project: true,
     input: { env: z.string().min(1), target: z.string().optional() }, names: { env: 'option' },
     line: (i) => ({ words: ['deploy', 'all', i.env], flags: { target: opt(i.target), 'files-inline': true } }) }),
 
@@ -250,12 +250,12 @@ export const MORE_TOOLS: ToolEntry[] = [
     input: { id }, names: { id: 'option' },
     line: (i) => ({ words: ['conversation', i.id, 'files', 'delete-unsaved'] }) }),
   // the Viewer's answer with the file's contents (text as text, anything else base64, at most MAX_BYTES)
-  tool<{ id: string; name: string; entry?: string }>({ name: 'view_conversation_file', command: 'conversation files', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ id: string; name: string; entry?: string }>({ name: 'view_conversation_file', whole: true, command: 'conversation files', scope: 'agents:read', hint: 'read', project: true,
     input: { id, name: z.string().min(1), entry: z.string().optional() }, names: { id: 'option', name: 'option' },
     line: (i) => ({ words: ['conversation', i.id, 'files', 'view', i.name], flags: { path: opt(i.entry) } }),
     core: async ({ client, input }) => viewed(client, await viewConversationFile(client, input.id, input.name, opt(input.entry))) }),
   // one file, or every file of the conversation (all together at most MAX_BYTES; the rest by name and size)
-  tool<{ id: string; name?: string }>({ name: 'download_conversation_files', command: 'conversation files', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ id: string; name?: string }>({ name: 'download_conversation_files', whole: true, command: 'conversation files', scope: 'agents:read', hint: 'read', project: true,
     input: { id, name: z.string().optional() }, names: { id: 'option', name: 'option' },
     line: (i) => ({ words: ['conversation', i.id, 'files', 'download', ...(i.name ? [i.name] : [])], ...(i.name ? {} : { flags: { all: true } }) }),
     core: async ({ client, input }) => {
@@ -270,13 +270,13 @@ export const MORE_TOOLS: ToolEntry[] = [
       }
       return { conversation: input.id, files };
     } }),
-  tool<{ path: string; entry?: string }>({ name: 'view_repository_file', command: 'files view', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ path: string; entry?: string }>({ name: 'view_repository_file', whole: true, command: 'files view', scope: 'agents:read', hint: 'read', project: true,
     input: { path: z.string().min(1), entry: z.string().optional() }, names: { path: 'path' },
     line: (i) => ({ words: ['files', 'view', i.path], flags: { path: opt(i.entry) } }),
     core: async ({ client, input }) => viewed(client, await viewRepositoryFile(client, input.path, opt(input.entry))) }),
 
   // ---- the audit log as CSV (the Excel export's records) -----------------------------------------------------------------
-  tool<AuditInput>({ name: 'export_audit', command: 'audit export', scope: 'monitor:read', hint: 'read',
+  tool<AuditInput>({ name: 'export_audit', whole: true, command: 'audit export', scope: 'monitor:read', hint: 'read',
     input: { from: z.string().optional(), to: z.string().optional(), actor: z.string().optional(), action: z.string().optional(), gateway: z.string().optional(), project: z.string().optional() },
     line: (i) => ({ words: ['audit', 'export'], flags: auditFilters(i) }),
     core: async ({ sdk, input }) => {

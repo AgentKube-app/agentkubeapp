@@ -79,8 +79,17 @@ export const namesProblems = (t: ToolEntry, input: Record<string, unknown>): str
 
 const text = (s: string): CallToolResult['content'] => [{ type: 'text', text: s }];
 const refusedText = (s: string): CallToolResult => ({ content: text(s), isError: true });
-/** At most this much JSON in the text part; all of it is in structuredContent. */
-const SHORT = 2000;
+/** At most this much JSON in the text part, for a list and for a tool that reads files (`whole`). Many AI apps show only
+ *  the text, never structuredContent (which has all of it), so a longer answer says first that it is not complete. */
+export const TEXT_MAX = { list: 20_000, whole: 80_000 } as const;
+/** A file's bytes (base64) say nothing as text: only their size is shown. */
+const readable = (_key: string, v: unknown): unknown => (v && typeof v === 'object' && (v as { encoding?: unknown }).encoding === 'base64' ? { ...v, content: words('account.aiAppBinary', 'sdk') } : v);
+/** The answer's JSON as the AI app reads it. */
+export function shownJson(data: unknown, whole = false): string {
+  const json = JSON.stringify(data, readable) ?? 'null';
+  const max = whole ? TEXT_MAX.whole : TEXT_MAX.list;
+  return json.length > max ? `${words('account.aiAppCut', 'sdk', { shown: max, total: json.length })}\n${json.slice(0, max)}…` : json;
+}
 
 /** A gated call (spec approval-rules.ts, channel `ai-app`): its rule, the exact line it would run, the Inbox title, and
  *  the words it is refused in when it cannot be parked. */
@@ -277,8 +286,7 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
       // waiting for approval in the Inbox: nothing done yet, so no "Done" header (as a parked call)
       return structured.waiting ? { result: said } : ok(said);
     }
-    const json = JSON.stringify(data) ?? 'null';
-    return ok({ content: text(json.length > SHORT ? `${json.slice(0, SHORT)}…` : json), structuredContent: structured });
+    return ok({ content: text(shownJson(data, t.whole)), structuredContent: structured });
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) return { result: refusedText(words('account.aiAppSignIn', 'sdk')), refusal: { status: 401 } };
     if (e instanceof ApiError && e.status === 403 && (e.body as { error?: unknown } | undefined)?.error === 'insufficient_scope') {

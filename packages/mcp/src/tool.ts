@@ -72,6 +72,8 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
   /** The text the chat app reads instead of the answer's JSON (which stays whole in structuredContent), e.g. an agent's
    *  setup, clearly labelled as content written by the organization. */
   text?: (data: unknown, input: I, o: { consoleOpen: boolean }) => string;
+  /** It reads files or whole texts (an agent, skill, tool, conversation): shown up to TEXT_MAX.whole, not as a list. */
+  whole?: boolean;
 }
 
 /** A tool entry, typed by its input. */

@@ -23,7 +23,7 @@ type Resolve = { file: string; conflict: number; pick: 'org' | 'project' };
 
 export const AGENT_MORE_TOOLS: ToolEntry[] = [
   // ---- an agent's steps, packages and schedules ---------------------------------------------------------------------------
-  tool<{ name: string }>({ name: 'agent_steps', command: 'steps', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ name: string }>({ name: 'agent_steps', whole: true, command: 'steps', scope: 'agents:read', hint: 'read', project: true,
     input: { name }, names: { name: 'agent' }, line: (i) => ({ words: ['agent', i.name, 'steps'] }) }),
   // what the agent's steps use but does not exist (skills, tools, knowledge, MCP servers not connected): run after building
   tool<{ name: string }>({ name: 'check_agent', command: 'check', scope: 'agents:read', hint: 'read', project: true,
@@ -55,7 +55,7 @@ export const AGENT_MORE_TOOLS: ToolEntry[] = [
   // ---- copies of the organization's skills, tools and steps ---------------------------------------------------------------
   tool<{ agent?: string }>({ name: 'list_copies', command: 'copies', scope: 'agents:read', hint: 'read', project: true,
     input: { agent: z.string().optional() }, line: (i) => ({ words: ['copies'], flags: { agent: i.agent || undefined } }) }),
-  tool<{ kind: string; name: string }>({ name: 'copy_changes', command: 'copies changes', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ kind: string; name: string }>({ name: 'copy_changes', whole: true, command: 'copies changes', scope: 'agents:read', hint: 'read', project: true,
     input: { kind, name }, names: { kind: 'name', name: 'name' }, line: (i) => ({ words: ['copies', 'changes', i.kind, i.name] }) }),
   tool<{ kind: string; name: string }>({ name: 'copy_into_project', command: 'copies copy', scope: 'agents:write', hint: 'write', project: true,
     input: { kind, name }, names: { kind: 'name', name: 'name' }, line: (i) => ({ words: ['copies', 'copy', i.kind, i.name] }) }),
@@ -91,7 +91,7 @@ export const AGENT_MORE_TOOLS: ToolEntry[] = [
   tool<{ name: string }>({ name: 'project_repo', command: 'project repo', scope: 'agents:read', hint: 'read',
     input: { name }, names: { name: 'name' }, line: (i) => ({ words: ['project', i.name, 'repo'] }),
     core: async ({ client, input }) => await projectRepo(client, input.name) }),
-  tool<{ name: string }>({ name: 'project_requirements', command: 'project requirements', scope: 'agents:read', hint: 'read',
+  tool<{ name: string }>({ name: 'project_requirements', whole: true, command: 'project requirements', scope: 'agents:read', hint: 'read',
     input: { name }, names: { name: 'name' }, line: (i) => ({ words: ['project', i.name, 'requirements'] }),
     core: async ({ client, input }) => await projectRequirements(client, input.name) }),
   // replaces the whole document (the console's Edit › Save): the chat app asks first, as the CLI does. Who may not: the
@@ -134,7 +134,7 @@ export const AGENT_MORE_TOOLS: ToolEntry[] = [
   // ---- tests ----------------------------------------------------------------------------------------------------------------
   tool<{ agent?: string }>({ name: 'list_tests', command: 'tests', scope: 'agents:read', hint: 'read', project: true,
     input: { agent: z.string().optional() }, line: (i) => ({ words: ['tests'], flags: { agent: i.agent || undefined } }) }),
-  tool<{ case: string; run?: string }>({ name: 'show_test', command: 'tests case', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ case: string; run?: string }>({ name: 'show_test', whole: true, command: 'tests case', scope: 'agents:read', hint: 'read', project: true,
     input: { case: name, run: id.optional() }, names: { case: 'name', run: 'option' },
     line: (i) => ({ words: ['tests', i.case, ...(i.run ? [i.run] : [])] }) }),
   // Re-run spends model calls: the command asks y/N first, so the chat app asks the person instead (destructive)

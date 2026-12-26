@@ -43,14 +43,14 @@ export const BUILD_MORE_TOOLS: ToolEntry[] = [
     line: () => ({ words: ['knowledge', 'check'] }) }),
 
   // ---- tools and skills (Settings › MCP, Settings › Skills) ----
-  tool({ name: 'list_tools', command: 'tools', scope: 'agents:read', hint: 'read', project: true, input: {}, line: () => ({ words: ['tools'] }) }),
+  tool({ name: 'list_tools', whole: true, command: 'tools', scope: 'agents:read', hint: 'read', project: true, input: {}, line: () => ({ words: ['tools'] }) }),
   // only the official repository offers tools; the same source again replaces the tool, so the chat app asks first
   tool<{ url: string; tool?: string; version?: string; name?: string }>({
     name: 'import_official_tool', command: 'tools import', scope: 'agents:write', hint: 'destructive', world: true, project: true,
     input: { url: id, tool: z.string().optional(), version: z.string().optional(), name: z.string().optional() },
     names: { url: 'option' },
     line: (i) => ({ words: ['tools', 'import', i.url], flags: { tool: i.tool || undefined, version: i.version || undefined, name: i.name || undefined } }) }),
-  tool({ name: 'list_skills', command: 'skills', scope: 'agents:read', hint: 'read', project: true, input: {}, line: () => ({ words: ['skills'] }) }),
+  tool({ name: 'list_skills', whole: true, command: 'skills', scope: 'agents:read', hint: 'read', project: true, input: {}, line: () => ({ words: ['skills'] }) }),
   tool({ name: 'list_skill_sources', command: 'skills sources', scope: 'agents:read', hint: 'read', input: {}, line: () => ({ words: ['skills', 'sources'] }) }),
   tool<{ url: string; search?: string }>({ name: 'browse_skills', command: 'skills browse', scope: 'agents:read', hint: 'read', world: true,
     input: { url: id, search: z.string().optional() }, names: { url: 'option' },
@@ -85,7 +85,7 @@ export const BUILD_MORE_TOOLS: ToolEntry[] = [
     input: { kind: z.enum(['all', 'agents', 'tools']).optional(), category: z.string().optional() },
     line: (i) => ({ words: ['gallery'], flags: { kind: i.kind, category: i.category || undefined } }) }),
   // `aka gallery <template>`: a template named like a gallery command (create, review …) is refused by the agent-name guard
-  tool<{ template: string }>({ name: 'preview_gallery_template', command: 'gallery preview', scope: 'agents:read', hint: 'read', project: true,
+  tool<{ template: string }>({ name: 'preview_gallery_template', whole: true, command: 'gallery preview', scope: 'agents:read', hint: 'read', project: true,
     input: { template: id }, names: { template: 'agent' }, line: (i) => ({ words: ['gallery', i.template] }) }),
   // Create this agent asks y/N (so --yes, destructive); an unverified template is refused (never --accept-unverified)
   tool<{ template: string; agent?: string; tools?: Record<string, string>; skills?: Record<string, string> }>({
@@ -95,7 +95,7 @@ export const BUILD_MORE_TOOLS: ToolEntry[] = [
     line: (i) => ({ words: ['gallery', 'create', i.template], flags: { agent: i.agent || undefined, tool: pairs(i.tools), skill: pairs(i.skills) } }) }),
   tool({ name: 'list_gallery_submissions', command: 'gallery submissions', scope: 'org:settings:read', hint: 'read', input: {},
     line: () => ({ words: ['gallery', 'submissions'] }) }),
-  tool<{ submission: string }>({ name: 'review_gallery_submission', command: 'gallery review', scope: 'org:settings:read', hint: 'read',
+  tool<{ submission: string }>({ name: 'review_gallery_submission', whole: true, command: 'gallery review', scope: 'org:settings:read', hint: 'read',
     input: { submission: id }, names: { submission: 'option' }, line: (i) => ({ words: ['gallery', 'review', i.submission] }) }),
 
   // ---- feature flags and the engine ----
