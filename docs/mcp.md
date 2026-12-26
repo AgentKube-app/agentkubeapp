@@ -318,6 +318,8 @@ A change that needs an approval in the Inbox is not run when an app asks for it:
 
 `new_agent` and `edit_agent` build in your chat: your AI app's own model builds the agent, on your AI app plan. Your organization needs no model for it.
 
+Your AI app is told to build only on AgentKube.app: it writes, runs and tests nothing on your computer. Tools are tested with `test_tool`, on your gateway, after you apply the build.
+
 1. `new_agent` (or `edit_agent`) answers with a session and the **build guide**. The guide has the agent, skill and tool file formats, your organization's agent types and their rules, how to build a team of agents (a manager that runs workers and a reviewer, and a person who approves), and the questions to ask first.
 2. Your AI app sends each file with `builder_message` (`files: [{ path, content }]`, or `{ path, diff }` for a file that exists). Each file gets the builder's checks. The answer says what was taken and what was refused, and gives `next`: what is still to build, and why. For example: "build tool read_website: step 1 of marketing (Draft) uses it; then test it with test_tool".
 3. When `next` is empty, the answer says Ready. Your AI app shows the proposal (`show_build_proposal`) and applies it with `apply_build_proposal` when you agree. An apply while something is still missing writes nothing and gives the `next` list again.
