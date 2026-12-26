@@ -370,3 +370,42 @@ describe('a proposed memory, by organization', () => {
     for (const o of [{ ...scopes, access: ['console'] }, scopes, undefined]) expect(await save(o)).toContain('Proposed to remember: Opens at nine. A person confirms it in Settings › Memory.');
   });
 });
+
+describe('a tool that takes longer than an AI app waits (TP54)', () => {
+  const door = (ms: number, takes: number, answer: Answer = { body: { ok: true, output: 'made it' } }) => {
+    const site = stubSite({ 'POST /api/sessions/c-42/tools/render': answer, 'GET /api/tools': { body: { tools: [], can: { newTool: { allowed: true }, testTool: { allowed: true } } } }, 'POST /api/tools/render/test': { body: { ok: true, output: 'made it' } } });
+    let done = 0;
+    const slow = (async (i: RequestInfo | URL, init?: RequestInit) => { if ((init?.method ?? 'GET') === 'POST') { await new Promise((r) => setTimeout(r, takes)); init?.signal?.throwIfAborted(); done++; } return site.fetch(i, init); }) as typeof globalThis.fetch;
+    const d = createDoor({ base: BASE, secret: SECRET, fetch: slow, publicUrl: PUBLIC, answerWithinMs: ms });
+    const call = async (name: string, args: Record<string, unknown>) => ((await (await d.fetch(rpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }))).json()) as { result: { content: Array<{ text: string }>; isError?: boolean } }).result;
+    return { call, done: () => done };
+  };
+  it('run_agent_tool: told it is still running and where its result will be; the call itself goes on to the end', async () => {
+    const d = door(60, 250);
+    const r = await d.call('run_agent_tool', { conversation: 'c-42', tool: 'render' });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toBe(words('agentChat.toolRunning', 'sdk', { tool: 'render', id: 'c-42' }));
+    expect(r.content[0].text).toMatch(/Do not run it again/);
+    expect(d.done()).toBe(0);
+    await new Promise((x) => setTimeout(x, 300));
+    expect(d.done()).toBe(1);
+  });
+  it('test_tool: told it is still running, and that a test\'s result is not kept', async () => {
+    expect((await door(60, 250).call('test_tool', { tool: 'render' })).content[0].text).toBe(words('agentChat.testRunning', 'sdk', { tool: 'render' }));
+  });
+  it('in time: the result as before', async () => {
+    expect((await door(5_000, 10).call('run_agent_tool', { conversation: 'c-42', tool: 'render' })).content[0].text).toContain('made it');
+  });
+  it('the site says the same run is still going, or gives an earlier run\'s result', async () => {
+    expect((await door(5_000, 0, { status: 202, body: { running: { tool: 'render' } } }).call('run_agent_tool', { conversation: 'c-42', tool: 'render' })).content[0].text).toBe(words('agentChat.toolRunning', 'sdk', { tool: 'render', id: 'c-42' }));
+    const e = (await door(5_000, 0, { body: { ok: true, output: 'made it', earlier: '2026-12-26T03:29:50Z' } }).call('run_agent_tool', { conversation: 'c-42', tool: 'render' })).content[0].text;
+    expect(e).toContain('was not run again'); expect(e).toContain('made it');
+  });
+  it('the reload shows a running tool and a long run\'s result, without calling it an approval', async () => {
+    const site = stubSite({ 'GET /api/sessions/c-42/context': { body: siteContext({ note: '', pending: [{ tool: 'render', state: 'running', late: true }, { tool: 'cut', state: 'done', output: 'cut it', late: true }] }) } });
+    const t = textOf(await run('reload_agent_chat', { conversation: 'c-42' }, site));
+    expect(t).toContain('- render: still running on your gateway. Do not run it again');
+    expect(t).toContain('- cut: finished\ncut it');
+    expect(t).not.toContain('after the approval');
+  });
+});

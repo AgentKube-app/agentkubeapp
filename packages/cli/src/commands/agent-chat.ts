@@ -14,7 +14,7 @@ function printSetup(ctx: Ctx, s: AgentChatSetup): void {
   if (s.setup.knowledge.length) io.out(`\n  Knowledge\n${s.setup.knowledge.map((k) => `    ${k.name}${k.description ? `: ${k.description}` : ''}`).join('\n')}\n`);
   io.out(`\n  Steps\n${s.setup.steps.split('\n').map((l) => `    ${l}`).join('\n')}\n`);
   // the tool results decided since the last saved turn (run on AgentKube.app after an approval, or changes asked)
-  if (s.pending?.length) io.out(`\n  ${words('agentChat.pending', 'cli')}\n${s.pending.map((p) => `    ${p.review ? `review by ${p.review}` : p.tool} (${p.state})${p.state === 'changes' || p.state === 'approved' ? (p.note ? `: ${p.note}` : '') : `\n      ${(p.output ?? '').replace(/\n/g, '\n      ')}`}`).join('\n')}\n`);
+  if (s.pending?.length) io.out(`\n  ${words('agentChat.pending', 'cli')}\n${s.pending.map((p) => `    ${p.review ? `review by ${p.review}` : p.tool} (${p.state === 'running' ? words('agentChat.stillRunning', 'cli') : p.state})${p.state === 'running' ? '' : p.state === 'changes' || p.state === 'approved' ? (p.note ? `: ${p.note}` : '') : `\n      ${(p.output ?? '').replace(/\n/g, '\n      ')}`}`).join('\n')}\n`);
   // a manager: its run rows and agent reviews (each agent played in a linked chat); the chats linked so far
   const team = s.team;
   if (team && (team.runs.length || team.reviews.length)) {
@@ -139,6 +139,7 @@ export async function conversationChat(ctx: Ctx, id: string, extra: string[]): P
     const r = await runAgentChatTool(c(), id, rest[0], args as Record<string, unknown>, { ...(ctx.flags.message ? { message: ctx.flags.message } : {}), ...(ctx.flags.position ? { position: ctx.flags.position } : {}), ...stepOf(ctx, 'conversation tool') });
     if (json(ctx, r)) return 0;
     if ('waiting' in r) { ctx.io.out(`  ${agentChatWaitingText(r.waiting, id, 'cli')}\n`); return 0; }
+    if ('running' in r) { ctx.io.out(`  ${r.running.tool}: ${words('agentChat.stillRunning', 'cli')}\n`); return 0; }
     ctx.io.out(`${r.output}\n`);
     // on stderr: the output stays the tool's own
     if (r.unsaved) ctx.io.err(`  ${ctx.ui.grey(words('agentChat.unsaved', 'cli'))}\n`);

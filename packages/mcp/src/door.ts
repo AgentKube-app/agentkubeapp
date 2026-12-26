@@ -9,7 +9,7 @@ import { ErrorCode, GetPromptRequestSchema, ListPromptsRequestSchema, McpError }
 import { z } from 'zod';
 import { ApiError, whoAmI, words } from '@agentkubeapp/core';
 import { SIGNIN_UNAVAILABLE, aiAppScopeRefusal, mcpServerInstructions, wayOpen } from '@agentkubeapp/spec';
-import { DOOR_VERSION, agentNameProblems, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal } from './adapter.js';
+import { DOOR_VERSION, agentNameProblems, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal, type ToolRun } from './adapter.js';
 import { CARD_HTML, CARD_MIME, CARD_URI, cardDataOf, cardResourceMeta, toolCardMeta, withCard } from './card.js';
 import { SCOPES, annotationsOf, type ToolEntry } from './tool.js';
 import { TOOLS } from './tools/index.js';
@@ -20,6 +20,9 @@ export interface DoorOptions extends DoorCalls {
   tools?: ToolEntry[];
   /** How long the site may take to check a token (ms) before the request is answered 503. */
   checkTimeoutMs?: number;
+  /** When a tool that may take long (`slow`) is answered "still running", counted from the request (ms): before an AI app
+   *  stops waiting (60 s in Claude Code and Codex). */
+  answerWithinMs?: number;
 }
 
 /** The paths the metadata is served at: the contract's, RFC 9728's for the /mcp resource, and the bare one. */
@@ -58,6 +61,15 @@ const NO_STORE = { 'cache-control': 'no-store' };
 const jsonAnswer = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...NO_STORE, ...headers } });
 
+/** A call's result, or, when it is not there after `ms`, that it is still running. The call itself goes on: its request to
+ *  the site stays open, so the site finishes it and keeps its result. */
+async function inTime(call: Promise<ToolRun>, running: string, ms: number): Promise<ToolRun> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<ToolRun>((r) => { timer = setTimeout(() => r({ result: { content: [{ type: 'text', text: running }], structuredContent: { running: true } } }), Math.max(0, ms)); });
+  call.catch(() => undefined);
+  try { return await Promise.race([call, late]); } finally { clearTimeout(timer); }
+}
+
 export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<Response> } {
   const base = o.publicUrl.replace(/\/+$/, '');
   const tools = o.tools ?? TOOLS;
@@ -95,7 +107,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
     }
   }
 
-  function server(token: string, refusal: { value?: Refusal }, app?: string, connection?: string, consoleOpen?: boolean, scopeOff?: (t: ToolEntry) => string | undefined): McpServer {
+  function server(token: string, refusal: { value?: Refusal }, app?: string, connection?: string, consoleOpen?: boolean, scopeOff?: (t: ToolEntry) => string | undefined, since = Date.now()): McpServer {
     // how to work with AgentKube.app (the initialize result's instructions): spec's words, one source
     const s = new McpServer({ name: 'agentkubeapp', title: 'AgentKube.app', version: DOOR_VERSION, websiteUrl: WEBSITE_URL, icons }, { instructions: mcpServerInstructions() });
     // the one tool card AI apps that show MCP Apps draw after a tool runs (card.ts); others never read it
@@ -125,7 +137,8 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
         const off = scopeOff?.(t);
         if (off) { const r = { content: [{ type: 'text' as const, text: off }], isError: true }; return withCard(r, cardDataOf(t, args, r, app)); }
         // every call on the connection first picks up what was approved in the Inbox (adapter.ts pickUpApprovals)
-        const run = await runTool(t, args, token, o, undefined, { ...(app ? { app } : {}), ...(connection ? { id: connection } : {}), ...(consoleOpen === false ? { consoleOpen } : {}) });
+        const call = runTool(t, args, token, o, undefined, { ...(app ? { app } : {}), ...(connection ? { id: connection } : {}), ...(consoleOpen === false ? { consoleOpen } : {}) });
+        const run = t.slow ? await inTime(call, t.slow(args), (o.answerWithinMs ?? 50_000) - (Date.now() - since)) : await call;
         if (run.refusal) refusal.value = run.refusal;
         return withCard(run.result, cardDataOf(t, args, run.result, app));
       });
@@ -134,6 +147,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
   }
 
   async function mcp(req: Request, url: URL): Promise<Response> {
+    const since = Date.now();
     // a token in the address is refused, never read (it would end up in logs)
     if (url.searchParams.has('access_token') || url.searchParams.has('token')) return jsonAnswer(400, { error: 'invalid_request', error_description: words('account.aiAppNoToken', 'sdk') });
     const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.get('authorization') ?? '');
@@ -162,7 +176,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
       }
     }
     const refusal: { value?: Refusal } = {};
-    const s = server(token, refusal, who.app, who.connection, who.consoleOpen, scopeOff);
+    const s = server(token, refusal, who.app, who.connection, who.consoleOpen, scopeOff, since);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     try {
       await s.connect(transport);
