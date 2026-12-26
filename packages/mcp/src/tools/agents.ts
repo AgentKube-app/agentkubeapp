@@ -85,5 +85,6 @@ export const AGENT_TOOLS: ToolEntry[] = [
   tool<{ tool: string; args?: Record<string, unknown> }>({ name: 'test_tool', command: 'tools test', scope: 'agents:write', hint: 'destructive', world: true, project: true,
     input: { tool: z.string(), args: z.record(z.unknown()).optional() },
     names: { tool: 'name' },
-    line: (i) => ({ words: ['tools', 'test', i.tool], ...(i.args ? { flags: { args: JSON.stringify(i.args) } } : {}) }) }),
+    line: (i) => ({ words: ['tools', 'test', i.tool], ...(i.args ? { flags: { args: JSON.stringify(i.args) } } : {}) }),
+    slow: (i) => words('agentChat.testRunning', 'sdk', { tool: i.tool }) }),
 ];

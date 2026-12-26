@@ -14,7 +14,7 @@ export interface AgentChatSetup {
   setup: { steps: string; skills: Array<{ name: string; content: string }>; tools: AgentChatTool[]; knowledge: Array<{ name: string; description?: string }> };
   note: string;
   /** The context's answer: the agent tools decided since the last saved turn (run by the server after an approval, or changes asked). */
-  pending?: Array<{ tool: string; state: string; output?: string; note?: string; review?: string; step?: number }>;
+  pending?: Array<{ tool: string; state: string; output?: string; note?: string; review?: string; step?: number; /** A run that took long, not one after an approval (`state` running: not finished yet). */ late?: boolean }>;
   /** A manager agent: its run rows and agent reviews (play each agent in a linked chat). */
   team?: { runs: AgentChatTeamRun[]; reviews: AgentChatTeamReview[] };
   /** The chats linked to this one so far. */
@@ -47,8 +47,9 @@ export interface AgentChatTurnSaved { ok: true; /** The memories this answer pro
 export interface AgentChatSaveOptions { message?: string; position?: string; step?: number }
 /** What a turn may add: the linked chat it is the result of (`from`), that it failed, or the reviewer's decision. */
 export interface AgentChatTurnOptions extends AgentChatSaveOptions { from?: string; failed?: boolean; decision?: AgentReviewDecision }
-/** A tool run: its result, or the Inbox approval it waits for. */
-export type AgentChatToolRun = { ok: boolean; output: string; /** The person's message before this run may not be saved. */ unsaved?: boolean } | { waiting: AgentChatWaiting };
+/** A tool run: its result (`earlier`: when the run it is from finished, not run again), the Inbox approval it waits for, or,
+ *  for an AI app, that the same run is still going (its result is in the setup's `pending` when it ends). */
+export type AgentChatToolRun = { ok: boolean; output: string; /** The person's message before this run may not be saved. */ unsaved?: boolean; earlier?: string } | { waiting: AgentChatWaiting } | { running: { tool: string } };
 /** The approval a tool waits for: what it installs on the gateway (`packages`), and who has to approve it (`you`: the caller may). */
 export interface AgentChatWaiting { action: string; inboxItem: string; title: string; packages?: string[]; approver?: { you: boolean; who: string } }
 /** What a waiting tool says, on every surface: who has to approve it, what that installs, and what happens after. */

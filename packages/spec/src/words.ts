@@ -262,6 +262,12 @@ const AGENTS_CHAT_FILES = {
   ].join('\n') },
   'agentChat.saveNext': { text: 'Save each message of the person and each answer to conversation "{id}" with save_chat_turn.' },
   'agentChat.unsaved': { text: 'A message may be missing from this conversation. Save every message of the person and every answer.' },
+  // a tool that takes longer than an AI app waits for an answer: it goes on, and its result is kept for the app
+  'agentChat.toolRunning': { text: 'Still running on your gateway: {tool}. Do not run it again. Get its result with reload_agent_chat, conversation "{id}"; if that says it is still running, call it again. Save your next message after it finishes.' },
+  'agentChat.testRunning': { text: 'Still running on your gateway: {tool}. Do not run it again now. A test\'s result is not kept, so it will not show here: test with a smaller input, or run the tool in a chat with its agent (start_agent_chat), which keeps the result.' },
+  'agentChat.stillRunning': { text: 'still running on your gateway' },
+  'agentChat.toolEarlier': { text: 'This is the result of the run that finished at {when}. The tool was not run again; to run it once more, call it again.' },
+  'agentChat.toolLost': { text: 'The result of this run did not arrive. The tool may have finished: check this conversation\'s files before running it again.' },
   'agentChat.noHits': { text: 'Nothing found in this agent\'s knowledge.' },
   'agentChat.waitingInApp': { text: 'Waiting for approval in the Inbox on AgentKube.app: {title}. After it is approved, AgentKube.app runs the tool itself; its result shows when you call reload_agent_chat with conversation "{id}" or continue this conversation.' },
   'agentChat.pending': { text: 'Tool results since your last saved turn (run on AgentKube.app after an approval)' },
