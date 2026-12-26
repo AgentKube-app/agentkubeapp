@@ -32,7 +32,7 @@ export const WORK_TOOLS: ToolEntry[] = [
     line: (i) => ({ words: ['conversations'], flags: { source: i.source, agent: i.agent, channel: i.channel, environment: i.environment, status: i.status, date: i.date, search: i.search } }),
   }),
   tool<{ id: string }>({
-    name: 'show_conversation', command: 'conversation', scope: 'agents:read', hint: 'read', project: true,
+    name: 'show_conversation', whole: true, command: 'conversation', scope: 'agents:read', hint: 'read', project: true,
     input: { id }, names: { id: 'option' },
     line: (i) => ({ words: ['conversation', i.id] }),
   }),
@@ -43,7 +43,7 @@ export const WORK_TOOLS: ToolEntry[] = [
   }),
   // not read-only: opening an item marks it read, as the console does
   tool<{ id: string }>({
-    name: 'show_inbox_item', command: 'inbox item', scope: 'inbox:read', hint: 'write',
+    name: 'show_inbox_item', whole: true, command: 'inbox item', scope: 'inbox:read', hint: 'write',
     input: { id }, names: { id: 'option' },
     line: (i) => ({ words: ['inbox', i.id] }),
   }),

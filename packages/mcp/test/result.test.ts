@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ElicitRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { words } from '@agentkubeapp/core';
+import { shownJson, TEXT_MAX } from '../src/adapter.js';
 import { confirmer, MCP_DOCS_URL, NOT_DONE, runTool, TOOLS, type ToolEntry } from '../src/index.js';
 
 const BASE = 'http://site.test/console';
@@ -72,6 +73,30 @@ describe('branded result: the AgentKube.app header, then the CLI output unchange
     const r = await run('approve_inbox_item', { id: '42' }, stubSite({ 'POST /api/inbox/42/decision': { body: answer } }));
     expect(textOf(r.result).split('\n\n')[0].split('\n')).toEqual(['AgentKube.app · Approve inbox item', `Changes things · Same as \`aka inbox approve <id>\` · Docs: ${MCP_DOCS_URL}#approve_inbox_item`, 'Done on AgentKube.app.']);
     expect(JSON.parse(textOf(r.result).split('\n\n')[1])).toEqual(answer);
+  });
+});
+
+describe('what an AI app that shows only the text reads (never structuredContent)', () => {
+  const long = `${GOOD}${'Ask about the topic again.\n'.repeat(1500)}LAST LINE`;
+  it.each([['agents/support.md'], ['skills/refunds/SKILL.md'], ['tools/lookup/TOOL.md']])('get_agent_file: %s, a long file, whole', async (path) => {
+    const site = stubSite({ [`GET /api/files/${path}`]: { body: { path, content: long, mtime: 1 } } });
+    const r = await run('get_agent_file', { path }, site);
+    expect(r.result.isError, textOf(r.result) + JSON.stringify(site.calls)).toBeFalsy();
+    expect(textOf(r.result)).toContain('LAST LINE');
+    expect(textOf(r.result)).not.toContain('Not complete');
+  });
+  it('a long list says first that it is not complete, and how much is shown; a short one is as before', () => {
+    const rows = Array.from({ length: 1200 }, (_, i) => ({ id: `row-${i}`, text: 'x'.repeat(20) }));
+    const total = JSON.stringify({ rows }).length;
+    const said = shownJson({ rows });
+    expect(said.startsWith(words('account.aiAppCut', 'sdk', { shown: TEXT_MAX.list, total }))).toBe(true);
+    expect(said.length).toBeLessThan(TEXT_MAX.list + 300);
+    expect(shownJson({ rows }, true)).toBe(JSON.stringify({ rows })); // a file reader shows it whole
+    expect(shownJson({ rows: rows.slice(0, 3) })).toBe(JSON.stringify({ rows: rows.slice(0, 3) }));
+  });
+  it('a file that is not text: its size, not its bytes', () => {
+    const said = shownJson({ name: 'a.mp4', size: 9, encoding: 'base64', content: 'QUJDREVG' }, true);
+    expect(said).toContain('"size":9'); expect(said).toContain('not text'); expect(said).not.toContain('QUJDREVG');
   });
 });
 

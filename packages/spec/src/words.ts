@@ -664,6 +664,9 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'account.accessClosed.console': { text: 'Your account works in AI apps. Ask us to turn on the console: hello@agentkube.app' },
   'account.accessClosed.cli': { text: 'Your account works in AI apps. Ask us to turn on the command line: hello@agentkube.app' },
   'account.accessClosed.sdk': { text: 'Your account works in AI apps. Ask us to turn on the SDK: hello@agentkube.app' },
+  // before an answer too long to show whole, in the text an AI app reads
+  'account.aiAppCut': { text: 'Not complete: only the first {shown} of {total} characters are shown. Never save a file from this or report it as everything. Ask for one item or a shorter range.' },
+  'account.aiAppBinary': { text: 'not shown: this file is not text' },
   'account.aiAppNoToken': { text: 'Send the token in the Authorization header, never in the address.' },
   // The MCP door's agents and files tools: refused before anything is sent
   'account.aiAppAgentFileErrors': { text: 'The agent file has errors; nothing was saved.' },
