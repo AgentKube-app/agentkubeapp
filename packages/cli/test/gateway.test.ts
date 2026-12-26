@@ -764,6 +764,13 @@ describe('aka gateway add', () => {
     const one = io(none);
     expect(await main(['gateway', 'logs'], one)).toBe(1);
     expect(one.stdout).toContain('docker logs --tail 100 agentkubeapp-gateway-2');
+    // status, which holds no commands, names it too; --name as typed
+    const st = io(none);
+    expect(await main(['gateway', 'status'], st)).toBe(0);
+    expect(st.stdout).toMatch(/Container agentkubeapp-gateway-2 /);
+    const typed = io(none);
+    expect(await main(['gateway', 'status', '--name', 'gw9'], typed)).toBe(0);
+    expect(typed.stdout).toMatch(/Container gw9 /);
     routes['GET /api/connector'] = () => ({ json: { ...(offer([gw({ id: 'acme.c0' }), { ...gw(), label: 'second', ...own }]).json), images } });
     const both = io(none);
     expect(await main(['gateway', 'stop'], both)).toBe(1);

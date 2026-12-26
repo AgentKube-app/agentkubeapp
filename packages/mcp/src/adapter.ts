@@ -104,7 +104,7 @@ export function approvalGate(t: ToolEntry, input: Record<string, unknown>, proje
 export const approvalHold = (t: ToolEntry, input: Record<string, unknown>, project?: string): string | undefined => approvalGate(t, input, project)?.refusal;
 
 /** The connection a call comes through, as the site's whoami says (door.ts). */
-export interface Connection { app?: string; id?: string }
+export interface Connection { app?: string; id?: string; /** Whether the organization has the console; absent: it has. */ consoleOpen?: boolean }
 
 /** One command line run in-process as the caller, with --json (and --yes); its exit code and what it printed. */
 type LineRunner = (line: CommandLine, fileTexts: Record<string, { name: string; text: string }> | undefined, yes: boolean) => Promise<{ code: number; out: string; err: string }>;
@@ -273,7 +273,7 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
       data = structured;
     }
     if (t.text) {
-      const said: CallToolResult = { content: text(t.text(data, input)), structuredContent: structured };
+      const said: CallToolResult = { content: text(t.text(data, input, { consoleOpen: connection.consoleOpen !== false })), structuredContent: structured };
       // waiting for approval in the Inbox: nothing done yet, so no "Done" header (as a parked call)
       return structured.waiting ? { result: said } : ok(said);
     }
@@ -294,7 +294,7 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
       // answer (signing in again cannot give it until an Owner turns it on); else not given at sign-in: sign in again
       const body = e.body as { reason?: unknown; error_description?: unknown };
       if (body.reason === 'org') {
-        return { result: refusedText(typeof body.error_description === 'string' && body.error_description.trim() ? body.error_description : aiAppScopeRefusal(scope, []).text) };
+        return { result: refusedText(typeof body.error_description === 'string' && body.error_description.trim() ? body.error_description : aiAppScopeRefusal(scope, [], 'sdk', connection.consoleOpen !== false).text) };
       }
       return { result: refusedText(aiAppScopeRefusal(scope).text), refusal: { status: 403, scope } };
     }

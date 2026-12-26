@@ -668,7 +668,9 @@ async function status(c: GatewayCtx): Promise<number> {
   // --json: the server's half only (nothing read from this machine, no Docker)
   if (c.f.json === true) { io.out(jsonText(st, io)); return 0; }
   const saved = current(c);
-  const name = containerName(c);
+  // no --name and none installed by aka here: the paired gateway's own container, when there is one and its name is known
+  const only = !str(c.f.name) && !saved && st.connectors.length === 1 ? st.connectors[0].container?.name : undefined;
+  const name = only ?? containerName(c);
   const local = await inspect(c, name).catch((e: Error) => ({ state: e.message === NO_DOCKER ? 'no Docker here' : 'unknown', image: '' }));
   if (!st.available) {
     io.out(`  ${ui.grey(`${words('gateway.notOnPlan', 'cli')} See ${settingsPage(c.base)}`)}\n`);

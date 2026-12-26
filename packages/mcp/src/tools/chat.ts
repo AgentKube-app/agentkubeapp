@@ -194,11 +194,11 @@ export const CHAT_TOOLS: ToolEntry[] = [
         ...(dec ? { decision: dec.decision, 'by-agent': dec.by?.agent, ...(dec.note ? { note: dec.note } : {}) } : {}),
       } };
     },
-    text: (d, i) => {
+    text: (d, i, o) => {
       const r = (d ?? {}) as { waiting?: { title?: string; action?: string; inboxItem?: string }; review?: { decision: string; round: number; maxRounds: number; next: string } };
       if (r.waiting) return `${words('agentChat.reviewWaitingInApp', 'sdk', { title: r.waiting.title ?? '', id: i.conversation })}\n${JSON.stringify({ action: r.waiting.action, inboxItem: r.waiting.inboxItem })}`;
       if (r.review && i.decision) return `${words('agentChat.reviewSaved', 'sdk', { agent: i.decision.by.agent, decision: r.review.decision, round: String(r.review.round), max: String(r.review.maxRounds) })}${r.review.next === 'redo' ? ' Redo the draft and review it again.' : ''}`;
-      return `${JSON.stringify(d ?? {})}${(d as { unsaved?: boolean } | undefined)?.unsaved ? `\n${words('agentChat.unsaved', 'sdk')}` : ''}${((d as { proposed?: string[] } | undefined)?.proposed ?? []).map((fact) => `\n${words('agentChat.memoryProposed', 'sdk', { fact })}`).join('')}`;
+      return `${JSON.stringify(d ?? {})}${(d as { unsaved?: boolean } | undefined)?.unsaved ? `\n${words('agentChat.unsaved', 'sdk')}` : ''}${((d as { proposed?: string[] } | undefined)?.proposed ?? []).map((fact) => `\n${words(o.consoleOpen ? 'agentChat.memoryProposed' : 'agentChat.memoryProposedNoConsole', 'sdk', { fact })}`).join('')}`;
     } }),
   // `aka conversation <id> tool <tool> --args <json> --json`: only the conversation's agent's own tools (the site checks);
   // it may reach outside systems, so the chat app asks first. One that needs approval waits in the Inbox, and the server

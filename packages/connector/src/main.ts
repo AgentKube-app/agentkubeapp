@@ -17,7 +17,7 @@ import { SandboxManager } from './sandbox.js';
 import { runSupervisor } from './supervisor.js';
 import { PACKAGES } from './packages.js';
 import { ScheduleClock } from './schedules.js';
-import { adoptOldSettingNames, APP_PREVIEW_ENV } from '@agentkubeapp/spec';
+import { adoptOldSettingNames, APP_PREVIEW_ENV, GATEWAY_CONTAINER_ENV, gatewayContainerOf } from '@agentkubeapp/spec';
 import { AppPreviews } from './app-preview.js';
 
 export const DEFAULT_URL = 'https://agentkube.app';
@@ -96,11 +96,14 @@ export async function main(o: MainOptions = {}): Promise<number> {
     const pending = await loadIdentity(dataDir, true);
     const keys = pending && pending.codeHash === sha256(code) ? pending : { ...newKeyPair(), codeHash: sha256(code) };
     await saveIdentity(dataDir, keys, true);
+    // the container's real name, volume and port, when what started it passed them (the installer): the server's own guess
+    // comes from the code and can be another gateway's
+    const container = gatewayContainerOf({ name: env[GATEWAY_CONTAINER_ENV.name], volume: env[GATEWAY_CONTAINER_ENV.volume], port: Number(env[GATEWAY_CONTAINER_ENV.port]) });
     let failures = 0;
     for (;;) {
       if (signal?.aborted) return 0;
       try {
-        const r = await pair({ url, request: { code, publicKey: keys.publicKey, version: VERSION, label: os.hostname() }, fetchImpl: o.fetchImpl, signal });
+        const r = await pair({ url, request: { code, publicKey: keys.publicKey, version: VERSION, label: os.hostname(), ...(container ? { container } : {}) }, fetchImpl: o.fetchImpl, signal });
         identity = { publicKey: keys.publicKey, privateKey: keys.privateKey, codeHash: keys.codeHash, connectorId: r.connectorId, org: r.org, serverKey: r.serverKey };
         await saveIdentity(dataDir, identity);
         await dropPending(dataDir);

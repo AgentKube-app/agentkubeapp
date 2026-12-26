@@ -1,7 +1,7 @@
 // Adding a gateway on another machine: the port chosen there (one rule, one message), and the docker commands for managing a
 // gateway from where Docker isn't.
 import { describe, expect, it } from 'vitest';
-import { GATEWAY_PORT_RANGE, freeGatewayContainer, appPreviewLocalUrl, appPreviewRunArgs, dockerLine, gatewayDockerCommands, gatewayDockerText, gatewayPortOf, words } from '../src/index.js';
+import { GATEWAY_OFFLINE, GATEWAY_PORT_RANGE, gatewayContainerOf, gatewayOfflineText, freeGatewayContainer, appPreviewLocalUrl, appPreviewRunArgs, dockerLine, gatewayDockerCommands, gatewayDockerText, gatewayPortOf, words } from '../src/index.js';
 
 const BAD = 'The port is a whole number from 1024 to 65535.';
 
@@ -73,5 +73,23 @@ describe('TP39: the next gateway\'s names and port', () => {
   });
   it('a name used only as a volume, and a chosen port, are taken too', () => {
     expect(freeGatewayContainer([{ name: 'mine', volume: 'agentkubeapp-gateway', port: 8801 }])).toEqual({ name: 'agentkubeapp-gateway-2', volume: 'agentkubeapp-gateway-2', port: 8800 });
+  });
+});
+
+describe('the container a gateway says it runs as', () => {
+  const two = { name: 'agentkubeapp-gateway-2', volume: 'agentkubeapp-gateway-2', port: 8801 };
+  it('a Docker name, a Docker volume name and a port in the range; nothing else of it is kept', () => {
+    expect(gatewayContainerOf({ ...two, more: 'x' })).toEqual(two);
+    expect(gatewayContainerOf({ name: 'a'.repeat(128), volume: 'V_1.x', port: 65535 })).toEqual({ name: 'a'.repeat(128), volume: 'V_1.x', port: 65535 });
+  });
+  it('anything a shell would read as more than a word, and any other port, is not a container', () => {
+    const words = ['x; rm -rf /', 'a b', 'a\nb', 'gw\n', '\ngw', ' gw', '', '-v', '--rm', '.gw', '$(id)', '`id`', '$HOME', 'a|b', 'a&b', 'a>b', "a'b", 'a"b', 'a\\b', 'a/b', 'a:b', 'é', 'a\0', 'a'.repeat(129), 7, null, undefined, ['gw'], { toString: () => 'gw' }];
+    for (const bad of words) { expect(gatewayContainerOf({ ...two, name: bad }), String(bad)).toBeUndefined(); expect(gatewayContainerOf({ ...two, volume: bad }), String(bad)).toBeUndefined(); }
+    for (const port of [0, 80, -1, 65536, 1e12, 8800.5, NaN, Infinity, '8801', '8801; id', null, undefined, [8801]]) expect(gatewayContainerOf({ ...two, port }), String(port)).toBeUndefined();
+    for (const v of [null, undefined, 'gw', 7, [], {}]) expect(gatewayContainerOf(v)).toBeUndefined();
+  });
+  it('the offline line names the container it is given, and the default one as before', () => {
+    expect(gatewayOfflineText('agentkubeapp-gateway-2')).toContain('(docker start agentkubeapp-gateway-2)');
+    expect(GATEWAY_OFFLINE).toBe('Your gateway is offline. Start the AgentKubeApp gateway again (docker start agentkubeapp-gateway), or run this tool on AgentKubeApp.');
   });
 });

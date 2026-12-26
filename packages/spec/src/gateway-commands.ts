@@ -1,11 +1,23 @@
 // Managing a gateway from where Docker isn't: the exact `docker` commands to run on the gateway's machine for logs, start,
 // stop, update and switch. Built once here, so the CLI's message, the console's gateway card and the SDK show the same text.
-import { APP_PREVIEW_PORT } from './app-preview.js';
+import { APP_PREVIEW_PORT, gatewayPortOf } from './app-preview.js';
 import { GATEWAY_CONTAINER, GATEWAY_IMAGE, GATEWAY_VOLUME } from './gateway-names.js';
 import { words } from './words.js';
 
 /** What one gateway holds on its machine: its container, its /data volume (its identity is in it) and its app preview port. */
 export interface GatewayContainer { name: string; volume: string; port: number }
+/** What whoever starts the container (the installer) sets in it, so the gateway can say at pairing what it really runs as. */
+export const GATEWAY_CONTAINER_ENV = { name: 'AGENTKUBEAPP_CONTAINER', volume: 'AGENTKUBEAPP_VOLUME', port: 'AGENTKUBEAPP_HOST_PORT' } as const;
+/** Docker's own rule for a container or volume name (128 characters at most): nothing a shell would read as more than a word. */
+const DOCKER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+/** A container as a gateway reported it, or undefined when any part of it is not valid: these values are printed inside
+ *  commands people paste into a shell, so nothing but a Docker name and a port in the range gets through. */
+export function gatewayContainerOf(v: unknown): GatewayContainer | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const { name, volume, port } = v as Record<string, unknown>;
+  if (typeof name !== 'string' || !DOCKER_NAME.test(name) || typeof volume !== 'string' || !DOCKER_NAME.test(volume)) return undefined;
+  return typeof port === 'number' && typeof gatewayPortOf(port) === 'number' ? { name, volume, port } : undefined;
+}
 /** TP39: the names and port of the next Docker or Podman gateway. `active`: the organization's gateways that run by Docker
  *  (undefined: paired before this was recorded; each is taken to hold the next default name). None: today's names. Else a free
  *  name for both the container and the volume (agentkubeapp-gateway-2, -3…) and a free port (8801, 8802…). `past`: what
