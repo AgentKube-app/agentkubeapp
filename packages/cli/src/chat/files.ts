@@ -37,12 +37,12 @@ export const TYPES: Record<string, string> = {
   '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
   '.txt': 'text/plain', '.md': 'text/markdown', '.csv': 'text/csv', '.json': 'application/json', '.html': 'text/html', '.htm': 'text/html',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  '.yaml': 'application/yaml', '.yml': 'application/yaml', '.xml': 'application/xml',
+  '.yaml': 'application/yaml', '.yml': 'application/yaml', '.xml': 'application/xml', '.zip': 'application/zip',
   ...Object.fromEntries(['py', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'cs', 'csproj', 'java', 'go', 'rs', 'rb', 'php', 'c', 'h', 'cpp', 'hpp', 'kt', 'swift', 'sh', 'ps1',
     'sql', 'bicep', 'tf', 'tfvars', 'hcl', 'toml', 'ini', 'cfg', 'env', 'log', 'tsv', 'ipynb', 'css', 'scss'].map((e) => [`.${e}`, 'text/plain'])),
 };
 for (const [ext, type] of Object.entries(MEDIA_UPLOAD_TYPES)) TYPES[`.${ext}`] = type;
-export const ATTACH_TYPES_TEXT = 'images (PNG, JPEG, WebP, GIF), PDF, Word, Excel, CSV, text, Markdown, JSON, YAML, HTML, video and sound (MP4, MOV, WebM, MP3, M4A, WAV) and code files (.py, .cs, .ts, .sql, .bicep, .tf, …)';
+export const ATTACH_TYPES_TEXT = 'images (PNG, JPEG, WebP, GIF), PDF, Word, Excel, CSV, text, Markdown, JSON, YAML, HTML, zip, video and sound (MP4, MOV, WebM, MP3, M4A, WAV) and code files (.py, .cs, .ts, .sql, .bicep, .tf, …)';
 
 /** A file attached to the next message: its bytes, or where it is when it goes in parts just before the message. */
 export type Attached = { name: string; type: string; size: number } & ({ data: string } | { path: string });

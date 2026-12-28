@@ -136,8 +136,12 @@ export const sessionEventsPath = (id: string) => `${sessionPath(id)}/events`;
 export const sessionFilePath = (id: string, name: string) => `${sessionPath(id)}/files/${enc(name)}`;
 /** Download all (.zip): made on the spot from the conversation's files, folders kept, never saved. */
 export const sessionFilesZipPath = (id: string) => `${sessionPath(id)}/files.zip`;
-/** How a conversation's file is shown (`entry`: a file inside a zip). */
-export const sessionFileViewPath = (id: string, name: string, entry?: string) => `${sessionFilePath(id, name)}/view${entry ? `?entry=${enc(entry)}` : ''}`;
+/** How a conversation's file is shown (`entry`: a file inside a zip; `openSite`: the person's yes to opening the website in a
+ *  zip a person sent, see ViewAnswer.siteOffer). */
+export const sessionFileViewPath = (id: string, name: string, entry?: string, o: { openSite?: boolean } = {}) => {
+  const q = [entry ? `entry=${enc(entry)}` : '', o.openSite ? 'openSite=1' : ''].filter(Boolean).join('&');
+  return `${sessionFilePath(id, name)}/view${q ? `?${q}` : ''}`;
+};
 export const createSession = <T = unknown>(t: Transport, body: unknown) => t.call<T>('POST', '/api/sessions', body);
 /** GET /api/sessions?<query>. */
 export const sessions = <T = unknown>(t: Transport, q: URLSearchParams) => t.call<T>('GET', `/api/sessions?${q.toString()}`);
@@ -170,7 +174,7 @@ export const startUpload = <T = unknown>(t: Transport, id: string, name: string,
 export const deleteUnsavedFiles = <T = unknown>(t: Transport, id: string) => t.call<T>('POST', `${sessionPath(id)}/files/delete-unsaved`, {});
 /** Save to repository (`path`: else the server's place). */
 export const saveSessionFile = <T = unknown>(t: Transport, id: string, name: string, path?: string) => t.call<T>('POST', `${sessionFilePath(id, name)}/save`, path ? { path } : {});
-export const viewSessionFile = <T = unknown>(t: Transport, id: string, name: string, entry?: string) => t.call<T>('GET', sessionFileViewPath(id, name, entry));
+export const viewSessionFile = <T = unknown>(t: Transport, id: string, name: string, entry?: string, o: { openSite?: boolean } = {}) => t.call<T>('GET', sessionFileViewPath(id, name, entry, o));
 /** The models in providers.yaml for the message box's picker. */
 export const models = <T = unknown>(t: Transport) => t.call<T>('GET', '/api/models');
 

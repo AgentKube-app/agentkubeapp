@@ -278,7 +278,11 @@ export const AUDIT_ACTIONS = {
   almIdentityLinked: 'alm.identity.linked',
   almIdentityUnlinked: 'alm.identity.unlinked',
   almIdentityRemoved: 'alm.identity.removed',
+  /** An Owner added another GitHub organization whose shared repositories the projects may use. */
+  githubAdded: 'github.added',
   groupLinked: 'group.linked',
+  /** The organization's own repository was changed (from, to, the commit). */
+  repositoryChanged: 'repository.changed',
   /** Export to Excel of the audit log. */
   auditExported: 'audit.exported',
 } as const;

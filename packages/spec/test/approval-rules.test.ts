@@ -28,6 +28,9 @@ describe('approval rules', () => {
     expect(approvalRuleFor('project set', 'ai-app', { words: ['project', 'support', 'set'], flags: { name: 'Help' } })).toBeUndefined();
     expect(approvalRuleFor('conversation files', 'ai-app', { words: ['conversation', 's_1', 'files', 'delete-unsaved'] })).toBeDefined();
     expect(approvalRuleFor('conversation files', 'ai-app', { words: ['conversation', 's_1', 'files'] })).toBeUndefined();
+    // connecting a project's repository names one; without it the command only lists
+    expect(approvalRuleFor('project connect github', 'ai-app', { words: ['project', 'support', 'connect', 'github', 'acme/support'] })).toBeDefined();
+    expect(approvalRuleFor('project connect github', 'ai-app', { words: ['project', 'support', 'connect', 'github'] })).toBeUndefined();
     expect(approvalRuleFor('delete', 'cli', { words: ['agent', 'x', 'delete'] })).toBeUndefined();
     expect(approvalRuleFor('show', 'ai-app', { words: ['agent', 'x', 'show'] })).toBeUndefined();
   });

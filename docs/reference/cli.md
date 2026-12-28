@@ -189,7 +189,7 @@ Open Settings › Models and providers in the browser to add your model key.
 aka connect github
 ```
 
-Open the console's Repository page to link GitHub for the organization (Owner).
+Open the console's Repository page to link GitHub for the organization (Owner); change its repository later with aka project default connect github.
 
 ### connect <vendor>
 
@@ -553,11 +553,12 @@ aka project support repo
 aka project <name> connect github [owner/repo] [--branch <branch>] [--yes]
 ```
 
-Connect GitHub for this project: pick a repository of the organization's installation; the files move there (asks first).
+Connect GitHub for this project: pick a repository; the files move there (asks first). Without one: the repositories to choose from, GitHub's page to add another, and the link to use another GitHub organization (Owner).
 
 ```bash
 aka project support connect github
 aka project support connect github acme/support-agents --branch main
+aka project default connect github acme/agents
 ```
 
 ### project <name> connect repository
@@ -1256,10 +1257,10 @@ aka conversation 42 delete --yes
 ### conversation <id> files
 
 ```bash
-aka conversation <id> files [--json] · files save <name> [--path <p>] · files send <file> · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] · files download [<name> | --all [--zip]] [--out <folder>]
+aka conversation <id> files [--json] · files save <name> [--path <p>] · files send <file> · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] [--yes] · files download [<name> | --all [--zip]] [--out <folder>]
 ```
 
-A conversation's files (the Files panel); save one to the repository; send one from this computer (video and sound too) for the agent's tools; delete the unsaved ones; view one as the Viewer shows it (text in the terminal, a site's preview link, anything else saved to ./out/); download them (--zip: all in one zip, folders kept).
+A conversation's files (the Files panel); save one to the repository; send one from this computer (video, sound and zip too) for the agent's tools; delete the unsaved ones; view one as the Viewer shows it (text in the terminal, a site's preview link, anything else saved to ./out/; a website in a zip a person sent opens at a link only after y/N, or --yes); download them (--zip: all in one zip, folders kept).
 
 ```bash
 aka conversation 42 files

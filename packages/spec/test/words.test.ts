@@ -66,7 +66,7 @@ describe('the constants moved from spec-cloud keep their words', () => {
     expect(s.ENDED_TEXT).toEqual({ waiting_human: 'Waiting for a person · what you type now goes to the team’s Inbox, and their replies show up here.', ended: 'The agent closed the conversation.', resolved: 'The agent finished.' });
     expect(s.SECRET_SOURCE_LABEL).toEqual({ env: 'gateway environment', '.env': 'gateway .env' });
     expect(s.MOVE_STEP_LABELS).toEqual({ plan: 'planning', copy: 'copying the files', verify: 'checking the copy', point: 'recording the repository', remove: 'removing the old copy', done: 'done' });
-    expect(Object.keys(s.REPO_WORDS)).toHaveLength(23);
+    expect(Object.keys(s.REPO_WORDS).filter((k) => !/^(chang|savedDuringChange)/.test(k))).toHaveLength(41); // + the words of Change repository
     expect(s.DEFAULT_WAIT_MESSAGES).toEqual({
       first: "Thanks for waiting. I'm still getting someone to help you.",
       second: 'Someone from {team} will reach out to you as soon as possible.',

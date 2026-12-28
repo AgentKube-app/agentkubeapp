@@ -819,7 +819,7 @@ Inside the chat, type `/` for its commands:
 | Command | What it does |
 |---|---|
 | `/files` | Files the agent makes: `ask` (the default), `always` or `never` saved to `./out/` |
-| `/attach <file>` | Sends a file with your next message |
+| `/attach <file>` | Sends a file with your next message: an image, PDF, Word, Excel, text, code, video, sound or zip file |
 | `/context` | What the model sees and what it cost |
 | `/model`, `/complexity`, `/mode`, `/test` | This conversation's model, effort, mode and test mode |
 | `/clear` | Clears results, files or the conversation, or starts over |
@@ -861,6 +861,8 @@ View one as the console's Viewer does: text is printed, a site gives its preview
 ```bash
 aka conversation <id> files view <name> --open
 ```
+A zip that a person sent and that holds a website shows its files first, then asks before it makes a link: anyone who has the link can open the site for 24 hours, without signing in. `--yes` answers yes without asking.
+
 Download one file, or all of them:
 ```bash
 aka conversation <id> files download <name>

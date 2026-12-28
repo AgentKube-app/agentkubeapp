@@ -232,6 +232,9 @@ describe('projects (core calls, never switching the local project)', () => {
     const req = { project: 'support', name: 'Support', path: 'projects/support/requirements.md', exists: true, text: '# Goals\n', edit: { allowed: true, title: '' } };
     const site = stubSite({ 'GET /api/projects/support/repo': { body: repo }, 'GET /api/projects/support/requirements': { body: req } });
     expect((await run('project_repo', { name: 'support' }, site)).result.structuredContent).toEqual(repo);
+    // the last commit of the repository, as the server says it
+    const own = { ...repo, line: { state: 'connected', kind: 'github', title: 'Connected to GitHub', repository: { label: 'acme/support@main', lastCommit: { sha: '3f2a91c0b7d64e5f8a9012345678901234567890', url: 'https://github.com/acme/support/commit/3f2a91c0b7d64e5f8a9012345678901234567890' } } } };
+    expect((await run('project_repo', { name: 'support' }, stubSite({ 'GET /api/projects/support/repo': { body: own } }))).result.structuredContent).toEqual(own);
     expect((await run('project_requirements', { name: 'support' }, site)).result.structuredContent).toEqual(req);
     expect(writes(site)).toEqual([]);
   });

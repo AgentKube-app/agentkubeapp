@@ -30,9 +30,10 @@ export const conversationZip = (c: Client, id: string, o: ReadOptions = {}) => g
 /** 2-3b, Previews: the server's one answer to "how do I show this file?" (the console's Viewer reads the same: one shape in
  *  the shared API layer). */
 export type { ViewAnswer } from './http/index.js';
-/** GET /api/sessions/:id/files/:name/view[?entry=]: how the file is shown. */
-export const viewConversationFile = (c: Client, id: string, name: string, entry?: string) =>
-  R.viewSessionFile<ViewAnswer>(c, id, name, entry);
+/** GET /api/sessions/:id/files/:name/view[?entry=][&openSite=1]: how the file is shown. A zip a person sent that holds a
+ *  website answers its files and `siteOffer`, the question to ask the person; `openSite`: they said yes, make the link. */
+export const viewConversationFile = (c: Client, id: string, name: string, entry?: string, o: { openSite?: boolean } = {}) =>
+  R.viewSessionFile<ViewAnswer>(c, id, name, entry, o);
 
 /** POST /api/sessions/:id/files/:name/save: the console's Save to repository (`path`: else files/<agent>/<name>). */
 export const saveConversationFile = (c: Client, id: string, name: string, path?: string) =>

@@ -335,6 +335,9 @@ export interface ViewAnswer {
   frontMatter?: boolean;
   /** A zip's files (kind tree), each viewable by its own link. */
   entries?: Array<{ name: string; size: number; dir: boolean; view?: string }>;
+  /** A zip a person sent holds a website: no link was made. The question to ask them, and its two buttons; the same view
+   *  asked again with their yes (`openSite`) answers the site's link. */
+  siteOffer?: { title: string; text: string; open: string; files: string };
   /** convert: whether the copy came from the gateway's cache. */
   cached?: boolean;
   /** Renderers tried before this one and why they were passed over. */

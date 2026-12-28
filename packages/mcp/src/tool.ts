@@ -71,7 +71,7 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
   does?: string;
   /** The text the chat app reads instead of the answer's JSON (which stays whole in structuredContent), e.g. an agent's
    *  setup, clearly labelled as content written by the organization. */
-  text?: (data: unknown, input: I, o: { consoleOpen: boolean }) => string;
+  text?: (data: unknown, input: I, o: { consoleOpen: boolean; /** the site's address, for a link */ publicUrl?: string }) => string;
   /** It may take longer than an AI app waits for an answer: what the door answers then (the call itself goes on). */
   slow?: (input: I) => string;
   /** It reads files or whole texts (an agent, skill, tool, conversation): shown up to TEXT_MAX.whole, not as a list. */
