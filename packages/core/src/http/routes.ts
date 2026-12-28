@@ -158,11 +158,14 @@ export const clearSessionContext = <T = unknown>(t: Transport, id: string, what:
 export const sessionMessage = <T = unknown>(t: Transport, id: string, body: { text: string; role: 'user' | 'assistant'; message?: string; position?: string; step?: number; from?: string; failed?: boolean; decision?: { decision: 'approved' | 'changes'; note?: string; by: { agent: string } } }) => t.call<T>('POST', sessionMessagesPath(id), body);
 // run in the chat: the caller's own model plays the agent; AgentKube.app runs its tools and saves the conversation
 /** POST /api/sessions/:id/tools/:tool: run one of the agent's own tools (202 `waiting` when it needs an approval). */
-export const sessionTool = <T = unknown>(t: Transport, id: string, tool: string, args: Record<string, unknown>, o: { message?: string; position?: string; step?: number } = {}) => t.call<T>('POST', `${sessionPath(id)}/tools/${enc(tool)}`, { args, ...(o.message ? { message: o.message } : {}), ...(o.position ? { position: o.position } : {}), ...(o.step !== undefined ? { step: o.step } : {}) });
+export const sessionTool = <T = unknown>(t: Transport, id: string, tool: string, args: Record<string, unknown>, o: { message?: string; position?: string; step?: number; maxFileMb?: number } = {}) => t.call<T>('POST', `${sessionPath(id)}/tools/${enc(tool)}`, { args, ...(o.maxFileMb !== undefined ? { maxFileMb: o.maxFileMb } : {}), ...(o.message ? { message: o.message } : {}), ...(o.position ? { position: o.position } : {}), ...(o.step !== undefined ? { step: o.step } : {}) });
 /** Cancel the in-flight turn. */
 export const stopSession =<T = unknown>(t: Transport, id: string) => t.call<T>('POST', `${sessionPath(id)}/stop`);
 /** Every file of the conversation, newest first. */
 export const sessionFiles = <T = unknown>(t: Transport, id: string) => t.call<T>('GET', `${sessionPath(id)}/files`);
+/** PUT /api/sessions/:id/files/:name {size, raise?}: ask to send a file in parts (uploads.ts). `raise`: the conversation takes
+ *  a file this large from now on (an AI app's own request). */
+export const startUpload = <T = unknown>(t: Transport, id: string, name: string, o: { size: number; raise?: boolean }) => t.call<T>('PUT', sessionFilePath(id, name), o);
 /** Delete unsaved files. */
 export const deleteUnsavedFiles = <T = unknown>(t: Transport, id: string) => t.call<T>('POST', `${sessionPath(id)}/files/delete-unsaved`, {});
 /** Save to repository (`path`: else the server's place). */

@@ -2,7 +2,7 @@
 import type { Client } from './client.js';
 import { getBytes, type ReadOptions } from './api-chat.js';
 import * as R from './http/routes.js';
-import type { ViewAnswer } from './http/index.js';
+import { uploadInParts, type PartSource, type SentUpload, type UploadStart, type ViewAnswer } from './http/index.js';
 
 /** One row of the Files panel (the server's spec-cloud ConversationFileEntry). */
 export interface ConversationFileEntry {
@@ -18,6 +18,10 @@ export interface DeleteUnsavedView { offered: boolean; names: string[]; question
 
 /** GET /api/sessions/:id/files: every file of the conversation, newest first, and Delete unsaved files. */
 export const conversationFileList = (c: Client, id: string) => R.sessionFiles<{ files: ConversationFileEntry[]; deleteUnsaved?: DeleteUnsavedView }>(c, id);
+/** A file sent to the conversation in parts (video, sound, anything over 10 MB): its tools can use it by name. */
+export const sendConversationFile = (c: Client, id: string, f: PartSource, signal?: AbortSignal): Promise<SentUpload> => uploadInParts(c, id, f, { base: c.base, signal });
+/** The same, asked for only: the caller sends the parts itself (an AI app's command line). */
+export const askConversationUpload = (c: Client, id: string, name: string, o: { size: number; raise?: boolean }) => R.startUpload<UploadStart>(c, id, name, o);
 /** POST /api/sessions/:id/files/delete-unsaved: the console's Delete unsaved files. */
 export const deleteUnsavedFiles = (c: Client, id: string) => R.deleteUnsavedFiles<{ deleted: string[] }>(c, id);
 /** GET /api/sessions/:id/files.zip: Download all (.zip), made on the spot from the conversation's files, folders kept (the

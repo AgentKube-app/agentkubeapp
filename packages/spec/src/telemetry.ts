@@ -188,6 +188,7 @@ export const TELEMETRY_FEATURES: readonly TelemetryFeature[] = [
   f('chat.deleteUnsavedFiles', 'chat', 'POST', '/api/sessions/:id/files/delete-unsaved'),
   f('chat.file', 'chat', 'GET', '/api/sessions/:id/files/:name'),
   f('chat.viewFile', 'chat', 'GET', '/api/sessions/:id/files/:name/view'),
+  f('chat.sendFile', 'chat', 'PUT', '/api/sessions/:id/files/:name'),
   f('chat.saveFile', 'chat', 'POST', '/api/sessions/:id/files/:name/save'),
   f('chat.models', 'chat', 'GET', '/api/models'),
   // the builder

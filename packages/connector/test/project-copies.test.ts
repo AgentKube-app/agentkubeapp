@@ -23,7 +23,7 @@ const BUNDLE = [
 
 describe('Wire 2 and project copies in the bundle', () => {
   it('the wire version is 2; project copy paths are shippable, but not for a wire 1 connector', () => {
-    expect(WIRE_VERSION).toBe(2);
+    expect(WIRE_VERSION).toBe(3);
     expect(PROJECT_COPIES_WIRE).toBe(2);
     expect(projectToolPath('projects/bravo/tools/report/run.sh')).toEqual({ project: 'bravo', name: 'report', file: 'run.sh' });
     expect(isShippableToolPath('projects/bravo/tools/report/TOOL.md')).toBe(true);

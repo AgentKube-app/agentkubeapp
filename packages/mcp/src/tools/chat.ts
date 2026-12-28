@@ -55,7 +55,29 @@ const stepLine = (s: unknown, i: number): string => {
   }
   return `${i + 1}. ${str(s)}`;
 };
+type Schema = { type?: unknown; properties?: Record<string, Schema>; required?: unknown; items?: Schema; enum?: unknown[]; description?: unknown };
+/** An input's type in a few characters: string, integer, "a" | "b", {name: string, note?: string}[]. */
+const typeOf = (s: Schema | undefined, depth = 0): string => {
+  if (!s || typeof s !== 'object') return 'any';
+  if (Array.isArray(s.enum) && s.enum.length) return s.enum.length <= 12 ? s.enum.map((x) => JSON.stringify(x)).join(' | ') : `one of ${s.enum.length} values`;
+  if (s.items && depth < 4) { const t = typeOf(s.items, depth + 1); return t.includes(' | ') ? `(${t})[]` : `${t}[]`; }
+  if (s.properties && Object.keys(s.properties).length && depth < 4) return `{${fieldsOf(s, depth + 1).join(', ')}}`;
+  return Array.isArray(s.type) ? s.type.join(' | ') : typeof s.type === 'string' ? s.type : 'any';
+};
+/** `?` marks an input that may be left out. */
+const fieldsOf = (s: Schema, depth = 0, said = false): string[] => {
+  const need = new Set(Array.isArray(s.required) ? s.required : []);
+  return Object.entries(s.properties ?? {}).map(([k, v]) => `${k}${need.has(k) ? '' : '?'}: ${typeOf(v, depth)}${said && typeof v?.description === 'string' && v.description.trim() ? ` "${v.description.trim().replace(/\s+/g, ' ').slice(0, 200)}"` : ''}`);
+};
+/** The most characters of one tool's inputs in the text; past it, without their descriptions, then the names alone. */
+const INPUTS_MAX = 2000;
 const inputsOf = (v: unknown): string => {
+  const schema = v && typeof v === 'object' && !Array.isArray(v) && ((v as Schema).type === 'object' || typeof (v as Schema).properties === 'object') ? (v as Schema) : null;
+  if (schema) {
+    const names = Object.keys(schema.properties ?? {}); if (!names.length) return '';
+    const text = [fieldsOf(schema, 0, true), fieldsOf(schema)].map((l) => l.join(', ')).find((l) => l.length <= INPUTS_MAX) ?? names.join(', ');
+    return ` (inputs: ${text})`;
+  }
   const names = Array.isArray(v) ? v.map((x) => (x && typeof x === 'object' && typeof (x as { name?: unknown }).name === 'string' ? (x as { name: string }).name : typeof x === 'string' ? x : '')).filter(Boolean)
     : v && typeof v === 'object' ? Object.keys(v as object) : [];
   return names.length ? ` (inputs: ${names.join(', ')})` : '';
@@ -205,15 +227,16 @@ export const CHAT_TOOLS: ToolEntry[] = [
   // `aka conversation <id> tool <tool> --args <json> --json`: only the conversation's agent's own tools (the site checks);
   // it may reach outside systems, so the chat app asks first. One that needs approval waits in the Inbox, and the server
   // runs it after the approval.
-  tool<{ conversation: string; tool: string; args?: Record<string, unknown>; message?: string; position?: string; step?: number }>({ name: 'run_agent_tool', command: 'conversation tool', scope: 'agents:write', hint: 'destructive', world: true, project: true,
-    input: { conversation, tool: z.string().min(1), args: z.record(z.unknown()).optional(), ...saves }, names: { conversation: 'option', tool: 'name' },
-    line: (i) => ({ words: ['conversation', i.conversation, 'tool', i.tool], flags: { ...(i.args ? { args: JSON.stringify(i.args) } : {}), ...saveFlags(i) } }),
+  // max_file_mb: the size the AI app says this run needs; the conversation keeps files that large from then on
+  tool<{ conversation: string; tool: string; args?: Record<string, unknown>; max_file_mb?: number; message?: string; position?: string; step?: number }>({ name: 'run_agent_tool', command: 'conversation tool', scope: 'agents:write', hint: 'destructive', world: true, project: true,
+    input: { conversation, tool: z.string().min(1), args: z.record(z.unknown()).optional(), max_file_mb: z.number().int().min(1).max(200).describe('The largest file it takes or makes, in MB, when over 10').optional(), ...saves }, names: { conversation: 'option', tool: 'name' },
+    line: (i) => ({ words: ['conversation', i.conversation, 'tool', i.tool], flags: { ...(i.args ? { args: JSON.stringify(i.args) } : {}), ...(i.max_file_mb !== undefined ? { 'max-file-mb': String(i.max_file_mb) } : {}), ...saveFlags(i) } }),
     slow: (i) => words('agentChat.toolRunning', 'sdk', { tool: i.tool, id: i.conversation }),
     text: (d, i) => {
       const r = (d ?? {}) as { waiting?: Partial<AgentChatWaiting>; running?: unknown; earlier?: string; output?: unknown; unsaved?: boolean };
       if (r.waiting) return `${waitingTextOf(r.waiting.title ?? i.tool, i.conversation, r.waiting)}\n${JSON.stringify({ action: r.waiting.action, inboxItem: r.waiting.inboxItem })}`;
       if (r.running) return words('agentChat.toolRunning', 'sdk', { tool: i.tool, id: i.conversation });
-      return `${r.earlier ? `${words('agentChat.toolEarlier', 'sdk', { when: r.earlier })}\n` : ''}${TOOL_OUTPUT_LABEL}\n${str(r.output ?? '')}\n\nNote from AgentKube.app: ${saveNextOf(i.conversation, r.unsaved)}`;
+      return `${r.earlier ? `${words('agentChat.toolEarlier', 'sdk', { when: r.earlier })}\n` : ''}${TOOL_OUTPUT_LABEL}\n${str(r.output ?? '')}\n\nNote from AgentKube.app: ${/\(files not kept: /.test(str(r.output ?? '')) ? `${words('agentChat.fileTooLarge', 'sdk')} ` : ''}${saveNextOf(i.conversation, r.unsaved)}`;
     } }),
   // `aka conversation <id> knowledge "<q>" --top <n> --json`: the conversation's agent's knowledge only
   tool<{ conversation: string; query: string; top?: number }>({ name: 'search_agent_knowledge', command: 'conversation knowledge', scope: 'agents:read', hint: 'read', project: true,

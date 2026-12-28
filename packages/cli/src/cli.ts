@@ -162,6 +162,8 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
    *  (a linked chat's result, or its reviewer's decision). */
   /** Run in the chat: the person's message a saved answer or a tool run is for, and the position the setup gave. */
   message?: string; position?: string;
+  /** Run in the chat: the largest file (MB) a tool run may make, when over 10. */
+  'max-file-mb'?: string;
   parent?: string; failed?: boolean; decision?: string; 'by-agent'?: string; from?: string;
   /** The MCP door only, never typed (not in VALUE_FLAGS or BOOL_FLAGS, so parseArgs refuses it): `aka deploy` answers the
    *  rendered files' contents in its JSON and writes nothing. */
@@ -185,7 +187,7 @@ VALUE_FLAGS.add('session'); VALUE_FLAGS.add('propose');
 // run in the chat, a team: `chat-setup --parent <id>`; `turn --from <id> --decision … --by-agent <name>`
 for (const f of ['parent', 'decision', 'by-agent']) VALUE_FLAGS.add(f);
 // run in the chat: `turn --message "<the person's message>" --position <p>`, `tool … --message … --position <p>`
-for (const f of ['message', 'position']) VALUE_FLAGS.add(f);
+for (const f of ['message', 'position', 'max-file-mb']) VALUE_FLAGS.add(f);
 const BOOL_FLAGS = new Set(['failed', 'example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats', 'accept-responsibility', 'in-chat']);
 /** Skills import: after `skills import` or `tools import`, `--version` takes the version picked (a tag, branch or commit). */
 const takesVersion = (words: string[]) => (words[0] === 'skills' || words[0] === 'tools') && words[1] === 'import';

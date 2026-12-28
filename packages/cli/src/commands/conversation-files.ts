@@ -8,10 +8,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DOWNLOAD_ALL_ZIP, conversationFileList, conversationZip, conversationZipName, deleteUnsavedFiles, getBytes, getFile, saveConversationFile, viewConversationFile, words, type ConversationFileEntry, type ViewAnswer } from '@agentkubeapp/core';
 import { padEnd } from '../ui/index.js';
-import { outName, size } from '../chat/files.js';
+import { outName, readUpload, sendFile, size } from '../chat/files.js';
 import { client, confirm, json, type Ctx } from './context.js';
 
-const USAGE = 'Usage: aka conversation <id> files [--json] · files save <name> [--path <repository path>] · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] [--json] · files download [<name> | --all [--zip]] [--out <folder>]';
+const USAGE = 'Usage: aka conversation <id> files [--json] · files save <name> [--path <repository path>] · files send <file> · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] [--json] · files download [<name> | --all [--zip]] [--out <folder>]';
 /** The kinds the CLI prints in the terminal (the rest are saved to a file, or a link). */
 const PRINTED = new Set(['text', 'markdown', 'table']);
 const KIND_WORD: Record<string, string> = { text: 'code', markdown: 'page', table: 'table', image: 'image', pdf: 'PDF', video: 'video', audio: 'sound', html: 'page', tree: 'archive', site: 'site', download: 'file' };
@@ -119,6 +119,7 @@ export async function conversationFiles(ctx: Ctx, id: string, rest: string[]): P
     return 0;
   }
   const [sub, name, ...extra] = rest;
+  if (sub === 'send' && name && !extra.length) return send(ctx, id, name);
   if (sub === 'delete-unsaved' && !name) return deleteUnsaved(ctx, id);
   if (sub === 'view' && name && !extra.length) return view(ctx, id, name);
   if (sub === 'download' && !extra.length) return download(ctx, id, name);
@@ -131,6 +132,16 @@ export async function conversationFiles(ctx: Ctx, id: string, rest: string[]): P
   const r = await saveConversationFile(c, id, name, ctx.flags.path);
   if (json(ctx, r)) return 0;
   io.out(`  ${ui.ok(words('files.savedTo', 'cli', { name, path: r.path }))}\n`);
+  return 0;
+}
+
+/** `files send <file>`: a file on this computer to the conversation, for its agent's tools (video, sound and large files too). */
+async function send(ctx: Ctx, id: string, file: string): Promise<number> {
+  const cwd = ctx.io.cwd ?? process.cwd();
+  const f = readUpload(file, cwd);
+  const r = await sendFile(client(ctx), id, { name: f.name, size: f.size, path: path.resolve(cwd, file) });
+  if (json(ctx, { name: r.name, size: f.size })) return 0;
+  ctx.io.out(`  ${ctx.ui.ok(`Sent ${r.name} (${size(f.size)})`)}\n`);
   return 0;
 }
 

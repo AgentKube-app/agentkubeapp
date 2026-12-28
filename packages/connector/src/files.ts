@@ -20,6 +20,14 @@ export interface FileRef {
 export const FILES = {
   /** 10 MB a file (FILE_LIMITS.maxFileBytes). */
   maxFileBytes: 10 * 1024 * 1024,
+  /** The most a conversation's own limit may be raised to (`maxBytes` of files.put, `maxFileBytes` of a run). */
+  maxLargeFileBytes: 200 * 1024 * 1024,
+  /** What a conversation's files may add up to when one over 10 MB joins them. */
+  maxSessionBytes: 1024 * 1024 * 1024,
+  /** Free space a file over 10 MB leaves on the disk. */
+  keepFreeBytes: 512 * 1024 * 1024,
+  /** An upload nobody finished: its parts go after this. */
+  partsKeepMs: 60 * 60_000,
   /** Largest chunk in one files.put or files.get message. */
   maxChunkBytes: 4 * 1024 * 1024,
   /** One day: AGENTKUBEAPP_FILES_KEEP_DAYS counts in these. */
@@ -40,8 +48,13 @@ const TYPES: Record<string, string> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   zip: 'application/zip', mp4: 'video/mp4', mp3: 'audio/mpeg', wav: 'audio/wav',
+  mov: 'video/quicktime', m4v: 'video/x-m4v', webm: 'video/webm', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg',
 };
 export const mediaTypeOf = (name: string) => TYPES[path.extname(name).slice(1).toLowerCase()] ?? 'application/octet-stream';
+
+/** The most one file may be here: 10 MB, or what the conversation was given, never over 200 MB. */
+export const fileLimit = (maxBytes: unknown): number => (typeof maxBytes === 'number' && Number.isFinite(maxBytes) ? Math.min(FILES.maxLargeFileBytes, Math.max(FILES.maxFileBytes, Math.floor(maxBytes))) : FILES.maxFileBytes);
+const mbOf = (n: number) => `${Math.round((n / 1024 / 1024) * 10) / 10} MB`;
 
 export function checkSession(session: unknown): string {
   if (typeof session !== 'string' || !SESSION_ID.test(session)) throw new Error('session must be 1 to 80 letters, digits, - or _');
@@ -99,7 +112,7 @@ export function checkFolder(folder: unknown): string {
   return parts.join('/');
 }
 
-export type PutArgs = { session?: unknown; name?: unknown; type?: unknown; from?: unknown; data?: unknown; part?: unknown; parts?: unknown };
+export type PutArgs = { session?: unknown; name?: unknown; type?: unknown; from?: unknown; data?: unknown; part?: unknown; parts?: unknown; /** The conversation's own limit (bytes), when it is over 10 MB. */ maxBytes?: unknown };
 export type GetArgs = { session?: unknown; name?: unknown; offset?: unknown; length?: unknown };
 
 export class SessionStore {
@@ -176,6 +189,24 @@ export class SessionStore {
     });
   }
 
+  /** A file over 10 MB joins a conversation only where there is room: the conversation's files together, and the disk. */
+  private async room(session: string, name: string, size: number): Promise<void> {
+    if (size <= FILES.maxFileBytes) return;
+    const total = (await this.list(session)).reduce((n, f) => n + f.size, 0);
+    if (total + size > FILES.maxSessionBytes) throw new Error(`${name} does not fit: the files of one conversation may add up to ${mbOf(FILES.maxSessionBytes)}. Delete files it no longer needs`);
+    const disk = await fs.statfs(this.dir(session)).catch(() => null);
+    if (disk && disk.bavail * disk.bsize - size < FILES.keepFreeBytes) throw new Error(`${name} does not fit: the gateway's disk is almost full`);
+  }
+
+  /** Parts of an upload nobody finished go. */
+  private async clearParts(session: string, dir: string): Promise<void> {
+    for (const e of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const p = path.join(dir, e.name);
+      const st = e.isFile() ? await fs.stat(p).catch(() => null) : null;
+      if (st && Date.now() - st.mtimeMs > FILES.partsKeepMs) { this.puts.delete(`${session}/${e.name}`); await fs.rm(p, { force: true }); }
+    }
+  }
+
   /** files.put: parts 0..parts-1 in order; the file appears (atomically) only after the last one, which answers its FileRef. */
   async put(a: PutArgs): Promise<FileRef | { part: number; received: number }> {
     const session = checkSession(a.session); const name = checkName(a.name, false);
@@ -190,12 +221,13 @@ export class SessionStore {
     const key = `${session}/${name}`;
     const tmpDir = path.join(d, PARTS); const tmp = path.join(tmpDir, name);
     let st = this.puts.get(key);
-    if (part === 0) { st = { next: 0, size: 0 }; this.puts.set(key, st); await fs.mkdir(path.dirname(tmp), { recursive: true, mode: 0o700 }); await fs.writeFile(tmp, '', { mode: 0o600 }); }
+    if (part === 0) { await this.clearParts(session, tmpDir); st = { next: 0, size: 0 }; this.puts.set(key, st); await fs.mkdir(path.dirname(tmp), { recursive: true, mode: 0o700 }); await fs.writeFile(tmp, '', { mode: 0o600 }); }
     if (!st || st.next !== part) { this.puts.delete(key); throw new Error(`part ${part} of ${name} came out of order; send the file again from part 0`); }
-    if (st.size + chunk.length > FILES.maxFileBytes) {
-      this.puts.delete(key); await fs.rm(tmp, { force: true });
-      throw new Error(`${name} is larger than 10 MB`);
-    }
+    const max = fileLimit(a.maxBytes);
+    const drop = async () => { this.puts.delete(key); await fs.rm(tmp, { force: true }); };
+    if (st.size + chunk.length > max) { await drop(); throw new Error(`${name} is larger than ${mbOf(max)}`); }
+    // said before the bytes are sent: each part is about as large as the first
+    if (max > FILES.maxFileBytes) { try { await this.room(session, name, part === 0 ? Math.min(max, chunk.length * parts) : st.size + chunk.length); } catch (e) { await drop(); throw e; } }
     await fs.appendFile(tmp, chunk);
     st.size += chunk.length; st.next++;
     if (part < parts - 1) return { part, received: st.size };
@@ -275,8 +307,10 @@ export class SessionStore {
   }
 
   /** After a run: every regular file the tool left in its out folder becomes a numbered agent file (draft) of the session.
-   *  Links and anything over 10 MB are left out. The out folder is removed. */
-  async adopt(session: string, out: string, renamed: Array<{ from: string; to: string }> = []): Promise<FileRef[]> {
+   *  Links and anything over the limit (10 MB, or the conversation's own `maxBytes`) are left out; `dropped` says which and
+   *  why. The out folder is removed. */
+  async adopt(session: string, out: string, renamed: Array<{ from: string; to: string }> = [], o: { maxBytes?: unknown; dropped?: string[] } = {}): Promise<FileRef[]> {
+    const max = fileLimit(o.maxBytes);
     const found: string[] = [];
     const walk = async (dir: string) => {
       for (const e of (await fs.readdir(dir, { withFileTypes: true }).catch(() => [])).sort((x, y) => x.name.localeCompare(y.name))) {
@@ -293,7 +327,13 @@ export class SessionStore {
       for (const p of found) {
         const st = await fs.lstat(p);
         if (!st.isFile()) continue;
-        if (st.size > FILES.maxFileBytes) { this.log(`a tool made a file over 10 MB; it is not kept (${st.size} bytes)`); continue; }
+        const made = path.basename(p).replace(/[\x00-\x1f\x7f]/g, '_').slice(-200); // eslint-disable-line no-control-regex
+        if (st.size > max) {
+          this.log(`a tool made a file over ${mbOf(max)}; it is not kept (${st.size} bytes)`);
+          o.dropped?.push(`${made} (${mbOf(st.size)}) was not kept: a file of this conversation may be at most ${mbOf(max)}${max < FILES.maxLargeFileBytes ? '' : ', the most there is'}`);
+          continue;
+        }
+        try { await this.room(session, made, st.size); } catch (e) { this.log(`a tool's file is not kept (${st.size} bytes): no room`); o.dropped?.push(`${(e as Error).message}; it was not kept`); continue; }
         let name = path.basename(p).replace(/^\.+/, '').replace(/[\\\x00-\x1f\x7f]/g, '_').replace(/\.\.+/g, '.').trim().slice(-200); // eslint-disable-line no-control-regex
         if (!name) name = 'file';
         try { checkName(name); } catch { name = `file${path.extname(name).replace(/[^A-Za-z0-9.]/g, '')}`; }

@@ -69,7 +69,7 @@ http:
   - `fields` are text parts, with `{arg}` and `${VAR}` substituted.
 - The file must be one of the conversation's own files, as Files lists it (uploaded by the person or made by a tool).
   Any other name is refused: another conversation's file, a path, or a file the conversation doesn't list.
-- The file can be at most 10 MB (the conversation file limit).
+- The file can be at most 10 MB (the conversation file limit). A command tool that takes or makes larger files says so in its file: `max_file_mb: 100` (at most 200). Public chats (the website widget and the hosted chat page) stay at 10 MB.
 - `body_file` and `body` can't be used together, and the method can't be `GET`.
 - A `body_file` tool runs only in a conversation, on your gateway, because that's where the conversation's files are.
   Paired gateways run it there automatically. Outside a conversation (`aka tools test`, the business MCP) it is refused.

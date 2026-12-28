@@ -47,6 +47,9 @@ export interface ToolFile {
   adjustable?: string[];
   /** Item 6 F2: arg → regex source an adjusted value must match (whole value). */
   limits?: Record<string, string>;
+  /** `max_file_mb`: the largest file it needs to take or make, in MB, when that is over 10. A conversation of its agent then
+   *  takes files of that size (never a public visitor's). */
+  maxFileMb?: number;
   /** One call per model reply: the engine asks the model not to batch calls when an offered tool sets this. */
   sequential?: boolean;
 }
@@ -89,6 +92,8 @@ export const needsConversationFiles = (t: Pick<ToolFile, 'kind' | 'http'> | null
 export const NPM_EXACT = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*@\d+\.\d+\.\d+$/;
 export const PIP_EXACT = /^[A-Za-z0-9][A-Za-z0-9._-]*==\d+(\.\d+)*((a|b|rc)\d+)?(\.post\d+)?$/;
 const HOST = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$|^localhost$/;
+/** The most `max_file_mb` may ask for (the gateway's own ceiling). */
+export const MAX_FILE_MB = 200;
 export const OPEN_NETWORK_WARNING = 'This tool may reach any website; list its hosts';
 
 /** The package set's hash (sha256 hex of the sorted npm and pip lists, `JSON.stringify({ npm, pip })`); identical sets share
@@ -169,6 +174,12 @@ export function parseToolFile(src: string, dirName: string): { tool: ToolFile | 
     }
   } else if (kind === 'command') diagnostics.push({ level: 'warning', message: OPEN_NETWORK_WARNING });
   parsePresetFields(data, args, tool, diagnostics);
+  if (data.max_file_mb !== undefined) {
+    const n = data.max_file_mb;
+    if (kind !== 'command') diagnostics.push({ level: 'error', message: 'max_file_mb applies to command tools only' });
+    else if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > MAX_FILE_MB) diagnostics.push({ level: 'error', message: `max_file_mb must be a whole number of MB from 1 to ${MAX_FILE_MB}` });
+    else tool.maxFileMb = n;
+  }
   if (data.sequential !== undefined) {
     if (typeof data.sequential !== 'boolean') diagnostics.push({ level: 'error', message: 'sequential must be true or false' });
     else if (data.sequential) tool.sequential = true;
@@ -271,6 +282,7 @@ export function serializeToolFile(t: ToolFile): string {
   if (t.presets && Object.keys(t.presets).length) fm.presets = t.presets;
   if (t.adjustable?.length) fm.adjustable = t.adjustable;
   if (t.limits && Object.keys(t.limits).length) fm.limits = t.limits;
+  if (t.maxFileMb) fm.max_file_mb = t.maxFileMb;
   if (t.sequential) fm.sequential = true;
   if (t.kind === 'sql' && t.connection && t.connection !== 'DATA_DATABASE_URL') fm.connection = t.connection;
   if (t.kind === 'a2a' && t.a2a) fm.a2a = { card: t.a2a.card, ...(t.a2a.key ? { key: t.a2a.key } : {}), ...(t.a2a.timeout !== undefined ? { timeout: t.a2a.timeout } : {}) };

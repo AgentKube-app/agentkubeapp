@@ -122,7 +122,7 @@ export class AgentKubeApp {
    *  console shows where it came from. */
   createSession(agent: string) { return R.createSession<{ id: string }>(this.c, { agent, source: 'use', channel: this.c.channel }); }
   /** `files`: attachments (name, type, base64 data) sent with the message; none sends `{ text }` alone, as before. */
-  sendMessage(session: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, files?: Array<{ name: string; type: string; data: string }>) { return this.c.stream('POST', R.sessionMessagesPath(session), files ? { text, files } : { text }, onEvent, signal); }
+  sendMessage(session: string, text: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, files?: Array<{ name: string; type: string; data: string } | { name: string; sent: true }>) { return this.c.stream('POST', R.sessionMessagesPath(session), files ? { text, files } : { text }, onEvent, signal); }
   /** Answer the tool approval a turn waits for; the rest of the turn streams back. */
   answerApproval(session: string, id: string, approve: boolean, onEvent: (ev: StreamEvent) => void, note?: string, signal?: AbortSignal) {
     return this.c.stream('POST', R.sessionApprovalPath(session), { id, approve, ...(note ? { note } : {}) }, onEvent, signal);
@@ -163,7 +163,7 @@ export class AgentKubeApp {
     };
     return {
       id: session,
-      send: (text: string, opts: RunOptions & { files?: Array<{ name: string; type: string; data: string }> } = {}) => turn((onEvent) => this.sendMessage(session, text, onEvent, opts.signal, opts.files), opts),
+      send: (text: string, opts: RunOptions & { files?: Array<{ name: string; type: string; data: string } | { name: string; sent: true }> } = {}) => turn((onEvent) => this.sendMessage(session, text, onEvent, opts.signal, opts.files), opts),
       approve: (id: string, approve: boolean, opts: RunOptions = {}) => turn((onEvent) => this.answerApproval(session, id, approve, onEvent, undefined, opts.signal), opts),
       stop: () => this.stop(session),
     };

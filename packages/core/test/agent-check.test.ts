@@ -54,4 +54,12 @@ describe('checkAgent', () => {
     });
     expect(await checkAgent(new Client({ base: 'http://localhost:1', fetch: s.fetch }), 'support')).toEqual({ agent: 'support', ok: true, missing: { skills: [], tools: [], knowledge: [], mcp: [] } });
   });
+  it('actions of connected MCP servers are there: by name, as server.tool, in capitals, and with a dot in the tool\'s own name', async () => {
+    const s = server({
+      'GET /api/agents/support': { raw: '---\nname: support\ndescription: Helps\ntools: [SEARCH_TOOLS, composio.SEARCH_TOOLS, files.read]\n---\n\n# Step 1: Ask\nAsk.\n- do SEARCH_TOOLS(q=?)\n- else -> resolve\n' },
+      'GET /api/skills': { skills: [] }, 'GET /api/tools': { tools: [] }, 'GET /api/knowledge': { sources: [] },
+      'GET /api/actions': { servers: [{ name: 'composio', status: 'ok', tools: [{ name: 'SEARCH_TOOLS' }, { name: 'files.read' }] }] },
+    });
+    expect(await checkAgent(new Client({ base: 'http://localhost:1', fetch: s.fetch }), 'support')).toMatchObject({ ok: true });
+  });
 });

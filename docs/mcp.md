@@ -291,6 +291,7 @@ Each tool runs the `aka` command shown, as you.
 | <a id="reset_conversation"></a>`reset_conversation` | `aka conversation <id> reset` | `agents:write` |
 | <a id="delete_conversation"></a>`delete_conversation` | `aka conversation <id> delete` | `agents:write` |
 | <a id="delete_unsaved_conversation_files"></a>`delete_unsaved_conversation_files` | `aka conversation <id> files delete-unsaved` | `agents:write` |
+| <a id="send_conversation_file"></a>`send_conversation_file` | `aka conversation <id> files send <file>` (a file from your computer, up to 200 MB; answers a command the AI app runs in its own terminal) | `agents:write` |
 | <a id="view_conversation_file"></a>`view_conversation_file` | `aka conversation <id> files view <name>` (text as text, other files base64, up to 1 MB) | `agents:read` |
 | <a id="download_conversation_files"></a>`download_conversation_files` | `aka conversation <id> files download` (the contents, up to 1 MB in all) | `agents:read` |
 | <a id="view_repository_file"></a>`view_repository_file` | `aka files view <path>` (text as text, other files base64, up to 1 MB) | `agents:read` |
@@ -307,7 +308,7 @@ Each tool runs the `aka` command shown, as you.
 | <a id="start_agent_chat"></a>`start_agent_chat` | `aka agent <name> chat-setup [--parent <id>]` (a new conversation and the agent's setup; with `parent`, a chat linked to that conversation for one of its team) | `agents:read` |
 | <a id="reload_agent_chat"></a>`reload_agent_chat` | `aka conversation <id> setup` (the setup, the conversation so far and its position; continues a conversation in another app) | `agents:read` |
 | <a id="save_chat_turn"></a>`save_chat_turn` | `aka conversation <id> turn --role user\|assistant "…" [--message "…"] [--position <position>] [--step <n>] [--from <id> [--failed] [--decision approved\|changes --by-agent <name> --note "…"]]` | `agents:read` |
-| <a id="run_agent_tool"></a>`run_agent_tool` | `aka conversation <id> tool <tool> --args <json> [--message "…"] [--position <position>] [--step <n>]` (only that agent's tools; an approval waits in the Inbox) | `agents:write` |
+| <a id="run_agent_tool"></a>`run_agent_tool` | `aka conversation <id> tool <tool> --args <json> [--max-file-mb <n>] [--message "…"] [--position <position>] [--step <n>]` (only that agent's tools; an approval waits in the Inbox) | `agents:write` |
 | <a id="search_agent_knowledge"></a>`search_agent_knowledge` | `aka conversation <id> knowledge "…" [--top <n>]` | `agents:read` |
 
 The builder tools never apply a change by themselves: the app shows what was proposed and applies it only with `apply_build_proposal`. Deleting, resetting, disconnecting and changing members wait for approval in the Inbox.

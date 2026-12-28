@@ -136,7 +136,9 @@ export async function conversationChat(ctx: Ctx, id: string, extra: string[]): P
     let args: unknown = {};
     if (ctx.flags.args !== undefined) { try { args = JSON.parse(ctx.flags.args); } catch { throw ctx.usage(`--args is a JSON object. ${usageOf('conversation tool')}`); } }
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw ctx.usage(`--args is a JSON object. ${usageOf('conversation tool')}`);
-    const r = await runAgentChatTool(c(), id, rest[0], args as Record<string, unknown>, { ...(ctx.flags.message ? { message: ctx.flags.message } : {}), ...(ctx.flags.position ? { position: ctx.flags.position } : {}), ...stepOf(ctx, 'conversation tool') });
+    const mb = ctx.flags['max-file-mb'];
+    if (mb !== undefined && !/^[1-9]\d*$/.test(mb)) throw ctx.usage(`--max-file-mb is a whole number of MB. ${usageOf('conversation tool')}`);
+    const r = await runAgentChatTool(c(), id, rest[0], args as Record<string, unknown>, { ...(mb !== undefined ? { maxFileMb: Number(mb) } : {}), ...(ctx.flags.message ? { message: ctx.flags.message } : {}), ...(ctx.flags.position ? { position: ctx.flags.position } : {}), ...stepOf(ctx, 'conversation tool') });
     if (json(ctx, r)) return 0;
     if ('waiting' in r) { ctx.io.out(`  ${agentChatWaitingText(r.waiting, id, 'cli')}\n`); return 0; }
     if ('running' in r) { ctx.io.out(`  ${r.running.tool}: ${words('agentChat.stillRunning', 'cli')}\n`); return 0; }

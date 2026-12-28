@@ -112,7 +112,7 @@ export const agentChatLinked = async (c: Client, id: string): Promise<AgentChatL
 export const saveChatTurn = (c: Client, id: string, role: 'user' | 'assistant', text: string, o: AgentChatTurnOptions = {}) =>
   R.sessionMessage<AgentChatTurnSaved>(c, id, { text, role, ...(o.message ? { message: o.message } : {}), ...(o.position ? { position: o.position } : {}), ...(o.step !== undefined ? { step: o.step } : {}), ...(o.from? { from: o.from } : {}), ...(o.failed ? { failed: true } : {}), ...(o.decision ? { decision: o.decision } : {}) });
 /** POST /api/sessions/:id/tools/:tool. */
-export const runAgentChatTool = (c: Client, id: string, tool: string, args: Record<string, unknown>, o: AgentChatSaveOptions = {}) => R.sessionTool<AgentChatToolRun>(c, id, tool, args, o);
+export const runAgentChatTool = (c: Client, id: string, tool: string, args: Record<string, unknown>, o: AgentChatSaveOptions & { /** The largest file (MB) it may make, when over 10. */ maxFileMb?: number } = {}) => R.sessionTool<AgentChatToolRun>(c, id, tool, args, o);
 /** POST /api/knowledge/test {query, conversation, k}: the conversation's agent's sources, under its access rule. */
 export const searchAgentChatKnowledge = async (c: Client, id: string, query: string, top?: number): Promise<{ hits: AgentChatHit[] }> => {
   const r = await R.testKnowledge<{ passages?: Array<{ source: string; text: string; score?: number }> }>(c, query, undefined, { conversation: id, ...(top ? { k: top } : {}) });

@@ -1,8 +1,9 @@
 // Files the agent makes, saved to ./out/ (cli-look-and-feel.md §9.1) through GET /api/sessions/:id/files/:name, as the
 // files setting says: ask, always or never. And files sent to the agent (/attach).
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, promises as fsp, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { getFile, type AgentKubeApp, type FileRef, type Upload } from '@agentkubeapp/core';
+import { getFile, sendConversationFile, type AgentKubeApp, type Client, type FileRef, type SentUpload, type Upload } from '@agentkubeapp/core';
+import { goesInParts, LARGE_FILE_BYTES, MEDIA_UPLOAD_TYPES } from '@agentkubeapp/spec';
 import { SYM, type Ui } from '../ui/index.js';
 import type { FilesMode } from './bar.js';
 
@@ -40,19 +41,35 @@ export const TYPES: Record<string, string> = {
   ...Object.fromEntries(['py', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'cs', 'csproj', 'java', 'go', 'rs', 'rb', 'php', 'c', 'h', 'cpp', 'hpp', 'kt', 'swift', 'sh', 'ps1',
     'sql', 'bicep', 'tf', 'tfvars', 'hcl', 'toml', 'ini', 'cfg', 'env', 'log', 'tsv', 'ipynb', 'css', 'scss'].map((e) => [`.${e}`, 'text/plain'])),
 };
-/** The most a file and a message may be (the server's FILE_LIMITS). */
-const MAX_FILE = 10 * 1024 * 1024;
-export const ATTACH_TYPES_TEXT = 'images (PNG, JPEG, WebP, GIF), PDF, Word, Excel, CSV, text, Markdown, JSON, YAML, HTML and code files (.py, .cs, .ts, .sql, .bicep, .tf, …)';
+for (const [ext, type] of Object.entries(MEDIA_UPLOAD_TYPES)) TYPES[`.${ext}`] = type;
+export const ATTACH_TYPES_TEXT = 'images (PNG, JPEG, WebP, GIF), PDF, Word, Excel, CSV, text, Markdown, JSON, YAML, HTML, video and sound (MP4, MOV, WebM, MP3, M4A, WAV) and code files (.py, .cs, .ts, .sql, .bicep, .tf, …)';
 
+/** A file attached to the next message: its bytes, or where it is when it goes in parts just before the message. */
+export type Attached = { name: string; type: string; size: number } & ({ data: string } | { path: string });
+/** The attached files as the message takes them; a large one is sent now. */
+export const readyFiles = (c: Client, id: string, files: Attached[]): Promise<Array<Upload | SentUpload>> =>
+  files.reduce<Promise<Array<Upload | SentUpload>>>(async (list, f) => [...await list, 'data' in f ? { name: f.name, type: f.type, data: f.data } : await sendFile(c, id, f)], Promise.resolve([]));
+/** One local file to a conversation, in parts. */
+export async function sendFile(c: Client, id: string, f: { name: string; size: number; path: string }): Promise<SentUpload> {
+  const h = await fsp.open(f.path, 'r');
+  try {
+    return await sendConversationFile(c, id, { name: f.name, size: f.size, read: async (start, end) => {
+      const buf = Buffer.alloc(end - start);
+      const { bytesRead } = await h.read(buf, 0, buf.length, start);
+      return new Uint8Array(buf.buffer, buf.byteOffset, bytesRead);
+    } });
+  } finally { await h.close(); }
+}
 /** A local file read for sending. Refused here, before anything is sent, when the chat would not take it (P8). */
-export function readUpload(file: string, cwd: string): Upload & { size: number } {
+export function readUpload(file: string, cwd: string): Attached {
   const full = path.resolve(cwd, file);
   const st = statSync(full);
   if (!st.isFile()) throw new Error(`${file} is not a file`);
   const name = path.basename(full);
   const type = TYPES[path.extname(name).toLowerCase()];
   if (!type) throw new Error(`${name} can't be shared: only ${ATTACH_TYPES_TEXT}.`);
-  if (st.size > MAX_FILE) throw new Error(`${name} is ${size(st.size)}; the limit is 10 MB a file.`);
+  if (st.size > LARGE_FILE_BYTES) throw new Error(`${name} is ${size(st.size)}; the most one file may be is ${size(LARGE_FILE_BYTES)}.`);
+  if (goesInParts({ size: st.size, type })) return { name, type, path: full, size: st.size };
   const data = readFileSync(full);
   return { name, type, data: data.toString('base64'), size: data.length };
 }

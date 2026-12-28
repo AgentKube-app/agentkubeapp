@@ -173,3 +173,5 @@ export * from './app-conversation.js';
 export * from './ai-apps.js';
 // A2A (Agent2Agent 1.0): the wire shapes of the Agent Card and the JSON-RPC endpoint, inbound and outbound.
 export * from './a2a.js';
+// Files sent to a conversation in parts (video, sound, anything over 10 MB).
+export * from './uploads.js';

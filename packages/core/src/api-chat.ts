@@ -1,6 +1,7 @@
 // The chat screen's operations (cli-look-and-feel.md §9): a conversation's settings, the models, the context report and its
 // clearing, the files a conversation holds, attachments, and the hand-off subscription. Each is one existing route of the
 // API; every function takes the SDK (or its client) and only sends and collects.
+import type { SentUpload } from './http/uploads.js';
 import { AgentKubeApp, type RunOptions, type TurnResult } from './api.js';
 import { ApiError, Client, type StreamEvent } from './client.js';
 import { FOLLOW_RETRY_MS, follow, type ContextClear, type ContextUsageCounts, type ModelChoice, type SessionSettings, type Upload } from './http/index.js';
@@ -98,7 +99,7 @@ export async function conversationEvents(api: AgentKubeApp | Client, id: string,
 
 /** One message with files attached: the same turn collection as `chat(id).send` (capability 12: one path; the duplicate
  *  collector that lived here is gone), approvals answered through `onApproval`. */
-export async function sendWithFiles(api: AgentKubeApp, id: string, text: string, files: Upload[], opts: RunOptions = {}): Promise<TurnResult> {
+export async function sendWithFiles(api: AgentKubeApp, id: string, text: string, files: Array<Upload | SentUpload>, opts: RunOptions = {}): Promise<TurnResult> {
   // the files go as given (the body is { text, files } as before)
   return api.chat(id).send(text, { ...opts, files });
 }
