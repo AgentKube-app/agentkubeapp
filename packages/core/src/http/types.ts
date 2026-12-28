@@ -26,6 +26,9 @@ export interface ViewAnswer {
   download: string;
   language?: string; encoding?: string; frontMatter?: boolean; cached?: boolean;
   entries?: Array<{ name: string; size: number; dir: boolean; view?: string }>;
+  /** A zip a person sent holds a website: no link was made. The question to ask them, and its two buttons; the same view
+   *  asked again with their yes (`openSite`) answers the site's link. */
+  siteOffer?: { title: string; text: string; open: string; files: string };
   skipped?: Array<{ renderer: string; why: string }>;
 }
 /** An agent's last change as the Committed line shows it (file, who and version where the store keeps history). */

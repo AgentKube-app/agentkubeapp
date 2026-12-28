@@ -743,6 +743,28 @@ describe('§13 conversation files (capability 13: the Files panel and its Save t
     t = await inDir(['conversation', 's_1', 'files', 'view', 'code.zip']);
     expect(t.stdout).toContain('src/a.py');
     expect(t.stdout).toContain('aka conversation s_1 files view code.zip --path <file>');
+    // a website in a zip a person sent: the files, then the server's question (default no)
+    const offer = { title: 'This zip holds a website. Open it at a link?', text: 'Anyone who has the link can open it.', open: 'Open the website', files: 'Just show the files' };
+    const VIEW = '/api/sessions/s_1/files/mine.zip/view';
+    routes[`GET ${VIEW}`] = () => (/openSite=1/.test(seen[seen.length - 1].query)
+      ? { json: A({ name: 'mine.zip', kind: 'site', type: 'application/x-site+zip', link: 'http://h/preview/acme/me.sig/' }) }
+      : { json: A({ name: 'mine.zip', kind: 'tree', type: 'application/x-site+zip', entries: [{ name: 'index.html', size: 6, dir: false, view: '…' }], siteOffer: offer }) });
+    const site = async (args: string[], o: { answers?: Array<string | null>; interactive?: boolean } = {}) => { signIn(); seen = []; let opened = ''; const x = Object.assign(io(o.answers), { cwd: home, open: (u: string) => { opened = u; }, ...(o.interactive === false ? { interactive: false } : {}) }); expect(await main(['conversation', 's_1', 'files', 'view', 'mine.zip', ...args], x), x.stderr).toBe(0); return { ...x, opened, yes: seen.filter((q) => /openSite=1/.test(q.query)).length, asked: seen.length }; };
+    for (const a of ['', 'n', null]) {
+      const no = await site(['--open'], { answers: [a] });
+      expect(no.stdout).toContain('index.html'); expect(no.stdout).toContain(offer.text); expect(no.stdout).toContain('No link was made.');
+      expect(no).toMatchObject({ yes: 0, asked: 1, opened: '' }); expect(no.stdout).not.toContain('/preview/');
+    }
+    const y = await site(['--open'], { answers: ['y'] });
+    expect(y.stdout.indexOf('index.html')).toBeLessThan(y.stdout.indexOf('Preview link: http://h/preview/acme/me.sig/'));
+    expect(y).toMatchObject({ yes: 1, asked: 2, opened: 'http://h/preview/acme/me.sig/' });
+    expect(await site(['--yes'])).toMatchObject({ yes: 1, asked: 1, stdout: expect.stringContaining('Preview link:') });
+    // no one to ask: no link, and how to say yes
+    const piped = await site([], { answers: ['y'], interactive: false });
+    expect(piped).toMatchObject({ yes: 0, asked: 1 }); expect(piped.stdout).toContain('No link was made. To say yes: aka conversation s_1 files view mine.zip --yes');
+    const js = await site(['--json'], { answers: ['y'] });
+    expect(js).toMatchObject({ yes: 0, asked: 1 }); expect(JSON.parse(js.stdout)).toMatchObject({ kind: 'tree', siteOffer: offer }); expect(js.stderr).toContain('files view mine.zip --yes');
+    expect(JSON.parse((await site(['--json', '--yes'])).stdout)).toMatchObject({ kind: 'site' });
     route({ 'GET /api/sessions/s_1/files/clip.mp4/view': A({ name: 'clip.mp4', kind: 'video', type: 'video/mp4', renderer: 'video', link: '/api/sessions/s_1/files/clip.mp4/view/content?r=video' }), 'GET /api/sessions/s_1/files/clip.mp4/view/content': 'MP4' });
     t = await inDir(['conversation', 's_1', 'files', 'view', 'clip.mp4']);
     expect(t.stdout).toContain('Saved to out/clip.mp4');
@@ -2198,6 +2220,100 @@ describe('capability 6: aka project <name> repo / connect github / disconnect gi
     seen = [];
     await run(['project', 'sales', 'connect', 'github', 'acme/sales', '--branch', 'dev', '--yes'], ['GET /api/projects/sales/repo', 'GET /api/projects/sales/repo/choices', 'PUT /api/projects/sales/repo', 'GET /api/projects/sales/repo']);
     expect(seen.find((x) => x.method === 'PUT')?.body).toEqual({ github: { owner: 'acme', repo: 'sales', branch: 'dev' }, move: true });
+  });
+
+  describe('aka project default connect github: change the organization\'s repository', () => {
+    const org = (allowed = true) => ({ ...BASE, project: 'default', connect: { available: false, kind: 'hosted', allowed }, line: { state: 'hidden', kind: 'hosted', title: 'Stored in the organization repository' }, organization: { state: 'connected', title: 'Connected to GitHub', note: "Your agent files are saved to your organization's repository.", repository: { label: 'acme/agents@main', url: 'https://github.com/acme/agents' }, change: { label: 'Change repository', allowed, title: allowed ? 'Change repository' : 'Change repository · needs Owner (you are Admin)' } } });
+    const CHOICES = { project: 'default', choices: [{ id: 'acme/agents', label: 'acme/agents', owner: 'acme', repo: 'agents', branch: 'main', inUse: 'the organization' }, { id: 'acme/next', label: 'acme/next', owner: 'acme', repo: 'next', branch: 'main' }] };
+    const COPY = { kind: 'copy', title: "Change the organization's repository to acme/next?", rows: [{ label: 'The old repository', text: '`acme/agents` stays on GitHub as it is, with its history.' }], note: 'Saving is paused for everyone while the files are copied.', confirm: { label: 'Copy the files and change', value: 'copy' }, cancel: { label: 'Cancel' }, files: 42, agents: 6, there: 0 };
+    const THEIRS = { kind: 'choice', title: 'acme/next already has agent files', choices: [{ label: 'Choose another repository', text: 'Nothing changes. Go back to the list.' }, { label: 'Use the files that are already there', text: 'Acme will show the 3 agents.', confirm: 'theirs' }], note: 'This is also how to go back to an earlier repository.', confirm: { label: 'Continue' }, cancel: { label: 'Cancel' }, files: 42, agents: 6, there: 3 };
+    const DONE = { ok: true, project: 'default', stored: 'organization', changed: { title: 'Repository changed.', text: '42 files were copied from `acme/agents`, which stays on GitHub unchanged.', files: 42, used: 'copied' }, organization: { ...org().organization, repository: { label: 'acme/next@main', url: 'https://github.com/acme/next' } } };
+    const GETS = ['GET /api/projects/default/repo', 'GET /api/projects/default/repo/choices'];
+    const PUT = 'PUT /api/projects/default/repo';
+    const bodies = () => seen.filter((x) => x.method === 'PUT').map((x) => x.body);
+    const github = { owner: 'acme', repo: 'next', branch: 'main' };
+    const serve = (question: object) => { route({ [GETS[0]]: org(), [GETS[1]]: CHOICES }); let n = 0; routes[PUT] = () => ({ json: n++ ? DONE : { ok: false, project: 'default', stored: 'organization', question } }); };
+
+    it('the server\'s question, no: nothing more is sent; yes: the same request with the answer, then the new line', async () => {
+      serve(COPY);
+      let t = await run(['project', 'default', 'connect', 'github'], [...GETS, PUT], { code: 1, answers: ['2', 'n'] });
+      expect(t.stdout).toContain('acme/agents stays on GitHub as it is, with its history.');
+      expect(t.stdout).toContain('Not changed');
+      expect(bodies()).toEqual([{ github, move: true }]);
+      seen = []; serve(COPY);
+      t = await run(['project', 'default', 'connect', 'github', 'acme/next'], [...GETS, PUT, PUT], { answers: ['y'] });
+      expect(bodies()).toEqual([{ github, move: true }, { github, confirm: 'copy', move: true }]);
+      expect(t.stdout).toContain('Repository changed. 42 files were copied from acme/agents, which stays on GitHub unchanged.');
+      expect(t.stdout).toContain('Connected to GitHub · acme/next@main');
+    });
+
+    it('the last commit, short, after the repository; the organization\'s line and a project\'s own', async () => {
+      const lastCommit = { sha: '3f2a91c0b7d64e5f8a9012345678901234567890', url: 'https://github.com/acme/agents/commit/3f2a91c0b7d64e5f8a9012345678901234567890' };
+      const o = org(); o.organization.repository = { ...o.organization.repository, lastCommit } as typeof o.organization.repository;
+      route({ [GETS[0]]: o, 'GET /api/projects/sales/repo': { ...OWN, line: { ...OWN.line, repository: { ...OWN.line.repository, lastCommit: { ...lastCommit, sha: 'ab12cd34ef' } } } } });
+      expect((await run(['project', 'default', 'repo'], [GETS[0]])).stdout).toMatch(/Organization +Connected to GitHub · acme\/agents@main · 3f2a91c · Your agent files/);
+      expect((await run(['project', 'sales', 'repo'], [GETS[0], 'GET /api/projects/sales/repo'])).stdout).toContain('acme/sales@main · ab12cd3\n');
+    });
+
+    it('agent files there already: a choice, which --yes never makes', async () => {
+      serve(THEIRS);
+      let t = await run(['project', 'default', 'connect', 'github', 'acme/next', '--yes'], [...GETS, PUT], { code: 1, answers: [''] });
+      expect(t.stdout).toContain('Use the files that are already there');
+      expect(bodies()).toHaveLength(1);
+      seen = []; serve(THEIRS);
+      t = await run(['project', 'default', 'connect', 'github', 'acme/next', '--yes'], [...GETS, PUT, PUT], { answers: ['2'] });
+      expect(bodies()[1]).toEqual({ github, confirm: 'theirs', move: true });
+    });
+
+    it('not the Owner: the console\'s refusal, nothing sent; `repo` says how to change it for the Owner only', async () => {
+      route({ [GETS[0]]: org(false) });
+      const t = await run(['project', 'default', 'connect', 'github', 'acme/next'], [GETS[0]], { code: 1 });
+      expect(t.stderr).toContain('Change repository · needs Owner (you are Admin)');
+      seen = [];
+      expect((await run(['project', 'default', 'repo'], [GETS[0]])).stdout).not.toContain('aka project default connect github');
+      seen = []; route({ [GETS[0]]: org() });
+      const own = await run(['project', 'default', 'repo'], [GETS[0]]);
+      expect(own.stdout).toContain('acme/agents@main');
+      expect(own.stdout).toContain('aka project default connect github');
+    });
+  });
+
+  const repo = (id: string, over: Record<string, unknown> = {}) => { const [owner, name] = id.split('/'); return { id, label: id, owner, repo: name, branch: 'main', account: owner, ...over }; };
+  const WAYS = { organization: 'Acme', accounts: [{ account: 'acme' }], add: { label: 'Add a repository on GitHub', url: 'https://github.com/organizations/acme/settings/installations/1', note: 'No repository yet? Make it on GitHub first, then share it here.' }, other: { label: 'Use another GitHub organization', url: '/github/connect?project=sales', allowed: true, title: 'Use another GitHub organization' } };
+  const NONE_FREE = { project: 'sales', choices: [repo('acme/agents', { inUse: 'the organization' })], github: { ...WAYS, note: 'Only acme/agents is shared.' } };
+
+  it('connect github: nothing free → why, GitHub\'s page, the console\'s link; c lists again and names the new one', async () => {
+    let n = 0;
+    route({ 'GET /api/projects/sales/repo': { ...BASE, line: LINE_GH } });
+    routes['GET /api/projects/sales/repo/choices'] = () => ({ json: n++ === 0 ? NONE_FREE : { ...NONE_FREE, choices: [...NONE_FREE.choices, repo('acme/sales')], github: WAYS } });
+    routes['PUT /api/projects/sales/repo'] = () => ({ json: { ok: true, project: 'sales', stored: 'own', label: 'acme/sales@main' } });
+    const t = await run(['project', 'sales', 'connect', 'github'], ['GET /api/projects/sales/repo', 'GET /api/projects/sales/repo/choices', 'GET /api/projects/sales/repo/choices', 'PUT /api/projects/sales/repo', 'GET /api/projects/sales/repo'], { answers: ['c', '2', 'y'] });
+    for (const x of ['Only acme/agents is shared.', 'Not in the list?', 'Add a repository on GitHub: https://github.com/organizations/acme/settings/installations/1', `Use another GitHub organization: ${new URL(base).origin}/github/connect?project=sales`, 'No repository yet?', 'New in the list: acme/sales']) expect(t.stdout).toContain(x);
+    expect(seen.find((x) => x.method === 'PUT')?.body).toEqual({ github: { owner: 'acme', repo: 'sales', branch: 'main' }, move: true });
+  });
+
+  it('connect github: several GitHub accounts → by account, one missing named; not an Owner: who may, no link', async () => {
+    route({ 'GET /api/projects/sales/repo': { ...BASE, line: LINE_GH }, 'GET /api/projects/sales/repo/choices': { project: 'sales', choices: [repo('acme/a'), repo('labs/b')], github: { ...WAYS, accounts: [{ account: 'acme' }, { account: 'labs' }, { account: 'old', problem: 'GitHub no longer gives access to old.' }], other: { ...WAYS.other, allowed: false, title: 'Use another GitHub organization · needs Owner (you are Developer)' } } } });
+    const t = await run(['project', 'sales', 'connect', 'github'], ['GET /api/projects/sales/repo', 'GET /api/projects/sales/repo/choices'], { code: 1, answers: ['2', 'n'] });
+    expect(t.stdout).toMatch(/Repositories\n +acme\n +1 +acme\/a @main\n +labs\n +2 +labs\/b @main\n/);
+    expect(t.stdout).toContain('GitHub no longer gives access to old.');
+    expect(t.stdout).toContain('Use another GitHub organization · needs Owner (you are Developer)');
+    expect(t.stdout).not.toContain('/github/connect');
+    expect(t.stdout).not.toContain('No repository yet?');
+  });
+
+  it('connect github --json without a repository: the server\'s list, nothing asked or sent', async () => {
+    route({ 'GET /api/projects/sales/repo': { ...BASE, line: LINE_GH }, 'GET /api/projects/sales/repo/choices': NONE_FREE });
+    signIn();
+    expect(await runJson(['project', 'sales', 'connect', 'github'])).toEqual(NONE_FREE);
+    expect(seen.some((x) => x.method !== 'GET')).toBe(false);
+  });
+
+  it('repo: GitHub took the repository away → the server\'s sentence and the Owner\'s link', async () => {
+    route({ 'GET /api/projects/sales/repo': { ...OWN, line: { ...OWN.line, problem: 'GitHub no longer gives access to acme/sales.', other: WAYS.other } } });
+    const t = await run(['project', 'sales', 'repo'], ['GET /api/projects/sales/repo']);
+    expect(t.stdout).toContain('GitHub no longer gives access to acme/sales.');
+    expect(t.stdout).toContain('/github/connect?project=sales');
   });
 
   it('connect github: who may not connect gets the server\'s refusal', async () => {

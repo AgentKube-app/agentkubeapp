@@ -177,7 +177,9 @@ console.log(next.text);
 ```
 
 Other events include `files`, `approval_needed`, `error`, `stopped` and `done`. Pass `signal` (an `AbortSignal`) to stop
-waiting. To send files with a message, pass `files: [{ name, type, data }]`, with `data` in base64.
+waiting. To send files with a message, pass `files: [{ name, type, data }]`, with `data` in base64. A zip is
+kept as it is: AgentKube.app reads its list of files, never unpacks it, and refuses one that is damaged, locked with a
+password or unsafe to unpack. Public chats (the website widget and the hosted chat page) do not take zip files.
 
 ## Sign a widget user
 
@@ -739,7 +741,12 @@ await connectProjectRepository(aka.client, 'support', { github: { owner: 'acme',
   `POST` and `PATCH /api/org/groups` (`membersFrom`: see the linked groups above).
 - `setSso(client, { defaultRole: 'none' })`: `PUT /api/org/sso`, an Owner only.
 - `connectProjectRepository(client, slug, { github })`: `PUT /api/projects/:slug/repo` (the same as
-  `connectProjectRepo`).
+  `connectProjectRepo`). For `'default'` it changes the organization's own repository (hosted, the organization's Owner):
+  it answers `question` and changes nothing; send it again with `confirm: 'copy'` or `'theirs'`, as the question says.
+- `projectRepoChoices(client, slug)`: `GET /api/projects/:slug/repo/choices`. Hosted with GitHub, each choice has its
+  `account`, and `github` holds what the console shows under the list: `add.url` (GitHub's page to share another
+  repository; then ask again), `other` (the page to use another GitHub organization, Owner only) and each account's
+  `problem`, if any. `projectRepo(client, slug)` gives `line.problem` when GitHub took the project's repository away.
 
 ## Edge runtimes (Cloudflare Workers)
 

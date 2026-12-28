@@ -5,9 +5,24 @@
 // machine returns the contents instead: deploy with the door-only --files-inline, the files and the audit export as core
 // calls (the same @agentkubeapp/core calls the commands make, see CoreCall).
 import { z } from 'zod';
-import { askConversationUpload, audit, conversationFileList, getBytes, getFile, viewConversationFile, viewRepositoryFile, type AgentKubeApp, type AuditRecord, type BuilderBlock, type Client, type ViewAnswer } from '@agentkubeapp/core';
+import { askConversationUpload, audit, conversationFileList, getBytes, getFile, viewConversationFile, viewRepositoryFile, type AgentKubeApp, type AuditRecord, type BuilderBlock, type Client, type ProjectGitHubList, type RepoChoice, type ViewAnswer } from '@agentkubeapp/core';
 import { AI_APP_CALLER, LARGE_FILE_BYTES, UPLOAD_HEADER, auditCommitOf, auditFromOf, words, type BuildFile, type NextItem } from '@agentkubeapp/spec';
 import { tool, type ToolEntry } from '../tool.js';
+
+/** connect_project_github without a repository: what to choose from, then the links the person opens in a browser. */
+const repositoriesTextOf = (data: unknown, _input: unknown, o: { publicUrl?: string }): string => {
+  const d = data as { choices?: RepoChoice[]; github?: ProjectGitHubList };
+  if (!d.choices) return JSON.stringify(data);
+  const g = d.github;
+  return [
+    ...d.choices.map((x) => `${x.label}${x.inUse ? ` (${x.inUse})` : ''}`),
+    ...(g ? [
+      ...(g.note ? [g.note] : []), ...g.accounts.flatMap((a) => (a.problem ? [a.problem] : [])),
+      ...(g.add.url ? [`${g.add.label}: ${g.add.url}`] : []), g.other.allowed ? `${g.other.label}: ${(o.publicUrl ?? '').replace(/\/+$/, '')}${g.other.url}` : g.other.title,
+      ...(d.choices.some((x) => !x.inUse) ? [] : [g.add.note]),
+    ] : []),
+  ].join('\n');
+};
 
 const id = z.string().min(1);
 const opt = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined);
@@ -132,6 +147,8 @@ export function contents(bytes: Uint8Array, room = MAX_BYTES): Record<string, un
 async function viewed(c: Client, a: ViewAnswer): Promise<Record<string, unknown>> {
   const head = { name: a.name, kind: a.kind, type: a.type, size: a.size, ...(a.note ? { note: a.note } : {}) };
   if (a.kind === 'site') return { ...head, link: a.link };
+  // a website in a zip a person sent: the AI app asks the person before a link is made
+  if (a.siteOffer) return { ...head, next: words('files.site.askFirst', 'sdk', { title: a.siteOffer.title, text: a.siteOffer.text }), entries: a.entries ?? [] };
   if (a.kind === 'tree') return { ...head, entries: a.entries ?? [] };
   if (a.size > MAX_BYTES) return { ...head, ...omitted(a.size) };
   const bytes = await getBytes(c, TEXT_KINDS.has(a.kind) ? a.link : a.download, { whenReady: true });
@@ -229,9 +246,10 @@ export const MORE_TOOLS: ToolEntry[] = [
     input: { project: z.string().min(1), name: z.string().optional(), type: z.string().optional(), approval: z.enum(['on', 'off']).optional(), environments: z.string().optional(), agents: z.string().optional() },
     names: { project: 'agent' },
     line: (i) => ({ words: ['project', i.project, 'set'], flags: { name: opt(i.name), type: opt(i.type), approval: i.approval, environments: opt(i.environments), agents: opt(i.agents) } }) }),
-  tool<{ project: string; repository: string; branch?: string }>({ name: 'connect_project_github', command: 'project connect github', scope: 'agents:write', hint: 'destructive', world: true,
-    input: { project: z.string().min(1), repository: z.string().min(3), branch: z.string().optional() }, names: { project: 'agent', repository: 'option' },
-    line: (i) => ({ words: ['project', i.project, 'connect', 'github', i.repository], flags: { branch: opt(i.branch) } }) }),
+  // no repository: the list and GitHub's links, nothing connected (so nothing to approve)
+  tool<{ project: string; repository?: string; branch?: string }>({ name: 'connect_project_github', command: 'project connect github', scope: 'agents:write', hint: 'destructive', world: true,
+    input: { project: z.string().min(1), repository: z.string().min(3).optional(), branch: z.string().optional() }, names: { project: 'agent', repository: 'option' },
+    line: (i) => ({ words: ['project', i.project, 'connect', 'github', ...(i.repository === undefined ? [] : [i.repository])], flags: { branch: opt(i.branch) } }), text: repositoriesTextOf }),
   tool<{ project: string }>({ name: 'disconnect_project', command: 'project disconnect', scope: 'agents:write', hint: 'destructive', world: true,
     input: { project: z.string().min(1) }, names: { project: 'agent' },
     line: (i) => ({ words: ['project', i.project, 'disconnect'] }) }),
@@ -256,7 +274,7 @@ export const MORE_TOOLS: ToolEntry[] = [
   // a file on the person's computer: the AI app's own command line sends it to the one-time address, an exact copy; the
   // conversation's limit rises to its size (at most 200 MB)
   tool<{ id: string; name: string; size: number }>({ name: 'send_conversation_file', command: 'conversation files', scope: 'agents:write', hint: 'write', project: true,
-    does: 'Send a file from the person\'s computer (a video, sound, image, document; up to 200 MB) to a conversation, for its agent\'s tools. Give its name and exact size in bytes; answers a command to run in your terminal that sends it',
+    does: 'Send a file from the person\'s computer (a video, sound, image, document, zip; up to 200 MB) to a conversation, for its agent\'s tools. Give its name and exact size in bytes; answers a command to run in your terminal that sends it',
     input: { id, name: z.string().min(1).max(200), size: z.number().int().min(1).max(LARGE_FILE_BYTES) }, names: { id: 'option', name: 'option' },
     line: (i) => ({ words: ['conversation', i.id, 'files', 'send', i.name] }),
     core: async ({ client, input, publicUrl }) => {
@@ -264,11 +282,12 @@ export const MORE_TOOLS: ToolEntry[] = [
       return { name: u.name, size: u.size, until: u.until, command: sendCommandOf(`${(publicUrl ?? '').replace(/\/+$/, '')}/console/api/sessions/${encodeURIComponent(input.id)}/files/${encodeURIComponent(u.name)}`, u) };
     },
     text: (d) => { const r = d as { name: string; until: string; command: string }; return `Run this in your terminal (sh or bash), with the file's path in place of PATH_TO_FILE. It works once, until ${r.until}:\n${r.command}\nWhen it prints "done", ${r.name} is in the conversation: the agent's tools use it by that name. Without a terminal, ask the person to attach it in the console.`; } }),
-  // the Viewer's answer with the file's contents (text as text, anything else base64, at most MAX_BYTES)
-  tool<{ id: string; name: string; entry?: string }>({ name: 'view_conversation_file', whole: true, command: 'conversation files', scope: 'agents:read', hint: 'read', project: true,
-    input: { id, name: z.string().min(1), entry: z.string().optional() }, names: { id: 'option', name: 'option' },
+  // the Viewer's answer with the file's contents (text as text, anything else base64, at most MAX_BYTES). `open_site` is the
+  // person's yes; it goes in the core call only, never as --yes on the line
+  tool<{ id: string; name: string; entry?: string; open_site?: boolean }>({ name: 'view_conversation_file', whole: true, command: 'conversation files', scope: 'agents:read', hint: 'read', project: true,
+    input: { id, name: z.string().min(1), entry: z.string().optional(), open_site: z.boolean().optional().describe('True only after the person said yes to opening the website in this zip at a link') }, names: { id: 'option', name: 'option' },
     line: (i) => ({ words: ['conversation', i.id, 'files', 'view', i.name], flags: { path: opt(i.entry) } }),
-    core: async ({ client, input }) => viewed(client, await viewConversationFile(client, input.id, input.name, opt(input.entry))) }),
+    core: async ({ client, input }) => viewed(client, await viewConversationFile(client, input.id, input.name, opt(input.entry), { openSite: input.open_site === true })) }),
   // one file, or every file of the conversation (all together at most MAX_BYTES; the rest by name and size)
   tool<{ id: string; name?: string }>({ name: 'download_conversation_files', whole: true, command: 'conversation files', scope: 'agents:read', hint: 'read', project: true,
     input: { id, name: z.string().optional() }, names: { id: 'option', name: 'option' },

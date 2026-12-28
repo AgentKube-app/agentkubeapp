@@ -63,7 +63,7 @@ export { INVITE_LIST_HELP, INVITE_LIST_MAX, parseInviteList, type InviteRow, typ
 export { accessView, createGroup, deleteGroup, inviteMember, inviteMembers, orgGroup, orgGroups, orgMembers, removeMember, rolesTable, setMemberRoles, updateGroup, whoAmI, type ApiKeyInfo, type Me, type OrgGroup, type OrgInvite, type OrgMember, type OrgMembers, type RoleAssignment, type RolesTableView, type ViaGroup } from './api-account.js';
 export { projectRequirements, updateRequirements, type RequirementsView } from './api-requirements.js';
 export { createRepositoryFile, lineDiff, repositoryFile, repositoryFolder, saveRepositoryFile, viewRepositoryFile, type DiffLine, type RepoFile, type RepoFileWrite, type RepoFolder, type RepoGroupView, type RepoTreeNode } from './api-files.js';
-export { connectProjectRepo, disconnectProjectRepo, projectRepo, projectRepoChoices, type OrgGitHubLine, type ProjectRepoLine, type ProjectRepoMoved, type ProjectRepoStatus, type RepoChoice } from './api-repository.js';
+export { connectProjectRepo, disconnectProjectRepo, projectRepo, projectRepoChoices, type GitHubOtherLink, type LastCommit, type OrgGitHubLine, type OrgRepoChanged, type OrgRepoQuestion, type ProjectGitHubList, type ProjectRepoLine, type ProjectRepoMoved, type ProjectRepoStatus, type RepoChoice } from './api-repository.js';
 export { approvePendingGrants, cancelScheduledChange, importPolicy, pendingGrants, policyView, rejectPendingGrants, scheduledChanges, syncPolicy, type PendingGrantChange, type PolicyView, type ScheduledOwnerChange } from './api-policy.js';
 export {
   providers, testProvider, providersView, testProviderOf, liveModels, providerRegistry, providerSchemas, setProviderRoles, removeProvider,

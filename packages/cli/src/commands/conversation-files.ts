@@ -11,7 +11,7 @@ import { padEnd } from '../ui/index.js';
 import { outName, readUpload, sendFile, size } from '../chat/files.js';
 import { client, confirm, json, type Ctx } from './context.js';
 
-const USAGE = 'Usage: aka conversation <id> files [--json] · files save <name> [--path <repository path>] · files send <file> · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] [--json] · files download [<name> | --all [--zip]] [--out <folder>]';
+const USAGE = 'Usage: aka conversation <id> files [--json] · files save <name> [--path <repository path>] · files send <file> · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] [--yes] [--json] · files download [<name> | --all [--zip]] [--out <folder>]';
 /** The kinds the CLI prints in the terminal (the rest are saved to a file, or a link). */
 const PRINTED = new Set(['text', 'markdown', 'table']);
 const KIND_WORD: Record<string, string> = { text: 'code', markdown: 'page', table: 'table', image: 'image', pdf: 'PDF', video: 'video', audio: 'sound', html: 'page', tree: 'archive', site: 'site', download: 'file' };
@@ -19,10 +19,26 @@ const KIND_WORD: Record<string, string> = { text: 'code', markdown: 'page', tabl
 /** Where downloads go: --out, else ./out/ (the chat's folder). */
 const outDir = (ctx: Ctx) => path.resolve(ctx.io.cwd ?? process.cwd(), ctx.flags.out ?? 'out');
 
-/** `files view <name>`: the same answer the console's Viewer draws. */
+/** `files view <name>`: the same answer the console's Viewer draws. A website in a zip a person sent: its files, then the
+ *  server's question (default no); with no one to ask (no terminal, --json) no link, and how to say yes (--yes). */
 async function view(ctx: Ctx, id: string, name: string): Promise<number> {
-  const a: ViewAnswer = await viewConversationFile(client(ctx), id, name, ctx.flags.path);
-  return showView(ctx, a, { entry: `aka conversation ${id} files view ${name} --path <file>`, more: `aka conversation ${id} files download ${name}` });
+  const { ui, io } = ctx;
+  const ask = (openSite: boolean): Promise<ViewAnswer> => viewConversationFile(client(ctx), id, name, ctx.flags.path, { openSite });
+  const hints = { entry: `aka conversation ${id} files view ${name} --path <file>`, more: `aka conversation ${id} files download ${name}` };
+  const a = await ask(ctx.flags.yes === true);
+  const code = await showView(ctx, a, hints);
+  const offer = a.siteOffer;
+  if (code || !offer) return code;
+  if (ctx.flags.json || io.interactive === false) {
+    const said = ui.grey(words('files.site.howYes', 'cli', { command: `aka conversation ${id} files view ${name} --yes` }));
+    // --json: the answer alone on stdout
+    if (ctx.flags.json) io.err(`${said}\n`);
+    else io.out(`\n  ${ui.needs(offer.title)}\n  ${ui.grey(offer.text)}\n  ${said}\n`);
+    return 0;
+  }
+  io.out(`\n  ${ui.grey(offer.text)}\n`);
+  if (!(await confirm(ctx, offer.title, { no: words('files.site.noLink', 'cli') }))) return 0;
+  return showView(ctx, await ask(true), hints);
 }
 
 /**

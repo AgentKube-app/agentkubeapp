@@ -284,7 +284,7 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
       data = structured;
     }
     if (t.text) {
-      const said: CallToolResult = { content: text(t.text(data, input, { consoleOpen: connection.consoleOpen !== false })), structuredContent: structured };
+      const said: CallToolResult = { content: text(t.text(data, input, { consoleOpen: connection.consoleOpen !== false, ...(calls.publicUrl ? { publicUrl: calls.publicUrl } : {}) })), structuredContent: structured };
       // waiting for approval in the Inbox: nothing done yet, so no "Done" header (as a parked call)
       // (nor while the same run is still going)
       return structured.waiting || structured.running ? { result: said } : ok(said);

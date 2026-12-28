@@ -9,14 +9,15 @@ import { actionError, errorLine, printer } from '../src/cli.js';
 import { makeUi } from '../src/ui/index.js';
 
 describe('P8: /attach', () => {
-  it('takes code and text files (.py, .cs, .bicep, .tf, .sql, .yaml) and refuses others before anything is sent', () => {
+  it('takes code and text files (.py, .cs, .bicep, .tf, .sql, .yaml), a zip, and refuses others before anything is sent', () => {
     const d = mkdtempSync(path.join(tmpdir(), 'aka-att-'));
     try {
-      for (const n of ['review.py', 'Program.cs', 'main.bicep', 'main.tf', 'q.sql', 'ci.yaml']) {
+      for (const n of ['review.py', 'Program.cs', 'main.bicep', 'main.tf', 'q.sql', 'ci.yaml', 'pack.zip']) {
         writeFileSync(path.join(d, n), 'x');
         expect(readUpload(n, d)).toMatchObject({ name: n, size: 1 });
       }
       expect(readUpload('ci.yaml', d).type).toBe('application/yaml');
+      expect(readUpload('pack.zip', d).type).toBe('application/zip');
       writeFileSync(path.join(d, 'tool.exe'), 'MZ');
       expect(() => readUpload('tool.exe', d)).toThrow(/tool\.exe can't be shared: only images/);
     } finally { rmSync(d, { recursive: true, force: true }); }

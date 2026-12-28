@@ -59,7 +59,8 @@ export const APPROVAL_RULES: readonly ApprovalRule[] = [
   { command: 'conversation delete', channels: AI_APP, title: 'approvalRules.title.conversationDelete', vars: (l) => ({ id: wordAfter(l, 'conversation') }), facts: FACTS, gate: 'conversation.delete' },
   { command: 'conversation files', channels: AI_APP, when: (l) => l.words.includes('delete-unsaved'), title: 'approvalRules.title.conversationDeleteUnsaved', vars: (l) => ({ id: wordAfter(l, 'conversation') }), facts: FACTS, gate: 'conversation.deleteUnsaved' },
   { command: 'project set', channels: AI_APP, when: (l) => flag(l, 'approval')?.toLowerCase() === 'off', title: 'approvalRules.title.projectApprovalOff', vars: (l) => ({ project: project(l) }), facts: FACTS, gate: 'project.change' },
-  { command: 'project connect github', channels: AI_APP, title: 'approvalRules.title.projectConnectGithub', vars: (l) => ({ project: project(l) }), facts: FACTS, gate: 'repo.connectGitHub' },
+  // no repository named: it answers the list and GitHub's links, and nothing is connected
+  { command: 'project connect github', channels: AI_APP, when: (l) => l.words.length > 4, title: 'approvalRules.title.projectConnectGithub', vars: (l) => ({ project: project(l) }), facts: FACTS, gate: 'repo.connectGitHub' },
   { command: 'project disconnect', channels: AI_APP, title: 'approvalRules.title.projectDisconnect', vars: (l) => ({ project: project(l) }), facts: FACTS, gate: 'repo.disconnect' },
   { command: 'project team add', channels: AI_APP, title: 'approvalRules.title.projectTeamAdd', vars: (l) => ({ who: wordAfter(l, 'add'), roles: wordAfter(l, 'add', 2), project: project(l) }), facts: FACTS, gate: 'team.editRoles' },
   { command: 'project team remove', channels: AI_APP, title: 'approvalRules.title.projectTeamRemove', vars: (l) => ({ who: wordAfter(l, 'remove'), project: project(l) }), facts: FACTS, gate: 'team.editRoles' },

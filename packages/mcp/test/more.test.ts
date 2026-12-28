@@ -219,6 +219,16 @@ describe('approval-gated tools: the command asks first, no --yes is given, so no
     expect(sent.filter((c) => c.path !== '/api/inbox')).toEqual([]);
     expect(sent.every((c) => (c.body as { gate?: string }).gate)).toBe(true);
   });
+  it('connect_project_github without a repository: the list and GitHub\'s links, nothing parked or sent', async () => {
+    const other = { label: 'Use another GitHub organization', url: '/github/connect?project=support', allowed: true, title: 'x' };
+    const list = { project: 'support', choices: [{ id: 'acme/agents', label: 'acme/agents', owner: 'acme', repo: 'agents', account: 'acme', inUse: 'the organization' }], github: { organization: 'Acme', accounts: [{ account: 'acme' }], note: 'Only acme/agents is shared.', add: { label: 'Add a repository on GitHub', url: 'https://github.com/organizations/acme/settings/installations/1', note: 'Make it on GitHub first.' }, other } };
+    const site = stubSite({ 'GET /api/projects/support/repo': { body: { project: 'support', stored: 'organization', where: 'org', line: { state: 'not-connected', kind: 'github', title: 'Stored in the organization repository', connect: { allowed: true } } } }, 'GET /api/projects/support/repo/choices': { body: list } });
+    const r = await run('connect_project_github', { project: 'support' }, site);
+    expect(r.result.isError, textOf(r)).toBeFalsy();
+    for (const x of ['acme/agents (the organization)', 'Only acme/agents is shared.', 'Add a repository on GitHub: https://github.com/organizations/acme/settings/installations/1', '/github/connect?project=support', 'Make it on GitHub first.']) expect(JSON.stringify(r.result.content)).toContain(x);
+    expect(r.result.structuredContent).toEqual(list);
+    expect(writes(site)).toEqual([]);
+  });
   it('delete_agent keeps memory unless keep_memory is false', () => {
     expect(byName('delete_agent').line({ name: 'support' }).flags).toEqual({ 'keep-memory': true });
     expect(byName('delete_agent').line({ name: 'support', keep_memory: false }).flags).toEqual({ 'remove-memory': true });
@@ -315,6 +325,19 @@ describe('contents in the answer, never files on this machine', () => {
     expect((await run('view_conversation_file', { id: 's1', name: 'notes.md' }, site)).result.structuredContent).toMatchObject({ name: 'notes.md', kind: 'markdown', encoding: 'utf8', content: '# Hello' });
     expect((await run('view_conversation_file', { id: 's1', name: 'chart.png' }, site)).result.structuredContent).toMatchObject({ name: 'chart.png', kind: 'image', encoding: 'base64', content: Buffer.from(png).toString('base64') });
     expect(writes(site)).toEqual([]);
+  });
+  it('view_conversation_file: a website in a zip a person sent: its files and "ask the person first"; the link only with open_site', async () => {
+    const head = { name: 'app.zip', type: 'application/x-site+zip', download: '/d', note: '', renderer: 'zip', mode: 'as-is', size: 9 };
+    const VIEW = '/api/sessions/s1/files/app.zip/view';
+    const no = stubSite({ [`GET ${VIEW}`]: { body: { ...head, kind: 'tree', link: '/d', entries: [{ name: 'index.html', size: 6, dir: false }], siteOffer: { title: 'Open it?', text: 'Anyone can.', open: 'o', files: 'f' } } } });
+    const r = await run('view_conversation_file', { id: 's1', name: 'app.zip' }, no);
+    expect(r.result.structuredContent).toMatchObject({ kind: 'tree', entries: [{ name: 'index.html' }], next: words('files.site.askFirst', 'sdk', { title: 'Open it?', text: 'Anyone can.' }) });
+    expect(textOf(r)).toContain('Ask the person first');
+    expect(r.result.structuredContent).not.toHaveProperty('link');
+    expect(no.calls.map((c) => c.query.toString())).toEqual(['']);
+    const yes = stubSite({ [`GET ${VIEW}`]: { body: { ...head, kind: 'site', link: 'http://h/preview/o/t/' } } });
+    expect((await run('view_conversation_file', { id: 's1', name: 'app.zip', open_site: true }, yes)).result.structuredContent).toMatchObject({ kind: 'site', link: 'http://h/preview/o/t/' });
+    expect(yes.calls.map((c) => c.query.toString())).toEqual(['openSite=1']);
   });
   it('a file past the size limit: its size only', async () => {
     const site = stubSite({ 'GET /api/sessions/s1/files/big.zip/view': { body: { name: 'big.zip', kind: 'download', type: 'application/zip', link: '/x', download: '/y', note: '', renderer: 'download', mode: 'inline', size: 5 * 1024 * 1024 } } });
