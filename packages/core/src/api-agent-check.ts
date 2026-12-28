@@ -35,6 +35,8 @@ export async function checkAgent(c: Client, name: string): Promise<AgentCheck> {
     const dot = t.indexOf('.');
     if (dot > 0) {
       const server = all.find((s) => s.name === t.slice(0, dot));
+      // no server has that name: an MCP server's own tool name may have a dot in it
+      if (!server && all.some((s) => s.status === 'ok' && (s.tools ?? []).some((x) => x.name === t))) continue;
       if (!server || server.status !== 'ok') { mcp.add(t.slice(0, dot)); continue; }
       if (!(server.tools ?? []).some((x) => x.name === t.slice(dot + 1) || x.name === t)) missingTools.push(t);
       continue;

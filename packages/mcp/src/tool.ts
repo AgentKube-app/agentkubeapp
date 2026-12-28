@@ -30,7 +30,7 @@ export type NameKind = 'agent' | 'name' | 'path' | 'option';
 /** A command the CLI runs in main() rather than in commands/ (e.g. `aka agents`): the same `@agentkubeapp/core` call the
  *  command makes, given the caller's client. Its answer is the tool's JSON. Use only when the command cannot run
  *  in-process (adapter.ts says so in the tool's result). */
-export type CoreCall<I> = (o: { client: Client; sdk: AgentKubeApp; input: I }) => Promise<unknown>;
+export type CoreCall<I> = (o: { client: Client; sdk: AgentKubeApp; input: I; /** The address the AI app reaches the site at. */ publicUrl?: string }) => Promise<unknown>;
 
 export interface ToolEntry<I extends Record<string, unknown> = Record<string, unknown>> {
   /** The tool's name, e.g. `whoami`. */

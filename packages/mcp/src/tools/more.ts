@@ -5,8 +5,8 @@
 // machine returns the contents instead: deploy with the door-only --files-inline, the files and the audit export as core
 // calls (the same @agentkubeapp/core calls the commands make, see CoreCall).
 import { z } from 'zod';
-import { audit, conversationFileList, getBytes, getFile, viewConversationFile, viewRepositoryFile, type AgentKubeApp, type AuditRecord, type BuilderBlock, type Client, type ViewAnswer } from '@agentkubeapp/core';
-import { AI_APP_CALLER, auditCommitOf, auditFromOf, words, type BuildFile, type NextItem } from '@agentkubeapp/spec';
+import { askConversationUpload, audit, conversationFileList, getBytes, getFile, viewConversationFile, viewRepositoryFile, type AgentKubeApp, type AuditRecord, type BuilderBlock, type Client, type ViewAnswer } from '@agentkubeapp/core';
+import { AI_APP_CALLER, LARGE_FILE_BYTES, UPLOAD_HEADER, auditCommitOf, auditFromOf, words, type BuildFile, type NextItem } from '@agentkubeapp/spec';
 import { tool, type ToolEntry } from '../tool.js';
 
 const id = z.string().min(1);
@@ -138,6 +138,10 @@ async function viewed(c: Client, a: ViewAnswer): Promise<Record<string, unknown>
   return { ...head, ...contents(bytes) };
 }
 
+/** The command that sends a file in parts: each part read from the file and sent as it is; stops at the first one refused. */
+export const sendCommandOf = (url: string, u: { upload: string; partBytes: number; parts: number }): string =>
+  `f='PATH_TO_FILE'; i=0; while [ $i -lt ${u.parts} ]; do dd if="$f" bs=${u.partBytes} skip=$i count=1 2>/dev/null | curl -sS --fail-with-body -X PUT -H '${UPLOAD_HEADER}: ${u.upload}' -H 'content-type: application/octet-stream' --data-binary @- "${url}?part=$i" || break; i=$((i+1)); done`;
+
 // ---- the audit export as CSV ------------------------------------------------------------------------------------------
 /** At most this many audit rows in one answer (the Excel export, `aka audit export`, has them all). */
 export const MAX_AUDIT_ROWS = 10_000;
@@ -249,6 +253,17 @@ export const MORE_TOOLS: ToolEntry[] = [
   tool<{ id: string }>({ name: 'delete_unsaved_conversation_files', command: 'conversation files', scope: 'agents:write', hint: 'destructive', project: true,
     input: { id }, names: { id: 'option' },
     line: (i) => ({ words: ['conversation', i.id, 'files', 'delete-unsaved'] }) }),
+  // a file on the person's computer: the AI app's own command line sends it to the one-time address, an exact copy; the
+  // conversation's limit rises to its size (at most 200 MB)
+  tool<{ id: string; name: string; size: number }>({ name: 'send_conversation_file', command: 'conversation files', scope: 'agents:write', hint: 'write', project: true,
+    does: 'Send a file from the person\'s computer (a video, sound, image, document; up to 200 MB) to a conversation, for its agent\'s tools. Give its name and exact size in bytes; answers a command to run in your terminal that sends it',
+    input: { id, name: z.string().min(1).max(200), size: z.number().int().min(1).max(LARGE_FILE_BYTES) }, names: { id: 'option', name: 'option' },
+    line: (i) => ({ words: ['conversation', i.id, 'files', 'send', i.name] }),
+    core: async ({ client, input, publicUrl }) => {
+      const u = await askConversationUpload(client, input.id, input.name, { size: input.size, raise: true });
+      return { name: u.name, size: u.size, until: u.until, command: sendCommandOf(`${(publicUrl ?? '').replace(/\/+$/, '')}/console/api/sessions/${encodeURIComponent(input.id)}/files/${encodeURIComponent(u.name)}`, u) };
+    },
+    text: (d) => { const r = d as { name: string; until: string; command: string }; return `Run this in your terminal (sh or bash), with the file's path in place of PATH_TO_FILE. It works once, until ${r.until}:\n${r.command}\nWhen it prints "done", ${r.name} is in the conversation: the agent's tools use it by that name. Without a terminal, ask the person to attach it in the console.`; } }),
   // the Viewer's answer with the file's contents (text as text, anything else base64, at most MAX_BYTES)
   tool<{ id: string; name: string; entry?: string }>({ name: 'view_conversation_file', whole: true, command: 'conversation files', scope: 'agents:read', hint: 'read', project: true,
     input: { id, name: z.string().min(1), entry: z.string().optional() }, names: { id: 'option', name: 'option' },
@@ -259,10 +274,14 @@ export const MORE_TOOLS: ToolEntry[] = [
     input: { id, name: z.string().optional() }, names: { id: 'option', name: 'option' },
     line: (i) => ({ words: ['conversation', i.id, 'files', 'download', ...(i.name ? [i.name] : [])], ...(i.name ? {} : { flags: { all: true } }) }),
     core: async ({ client, input }) => {
-      const names = input.name ? [input.name] : (await conversationFileList(client, input.id)).files.map((f) => f.name);
+      const list = (await conversationFileList(client, input.id)).files;
+      const names = input.name ? [input.name] : list.map((f) => f.name);
       let room = MAX_BYTES;
       const files: Array<Record<string, unknown>> = [];
       for (const n of names) {
+        // a large one is never read only to be left out
+        const known = list.find((f) => f.name === n)?.size ?? 0;
+        if (known > MAX_BYTES) { files.push({ name: n, ...omitted(known) }); continue; }
         const bytes = await getFile(client, input.id, n, { whenReady: true });
         const c = contents(bytes, room);
         if (!c.omitted) room -= bytes.length;

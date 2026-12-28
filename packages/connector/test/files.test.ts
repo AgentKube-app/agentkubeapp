@@ -37,7 +37,7 @@ async function getAll(r: Runner, session: string, name: string, length = FILES.m
 describe('wire', () => {
   it('adds the files and cancel operations, wire version unchanged', () => {
     expect(CONNECTOR_OPERATIONS).toEqual(expect.arrayContaining(['files.put', 'files.get', 'files.drop', 'files.remove', 'work.cancel']));
-    expect(WIRE_VERSION).toBe(2);
+    expect(WIRE_VERSION).toBe(3);
   });
 });
 

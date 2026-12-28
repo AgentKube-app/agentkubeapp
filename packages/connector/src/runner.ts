@@ -401,7 +401,8 @@ export class Runner {
       // 2-3b (hosted preview link): a folder with index.html at its top (a React build, an HTML folder) becomes <folder>.zip, a site
       await sitesInOut(out).catch((e: Error) => this.log(`site folder not packed: ${e.message}`));
       const renamed: Array<{ from: string; to: string }> = [];
-      const files: FileRef[] = await this.sessions.adopt(s, out, renamed);
+      const dropped: string[] = [];
+      const files: FileRef[] = await this.sessions.adopt(s, out, renamed, { maxBytes: net.maxFileBytes, dropped });
       // App preview: sources the tool saved into the conversation's own folder (`sources: "<folder>"`) become its files in
       // place, folder by folder (never packed into a zip); the work folder's own name is never such a folder
       const srcFolder = result && typeof result === 'object' && !Array.isArray(result) ? (result as { sources?: unknown }).sources : undefined;
@@ -413,6 +414,8 @@ export class Runner {
       answered(result); made = files.length;
       // C21: the agent hears the names its files really got, so what it writes (a CSV naming an image) matches
       if (renamed.length) result = withRenamed(result, renamed);
+      // a file too large to keep is said, never lost in silence
+      if (dropped.length) result = withDropped(result, dropped);
       // 2-3a: the installer's one line goes into the run's result, so the agent (and the chat) says it; a project the run
       // wrote that waits for approval asks for it with the answer
       if (deps?.lines.length) return { result: withDepsLine(result, deps.lines), files, dependencies: deps.lines, ...(approval ? { needsApproval: approval } : {}) };
@@ -706,7 +709,7 @@ export class Runner {
   }
 }
 
-interface NetArgs { packages?: unknown; hosts?: unknown; sites?: unknown; /** 2-3a: the dependency installer's setting (wire.ts DepsArgs). */ deps?: DepsArgs }
+interface NetArgs { /** The conversation's own file limit (bytes), when it is over 10 MB. */ maxFileBytes?: unknown; packages?: unknown; hosts?: unknown; sites?: unknown; /** 2-3a: the dependency installer's setting (wire.ts DepsArgs). */ deps?: DepsArgs }
 
 /** 2-3a: who asked for a set (only plain names; anything else is left out). */
 function whyOf(tool: unknown, agent: unknown, project: unknown): InstalledWhy {
@@ -726,6 +729,13 @@ export function withRenamed(result: unknown, renamed: Array<{ from: string; to: 
   if (result && typeof result === 'object' && !Array.isArray(result)) return { ...(result as Record<string, unknown>), files_renamed: note };
   if (typeof result === 'string') return `${result}\n(files renamed: ${note})`;
   return { output: result, files_renamed: note };
+}
+/** The files of a run that were too large to keep, in its result. */
+export function withDropped(result: unknown, dropped: string[]): unknown {
+  const note = dropped.join('; ');
+  if (result && typeof result === 'object' && !Array.isArray(result)) return { ...(result as Record<string, unknown>), files_not_kept: note };
+  if (typeof result === 'string') return `${result}\n(files not kept: ${note})`;
+  return { output: result, files_not_kept: note };
 }
 /** An agent's name as AgentKubeApp sends it with a run: its state folder's name. */
 const AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;

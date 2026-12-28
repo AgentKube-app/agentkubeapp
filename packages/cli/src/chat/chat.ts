@@ -8,7 +8,7 @@ import { SYM, markdownAfter, visibleWidth, type SlashItem, type Ui } from '../ui
 import { approvalPrompt, describeApproval, noSuchAgent, printer, workerLine, type Io } from '../cli.js';
 import { barHint, settingsBar, type FilesMode } from './bar.js';
 import { contextLines } from './context.js';
-import { deliverFiles, readUpload, size } from './files.js';
+import { deliverFiles, readUpload, readyFiles, size, type Attached } from './files.js';
 
 /** §9.2, in order. */
 export const SLASH: Array<[name: string, does: string]> = [
@@ -73,7 +73,7 @@ interface State {
   /** The model calls so far and how many had no price (the bar says "no price" when none was priced). */
   calls?: number;
   unpriced?: number;
-  attached: Upload[];
+  attached: Attached[];
   /** The subscription to a person's replies (§9.7), while a person has the conversation. */
   waiting?: AbortController;
 }
@@ -207,7 +207,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
       case '/attach': {
         if (!arg) throw new Error('Usage: /attach <file>');
         const u = readUpload(arg, cwd);
-        st.attached.push({ name: u.name, type: u.type, data: u.data });
+        st.attached.push(u);
         io.out(`  ${ui.ok(`Attached ${u.name} (${size(u.size)}): it goes with your next message`)}\n`);
         return;
       }
@@ -385,7 +385,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
       const files = st.attached; st.attached = [];
       let refused = false;
       try {
-        if (files.length) await sendWithFiles(api, st.id, text, files, opts);
+        if (files.length) await sendWithFiles(api, st.id, text, await readyFiles(api.client, st.id, files), opts);
         else await api.chat(st.id).send(text, opts);
       } catch (e) {
         // P8 (2-3b): a message whose files are refused (a type the server does not take, a limit) is said, and the chat

@@ -6,13 +6,17 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, ran
 
 /** 2: connectors that run a project's own copy of a tool: the bundle may carry projects/<slug>/tools/<name>/<file>,
  *  and tools.run names the copy's project in `toolProject`. AgentKubeApp sends both only to connectors that report wire 2 or
- *  later with their polls; an older connector never gets them, and a run of a project's edited copy is refused for it. */
-export const WIRE_VERSION = 2;
+ *  later with their polls; an older connector never gets them, and a run of a project's edited copy is refused for it.
+ *  3: files over 10 MB, up to the limit AgentKubeApp sends for the conversation (LARGE_FILES_WIRE). */
+export const WIRE_VERSION = 3;
 /** The gateway version this build ships (AgentKubeApp answers it as the newest gateway, so the console and `aka gateway
  *  status` can say when a gateway is older). */
 export { VERSION as CONNECTOR_VERSION } from './version.js';
 /** The first wire version that runs a project's copy of a tool (tools.run `toolProject`). */
 export const PROJECT_COPIES_WIRE = 2;
+/** The first wire whose gateway takes a conversation's own file limit, over 10 MB (files.put `maxBytes`, tools.run
+ *  `maxFileBytes`). */
+export const LARGE_FILES_WIRE = 3;
 /** The version in every signed text: unchanged by the wire version, so connectors of every version keep verifying. */
 const SIGNED_WIRE = 1;
 

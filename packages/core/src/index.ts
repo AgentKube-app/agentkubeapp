@@ -78,7 +78,8 @@ export { agentSteps, saveAgentSteps, agentKnowledge, attachAgentKnowledge, detac
 // A2A: an agent's Agent Card, A2A on/off in its file (`aka agent <name> a2a on|off|card`), and calling a remote A2A agent through its tool
 export { a2aCard, agentA2a, setAgentA2a, callA2aTool, type A2AToolAnswer } from './api-a2a.js';
 export { conversation, conversations, conversationRows, deleteConversation, type ConversationSummary, type ConversationView, type ConversationRow, type ConversationPerson, type ConversationDerived, type ConversationFilters, type ConversationRowsView } from './api-conversations.js';
-export { conversationFileList, conversationZip, deleteUnsavedFiles, saveConversationFile, viewConversationFile, type ConversationFileEntry, type DeleteUnsavedView, type ViewAnswer } from './api-conversation-files.js';
+export type { PartSource, SentUpload, UploadStart } from './http/index.js';
+export { askConversationUpload, sendConversationFile, conversationFileList, conversationZip, deleteUnsavedFiles, saveConversationFile, viewConversationFile, type ConversationFileEntry, type DeleteUnsavedView, type ViewAnswer } from './api-conversation-files.js';
 export { handoffTeams, saveHandoffTeam, removeHandoffTeam, type HandoffTeam, type HandoffTeamInput, type HandoffTeamsView, type HandoffTeamWrite, type TeamsDiagnostic } from './api-teams.js';
 export { teamMembers, setTeamMembers, changeTeamMembers, syncTeams, type TeamMembers, type TeamMembersWrite, type TeamSyncAnswer } from './api-teams.js';
 export { ssoSettings, setSso, removeSso, testSso, ssoGroups, addSsoGroup, removeSsoGroup, searchSsoGroups, type SsoGroupSearch, type SsoView, type SsoInput, type SsoTest, type SsoGroups } from './api-account.js';

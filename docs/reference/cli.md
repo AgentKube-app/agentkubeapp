@@ -1206,10 +1206,10 @@ aka conversation 42 turn --role user --from 44 --decision changes --by-agent qa-
 ### conversation <id> tool <tool>
 
 ```bash
-aka conversation <id> tool <tool> [--args '<json>'] [--message "<the person's message>"] [--position <position>] [--step <n>] [--json]
+aka conversation <id> tool <tool> [--args '<json>'] [--max-file-mb <n>] [--message "<the person's message>"] [--position <position>] [--step <n>] [--json]
 ```
 
-Run in your chat: run one of the agent's own tools (its rules apply; one that needs approval waits in the Inbox).
+Run in your chat: run one of the agent's own tools (its rules apply; one that needs approval waits in the Inbox); with --max-file-mb, the largest file it may make, when over 10 MB (at most 200).
 
 ```bash
 aka conversation 42 tool lookup-order --args '{"order":"A-1001"}'
@@ -1256,10 +1256,10 @@ aka conversation 42 delete --yes
 ### conversation <id> files
 
 ```bash
-aka conversation <id> files [--json] · files save <name> [--path <p>] · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] · files download [<name> | --all [--zip]] [--out <folder>]
+aka conversation <id> files [--json] · files save <name> [--path <p>] · files send <file> · files delete-unsaved [--yes] · files view <name> [--path <file in a zip>] [--open] · files download [<name> | --all [--zip]] [--out <folder>]
 ```
 
-A conversation's files (the Files panel); save one to the repository; delete the unsaved ones; view one as the Viewer shows it (text in the terminal, a site's preview link, anything else saved to ./out/); download them (--zip: all in one zip, folders kept).
+A conversation's files (the Files panel); save one to the repository; send one from this computer (video and sound too) for the agent's tools; delete the unsaved ones; view one as the Viewer shows it (text in the terminal, a site's preview link, anything else saved to ./out/); download them (--zip: all in one zip, folders kept).
 
 ```bash
 aka conversation 42 files

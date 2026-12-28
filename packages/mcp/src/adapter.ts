@@ -30,6 +30,8 @@ export interface DoorCalls {
   base: string;
   /** The door's shared secret, sent as x-agentkubeapp-door on every call. Never logged. */
   secret: string;
+  /** The site's public address (the door's own), for a command the AI app runs itself (send_conversation_file). */
+  publicUrl?: string;
   fetch?: typeof fetch;
 }
 
@@ -262,7 +264,7 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
   try {
     let data: unknown;
     if (t.core) {
-      data = await t.core({ client: sdk.client, sdk, input });
+      data = await t.core({ client: sdk.client, sdk, input, publicUrl: calls.publicUrl });
     } else {
       const code = await runLine(t.line(input), t.files?.(input), !!t.yes);
       if (code !== 0) return { result: refusedText((printed.err || printed.out).trim()) };

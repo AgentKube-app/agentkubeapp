@@ -5,5 +5,6 @@ export { ApiError, PROJECT_HEADER, createFetchTransport, enc, encPath, errorMess
 export { FOLLOW_RETRY_MS, follow, parseFrame, parseFrameData, readEvents, type ReadEventsOptions, type StreamEvent } from './events.js';
 export * from './types.js';
 export * as routes from './routes.js';
+export { uploadInParts, type PartSource, type SentUpload, type UploadStart } from './uploads.js';
 export { skillSearch } from './skill-search.js';
 export { createTelemetryTracker, type TelemetryEvent, type TelemetryEventsBody, type TelemetrySurface, type TelemetryTracker, type TelemetryTrackerOptions } from './telemetry.js';

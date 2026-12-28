@@ -68,7 +68,7 @@ describe('chat tools: command, scope and hint', () => {
   });
   it('no pass-through: no tool takes a command, route, method or URL to run; run_agent_tool takes only one tool name', () => {
     for (const t of TOOLS.filter((x) => contract.some(([n]) => n === x.name))) {
-      for (const k of Object.keys(t.input)) expect(['name', 'conversation', 'role', 'text', 'tool', 'args', 'query', 'top', 'parent', 'from', 'failed', 'decision', 'message', 'position', 'step'], `${t.name}.${k}`).toContain(k);
+      for (const k of Object.keys(t.input)) expect(['name', 'conversation', 'role', 'text', 'tool', 'args', 'query', 'top', 'parent', 'from', 'failed', 'decision', 'message', 'position', 'step', 'max_file_mb'], `${t.name}.${k}`).toContain(k);
     }
     expect(TOOLS.map((t) => t.name).filter((n) => /^(run|exec|call)(_any|_command|_route|_api)?$/.test(n))).toEqual([]);
   });
@@ -97,6 +97,20 @@ describe('start_agent_chat and reload_agent_chat: the setup, labelled as the org
     expect(t).toContain('Note from AgentKube.app: Keep answers short.');
     expect(t.endsWith(howToOf('c-42'))).toBe(true);
     expect(howToOf('c-42')).toContain('save_chat_turn with conversation "c-42"');
+  });
+  it('TP58: a tool whose inputs are a JSON Schema shows each input\'s name, type and need, never the schema\'s own keys', async () => {
+    const shown = async (inputs: unknown) => {
+      const setup = { ...SITE_SETUP, tools: [{ name: 'SEARCH', description: 'Finds tools', inputs }] };
+      return textOf(await run('start_agent_chat', { name: 'support' }, stubSite({ 'POST /api/sessions': { status: 201, body: { ...SITE_START, setup } } })))
+        .split('\n').find((l) => l.startsWith('- SEARCH'));
+    };
+    const queries = { type: 'array', description: 'What to\nlook for', items: { type: 'object', properties: { use_case: { type: 'string' }, note: { type: 'string' } }, required: ['use_case'] } };
+    expect(await shown({ type: 'object', properties: { queries, limit: { type: 'integer' }, order: { enum: ['new', 'old'] }, tags: { type: 'array', items: { enum: ['a', 'b'] } } }, required: ['queries'] }))
+      .toBe('- SEARCH: Finds tools (inputs: queries: {use_case: string, note?: string}[] "What to look for", limit?: integer, order?: "new" | "old", tags?: ("a" | "b")[])');
+    expect(await shown({ type: 'object', properties: {} })).toBe('- SEARCH: Finds tools');
+    const many = (n: number, description?: string) => ({ type: 'object', properties: Object.fromEntries(Array.from({ length: n }, (_, i) => [`input_${i}`, { type: 'string', description }])) });
+    expect(await shown(many(40, 'x'.repeat(150)))).toMatch(/inputs: input_0\?: string, input_1\?: string/); // too long: the descriptions go first
+    expect(await shown(many(150))).toMatch(/inputs: input_0, input_1, /);
   });
   it('without the app: the same body', async () => {
     const site = stubSite({ 'POST /api/sessions': { status: 201, body: SITE_START } });

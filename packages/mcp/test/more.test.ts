@@ -72,6 +72,7 @@ describe('more tools: command, scope, hint; none passes --yes', () => {
     ['reset_conversation', 'conversation reset', 'agents:write', 'destructive'],
     ['delete_conversation', 'conversation delete', 'agents:write', 'destructive'],
     ['delete_unsaved_conversation_files', 'conversation files', 'agents:write', 'destructive'],
+    ['send_conversation_file', 'conversation files', 'agents:write', 'write'],
     ['view_conversation_file', 'conversation files', 'agents:read', 'read'],
     ['download_conversation_files', 'conversation files', 'agents:read', 'read'],
     ['view_repository_file', 'files view', 'agents:read', 'read'],
@@ -323,6 +324,21 @@ describe('contents in the answer, never files on this machine', () => {
   it('download_conversation_files: every file of the conversation, contents in the answer', async () => {
     const site = stubSite({ 'GET /api/sessions/s1/files': { body: { files: [{ name: 'a.txt' }, { name: 'b.bin' }] } }, 'GET /api/sessions/s1/files/a.txt': { raw: 'alpha' }, 'GET /api/sessions/s1/files/b.bin': { raw: new Uint8Array([0, 255]) } });
     expect((await run('download_conversation_files', { id: 's1' }, site)).result.structuredContent).toEqual({ conversation: 's1', files: [{ name: 'a.txt', size: 5, encoding: 'utf8', content: 'alpha' }, { name: 'b.bin', size: 2, encoding: 'base64', content: 'AP8=' }] });
+  });
+  it('download_conversation_files: a large file is named with its size, never fetched', async () => {
+    const site = stubSite({ 'GET /api/sessions/s1/files': { body: { files: [{ name: 'clip.mp4', size: 84_000_000 }] } } });
+    expect((await run('download_conversation_files', { id: 's1' }, site)).result.structuredContent).toMatchObject({ files: [{ name: 'clip.mp4', size: 84_000_000, omitted: true }] });
+    expect(site.calls.map((c) => c.path)).toEqual(['/api/sessions/s1/files']);
+  });
+  it('send_conversation_file: asks with the size and answers the command that sends the parts', async () => {
+    const site = stubSite({ 'PUT /api/sessions/s1/files/my clip.mp4': { body: { name: 'my clip.mp4', size: 9_000_000, upload: 'acme.SECRET', partBytes: 4194304, parts: 3, until: '2026-12-25T10:00:00.000Z' } } });
+    const r = await run('send_conversation_file', { id: 's1', name: 'my clip.mp4', size: 9_000_000 }, site);
+    expect(r.result.isError, textOf(r)).toBeFalsy();
+    expect(writes(site)).toMatchObject([{ method: 'PUT', body: { size: 9_000_000, raise: true } }]);
+    const said = textOf(r);
+    expect(said).toContain("while [ $i -lt 3 ]; do dd if=\"$f\" bs=4194304 skip=$i count=1");
+    expect(said).toContain("-H 'x-agentkubeapp-upload: acme.SECRET'");
+    expect(said).toContain('/console/api/sessions/s1/files/my%20clip.mp4?part=$i');
   });
   it('view_repository_file: the Repository\'s Viewer, with the contents', async () => {
     const site = stubSite({ 'GET /api/files/reports/q4.csv': (q) => (q.get('preview') === '1' ? { body: { name: 'reports/q4.csv', kind: 'table', type: 'text/csv', link: '/api/files/reports/q4.csv?preview=content', download: '/api/files/reports/q4.csv', note: '', renderer: 'table', mode: 'inline', size: 7 } } : { raw: 'a,b\n1,2' }) });
