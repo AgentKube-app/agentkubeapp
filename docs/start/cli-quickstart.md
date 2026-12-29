@@ -827,7 +827,7 @@ Inside the chat, type `/` for its commands:
 | `/new` | Starts a new conversation |
 | `/exit` | Leaves |
 
-Or send **one message** and get one answer and its files, without opening the chat. `--yes` answers yes to approvals asked in the chat and saves the files to `./out/` without asking:
+Or send **one message** and get one answer and its files, without opening the chat. `--yes` answers yes to approvals asked in the chat and saves the files to `./out/` without asking. It never approves packages that AgentKube.app holds for a security advisory: an Owner answers those in the chat or in the Inbox:
 ```bash
 aka agent app-maker run "A one-page site for a bakery: home, menu and contact pages"
 ```

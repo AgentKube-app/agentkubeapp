@@ -24,7 +24,7 @@ import { AdvisoryRefusal, installSources, osvCheckAllowed as osvCheck, plainExec
 import { specParts, type InstalledLedger, type PendingMeta } from './installed.js';
 import type { Allow } from './proxy.js';
 import { newFrontRun, type RegistryGate } from './registry-gate.js';
-import type { DepsArgs, InstalledWhy, NeedsApproval } from './wire.js';
+import type { DepsArgs, HeldPackage, InstalledWhy, NeedsApproval } from './wire.js';
 
 export const DEPS = {
   /** Projects looked at per run, and how deep under the work folder. */
@@ -227,7 +227,18 @@ export interface Approved { meta: PackageMeta; already: boolean }
 
 /** OSV's refusal as the card shows it: name, version, advisory, severity, summary. */
 const heldOf = (r: RefusedAdvisory): HeldAdvisory & { spec: string } => { const p = specParts(r.spec); return { spec: r.spec, ecosystem: p.ecosystem, name: p.name, version: p.version, id: r.id, severity: r.severity, summary: r.summary, ...(r.fixed ? { fixed: r.fixed } : {}) }; };
-const SESSION_RE = /^[A-Za-z0-9_-]{1,100}$/;
+/** The held packages of an approval request, structured: one entry per package and version, with its advisories. */
+function heldPackages(refused: readonly HeldAdvisory[]): HeldPackage[] {
+  const out = new Map<string, HeldPackage>();
+  for (const a of refused) {
+    const k = `${a.ecosystem} ${a.name} ${a.version}`;
+    const p = out.get(k) ?? { name: a.name, version: a.version, advisories: [] };
+    p.advisories.push({ id: a.id, severity: a.severity });
+    out.set(k, p);
+  }
+  return [...out.values()];
+}
+const SESSION_RE =/^[A-Za-z0-9_-]{1,100}$/;
 const ECOSYSTEM_WORD: Record<string, string> = { npm: 'npm', pypi: 'PyPI', nuget: 'NuGet' };
 
 export class DepsInstaller {
@@ -300,7 +311,7 @@ export class DepsInstaller {
         // waits for the Owner's approval in the Inbox
         if (e instanceof Held) {
           await this.addToHeld(hash, w, session).catch(() => undefined);
-          ready.needsApproval ??= { title: heldApprovalTitle(e.refused), facts: heldApprovalFacts(e.refused), gate: 'gateway.packageApproveRefused', token: hash, note: HELD_APPROVAL_NOTE };
+          ready.needsApproval ??= { title: heldApprovalTitle(e.refused), facts: heldApprovalFacts(e.refused), gate: 'gateway.packageApproveRefused', token: hash, note: HELD_APPROVAL_NOTE, packages: heldPackages(e.refused) };
         }
         // the installer's own words: its first line, and the line that names the error when there is one (dotnet, pip)
         const msg = (e as Error).message.split('\n');
@@ -481,7 +492,7 @@ export class DepsInstaller {
       held: 'advisory', refused: held, pairsOnly: true, sessions: [...new Set([...(cur?.sessions ?? []), ...(session && SESSION_RE.test(session) ? [session] : [])])],
     }));
     if (isNew) await this.o.ledger.audit({ action: 'pending', id: token, what: `downloads held for the Owner's approval: ${held.map((a) => `${a.name}@${a.version} (${a.id}, ${a.severity})`).join(', ')}` });
-    return { title: heldApprovalTitle(held), facts: heldApprovalFacts(held), gate: 'gateway.packageApproveRefused', token, note: HELD_APPROVAL_NOTE };
+    return { title: heldApprovalTitle(held), facts: heldApprovalFacts(held), gate: 'gateway.packageApproveRefused', token, note: HELD_APPROVAL_NOTE, packages: heldPackages(held) };
   }
   /** The run again after the Owner approved held pairs (a pairsOnly entry): the pairs pass the checkpoint from now on. */
   async approvePairs(token: string, by: string): Promise<string | null> {

@@ -222,7 +222,30 @@ if (turn.approval && !turn.approval.request) {
 }
 ```
 
-When `approval.request` is set, a tool asked for a person's approval. That is decided in the Inbox, not in the chat.
+When `approval.request` is set, a tool asked for a person's approval, for example to install packages that AgentKube.app
+holds for a high or critical security advisory. That is one item in the Inbox. To ask in your chat too, add
+`askRequests: true`:
+
+```ts
+const turn = await aka.chat(id).send(text, {
+  askRequests: true,
+  onApproval: async (a) => {
+    // a.request: title, packages, who may approve. Not set: a Manual or Plan approval.
+    return await askMyUser(a);
+  },
+});
+```
+
+- `onApproval` is then called for a request only when the signed-in person may approve it. `a.request.packages` lists each
+  held package with its advisories; an older gateway sends only `title` and `facts`.
+- `true` approves the Inbox item and the rest of the turn streams back. `false` leaves it waiting in the Inbox.
+- Without `askRequests`, `onApproval` is never called for a request, so a handler that approves every tool does not approve
+  held packages. The turn ends with `approval.request` set; `approver` says who may approve it.
+- The person must be signed in as an Owner. An API key alone cannot approve held packages.
+- If someone decides it in the Inbox while `onApproval` is open, the turn goes on and your handler's answer is ignored. A
+  refused approval is in `errors`.
+
+Or decide it from the Inbox.
 `inbox(as)` lists the items and `decide(id, as, decision, note?)` decides one, where `as` is the deciding person's
 email and `decision` is `'approved'` or `'changes'`:
 

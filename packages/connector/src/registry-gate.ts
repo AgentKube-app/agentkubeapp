@@ -16,7 +16,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
-import { AdvisoryRefusal, osvCheckAllowed, type Advisory, type RefusedAdvisory } from './packages.js';
+import { AdvisoryRefusal, osvCheckAllowed, pairOf, type Advisory, type RefusedAdvisory } from './packages.js';
 
 export const FRONT_HOST = 'registry.agentkube.internal';
 export const FRONT = `http://${FRONT_HOST}`;
@@ -105,11 +105,13 @@ export class RegistryGate {
   }
   /** The pairs ("<spec>|<advisory id>") the Owner approved. */
   async approvedPairs(): Promise<Set<string>> { return new Set((await this.loadApproved()).keys()); }
+  /** Who approved this advisory for this package and version, or null. */
+  async approverOf(spec: string, id: string): Promise<string | null> { return (await this.loadApproved()).get(pairOf(spec, id))?.by ?? null; }
   /** Records the pairs of a held set as approved by `by` (only called for the run again carrying the Inbox's approval). */
   async approve(pairs: Array<Pick<RefusedAdvisory, 'spec' | 'id'>>, by: string, token: string): Promise<void> {
     const m = await this.loadApproved();
     const at = new Date().toISOString();
-    for (const p of pairs) if (!m.has(`${p.spec}|${p.id}`)) m.set(`${p.spec}|${p.id}`, { by, at, token });
+    for (const p of pairs) for (const k of [`${p.spec}|${p.id}`, pairOf(p.spec, p.id)]) if (!m.has(k)) m.set(k, { by, at, token });
     await this.writeJson('approved.json', [...m].map(([pair, v]) => ({ pair, ...v })));
   }
 

@@ -165,8 +165,16 @@ export const SANDBOX_LIMITS: Record<keyof SandboxConfig, readonly [number, numbe
 export type Isolation = 'sealed' | 'weak';
 
 /** tools.prepare's request: a package set and its hash. */
-export interface PrepareArgs { hash: string; npm: string[]; pip: string[] }
+export interface PrepareArgs { hash: string; npm: string[]; pip: string[];
+  /** (added) The organization's blocked packages: refused anywhere in the set, never held for an approval. */
+  blocked?: Array<{ ecosystem: string; name: string }>;
+  /** (added) The call again after an approval decided in AgentKubeApp's Inbox (as DepsArgs.approved): the held pairs the
+   *  token names pass, checked again; a token naming nothing held is ignored. */
+  approved?: { token: string; by: string } }
 export interface PrepareResult { ready: true; hash: string; installed: string[] }
+/** (added) tools.prepare's answer when the check held something in the set (a high or critical advisory): nothing was
+ *  installed, and the same call runs again with `approved` after Approve. */
+export interface PrepareHeld { ready: false; needsApproval: NeedsApproval }
 /** npm: name@x.y.z (scoped too); pip: name==x.y.z. Exact versions only. */
 export const NPM_EXACT = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*@\d+\.\d+\.\d+$/;
 export const PIP_EXACT = /^[A-Za-z0-9][A-Za-z0-9._-]*==\d+\.\d+\.\d+$/;
@@ -192,7 +200,10 @@ export interface DepsArgs {
  *  advisory, or the organization's setting asks for approval): what the Inbox item shows and who may decide. The tool did
  *  not run (or, for a project the run itself wrote, ran and failed without it); the same call runs again with
  *  `deps.approved` after Approve. `gate`: the organization's action that may decide (AgentKubeApp checks it). */
-export interface NeedsApproval { title: string; facts: Record<string, string>; gate: 'gateway.packageApproveRefused' | 'gateway.packageApprove'; token: string; note?: string }
+export interface NeedsApproval { title: string; facts: Record<string, string>; gate: 'gateway.packageApproveRefused' | 'gateway.packageApprove'; token: string; note?: string;
+  /** (added) The packages held for a security advisory, each with its advisories (the facts, structured). */
+  packages?: HeldPackage[] }
+export interface HeldPackage { name: string; version: string; advisories: Array<{ id: string; severity: string }> }
 /** Why a set is on the gateway: the tool, agent and project that asked (and, for a project, its manifest file). */
 export interface InstalledWhy { tool?: string; agent?: string; project?: string; file?: string }
 export interface InstalledPackage { ecosystem: 'npm' | 'pypi' | 'nuget'; name: string; version: string; direct: boolean; verified?: 'verified' | 'unlisted' | 'blocked' }

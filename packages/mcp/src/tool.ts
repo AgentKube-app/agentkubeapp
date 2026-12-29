@@ -54,6 +54,9 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
   yes?: boolean;
   /** Only for a command main() runs itself: the core call it makes (see CoreCall). */
   core?: CoreCall<I>;
+  /** The core call made instead of the command when `when` says so (`cards`: the app's card may approve, held.ts): for what
+   *  only an AI app's card asks for or sends, which the command has no option for. */
+  card?: { when: (input: I, cards: boolean) => boolean; call: CoreCall<I> };
   /** The inputs that become words of the command line, by kind: the adapter's name guard checks them first, for every tool. */
   names?: Partial<Record<keyof I & string, NameKind>>;
   /** Checked before anything is sent (after the name guard): each problem is a line of the tool's error, and nothing is called. */

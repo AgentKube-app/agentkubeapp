@@ -3,6 +3,7 @@
 // Names the CLI would route as a command (`aka agent approve knowledge …` would run approve) or read as an option are
 // refused by the adapter's name guard (`names`, adapter.ts), so a tool can never reach a command of another scope.
 import { z } from 'zod';
+import { decideInboxItem, words } from '@agentkubeapp/core';
 import { tool, type ToolEntry } from '../tool.js';
 
 const id = z.string().min(1);
@@ -48,10 +49,13 @@ export const WORK_TOOLS: ToolEntry[] = [
     line: (i) => ({ words: ['inbox', i.id] }),
   }),
   // a decision resumes the agent and cannot be undone: the chat app asks the person first
-  tool<{ id: string; note?: string }>({
+  // `press`: from the card only, the server's proof that a person pressed Approve on a held package (held.ts); the same
+  // route and body as the command, with it
+  tool<{ id: string; note?: string; press?: string }>({
     name: 'approve_inbox_item', command: 'approve', scope: 'inbox:decide', hint: 'destructive', world: true,
-    input: { id, note: z.string().optional() }, names: { id: 'option' },
+    input: { id, note: z.string().optional(), press: z.string().min(1).optional().describe(words('heldApproval.app.pressInput', 'sdk')) }, names: { id: 'option' },
     line: (i) => ({ words: ['inbox', 'approve', i.id, ...(i.note?.trim() ? [i.note.trim()] : [])] }),
+    card: { when: (i) => !!i.press, call: ({ client, input: i }) => decideInboxItem(client, i.id, '', 'approved', i.note?.trim() || undefined, i.press) },
   }),
   tool<{ id: string; note?: string }>({
     name: 'request_changes', command: 'changes', scope: 'inbox:decide', hint: 'destructive', world: true,

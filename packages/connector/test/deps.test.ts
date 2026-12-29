@@ -381,7 +381,7 @@ describe('packages refused for a security advisory, held for the Owner', () => {
     expect(l.rows).toHaveLength(1);
     expect(l.rows[0]).toMatchObject({ state: 'pending', held: 'advisory', how: 'waiting for approval in the Inbox', refused: [{ ecosystem: 'npm', name: 'vite', version: '5.4.10', id: HIGH.id, severity: 'high', summary: HIGH.summary }] });
     // the run asks for the Owner's approval: the one gate, the set as the token, one fact per package
-    expect(a.needsApproval).toEqual({ title: 'install vite 5.4.10 despite 1 security advisory', facts: { 'vite 5.4.10': `${HIGH.id} (high): ${HIGH.summary}` }, gate: 'gateway.packageApproveRefused', token: l.rows[0].id, note: expect.stringMatching(/^Approve installs these exact versions/) });
+    expect(a.needsApproval).toEqual({ title: 'install vite 5.4.10 despite 1 security advisory', facts: { 'vite 5.4.10': `${HIGH.id} (high): ${HIGH.summary}` }, gate: 'gateway.packageApproveRefused', token: l.rows[0].id, note: expect.stringMatching(/^Approve installs these exact versions/), packages: [{ name: 'vite', version: '5.4.10', advisories: [{ id: HIGH.id, severity: 'high' }] }] });
     expect([...l.rows[0].sessions!].sort()).toEqual([SESSION_A, SESSION_B]);
     // the run after that checks again (still held: the same line), installs nothing, and adds its conversation once
     exec.length = 0;

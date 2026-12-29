@@ -7,8 +7,9 @@ import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { NPM_EXACT, PACKAGE_HASH, PIP_EXACT, packageSetHash, type PrepareArgs, type PrepareResult } from './wire.js';
+import type { Ecosystem } from '@agentkubeapp/spec';
 import { allowList, type Allow } from './proxy.js';
-import { FRONT, FRONT_HOST } from './registry-gate.js';
+import { FRONT, FRONT_HOST, newFrontRun, type FrontRun } from './registry-gate.js';
 
 export const PACKAGES = {
   maxPerKind: 50,
@@ -172,6 +173,12 @@ export function summaryOf(v: { summary?: string; details?: string }): string {
 export async function osvCheck(specs: string[], fetchImpl: typeof fetch = fetch): Promise<void> {
   await osvCheckAllowed(specs, fetchImpl);
 }
+/** An approved pair, "<spec>|<advisory id>". A pip name in the index's own spelling (PyYAML is pyyaml), as the package
+ *  checkpoint names it, so one approval covers a package however the tool spells it. */
+export const pairOf = (spec: string, id: string): string => {
+  const pip = /^(.+)==(.+)$/.exec(spec);
+  return `${pip ? `${osvQuery(spec).package.name}==${pip[2]}` : spec}|${id}`;
+};
 /** osvCheck, answering the advisories it allowed (below HIGH) with their severity. `accept` holds the exact
  *  "<spec>|<advisory id>" pairs the organization's Owner approved: those pass (and are answered with the allowed ones);
  *  malware never does. A refusal throws an AdvisoryRefusal. */
@@ -211,7 +218,7 @@ export async function osvCheckAllowed(specs: string[], fetchImpl: typeof fetch =
     if (why === 'malware') malware = true;
     for (const p of pkgs) {
       // an advisory the Owner approved for exactly this package and version passes; malware never does
-      if (!why || (why !== 'malware' && accept.has(`${p}|${id}`))) { allowed.push({ id, severity, package: p }); continue; }
+      if (!why || (why !== 'malware' && (accept.has(`${p}|${id}`) || accept.has(pairOf(p, id))))) { allowed.push({ id, severity, package: p }); continue; }
       (bad.get(p) ?? bad.set(p, []).get(p)!).push(id);
       if (why !== 'malware') { const fixed = vuln ? fixedVersion(vuln, p) : null; refused.push({ spec: p, id, severity, summary, ...(fixed ? { fixed } : {}) }); }
     }
@@ -251,6 +258,17 @@ export interface PackageStoreOptions {
   onSweep?: (hash: string) => void;
   /** The installs fetch through the package checkpoint (the registry front; only with a sandbox, whose proxy serves it). */
   front?: boolean;
+  /** The "<spec>|<advisory id>" pairs the organization's Owner approved (the package checkpoint's record): they pass. */
+  approvedPairs?: () => Promise<ReadonlySet<string>>;
+}
+
+/** What waits for the Owner when an install failed (the advisory check's refusal, or what the package checkpoint held while
+ *  it downloaded), or null: malware, a blocked package and a check out of reach are never held. */
+function heldBy(e: unknown, front: FrontRun): AdvisoryRefusal | null {
+  if (front.refused.some((r) => !front.held.some((h) => r.startsWith(`${h.spec} `)))) return null;
+  if (e instanceof AdvisoryRefusal) return !e.malware && e.refused.length ? e : null;
+  if (!front.held.length) return null;
+  return new AdvisoryRefusal(`refused: ${front.held.map((h) => `${h.spec} (${h.id})`).join('; ')}: a critical or high advisory`, front.held, false);
 }
 
 /** Where an installer fetches from: the package checkpoint's front (with a sandbox), else the registries themselves. */
@@ -342,23 +360,32 @@ export class PackageStore {
   /** Marks the set as used now (the 30-day clock). The owner may set times on its read-only folder. */
   async touch(hash: string): Promise<void> { const now = new Date(); await fs.utimes(this.dir(hash), now, now).catch(() => undefined); }
 
-  /** tools.prepare: ready at once when installed; otherwise check, install, check again, make read-only. */
-  prepare(raw: unknown): Promise<PrepareResult> {
+  /** tools.prepare: ready at once when installed; otherwise check, install, check again, make read-only. `blocked`: the
+   *  organization's blocks. What waits for the Owner is thrown as an AdvisoryRefusal without malware. */
+  prepare(raw: unknown, blocked?: FrontRun['blocked']): Promise<PrepareResult> {
     const a = checkPrepare(raw);
     const running = this.busy.get(a.hash);
     if (running) return running;
-    const p = this.install(a).finally(() => this.busy.delete(a.hash));
+    const p = this.install(a, blocked).finally(() => this.busy.delete(a.hash));
     this.busy.set(a.hash, p);
     return p;
   }
 
-  private async install(a: PrepareArgs): Promise<PrepareResult> {
+  private async install(a: PrepareArgs, blocked?: FrontRun['blocked']): Promise<PrepareResult> {
     const final = this.dir(a.hash);
     const requested = [...a.npm, ...a.pip];
     if (await this.has(a.hash)) { await this.touch(a.hash); return { ready: true, hash: a.hash, installed: requested }; }
     const log = this.o.log ?? (() => undefined);
     const fetchImpl = this.o.fetchImpl ?? fetch;
-    const allowedAdv = await osvCheckAllowed(requested, fetchImpl);
+    const accept = await this.o.approvedPairs?.() ?? new Set<string>();
+    const check = async (specs: string[]) => {
+      const no = specs.find((s) => { const p = osvQuery(s).package; return blocked?.(p.ecosystem.toLowerCase() as Ecosystem, p.name); });
+      if (no) throw new Error(`refused: ${no} is blocked by your organization (packages.yaml)`);
+      return osvCheckAllowed(specs, fetchImpl, accept);
+    };
+    // the package checkpoint's view of this install: what it held and refused while npm and pip downloaded
+    const front = newFrontRun(blocked ? { blocked } : {});
+    const allowedAdv: Advisory[] = [];
     const env = this.o.env ?? process.env;
     const reg = registryHosts(env);
     const src = installSources(reg, !!this.o.front);
@@ -367,27 +394,31 @@ export class PackageStore {
     const stage = path.join(this.o.root, `.stage-${a.hash.slice(0, 16)}-${randomBytes(4).toString('hex')}`);
     await fs.mkdir(stage, { mode: 0o700 });
     const started = Date.now();
+    const base = { HOME: path.join(stage, '.home'), PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' };
+    const npmInstall = async (extra: string[] = []) => {
+      const dir = path.join(stage, 'npm');
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ name: 'agentkube-tool-packages', private: true }) + '\n');
+      const npm = (env.AGENTKUBEAPP_INSTALLER_NPM ?? '').trim() || PACKAGES.installerNpm;
+      return exec([npm, 'install', ...extra, '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--save-exact', '--package-lock=true', '--no-update-notifier', '--registry', src.npm, '--prefix', dir, ...a.npm],
+        { cwd: dir, rw: stage, allow: reg.allow, timeoutMs: PACKAGES.installMs, env: { ...base, npm_config_cache: path.join(stage, '.npm-cache') }, front });
+    };
     try {
-      const base = { HOME: path.join(stage, '.home'), PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' };
+      allowedAdv.push(...await check(requested));
       if (a.npm.length) {
-        const dir = path.join(stage, 'npm');
-        await fs.mkdir(dir);
-        await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ name: 'agentkube-tool-packages', private: true }) + '\n');
-        const npm = (env.AGENTKUBEAPP_INSTALLER_NPM ?? '').trim() || PACKAGES.installerNpm;
-        const r = await exec([npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--save-exact', '--package-lock=true', '--no-update-notifier', '--registry', src.npm, '--prefix', dir, ...a.npm],
-          { cwd: dir, rw: stage, allow: reg.allow, timeoutMs: PACKAGES.installMs, env: { ...base, npm_config_cache: path.join(stage, '.npm-cache') } });
+        const r = await npmInstall();
         if (r.code !== 0) throw new Error(`npm install failed: ${(r.stderr || r.stdout).trim().split('\n').slice(-6).join('\n').slice(-1200)}`);
       }
       if (a.pip.length) {
         const dir = path.join(stage, 'pip');
         const py = (env.AGENTKUBEAPP_INSTALLER_PYTHON ?? '').trim() || PACKAGES.pip;
         const r = await exec([py, '-m', 'pip', 'install', '--only-binary=:all:', '--no-cache-dir', '--disable-pip-version-check', '--no-input', '--no-compile', ...src.pip, '--target', dir, ...a.pip],
-          { cwd: stage, rw: stage, allow: reg.allow, timeoutMs: PACKAGES.installMs, env: { ...base, PYTHONDONTWRITEBYTECODE: '1' } });
+          { cwd: stage, rw: stage, allow: reg.allow, timeoutMs: PACKAGES.installMs, env: { ...base, PYTHONDONTWRITEBYTECODE: '1' }, front });
         if (r.code !== 0) throw new Error(`pip install failed: ${(r.stderr || r.stdout).trim().split('\n').slice(-6).join('\n').slice(-1200)}`);
       }
       // Everything the install pulled in is checked too.
       const resolved = await resolvedOf(stage);
-      allowedAdv.push(...await osvCheckAllowed(resolved.filter((x) => !requested.includes(x)), fetchImpl));
+      allowedAdv.push(...await check(resolved.filter((x) => !requested.includes(x))));
       for (const junk of ['.home', '.npm-cache']) await fs.rm(path.join(stage, junk), { recursive: true, force: true });
       const meta: PackageMeta = { hash: a.hash, npm: a.npm, pip: a.pip, installed: requested, resolved, installedAt: new Date().toISOString(), size: await sizeOf(stage), kind: 'tool', ...(allowedAdv.length ? { advisories: allowedAdv } : {}) };
       await fs.writeFile(path.join(stage, 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
@@ -395,6 +426,23 @@ export class PackageStore {
       await readOnly(final);
       log(`tool packages ${a.hash.slice(0, 12)} installed: ${requested.join(', ')} (${resolved.length} in all, ${Math.round(meta.size / 1048576)} MB, ${Date.now() - started} ms)`);
       return { ready: true, hash: a.hash, installed: requested };
+    } catch (e) {
+      const held = heldBy(e, front);
+      if (!held) {
+        // the checkpoint's own words (malware, a block, the check out of reach), not the installer's bare 403
+        const no = front.refused.find((r) => !front.held.some((h) => r.startsWith(`${h.spec} `)));
+        throw no && !(e instanceof AdvisoryRefusal) ? new Error(`refused: ${no}`) : e;
+      }
+      // npm stops at the first package that waits: the whole tree is resolved (metadata only) and checked, so the Owner is
+      // asked for everything at once, and malware or a block deeper in the tree refuses now
+      if (a.npm.length && !await fs.stat(path.join(stage, 'npm', 'package-lock.json')).then(() => true, () => false)) {
+        const r = await npmInstall(['--package-lock-only']).catch(() => null);
+        if (r?.code === 0) {
+          const all = [...new Set([...requested, ...await resolvedOf(stage)])];
+          await check(all).catch((x: Error) => { if (/^refused:/.test(x.message)) throw x; });
+        }
+      }
+      throw held;
     } finally {
       if (await fs.stat(stage).then(() => true, () => false)) { await writable(stage); await fs.rm(stage, { recursive: true, force: true }); }
     }

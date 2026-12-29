@@ -1,6 +1,7 @@
 // The operations the SDK calls, each one existing route of api-operations.md (Cloud mode). Thin wrappers: the API runs every
 // turn, step, routing decision, builder proposal and role check; the SDK sends and collects.
 import { ApiError, Client, type ClientOptions, type StreamEvent } from './client.js';
+import { answerRequest, type ApprovalRequestInfo } from './api-approval.js';
 import { decideInboxItem, inboxList, pickInboxItem } from './api-inbox.js';
 import { agentSchedules, pauseAgentSchedule } from './api-schedules.js';
 import { indexKnowledgeSource, knowledgeSources } from './api-knowledge.js';
@@ -10,8 +11,8 @@ import type { BuildFile, BuilderCaller, NextItem } from '@agentkubeapp/spec';
 
 export interface FileRef { name: string; [k: string]: unknown }
 export interface PendingApproval { id: string; kind: string; step: number; items: Array<{ skill: string; args: Record<string, string>; packages?: string[] }>; text?: string;
-  /** a tool run's own approval request: decided in the Inbox (`aka approve`), never answered in the chat. */
-  request?: { title: string; facts?: Record<string, string>; gate?: string; note?: string; inbox?: string } }
+  /** a tool run's own approval request: decided in the Inbox (`aka inbox approve`, `decide`), or here with `askRequests`. */
+  request?: ApprovalRequestInfo }
 /** What one turn streamed, collected. */
 export interface TurnResult {
   session: string;
@@ -30,6 +31,10 @@ export interface RunOptions {
   onEvent?: (ev: StreamEvent) => void;
   /** Answers an approval the turn waits for; without it, run() returns with `approval` set. */
   onApproval?: (a: PendingApproval) => Promise<boolean> | boolean;
+  /** `true`: `onApproval` is also called for a tool's own request (`a.request`, e.g. packages held for a security advisory)
+   *  when the signed-in person may approve it. `true` approves its Inbox item and the rest of the turn streams back; `false`
+   *  leaves it waiting in the Inbox. Off by default: a handler that approves every tool never approves such a request. */
+  askRequests?: boolean;
   signal?: AbortSignal;
 }
 
@@ -147,15 +152,22 @@ export class AgentKubeApp {
           if (ev.type === 'text' && typeof ev.delta === 'string') r.text += ev.delta;
           else if (ev.type === 'files' && Array.isArray(ev.files)) r.files.push(...(ev.files as FileRef[]));
           else if (ev.type === 'approval_needed') approval = ev.approval as PendingApproval;
+          // the request's Inbox item follows its approval
+          else if (ev.type === 'inbox_item' && typeof ev.id === 'string' && approval?.request && !approval.request.inbox) approval = { ...approval, request: { ...approval.request, inbox: ev.id } };
           else if (ev.type === 'error' && typeof ev.message === 'string') r.errors.push(ev.message);
           else if (ev.type === 'stopped') r.stopped = true;
           opts.onEvent?.(ev);
         });
         next = null;
         if (approval) {
-          // a run's own approval request waits in the Inbox (the conversation waits for it): nothing to answer here
-          if (!opts.onApproval || approval.request) { r.approval = approval; break; }
-          const a = approval; const yes = await opts.onApproval(a);
+          const a: PendingApproval = approval; const ask = opts.onApproval;
+          // a run's own approval request waits in the Inbox: asked here only when the caller says so
+          if (!ask || (a.request && !opts.askRequests)) { r.approval = a; break; }
+          if (a.request) {
+            next = async (onEvent) => { const waits = await answerRequest(this.c, session, a, ask, onEvent, opts.signal); if (waits) r.approval = waits; };
+            continue;
+          }
+          const yes = await ask(a);
           next = (onEvent) => this.answerApproval(session, a.id, yes, onEvent, undefined, opts.signal);
         }
       }

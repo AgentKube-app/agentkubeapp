@@ -62,7 +62,7 @@ describe('one entry per message', () => {
   it('an entry with its own values per surface is marked, and only such entries are', () => {
     const own = (Object.entries(WORDS) as Array<[string, WordEntry]>).filter(([, e]) => e.ownVars).map(([k]) => k).sort();
     expect(own).toEqual([
-      'alm.notConnected', 'deploy.refusal.not_connected', 'files.savedTo', 'gateway.secretAddHow', 'inbox.approved', 'inbox.changesRequested', 'inbox.closed', 'inbox.handedBack', 'inbox.handedBackId', 'inbox.pickedUp',
+      'alm.notConnected', 'deploy.refusal.not_connected', 'files.savedTo', 'gateway.secretAddHow', 'heldApproval.chat.approvedByYou', 'inbox.approved', 'inbox.changesRequested', 'inbox.closed', 'inbox.handedBack', 'inbox.handedBackId', 'inbox.pickedUp',
       'knowledge.indexingName', 'knowledge.reindexing', 'memory.noFiles', 'memory.remembered', 'sso.newPeopleJoin', 'sso.noGroupsMatch', 'tests.runningOf',
     ]);
     for (const k of own) {

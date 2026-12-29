@@ -4,6 +4,7 @@
 // module (test/fetch-entry.test.ts bundles it for a Workers target and fails on any `node:` import).
 // To add a call to this entry: write it once in a Node-free module (as the api-*.ts modules are) and re-export it here.
 export { ApiError, Client, parseFrame, SESSION_COOKIE, type ClientOptions, type StreamEvent, type SessionStore, type SigningKey } from './client.js';
+export type { ApprovalRequestInfo } from './api-approval.js';
 export { AgentKubeApp, type FileRef, type PendingApproval, type RunOptions, type TurnResult } from './api.js';
 // conversations: start, read (transcript), list, follow; their files
 export { createConversation, getConversation, getFile, getBytes, conversationEvents, EVENTS_RETRY_MS, sendWithFiles, type SessionView, type SessionSettings, type Upload } from './api-chat.js';
