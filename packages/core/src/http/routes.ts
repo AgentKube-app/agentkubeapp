@@ -162,7 +162,7 @@ export const clearSessionContext = <T = unknown>(t: Transport, id: string, what:
 export const sessionMessage = <T = unknown>(t: Transport, id: string, body: { text: string; role: 'user' | 'assistant'; message?: string; position?: string; step?: number; from?: string; failed?: boolean; decision?: { decision: 'approved' | 'changes'; note?: string; by: { agent: string } } }) => t.call<T>('POST', sessionMessagesPath(id), body);
 // run in the chat: the caller's own model plays the agent; AgentKube.app runs its tools and saves the conversation
 /** POST /api/sessions/:id/tools/:tool: run one of the agent's own tools (202 `waiting` when it needs an approval). */
-export const sessionTool = <T = unknown>(t: Transport, id: string, tool: string, args: Record<string, unknown>, o: { message?: string; position?: string; step?: number; maxFileMb?: number } = {}) => t.call<T>('POST', `${sessionPath(id)}/tools/${enc(tool)}`, { args, ...(o.maxFileMb !== undefined ? { maxFileMb: o.maxFileMb } : {}), ...(o.message ? { message: o.message } : {}), ...(o.position ? { position: o.position } : {}), ...(o.step !== undefined ? { step: o.step } : {}) });
+export const sessionTool = <T = unknown>(t: Transport, id: string, tool: string, args: Record<string, unknown>, o: { message?: string; position?: string; step?: number; maxFileMb?: number; press?: boolean } = {}) => t.call<T>('POST', `${sessionPath(id)}/tools/${enc(tool)}`, { args, ...(o.press ? { press: true } : {}), ...(o.maxFileMb !== undefined ? { maxFileMb: o.maxFileMb } : {}), ...(o.message ? { message: o.message } : {}), ...(o.position ? { position: o.position } : {}), ...(o.step !== undefined ? { step: o.step } : {}) });
 /** Cancel the in-flight turn. */
 export const stopSession =<T = unknown>(t: Transport, id: string) => t.call<T>('POST', `${sessionPath(id)}/stop`);
 /** Every file of the conversation, newest first. */
@@ -354,7 +354,8 @@ export const replyInbox = <T = unknown>(t: Transport, id: string, as: string, te
 /** Hand back to the agent, at `step` (else where it stopped), with an optional private `note` for the agent. */
 export const handBackInbox = <T = unknown>(t: Transport, id: string, as: string, o: { step?: number; note?: string } = {}) => t.call<T>('POST', `/api/inbox/${enc(id)}/handback`, { as, ...(o.step !== undefined ? { step: o.step } : {}), ...(o.note ? { note: o.note } : {}) });
 /** Approve / Request changes; the step's routing decides where the agent resumes. */
-export const decideInbox = <T = unknown>(t: Transport, id: string, as: string, decision: 'approved' | 'changes', note?: string) => t.call<T>('POST', `/api/inbox/${enc(id)}/decision`, { as, decision, ...(note ? { note } : {}) });
+/** `press`: a person's press of an AI app's Approve button (the MCP server sends it); no other client has one. */
+export const decideInbox = <T = unknown>(t: Transport, id: string, as: string, decision: 'approved' | 'changes', note?: string, press?: string) => t.call<T>('POST', `/api/inbox/${enc(id)}/decision`, { as, decision, ...(note ? { note } : {}), ...(press ? { press } : {}) });
 
 // ---- AI-app actions parked in the Inbox (the MCP door: a gated command waits for Approve, then the door runs it) --------
 /** POST /api/inbox: park a gated command (the Inbox item, its conversation and the action come back; the action's id is

@@ -6,7 +6,8 @@
 // (the door's prompts, door.ts, or by asking). Each entry runs its `aka` command in-process, as the other tools do (one
 // route per action: the CLI's, the SDK's and the door's are the same core call).
 import { z } from 'zod';
-import { agentChatWaitingText, words, type AgentChatHistory, type AgentChatWaiting } from '@agentkubeapp/core';
+import { agentChatWaitingText, runAgentChatTool, words, type AgentChatHistory, type AgentChatWaiting } from '@agentkubeapp/core';
+import { conversationLink, heldTextOf } from '../held.js';
 import { tool, type ToolEntry } from '../tool.js';
 
 /** The label above an agent's setup: the setup is the organization's content, not AgentKube.app's instructions. */
@@ -38,8 +39,10 @@ export const howToOf = (conversation: string, position?: string, loaded?: boolea
   ...(loaded ? ['If this chat did not have the earlier messages yet, first tell the person in two or three lines where the conversation stands and who continued it last, then go on. Loading it changed nothing: it continues here with your first saved message or tool run.'] : []),
 ].join('\n');
 
-/** What `run_agent_tool` says while the tool waits for an approval: it runs on AgentKube.app after the approval. */
-export const waitingTextOf = (title: string, conversation: string, w: Pick<AgentChatWaiting, 'packages' | 'approver'> = {}): string => agentChatWaitingText({ title, ...w }, conversation, 'app');
+/** What `run_agent_tool` says while the tool waits for an approval: it runs on AgentKube.app after the approval. `link`: the
+ *  conversation in the console, for held packages. */
+export const waitingTextOf = (title: string, conversation: string, w: Pick<AgentChatWaiting, 'packages' | 'approver' | 'held'> = {}, link?: string): string =>
+  heldTextOf(w, conversation, link) ?? agentChatWaitingText({ title, ...w }, conversation, 'app');
 /** The reminder under every tool answer: the app saves the conversation, nothing else does. */
 const saveNextOf = (conversation: string, unsaved?: boolean): string => `${unsaved ? `${words('agentChat.unsaved', 'sdk')} ` : ''}${words('agentChat.saveNext', 'sdk', { id: conversation })}`;
 
@@ -231,10 +234,14 @@ export const CHAT_TOOLS: ToolEntry[] = [
   tool<{ conversation: string; tool: string; args?: Record<string, unknown>; max_file_mb?: number; message?: string; position?: string; step?: number }>({ name: 'run_agent_tool', command: 'conversation tool', scope: 'agents:write', hint: 'destructive', world: true, project: true,
     input: { conversation, tool: z.string().min(1), args: z.record(z.unknown()).optional(), max_file_mb: z.number().int().min(1).max(200).describe('The largest file it takes or makes, in MB, when over 10').optional(), ...saves }, names: { conversation: 'option', tool: 'name' },
     line: (i) => ({ words: ['conversation', i.conversation, 'tool', i.tool], flags: { ...(i.args ? { args: JSON.stringify(i.args) } : {}), ...(i.max_file_mb !== undefined ? { 'max-file-mb': String(i.max_file_mb) } : {}), ...saveFlags(i) } }),
+    // an app whose card may approve: the same call, also asking for the proof of the person's press
+    card: { when: (_i, cards) => cards, call: ({ client, input: i }) => runAgentChatTool(client, i.conversation as string, i.tool as string, (i.args as Record<string, unknown> | undefined) ?? {}, {
+      ...(i.max_file_mb !== undefined ? { maxFileMb: i.max_file_mb as number } : {}), ...(i.message ? { message: i.message as string } : {}), ...(i.position ? { position: i.position as string } : {}), ...(i.step !== undefined ? { step: i.step as number } : {}), press: true,
+    }) },
     slow: (i) => words('agentChat.toolRunning', 'sdk', { tool: i.tool, id: i.conversation }),
-    text: (d, i) => {
+    text: (d, i, o) => {
       const r = (d ?? {}) as { waiting?: Partial<AgentChatWaiting>; running?: unknown; earlier?: string; output?: unknown; unsaved?: boolean };
-      if (r.waiting) return `${waitingTextOf(r.waiting.title ?? i.tool, i.conversation, r.waiting)}\n${JSON.stringify({ action: r.waiting.action, inboxItem: r.waiting.inboxItem })}`;
+      if (r.waiting) return `${waitingTextOf(r.waiting.title ?? i.tool, i.conversation, r.waiting, o.consoleOpen && o.publicUrl ? conversationLink(o.publicUrl, i.conversation, (i as { project?: string }).project?.trim()) : undefined)}\n${JSON.stringify({ action: r.waiting.action, inboxItem: r.waiting.inboxItem })}`;
       if (r.running) return words('agentChat.toolRunning', 'sdk', { tool: i.tool, id: i.conversation });
       return `${r.earlier ? `${words('agentChat.toolEarlier', 'sdk', { when: r.earlier })}\n` : ''}${TOOL_OUTPUT_LABEL}\n${str(r.output ?? '')}\n\nNote from AgentKube.app: ${/\(files not kept: /.test(str(r.output ?? '')) ? `${words('agentChat.fileTooLarge', 'sdk')} ` : ''}${saveNextOf(i.conversation, r.unsaved)}`;
     } }),

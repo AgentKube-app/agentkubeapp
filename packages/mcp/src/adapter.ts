@@ -17,6 +17,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { CommandLine, NameKind, Scope, ToolEntry } from './tool.js';
 import { NOT_DONE, branded, confirmMessageOf, projectNameOf } from './branding.js';
 import type { Ask } from './confirm.js';
+import { inboxLink } from './held.js';
 
 /** This package's version: the door's client tag is `mcp/<version>`. */
 export const DOOR_VERSION: string = (createRequire(import.meta.url)('../package.json') as { version: string }).version;
@@ -48,7 +49,7 @@ export function callerSdk(calls: DoorCalls, token: string, project?: string): Ag
 
 /** A refusal the door answers at the HTTP level (401 sign in again, 403 a scope the connection lacks). */
 export interface Refusal { status: 401 | 403; scope?: Scope | string }
-export interface ToolRun { result: CallToolResult; refusal?: Refusal }
+export interface ToolRun { result: CallToolResult; refusal?: Refusal; /** The proof of a person's press (held.ts): for the card only, never in `result`. */ press?: string }
 
 /** The registry entry a tool runs (throws for a tool naming no command: the parity test keeps this from happening). */
 export function registryEntry(t: ToolEntry): CommandInfo {
@@ -115,7 +116,7 @@ export function approvalGate(t: ToolEntry, input: Record<string, unknown>, proje
 export const approvalHold = (t: ToolEntry, input: Record<string, unknown>, project?: string): string | undefined => approvalGate(t, input, project)?.refusal;
 
 /** The connection a call comes through, as the site's whoami says (door.ts). */
-export interface Connection { app?: string; id?: string; /** Whether the organization has the console; absent: it has. */ consoleOpen?: boolean }
+export interface Connection { app?: string; id?: string; /** Whether the organization has the console; absent: it has. */ consoleOpen?: boolean; /** The app's card may approve a held package (held.ts CARD_APPROVE_APPS). */ cards?: boolean }
 
 /** One command line run in-process as the caller, with --json (and --yes); its exit code and what it printed. */
 type LineRunner = (line: CommandLine, fileTexts: Record<string, { name: string; text: string }> | undefined, yes: boolean) => Promise<{ code: number; out: string; err: string }>;
@@ -263,14 +264,23 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
   const runLine = async (line: CommandLine, fileTexts: Record<string, { name: string; text: string }> | undefined, yes: boolean): Promise<number> => (await runner(line, fileTexts, yes)).code;
   try {
     let data: unknown;
-    if (t.core) {
-      data = await t.core({ client: sdk.client, sdk, input, publicUrl: calls.publicUrl });
+    const core = t.card?.when(input, connection.cards === true) ? t.card.call : t.core;
+    if (core) {
+      data = await core({ client: sdk.client, sdk, input, publicUrl: calls.publicUrl });
     } else {
       const code = await runLine(t.line(input), t.files?.(input), !!t.yes);
       if (code !== 0) return { result: refusedText((printed.err || printed.out).trim()) };
       try { data = JSON.parse(printed.out); } catch { return ok({ content: text(printed.out.trim()) }); }
     }
     let structured = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : { result: data };
+    // the proof of a person's press leaves the answer here, before any of it becomes text or structured content
+    const waiting = structured.waiting && typeof structured.waiting === 'object' ? (structured.waiting as Record<string, unknown>) : undefined;
+    let press: string | undefined;
+    if (waiting && 'press' in waiting) {
+      const { press: given, ...rest } = waiting;
+      if (typeof given === 'string' && given && connection.cards) press = given;
+      data = structured = { ...structured, waiting: rest };
+    }
     // further commands of the same call (`then`), in order; a refusal stops there (what ran before it stays done)
     const more = t.then?.(input) ?? [];
     if (more.length) {
@@ -287,7 +297,11 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
       const said: CallToolResult = { content: text(t.text(data, input, { consoleOpen: connection.consoleOpen !== false, ...(calls.publicUrl ? { publicUrl: calls.publicUrl } : {}) })), structuredContent: structured };
       // waiting for approval in the Inbox: nothing done yet, so no "Done" header (as a parked call)
       // (nor while the same run is still going)
-      return structured.waiting || structured.running ? { result: said } : ok(said);
+      if (!structured.waiting && !structured.running) return ok(said);
+      // held packages: some apps give their model only the structured content, so the words are there too
+      const w = structured.waiting as { held?: unknown[] } | undefined;
+      if (w?.held?.length) said.structuredContent = { ...structured, waiting: { ...w, message: (said.content[0] as { text: string }).text } };
+      return { result: said, ...(press ? { press } : {}) };
     }
     return ok({ content: text(shownJson(data, t.whole)), structuredContent: structured });
   } catch (e) {
@@ -308,6 +322,13 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
         return { result: refusedText(typeof body.error_description === 'string' && body.error_description.trim() ? body.error_description : aiAppScopeRefusal(scope, [], 'sdk', connection.consoleOpen !== false).text) };
       }
       return { result: refusedText(aiAppScopeRefusal(scope).text), refusal: { status: 403, scope } };
+    }
+    // a held package only a person approves: the server's words, and where the person does it
+    const alone = e instanceof ApiError && e.status === 403 ? (e.body as { needsPerson?: unknown; link?: unknown } | undefined) : undefined;
+    if (alone?.needsPerson === true) {
+      const link = connection.consoleOpen === false ? undefined : typeof alone.link === 'string' && alone.link ? alone.link : calls.publicUrl && typeof input.id === 'string' ? inboxLink(calls.publicUrl, input.id) : undefined;
+      const said = (e as Error).message;
+      return { result: refusedText([said, ...(link && !said.includes(link) ? [words('heldApproval.app.open', 'sdk', { link })] : [])].join('\n')) };
     }
     if (e instanceof ApiError) {
       const diags = (e.body as { diagnostics?: Array<{ line?: number; message?: string }> } | undefined)?.diagnostics;

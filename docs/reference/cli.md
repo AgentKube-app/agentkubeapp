@@ -845,7 +845,7 @@ aka agent support edit --new "start over: answer refund questions only"
 aka agent <name> chat [--file agents/<agent>.md]
 ```
 
-A conversation: streamed, y/n approvals, Ctrl-C stops the turn.
+A conversation: streamed, y/n approvals (an Owner is also asked about packages held for a security advisory), Ctrl-C stops the turn.
 
 ```bash
 aka agent support chat

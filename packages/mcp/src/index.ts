@@ -5,6 +5,7 @@ export { DESCRIPTION_MAX, MCP_DOCS_URL, guidanceOf, isGated } from './describe.j
 export { NOT_DONE, PRODUCT, branded, confirmMessageOf, headerOf, nameTitleOf, projectNameOf } from './branding.js';
 export { confirmer, type Ask } from './confirm.js';
 export { CARD_HTML, CARD_META_KEY, CARD_MIME, CARD_PROTOCOL, CARD_DOMAIN, CARD_URI, cardDataOf, cardResourceMeta, cardTitleOf, summaryOf, withCard, type CardData } from './card.js';
+export { CARD_APPROVE_APPS, conversationLink, heldCardOf, heldTextOf, inboxLink, type HeldCard } from './held.js';
 export { DOOR_CLIENT, DOOR_HEADER, DOOR_VERSION, agentNameProblems, approvalGate, approvalHold, callerSdk, pickUpApprovals, type Connection, type Gated, descriptionOf, nameProblems, namesProblems, registryEntry, runTool, titleOf, type DoorCalls, type Refusal, type ToolRun } from './adapter.js';
 export { SCOPES, annotationsOf, tool, type CommandLine, type CoreCall, type Guide, type Hint, type NameKind, type Scope, type ToolEntry } from './tool.js';
 export { TOOLS } from './tools/index.js';

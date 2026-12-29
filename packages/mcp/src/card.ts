@@ -8,6 +8,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { MCP_DOCS_URL, descriptionOf } from './describe.js';
 import { LOGO_MARK_SVG } from './logo.js';
 import { titleOf } from './adapter.js';
+import type { HeldCard } from './held.js';
 import type { ToolEntry } from './tool.js';
 
 /** The card's address, the same for every tool. */
@@ -37,6 +38,8 @@ export interface CardData {
   error: boolean;
   /** The AI app the Audit log names in From (the connection's app), when the site said. */
   from?: string;
+  /** Packages wait for this person's approval: the card asks, with buttons, instead of the lines above (held.ts). */
+  hold?: HeldCard;
 }
 
 /** save_agent_file → "Save agent file". */
@@ -103,10 +106,11 @@ export const cardResourceMeta = () => ({
 const SCRIPT = `
 (function () {
   var KEY = ${JSON.stringify(CARD_META_KEY)};
-  var next = 0, waiting = {}, hostName = '', last = null;
+  var next = 0, waiting = {}, hostName = '', last = null, watched = false;
   var $ = function (id) { return document.getElementById(id); };
   function send(m) { window.parent.postMessage(Object.assign({ jsonrpc: '2.0' }, m), '*'); }
   function ask(method, params) { var id = ++next; send({ id: id, method: method, params: params }); return new Promise(function (ok) { waiting[id] = ok; }); }
+  function put(id, text) { $(id).textContent = text || ''; }
   function tell(method, params) { send({ method: method, params: params || {} }); }
   function size() { var r = document.documentElement.getBoundingClientRect(); tell('ui/notifications/size-changed', { width: Math.ceil(r.width), height: Math.ceil(r.height) }); }
   function context(c) {
@@ -115,10 +119,51 @@ const SCRIPT = `
     var v = c.styles && c.styles.variables;
     if (v) for (var k in v) if (v[k] && k.indexOf('--') === 0) document.documentElement.style.setProperty(k, v[k]);
   }
+  // a decision was made (or refused): its badge, title and words, no buttons
+  function decided(kind, badge, title, text) {
+    put('hold-badge', badge); $('hold-badge').className = 'badge ' + kind;
+    put('hold-title', title); put('hold-why', text);
+    $('hold-packages').hidden = true; $('hold-buttons').hidden = true; $('hold-note').hidden = true;
+    $('hold-title').focus();
+    size();
+  }
+  function decide(h, approve) {
+    $('approve').disabled = $('changes').disabled = true;
+    $('hold-note').hidden = true;
+    ask('tools/call', approve ? { name: 'approve_inbox_item', arguments: { id: h.id, press: h.press } } : { name: 'request_changes', arguments: { id: h.id } }).then(function (r) {
+      var w = h.words;
+      // the app did not pass it on: nothing was decided, so the buttons come back
+      if (!r || !r.content) { $('approve').disabled = $('changes').disabled = false; put('hold-note', w.notSent); $('hold-note').hidden = false; $(approve ? 'approve' : 'changes').focus(); size(); return; }
+      if (r.isError) decided('error', w.refusedBadge, w.refusedTitle, r.content.map(function (c) { return c.text || ''; }).join('\\n'));
+      else if (approve) decided('read', w.approvedBadge, w.approvedTitle, w.approvedNext);
+      else decided('change', w.changesBadge, w.changesTitle, w.changesNext);
+    });
+  }
+  function hold(h) {
+    put('hold-badge', h.words.badge); $('hold-badge').className = 'badge change'; $('hold-badge').hidden = false;
+    put('hold-title', h.title); put('hold-why', h.why);
+    var list = $('hold-packages');
+    list.textContent = ''; list.hidden = !h.packages.length; list.setAttribute('aria-label', h.words.packages);
+    h.packages.forEach(function (p) {
+      var li = document.createElement('li'), name = document.createElement('code'), note = document.createElement('span');
+      name.textContent = p.name; note.textContent = p.note;
+      li.appendChild(name); li.appendChild(note); list.appendChild(li);
+    });
+    put('approve', h.words.approve); put('changes', h.words.changes);
+    $('approve').disabled = $('changes').disabled = false;
+    $('hold-buttons').hidden = false; $('hold-note').hidden = true; $('hold').hidden = false;
+    $('approve').onclick = function () { decide(h, true); };
+    $('changes').onclick = function () { decide(h, false); };
+    document.body.className = 'ready hold';
+    size();
+    // the lines wrap again at another width: the host is told the new height
+    if (window.ResizeObserver && !watched) watched = new ResizeObserver(size).observe(document.body), true;
+  }
   function draw(result) {
     var d = result && result._meta && result._meta[KEY];
     if (!d) return;
     last = d;
+    if (d.hold) { hold(d.hold); return; }
     $('title').textContent = d.title || '';
     $('does').textContent = d.does || '';
     var b = $('badge');
@@ -178,6 +223,19 @@ border:1px solid var(--color-border-primary,var(--ak-line));border-radius:var(--
 .summary{margin-top:6px;padding-top:6px;border-top:1px solid var(--color-border-primary,var(--ak-line))}
 .summary.error{color:var(--ak-red)}
 .audit{font-size:12px}
+[hidden]{display:none!important}
+body.hold .card{max-height:none}body.hold .after{display:none}
+#hold-badge{margin-left:auto}.badge.error{border:1px solid currentColor;color:var(--ak-red)}
+#hold-title{margin-top:8px;font-weight:600;font-size:14px;outline:none;overflow-wrap:anywhere}
+#hold-why,#hold-note{white-space:pre-line;overflow-wrap:anywhere;color:var(--color-text-secondary,var(--ak-muted))}#hold-note{margin-top:8px;color:var(--ak-red)}
+#hold-packages{list-style:none;margin-top:10px;padding:0;max-height:260px;overflow-y:auto}
+#hold-packages li{display:flex;flex-wrap:wrap;gap:2px 10px;padding:7px 0;border-top:1px solid var(--color-border-primary,var(--ak-line))}
+#hold-packages code{font:13px var(--font-mono,ui-monospace,Menlo,monospace);overflow-wrap:anywhere}#hold-packages span{color:var(--color-text-secondary,var(--ak-muted))}
+#hold-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#hold-buttons button{min-height:32px;padding:0 13px;border-radius:8px;border:1px solid var(--color-border-primary,var(--ak-line));background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer}
+#hold-buttons #approve{background:var(--ak-accent);border-color:var(--ak-accent);color:var(--ak-eye)}
+#hold-buttons button:disabled{opacity:.55;cursor:default}
+#hold-buttons button:focus-visible,#hold-packages:focus-visible{outline:2px solid var(--ak-accent);outline-offset:2px}
 body:not(.ready) .after{visibility:hidden}
 `;
 
@@ -186,12 +244,14 @@ export const CARD_HTML = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentKube.app</title>
 <style>${STYLE}</style></head>
 <body><div class="card">
-<div class="row">${LOGO_MARK_SVG}<span class="brand">AgentKube.app</span></div>
+<div class="row">${LOGO_MARK_SVG}<span class="brand">AgentKube.app</span><span class="badge" id="hold-badge" hidden></span></div>
 <div class="row after"><span class="title" id="title"></span><span class="badge" id="badge"></span></div>
 <div class="does after" id="does"></div>
 <div class="meta after">Same as <code id="aka"></code><a id="docs" href="#">Docs</a></div>
 <div class="summary after" id="summary"></div>
 <div class="audit after" id="audit"></div>
+<div id="hold" hidden><div id="hold-title" tabindex="-1"></div><div id="hold-why"></div><ul id="hold-packages" tabindex="0"></ul>
+<div id="hold-note" role="alert" hidden></div><div id="hold-buttons"><button type="button" id="approve"></button><button type="button" id="changes"></button></div></div>
 </div>
 <script>${SCRIPT}</script>
 </body></html>

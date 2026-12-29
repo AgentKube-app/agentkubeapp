@@ -270,7 +270,45 @@ const AGENTS_CHAT_FILES = {
   'agentChat.toolLost': { text: 'The result of this run did not arrive. The tool may have finished: check this conversation\'s files before running it again.' },
   'agentChat.noHits': { text: 'Nothing found in this agent\'s knowledge.' },
   'agentChat.waitingInApp': { text: 'Waiting for approval in the Inbox on AgentKube.app: {title}. After it is approved, AgentKube.app runs the tool itself; its result shows when you call reload_agent_chat with conversation "{id}" or continue this conversation.' },
+  // a tool waits for packages held for a security advisory: what an AI app says, and its card (packages/mcp card.ts)
+  'heldApproval.app.hasOne': { text: '{packages} has a {severity} security advisory' },
+  'heldApproval.app.has': { text: '{packages} has {severity} security advisories' },
+  'heldApproval.app.have': { text: '{packages} have {severity} security advisories' },
+  'heldApproval.app.approveYou': { text: 'You need to approve this before it works: {what}.' },
+  'heldApproval.app.approveOther': { text: '{who} needs to approve this before it works: {what}.' },
+  'heldApproval.app.inInbox': { text: 'It waits in the Inbox on AgentKube.app.' },
+  'heldApproval.app.open': { text: 'Open it to decide: {link}' },
+  'heldApproval.app.linkOpens': { text: 'The link opens this conversation with the approval card. The AI app cannot approve it for you.' },
+  'heldApproval.app.notByApp': { text: 'Only a person can approve this: do not call approve_inbox_item for it. Wait for the person.' },
+  'heldApproval.app.pressInput': { text: 'Set by the AgentKube.app card when a person presses Approve. Leave it out.' },
+  'heldApproval.app.card.badge': { text: 'Waiting for you' },
+  'heldApproval.app.card.askOne': { text: 'Install 1 package for {tool}?' },
+  'heldApproval.app.card.ask': { text: 'Install {n} packages for {tool}?' },
+  'heldApproval.app.card.whyOne': { text: 'It has {severity} security advisories. Approving installs this exact version on your gateway.' },
+  'heldApproval.app.card.why': { text: 'They have {severity} security advisories. Approving installs these exact versions on your gateway.' },
+  'heldApproval.app.card.advisory': { text: '1 advisory' },
+  'heldApproval.app.card.advisories': { text: '{n} advisories' },
+  'heldApproval.app.card.packages': { text: 'Packages' },
+  'heldApproval.app.card.approve': { text: 'Approve' },
+  'heldApproval.app.card.changes': { text: 'Request changes' },
+  'heldApproval.app.card.approvedBadge': { text: 'Approved' },
+  'heldApproval.app.card.approvedOne': { text: '1 package approved by you' },
+  'heldApproval.app.card.approved': { text: '{n} packages approved by you' },
+  'heldApproval.app.card.approvedAny': { text: 'Approved by you' },
+  'heldApproval.app.card.approvedNextOne': { text: 'AgentKube.app installs it and runs {tool}. The result comes with your next message.' },
+  'heldApproval.app.card.approvedNext': { text: 'AgentKube.app installs them and runs {tool}. The result comes with your next message.' },
+  'heldApproval.app.card.changesBadge': { text: 'Changes requested' },
+  'heldApproval.app.card.changesTitle': { text: 'You asked for changes' },
+  'heldApproval.app.card.changesNext': { text: 'Nothing was installed, and {tool} did not run.' },
+  'heldApproval.app.card.refusedBadge': { text: 'Not done' },
+  'heldApproval.app.card.refusedTitle': { text: 'Your decision was not saved' },
+  'heldApproval.app.card.notSent': { text: 'This app did not send your decision. Try again, or decide in your Inbox on AgentKube.app.' },
   'agentChat.pending': { text: 'Tool results since your last saved turn (run on AgentKube.app after an approval)' },
+  // packages held for a security advisory: the tool's answer while the Owner is asked, its refusal where nobody can be asked,
+  // and what an AI app is told when it tries to approve them itself
+  'heldApproval.server.waiting': { text: 'Not run yet: {title} waits for approval in the Inbox. Nothing was installed.' },
+  'heldApproval.server.refused': { text: 'This tool did not run: its packages have a security advisory and need an approval ({packages}). Run it in a conversation with its agent to ask for the approval, or use versions without the advisory.' },
+  'heldApproval.server.needsPerson': { text: 'A person has to approve this on AgentKube.app. An AI app cannot approve it.' },
   // Run in the chat, a team: a manager's workers and reviewers played in linked chats (parent), each on the app's plan
   'agentChat.linkedStarted': { text: 'Conversation {id} started, linked to {parent}: your own model plays {agent}; nothing is charged here.' },
   'agentChat.team': { text: 'Team (agents this agent works with: play each one in a linked chat)' },
@@ -1217,7 +1255,7 @@ const S4A_WEBHOOKS = {
 // ==== end: s4a-webhooks ====
 
 /** Every message, by key. */
-export const WORDS = { ...MODELS_GATEWAY, ...AGENTS_CHAT_FILES, ...INBOX_POLICY_TESTS_KNOWLEDGE, ...ACCOUNT_KEYS_TEAMS_GALLERY, ...s3aWords(), ...s3bWords(), ...s3cWords(), ...S4A_WEBHOOKS, ...s4bWords(), ...s4cWords(), ...skillsImportWords(), ...cliMenuWords(), ...topPriorityWords(), ...mcpOauthWords(), ...accessCheckWords(), ...a2aWords() };
+export const WORDS = { ...MODELS_GATEWAY, ...AGENTS_CHAT_FILES, ...INBOX_POLICY_TESTS_KNOWLEDGE, ...ACCOUNT_KEYS_TEAMS_GALLERY, ...s3aWords(), ...s3bWords(), ...s3cWords(), ...S4A_WEBHOOKS, ...s4bWords(), ...s4cWords(), ...skillsImportWords(), ...cliMenuWords(), ...topPriorityWords(), ...mcpOauthWords(), ...accessCheckWords(), ...a2aWords(), ...heldApprovalChatWords() };
 /** The four sections, for checks (a key is in one section only). */
 export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, WordEntry>>>> = {
   'models-gateway': MODELS_GATEWAY,
@@ -1241,6 +1279,8 @@ export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, Word
   'access-check': accessCheckWords(),
   // A2A (Agent2Agent): the endpoint's refusals, the card, the outbound tool and `aka agent <name> a2a`, before s4c too
   a2a: a2aWords(),
+  // a held package's approval, asked in the chat, before s4c too
+  'held-approval-chat': heldApprovalChatWords(),
   's4c': s4cWords(),
 };
 /** A message's key. */
@@ -2320,3 +2360,24 @@ function a2aWords() {
   } satisfies Record<string, WordEntry>;
 }
 // ==== end: a2a ====
+
+// ==== section: held-approval-chat ====
+// A tool run's own approval request (packages held for a security advisory), asked in the chat of whoever may decide it: the
+// console's card, `aka agent <name> chat` and an app using the SDK (held-approval-chat.ts). A function (hoisted), as above.
+function heldApprovalChatWords() {
+  return {
+    'heldApproval.chat.packages': { text: 'These packages have {severity} security advisories. Approving installs these exact versions on your gateway.', cli: 'These packages have {severity} security advisories:' },
+    'heldApproval.chat.package': { text: 'This package has {severity} security advisories. Approving installs this exact version on your gateway.', cli: 'This package has {severity} security advisories:' },
+    'heldApproval.chat.needs': { text: '{who} needs to approve this before it works.', cli: '{who} needs to approve this before it works. It waits in the Inbox.' },
+    'heldApproval.chat.approvedByYou': { text: 'Approved by you. Installing {packages}, then the tool runs again.', cli: 'Approved. Installing, then the tool runs again.', ownVars: true },
+    'heldApproval.chat.approved': { text: 'Approved. Installing {packages}, then the tool runs again.' },
+    // an approval without a list of packages (an older gateway)
+    'heldApproval.chat.approvedByYouPlain': { text: 'Approved by you. The tool runs again.', cli: 'Approved. The tool runs again.' },
+    'heldApproval.chat.approvedPlain': { text: 'Approved. The tool runs again.' },
+    'heldApproval.chat.changes': { text: 'changes requested' },
+    // the CLI's answers: n leaves it waiting; someone else decided it while the question was open
+    'heldApproval.chat.left': { text: 'Not approved. It still waits in the Inbox (aka inbox approve {id}).' },
+    'heldApproval.chat.decidedElsewhere': { text: 'Decided in the Inbox; the conversation goes on.' },
+  } satisfies Record<string, WordEntry>;
+}
+// ==== end: held-approval-chat ====

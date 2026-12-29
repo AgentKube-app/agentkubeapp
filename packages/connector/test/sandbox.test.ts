@@ -187,6 +187,106 @@ describe('the runner: tools.prepare, sandbox.config, packages on tools.run', () 
   });
 });
 
+describe('tools.prepare: a listed package (or what it pulls in) held for an advisory asks the Owner', () => {
+  const adv = (id: string, severity = 'HIGH') => ({ id, summary: `about ${id}`, database_specific: { severity } });
+  const VULNS = { 'GHSA-one': adv('GHSA-one'), 'GHSA-two': adv('GHSA-two', 'CRITICAL'), 'GHSA-new': adv('GHSA-new') };
+  type Asked = { ready: boolean; needsApproval?: { title: string; gate: string; token: string; facts: Record<string, string>; packages?: unknown } };
+  /** A gateway whose npm downloads `tree` through the package checkpoint, stopping at the first package it does not get, as
+   *  npm does; `found` may change between calls. */
+  function gateway(tree: string[], found: Record<string, string[]>) {
+    const r = new Runner({ dataDir: dir, env: {}, fetchImpl: ((u: string, i?: RequestInit) => osv(found, VULNS)(u, i)) as typeof fetch });
+    const calls: string[][] = [];
+    const exec: InstallExec = async (argv, o) => {
+      calls.push(argv);
+      if (argv.includes('--target')) {
+        const d = argv[argv.indexOf('--target') + 1];
+        for (const s of argv.slice(argv.indexOf(d) + 1)) {
+          const [name, version] = s.split('=='); const key = name.toLowerCase().replace(/[-_.]+/g, '-');
+          const no = await fetched(`${key}==${version}`, 'pypi', key, o.front!); if (no) return no;
+          await fs.mkdir(path.join(d, `${name}-${version}.dist-info`), { recursive: true });
+        }
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      const d = argv[argv.indexOf('--prefix') + 1];
+      if (!argv.includes('--package-lock-only')) for (const s of tree) { const no = await fetched(s, 'npm', s.slice(0, s.lastIndexOf('@')), o.front!); if (no) return no; await fs.mkdir(path.join(d, 'node_modules', s.slice(0, s.lastIndexOf('@'))), { recursive: true }); }
+      await fs.writeFile(path.join(d, 'package-lock.json'), JSON.stringify({ packages: { '': {}, ...Object.fromEntries(tree.map((s) => { const i = s.lastIndexOf('@'); return [`node_modules/${s.slice(0, i)}`, { version: s.slice(i + 1) }]; })) } }));
+      return { code: 0, stdout: '', stderr: '' };
+    };
+    const fetched = async (spec: string, ecosystem: 'npm' | 'pypi', name: string, front: NonNullable<Parameters<InstallExec>[1]['front']>) => {
+      const dec = await r.gate.decide({ spec, ecosystem, name }, front);
+      if (dec.ok) return null;
+      front.held.push(...(dec.held ?? [])); front.refused.push(dec.reason);
+      return { code: 1, stdout: '', stderr: 'npm error code E403\nnpm error 403 403 Forbidden' };
+    };
+    (r.packages as unknown as { o: { exec: InstallExec } }).o.exec = exec;
+    const prepare = (a: object, more: object = {}) => r.handle('tools.prepare', { ...a, why: { tool: 'pull-prices', agent: 'price-watcher' }, ...more }) as Promise<Asked>;
+    return { r, calls, prepare };
+  }
+  const left = async () => (await fs.readdir(path.join(dir, 'tools')).catch(() => [])).filter((x) => !x.startsWith('_'));
+
+  it('asks for everything the tree holds at once and leaves nothing behind; the approval installs exactly those pairs, naming who approved', async () => {
+    const found = { 'follow-redirects@1.15.1': ['GHSA-one'], 'form-data@4.0.0': ['GHSA-two'] };
+    const g = gateway(['axios@1.0.0', 'follow-redirects@1.15.1', 'form-data@4.0.0'], found);
+    const a = set(['axios@1.0.0']);
+    const asked = await g.prepare(a);
+    expect(asked).toMatchObject({ ready: false, needsApproval: { title: 'install follow-redirects 1.15.1, form-data 4.0.0 despite 2 security advisories', gate: 'gateway.packageApproveRefused' } });
+    expect(asked.needsApproval!.packages).toEqual([{ name: 'follow-redirects', version: '1.15.1', advisories: [{ id: 'GHSA-one', severity: 'high' }] }, { name: 'form-data', version: '4.0.0', advisories: [{ id: 'GHSA-two', severity: 'critical' }] }]);
+    expect(await left()).toEqual([]);
+    expect(await g.r.gate.approvedPairs()).toEqual(new Set());
+    // a forged token does nothing: still held, nothing recorded, nothing installed
+    expect((await g.prepare(a, { approved: { token: 'f'.repeat(64), by: 'mallory@example.test' } })).needsApproval!.token).toBe(asked.needsApproval!.token);
+    expect(await g.r.gate.approvedPairs()).toEqual(new Set());
+    expect(await left()).toEqual([]);
+    expect(await g.prepare(a, { approved: { token: asked.needsApproval!.token, by: 'owner@example.test' } })).toEqual({ ready: true, hash: a.hash, installed: ['axios@1.0.0'] });
+    expect(await g.r.gate.approvedPairs()).toEqual(new Set(['follow-redirects@1.15.1|GHSA-one', 'form-data@4.0.0|GHSA-two']));
+    expect(await left()).toEqual([a.hash]);
+    const l = await g.r.installed.list();
+    expect(l.rows.filter((x) => x.state === 'pending')).toEqual([]);
+    expect(l.rows.find((x) => x.id === a.hash)).toMatchObject({ kind: 'tool', how: 'approved by owner@example.test (advisories GHSA-one, GHSA-two)', why: [{ tool: 'pull-prices', agent: 'price-watcher' }] });
+    expect(l.audit.map((x) => [x.action, x.by ?? ''])).toEqual([['pending', ''], ['approve', 'owner@example.test'], ['install', 'owner@example.test']]);
+  });
+
+  it('a package the tool lists itself is held before any download, with what the rest of the tree holds', async () => {
+    const g = gateway(['axios@1.0.0', 'follow-redirects@1.15.1'], { 'axios@1.0.0': ['GHSA-two'], 'follow-redirects@1.15.1': ['GHSA-one'] });
+    const asked = await g.prepare(set(['axios@1.0.0']));
+    expect(asked.needsApproval!.title).toBe('install axios 1.0.0, follow-redirects 1.15.1 despite 2 security advisories');
+    expect(g.calls.map((c) => c.includes('--package-lock-only'))).toEqual([true]);
+    expect(await left()).toEqual([]);
+  });
+
+  it('a new advisory at approve time is not let through: nothing is installed, and the Owner is asked about it', async () => {
+    const found: Record<string, string[]> = { 'axios@1.0.0': ['GHSA-one'] };
+    const g = gateway(['axios@1.0.0'], found);
+    const a = set(['axios@1.0.0']);
+    const first = (await g.prepare(a)).needsApproval!;
+    found['axios@1.0.0'] = ['GHSA-one', 'GHSA-new'];
+    const again = await g.prepare(a, { approved: { token: first.token, by: 'owner@example.test' } });
+    expect(again.needsApproval).toMatchObject({ facts: { 'axios 1.0.0': expect.stringMatching(/^GHSA-new/) }, packages: [{ name: 'axios', version: '1.0.0', advisories: [{ id: 'GHSA-new', severity: 'high' }] }] });
+    expect(again.needsApproval!.token).not.toBe(first.token);
+    expect(await left()).toEqual([]);
+  });
+
+  it('malware and the organization\'s blocks refuse, also deeper in the tree and next to a held package, and nothing waits', async () => {
+    const mal = gateway(['axios@1.0.0', 'evil@6.6.6'], { 'axios@1.0.0': ['GHSA-one'], 'evil@6.6.6': ['MAL-2026-1'] });
+    await expect(mal.prepare(set(['axios@1.0.0']))).rejects.toThrow(/refused: .*evil@6\.6\.6 \(MAL-2026-1\)/);
+    // a download the checkpoint refuses says why, not the installer's bare 403
+    const deep = gateway(['ms@2.1.3', 'evil@6.6.6'], { 'evil@6.6.6': ['MAL-2026-1'] });
+    await expect(deep.prepare(set(['ms@2.1.3']))).rejects.toThrow('refused: evil@6.6.6 is known malware');
+    const blocked = gateway(['ms@2.1.3', 'axios@1.0.0', 'left-pad@1.3.0'], { 'axios@1.0.0': ['GHSA-one'] });
+    await expect(blocked.prepare(set(['ms@2.1.3']), { blocked: [{ ecosystem: 'npm', name: 'left-pad' }] })).rejects.toThrow('refused: left-pad@1.3.0 is blocked by your organization (packages.yaml)');
+    expect((await blocked.r.installed.list()).rows).toEqual([]);
+    expect(await left()).toEqual([]);
+  });
+
+  it('pip: one approval covers a package however the tool spells it', async () => {
+    const g = gateway([], { 'pyyaml==5.3.0': ['GHSA-one'] });
+    const a = set([], ['PyYAML==5.3.0']);
+    const asked = (await g.prepare(a)).needsApproval!;
+    expect(asked.title).toBe('install PyYAML 5.3.0 despite 1 security advisory');
+    expect(await g.prepare(a, { approved: { token: asked.token, by: 'owner@example.test' } })).toMatchObject({ ready: true });
+  });
+});
+
 describe('the memory budget', () => {
   const box = (id: string, rssMb: number, idleMs: number, running = 0, extras: Array<{ id: string; rssMb: number; idleMs: number }> = []) => ({ id, rssMb, idleMs, running, extras });
 

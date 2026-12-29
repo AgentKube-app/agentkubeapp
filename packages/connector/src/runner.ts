@@ -10,17 +10,17 @@ import { runTool, shellQuote, STOPPED, type RunContext } from '@agentkubeapp/too
 import { keepErrorEnd } from '@agentkubeapp/tools/error-text';
 import { MemoryDemo } from '@agentkubeapp/tools/demo/data';
 import { isConnectorOperation, isShippableToolPath, LIMITS, projectToolPath, WIRE_VERSION, type ConnectorOperation, type HelloResult, type PollRequest, type SandboxConfig, type ToolsResponse } from './wire.js';
-import { isPackageHash, libraryEnv, PackageStore, writable } from './packages.js';
+import { AdvisoryRefusal, isPackageHash, libraryEnv, PackageStore, writable, type Advisory } from './packages.js';
 import { InstalledLedger, whatOf } from './installed.js';
 import { DepsInstaller, blockedTest, type DepsReady } from './deps.js';
-import type { DepsArgs, InstalledWhy, NeedsApproval } from './wire.js';
+import type { DepsArgs, InstalledWhy, NeedsApproval, PrepareHeld } from './wire.js';
 import { RegistryGate, newFrontRun, type FrontRun } from './registry-gate.js';
 import { allowList, type Allow } from './proxy.js';
 import type { SandboxManager } from './sandbox.js';
 import { checkSandboxConfig, loadSandboxConfig, saveSandboxConfig } from './sandbox-config.js';
 import type { ScheduleClock } from './schedules.js';
 import { readDotEnv } from './store.js';
-import { withOldSettingNames } from '@agentkubeapp/spec';
+import { heldHowText, withOldSettingNames } from '@agentkubeapp/spec';
 import { readPage, type WebDeps } from './web.js';
 import { checkSession, SessionStore, type FileRef } from './files.js';
 import { Previews, sitesInOut } from './previews.js';
@@ -156,7 +156,7 @@ export class Runner {
     this.gate = new RegistryGate({ dataDir: o.dataDir, env: o.env, fetchImpl: o.fetchImpl, log: (m) => this.log(m) });
     o.sandbox?.useGate(this.gate);
     this.packages = new PackageStore({
-      root: path.join(o.dataDir, 'tools'), env: o.env, fetchImpl: o.fetchImpl, log: (m) => this.log(m), ...(o.sandbox ? { exec: o.sandbox.installExec(), front: true } : {}),
+      root: path.join(o.dataDir, 'tools'), env: o.env, fetchImpl: o.fetchImpl, log: (m) => this.log(m), approvedPairs: () => this.gate.approvedPairs(), ...(o.sandbox ? { exec: o.sandbox.installExec(), front: true } : {}),
       onSweep: (hash) => { void this.installed.forget(hash).then(() => this.installed.audit({ action: 'sweep', id: hash, what: 'unused for 30 days' })).catch(() => undefined); },
     });
     this.installed = new InstalledLedger({ dataDir: o.dataDir, store: this.packages, log: (m) => this.log(m), env: o.env, fetchImpl: o.fetchImpl });
@@ -464,16 +464,28 @@ export class Runner {
     const had = isPackageHash(hash) && await this.packages.has(hash);
     const w = args.why && typeof args.why === 'object' ? args.why as Record<string, unknown> : {};
     const why = whyOf(w.tool, w.agent, w.project);
-    const how = typeof args.approvedBy === 'string' && args.approvedBy ? `approved by ${args.approvedBy.slice(0, 200)}` : 'automatically';
+    let by = typeof args.approvedBy === 'string' && args.approvedBy ? args.approvedBy.slice(0, 200) : undefined;
+    // the call again after the Inbox's Approve: the held pairs its token names pass from now on (none for an unknown token)
+    const ok = (args.approved && typeof args.approved === 'object' ? args.approved : {}) as { token?: unknown; by?: unknown };
+    if (typeof ok.token === 'string' && typeof ok.by === 'string' && ok.by) await this.deps.approvePairs(ok.token, ok.by.slice(0, 200));
     try {
-      const r = await this.packages.prepare(args);
+      const r = await this.packages.prepare(args, blockedTest({ blocked: args.blocked as DepsArgs['blocked'] }));
       if (!had) {
-        await this.installed.installed(r.hash, why, how);
         const meta = await this.packages.meta(r.hash);
-        await this.installed.audit({ action: 'install', id: r.hash, what: `tool ${why.tool ?? '?'}: ${meta ? whatOf(meta) : r.installed.join(', ')}`, ...(how !== 'automatically' ? { by: how.slice('approved by '.length) } : {}) });
+        // what it was installed despite, and who approved that (the checkpoint's record, never this call's word)
+        const despite: Advisory[] = [];
+        for (const a of meta?.advisories ?? []) { const who = await this.gate.approverOf(a.package, a.id); if (who) { by = who; despite.push(a); } }
+        await this.installed.installed(r.hash, why, by && despite.length ? heldHowText(by, despite) : by ? `approved by ${by}` : 'automatically');
+        await this.installed.audit({ action: 'install', id: r.hash, what: `tool ${why.tool ?? '?'}: ${meta ? whatOf(meta) : r.installed.join(', ')}`, ...(by ? { by } : {}) });
       } else await this.installed.used(r.hash, why);
       return r;
     } catch (e) {
+      // held for a high or critical advisory (never malware or a block): nothing was installed; the Owner is asked for
+      // exactly these pairs, as for a run's own downloads
+      if (e instanceof AdvisoryRefusal && !e.malware) {
+        const needsApproval = await this.deps.holdPairs(e.refused, why);
+        if (needsApproval) return { ready: false, needsApproval } satisfies PrepareHeld;
+      }
       if (/^refused:/.test((e as Error).message)) await this.installed.audit({ action: 'refuse', id: hash || undefined, what: `tool ${why.tool ?? '?'}: ${(e as Error).message.slice(0, 400)}` });
       throw e;
     }

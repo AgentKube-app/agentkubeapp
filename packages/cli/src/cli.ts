@@ -6,7 +6,7 @@ import { nextLine, table, titleLine, type TableColumn } from './ui/layout.js';
 import { readFileSync, statSync } from 'node:fs';
 import nodePath from 'node:path';
 import {
-  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, callbackListenOf, builderSessionKey, channelVendor, clearToken, configDir, healthView, inboxList, servicesReport, SERVICE_STATE_LABEL, servicesNeedingAttention, inboxApprovalWaitText, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig, words,
+  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, callbackListenOf, builderSessionKey, channelVendor, clearToken, configDir, healthView, inboxList, servicesReport, SERVICE_STATE_LABEL, servicesNeedingAttention, heldAdvisoriesText, heldApprovedText, heldNeedsText, heldPackagesText, inboxApprovalWaitText, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig, words,
   type BuilderBlock, type BuilderSessionInfo, type PendingApproval, type StreamEvent,
   // building in your chat (`--in-chat`, `--session`)
   AI_APP_CALLER, type NextItem,
@@ -556,7 +556,62 @@ export function describeApproval(ui: Ui, agent: string, a: PendingApproval): str
   ];
   return `\n${lines.join('\n')}\n`;
 }
+/** A tool run's own request, for whoever may approve it: the packages the gateway held with their advisories (an older gateway:
+ *  the request's title and facts). */
+export function describeRequest(ui: Ui, a: PendingApproval): string {
+  const r = a.request;
+  const packages = r?.packages ?? [];
+  const rows = packages.length ? packages.map((p) => [`${p.name} ${p.version}`, heldAdvisoriesText(p)]) : Object.entries(r?.facts ?? {});
+  const wide = Math.max(0, ...rows.map(([n]) => n.length)) + 3;
+  const lines = [
+    ...a.items.map((i) => `${ui.grey(`  ${SYM.tool} ${i.skill}`)} ${ui.amber('waiting for you')}`),
+    ui.needs(packages.length ? heldPackagesText(packages, 'cli') : `Approval needed: ${r?.title ?? ''}`),
+    ...rows.map(([n, why]) => `    ${n.padEnd(wide)}${ui.grey(why)}`),
+  ];
+  return `\n${lines.join('\n')}\n`;
+}
+/** The line of a request that waits in the Inbox: who has to approve it when that is someone else, else the shared line. */
+export const requestWaitText = (r: { title?: string; approver?: { you: boolean; who: string } }): string => (r.approver && !r.approver.you ? heldNeedsText(r.approver.who, 'cli') : inboxApprovalWaitText(r.title || undefined));
+/** A request is asked only of a person at a terminal, never with --yes. */
+export const mayAskRequests = (io: Io): boolean => io.interactive !== false && io.tty !== false;
 export const approvalPrompt = (ui: Ui) => `${ui.needs('Approve? (y/n)')} `;
+/** Asks about a tool run's own request and says what became of it. It may be decided in the Inbox while the question is open:
+ *  the turn then goes on, and the line typed next is the next prompt's (`io`), so nothing typed is lost. */
+export function requestAsker(ui: Ui, on: Io) {
+  let open: Promise<string | null> | undefined;
+  let said: 'asking' | 'yes' | undefined;
+  let count = 0;
+  const asker = {
+    /** The Inbox item left waiting (the answer was no). */
+    left: undefined as string | undefined,
+    /** `on` itself but for `ask` (inherited, not copied: the app's width is read live). */
+    io: Object.assign(Object.create(on) as Io, { ask: (prompt: string) => { if (!open) return on.ask(prompt); const line = open; open = undefined; on.out(prompt); return line; } }),
+    ask: async (a: PendingApproval): Promise<boolean> => {
+      on.out(describeRequest(ui, a));
+      asker.left = undefined; said = 'asking'; count = a.request?.packages?.length ?? 0;
+      const line = open = on.ask(approvalPrompt(ui));
+      const ok = yes(await line);
+      if (said !== 'asking') return false;
+      open = undefined;
+      if (ok) said = 'yes'; else { said = undefined; asker.left = a.request?.inbox; }
+      return ok;
+    },
+    /** Every event of the turn: a refused decision, and the turn going on (true: a line was printed). */
+    heard: (ev: StreamEvent, before: () => void): boolean => {
+      if (!said) return false;
+      if (ev.type === 'error') { said = 'asking'; return false; }
+      if (ev.type !== 'handback') return false;
+      before();
+      if (said === 'yes') on.out(`${ui.green(`  ${heldApprovedText(count, true, 'cli')}`)}\n`);
+      else on.out(`${open ? '\n' : ''}${ui.grey(`  ${words('heldApproval.chat.decidedElsewhere', 'cli')}`)}\n`);
+      said = undefined;
+      return true;
+    },
+    /** What the person reads after saying no. */
+    leftLine: () => ui.grey(`  ${words('heldApproval.chat.left', 'cli', { id: asker.left ?? '' })}`),
+  };
+  return asker;
+}
 
 /** C4 c (step 2-2): one line per worker event: started (agent, item, n of m), done or failed, and what was collected.
  *  `names` keeps each worker's agent (and item) from its start for its end line. */
@@ -703,12 +758,24 @@ export async function noSuchAgent(api: AgentKubeApp, ui: Ui, io: Io, name: strin
   io.err(`${ui.fail(`No agent called "${name}".${near ? ` Did you mean ${ui.white(near)}?` : ''}`)}  ${ui.grey('(aka agents)')}\n`);
 }
 
-async function runOnce(api: AgentKubeApp, agent: string, message: string, flags: Flags, ui: Ui, io: Io): Promise<number> {
+async function runOnce(api: AgentKubeApp, agent: string, message: string, flags: Flags, ui: Ui, on: Io): Promise<number> {
+  const requests = requestAsker(ui, on);
+  const io = requests.io;
   const missing: { agent?: string } = {};
   let p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent } });
   const r = await api.run(agent, message, {
-    onEvent: (ev) => p(ev),
+    askRequests: flags.yes !== true && mayAskRequests(io),
+    onEvent: (ev) => {
+      if (requests.heard(ev, () => p.end())) p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent } });
+      p(ev);
+    },
     onApproval: async (a) => {
+      if (a.request) {
+        p.end();
+        const ok = await requests.ask(a);
+        if (ok) p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent } });
+        return ok;
+      }
       p.end(); io.out(describeApproval(ui, agent, a));
       const ok = flags.yes ? true : yes(await io.ask(approvalPrompt(ui)));
       p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent } });
@@ -718,7 +785,8 @@ async function runOnce(api: AgentKubeApp, agent: string, message: string, flags:
   p.end();
   if (missing.agent) await noSuchAgent(api, ui, io, missing.agent);
   // the run waits for an approval decided in the Inbox (nothing to answer here); it goes on by itself after it
-  if (r.approval?.request) io.out(`${ui.needs(inboxApprovalWaitText(r.approval.request.title))} ${ui.grey(`(aka inbox · aka conversation ${r.session})`)}\n`);
+  if (r.approval?.request && requests.left) io.out(`${requests.leftLine()}\n`);
+  else if (r.approval?.request) io.out(`${ui.needs(requestWaitText(r.approval.request))} ${ui.grey(`(aka inbox · aka conversation ${r.session})`)}\n`);
   // C12 (2-3b): the files the run made are saved to ./out/, as in the chat (--yes saves without asking; piped input never
   // waits on a question and says how to get them later)
   const made = r.files.filter((f) => f.from === 'agent');

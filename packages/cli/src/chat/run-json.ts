@@ -4,6 +4,7 @@ import { jsonText } from '../ui/json.js';
 import { getContext, inboxApprovalWaitText, type AgentKubeApp } from '@agentkubeapp/core';
 
 export async function runJson(api: AgentKubeApp, agent: string, message: string, o: { yes?: boolean }, io: { out: (t: string) => void; err: (t: string) => void; tty?: boolean; env?: NodeJS.ProcessEnv }): Promise<number> {
+  // (--yes answers the turn's own approvals only: a tool's request, such as packages held for an advisory, stays in the Inbox)
   // Without --yes an approval is not answered: the reply so far is printed and the exit code is 1.
   const r = await api.run(agent, message, o.yes ? { onApproval: () => true } : {});
   let cost: number | null = null;

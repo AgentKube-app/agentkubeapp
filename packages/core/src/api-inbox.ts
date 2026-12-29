@@ -4,6 +4,7 @@
 import type { Client } from './client.js';
 import * as R from './http/routes.js';
 
+export { heldPackagesText, heldAdvisoriesText, heldNeedsText, heldApprovedText, type HeldPackage, type RequestApprover } from '@agentkubeapp/spec';
 export { INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, INBOX_APPROVAL_WAIT, inboxApprovalWaitText, INBOX_APPROVAL_QUEUED, type InboxFilter } from '@agentkubeapp/spec';
 import { INBOX_FILTER_QUERY, type InboxFilter } from '@agentkubeapp/spec';
 
@@ -65,8 +66,8 @@ export const handBackInboxItem = (c: Client, id: string, as: string, o: { step?:
   R.handBackInbox<{ item: InboxItemInfo; session: { step: number; agent?: string }; stepName?: string; steps?: Array<{ n: number; name: string }> }>(c, id, as, o);
 export const closeInboxItem = (c: Client, id: string, as: string) => R.closeInbox<{ item: InboxItemInfo }>(c, id, as);
 /** Approve / Request changes on an approval item, the comment (`note`) optional as in the console. */
-export const decideInboxItem = (c: Client, id: string, as: string, decision: 'approved' | 'changes', note?: string) =>
-  R.decideInbox<{ item: InboxItemInfo }>(c, id, as, decision, note);
+export const decideInboxItem = (c: Client, id: string, as: string, decision: 'approved' | 'changes', note?: string, press?: string) =>
+  R.decideInbox<{ item: InboxItemInfo }>(c, id, as, decision, note, press);
 /** An AI-app action parked in the Inbox, as GET /api/inbox?asked=1 lists it (`action` is its Inbox item's id). */
 export interface AppActionInfo { action: string; conversation?: string; command: string; title: string; decidedBy?: string; decidedAt?: string; note?: string; [k: string]: unknown }
 /** The most of a run's output an action's result keeps. */

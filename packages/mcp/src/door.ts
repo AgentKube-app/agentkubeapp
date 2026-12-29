@@ -11,6 +11,7 @@ import { ApiError, whoAmI, words } from '@agentkubeapp/core';
 import { SIGNIN_UNAVAILABLE, aiAppScopeRefusal, mcpServerInstructions, wayOpen } from '@agentkubeapp/spec';
 import { DOOR_VERSION, agentNameProblems, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal, type ToolRun } from './adapter.js';
 import { CARD_HTML, CARD_MIME, CARD_URI, cardDataOf, cardResourceMeta, toolCardMeta, withCard } from './card.js';
+import { CARD_APPROVE_APPS, heldCardOf } from './held.js';
 import { SCOPES, annotationsOf, type ToolEntry } from './tool.js';
 import { TOOLS } from './tools/index.js';
 
@@ -23,6 +24,8 @@ export interface DoorOptions extends DoorCalls {
   /** When a tool that may take long (`slow`) is answered "still running", counted from the request (ms): before an AI app
    *  stops waiting (60 s in Claude Code and Codex). */
   answerWithinMs?: number;
+  /** The apps whose card may approve a held package (held.ts CARD_APPROVE_APPS). */
+  cardApproveApps?: readonly string[];
 }
 
 /** The paths the metadata is served at: the contract's, RFC 9728's for the /mcp resource, and the bare one. */
@@ -137,10 +140,11 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
         const off = scopeOff?.(t);
         if (off) { const r = { content: [{ type: 'text' as const, text: off }], isError: true }; return withCard(r, cardDataOf(t, args, r, app)); }
         // every call on the connection first picks up what was approved in the Inbox (adapter.ts pickUpApprovals)
-        const call = runTool(t, args, token, o, undefined, { ...(app ? { app } : {}), ...(connection ? { id: connection } : {}), ...(consoleOpen === false ? { consoleOpen } : {}) });
+        const call = runTool(t, args, token, o, undefined, { ...(app ? { app } : {}), ...(connection ? { id: connection } : {}), ...(consoleOpen === false ? { consoleOpen } : {}), ...(app && (o.cardApproveApps ?? CARD_APPROVE_APPS).includes(app) ? { cards: true } : {}) });
         const run = t.slow ? await inTime(call, t.slow(args), (o.answerWithinMs ?? 50_000) - (Date.now() - since)) : await call;
         if (run.refusal) refusal.value = run.refusal;
-        return withCard(run.result, cardDataOf(t, args, run.result, app));
+        const hold = heldCardOf((run.result.structuredContent as { waiting?: Record<string, unknown> } | undefined)?.waiting, run.press, String(args.tool ?? ''));
+        return withCard(run.result, { ...cardDataOf(t, args, run.result, app), ...(hold ? { hold } : {}) });
       });
     }
     return s;

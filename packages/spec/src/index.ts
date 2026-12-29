@@ -22,7 +22,7 @@ export {
 } from './projects.js';
 export { DEFAULT_WAIT, MIN_WAIT_SECONDS, MAX_WAIT_SECONDS, MAX_WAIT_MESSAGE, waitSeconds, parseWait, waitToString, type WaitSetting } from './wait.js';
 export { lineDiff, type DiffLine } from './line-diff.js';
-export { INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, inboxPickedUpText, inboxRefusalText, INBOX_APPROVAL_WAIT, inboxApprovalWaitText, INBOX_APPROVAL_QUEUED, type InboxFilter } from './inbox-words.js';
+export { INBOX_FILTERS, INBOX_FILTER_QUERY, isInboxFilter, inboxPickerOf, inboxTookOverText, inboxHandlingText, inboxPickedUpText, inboxRefusalText, INBOX_APPROVAL_WAIT, INBOX_APPROVAL_AFTER, inboxApprovalWaitText, INBOX_APPROVAL_QUEUED, type InboxFilter } from './inbox-words.js';
 export {
   MODEL_ROLES, MODEL_ROLE_LABELS, PROVIDERS_YAML_UNPARSED, BEDROCK_NOTICE, CARD_STATE_WORDS, KEY_NEEDED, KEY_HAS_SPACES, VENDOR_NAMES,
   setModelRef, removeProviderBlock, providerAssignments, providerRemovalRefusal, removeProviderQuestion, providerNotListedText, removedProviderText,
@@ -120,6 +120,7 @@ export {
   appPreviewLocalUrl, GATEWAY_PORT_RANGE, gatewayPortOf,
   conversationAppPreview, safeLinkHref, appPreviewForLink, type AppPreview,
 } from './app-preview.js';
+export { heldPackagesText, heldAdvisoriesText, heldNeedsText, heldApprovedText, type HeldPackage, type RequestApprover } from './held-approval-chat.js';
 export { DOWNLOAD_ALL_ZIP, DOWNLOAD_ALL_ZIP_TITLE, conversationZipName, storedZip } from './files-zip.js';
 export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE, gatewayOfflineText } from './gateway-names.js';
 export {

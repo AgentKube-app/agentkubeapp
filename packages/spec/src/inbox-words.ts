@@ -36,8 +36,10 @@ export const inboxRefusalText = (message: string): string => { const who = inbox
  *  setting holds, …) waits for it in the Inbox: the open chat's line, the console's and `aka agent <name> chat`'s alike. The
  *  approval is decided in the Inbox (`aka inbox`, `aka approve`, `aka changes`), never in the chat; the run goes on by itself. */
 export const INBOX_APPROVAL_WAIT = words('inbox.approvalWait', 'console');
+/** What the wait line ends with: what happens after the decision. */
+export const INBOX_APPROVAL_AFTER = 'The run goes on by itself after the decision; messages you send now wait with it.';
 export function inboxApprovalWaitText(title?: string): string {
-  return `${INBOX_APPROVAL_WAIT}${title ? ` Approval needed: ${title}.` : ''} The run goes on by itself after the decision; messages you send now wait with it.`;
+  return `${INBOX_APPROVAL_WAIT}${title ? ` Approval needed: ${title}.` : ''} ${INBOX_APPROVAL_AFTER}`;
 }
 /** a message sent while the conversation waits for such an approval (the server's `queued` line, which the console and
  *  `aka agent <name> chat` both show): it waits with the run, not for a team's reply. */

@@ -1,11 +1,11 @@
 // `aka agent <name> chat` (cli-look-and-feel.md §9): the conversation, the settings bar under the input (§9.1), the slash
 // commands (§9.2), files saved to ./out/, and the hand-off to a person (§9.7). Every setting, file and report is the API's.
 import {
-  ApiError, clearContext, conversationEvents, createConversation, getContext, getConversation, inboxApprovalWaitText, listModels, patchSettings, sendWithFiles, words,
-  type AgentKubeApp, type ContextClear, type FileRef, type SessionSettings, type SettingsPatch, type StreamEvent, type Upload,
+  ApiError, clearContext, conversationEvents, createConversation, getContext, getConversation, listModels, patchSettings, sendWithFiles, words,
+  type AgentKubeApp, type ContextClear, type FileRef, type SessionSettings, type SettingsPatch, type StreamEvent, type TurnResult, type Upload,
 } from '@agentkubeapp/core';
 import { SYM, markdownAfter, visibleWidth, type SlashItem, type Ui } from '../ui/index.js';
-import { approvalPrompt, describeApproval, noSuchAgent, printer, workerLine, type Io } from '../cli.js';
+import { approvalPrompt, describeApproval, mayAskRequests, noSuchAgent, printer, requestAsker, requestWaitText, workerLine, type Io } from '../cli.js';
 import { barHint, settingsBar, type FilesMode } from './bar.js';
 import { contextLines } from './context.js';
 import { deliverFiles, readUpload, readyFiles, size, type Attached } from './files.js';
@@ -28,12 +28,11 @@ export const slashList = (ui: Ui) => SLASH.map(([n, d]) => `  ${ui.blue(n.padEnd
 /** The same list for the app's slash menu: /attach needs a file after it; the others run as they are. */
 export const chatSlashItems = (): SlashItem[] => SLASH.map(([n, d]) => ({ words: n, rest: '', does: d, needsArg: n === '/attach' }));
 
-/** an approval_needed event's request title ('' when it has none), or undefined for an approval answered in the chat
- *  (Manual / Plan): a tool run's own request is decided in the Inbox. */
-export const approvalTitle = (ev: StreamEvent): string | undefined => {
-  const r = (ev.approval as { request?: { title?: unknown } } | undefined)?.request;
-  return r ? (typeof r.title === 'string' ? r.title : '') : undefined;
-};
+/** A tool run's own request as an event or the turn names it: its title, and who may approve it when known. */
+type Asked = { title?: string; approver?: { you: boolean; who: string } };
+/** an approval_needed event's own request, or undefined for an approval answered in the chat (Manual / Plan): a tool run's
+ *  request is decided in the Inbox. */
+export const askedRequest = (ev: StreamEvent): Asked | undefined => (ev.approval as { request?: Asked } | undefined)?.request;
 
 const EFFORTS = ['low', 'standard', 'high'] as const;
 const MODES: Array<[id: 'auto' | 'manual' | 'plan', label: string]> = [['auto', 'auto'], ['manual', `manual (${words('chat.modeHint.manual', 'cli')})`], ['plan', `plan (${words('chat.modeHint.plan', 'cli')})`]];
@@ -79,7 +78,9 @@ interface State {
 }
 
 /** `resume`: an existing conversation (one continued here from an AI app); its next messages go on in it. */
-export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: Io, resume?: string): Promise<number> {
+export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, on: Io, resume?: string): Promise<number> {
+  const requests = requestAsker(ui, on);
+  const io = requests.io;
   const cwd = io.cwd ?? process.cwd();
   const st: State = { id: '', settings: {}, test: false, files: 'ask', attached: [] };
   const failed = { errors: 0 };
@@ -242,24 +243,25 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
   /** §9.7: a person's replies, as they arrive. N1 (step 2-2): the chat stays subscribed after the hand back, as the console
    *  does, so the agent's turn after a team decision (its replies, tools, workers, files, a next hand-off) shows here live,
    *  until the conversation finishes or a new one starts. */
-  /** the conversation waits for a tool run's approval in the Inbox (its title) until the resumed turn: a message sent
+  /** the conversation waits for a tool run's approval in the Inbox (its request) until the resumed turn: a message sent
    *  meanwhile (queued) is followed by that line again, never "Waiting for a person". */
-  let waitingApproval: string | undefined;
+  let waitingApproval: Asked | undefined;
   /** How much of the conversation's transcript this chat has shown while it listens: read when it starts listening, after
    *  each turn heard live and after each of its own turns, so a reconnect shows only what it missed. */
   let shown: number | undefined;
   type Said = { role?: string; text?: string; name?: string; team?: string };
   const transcriptOf = (s: Record<string, unknown>): Said[] => (Array.isArray(s.transcript) ? s.transcript as Said[] : []);
   const markShown = (id: string) => { void getConversation(api, id).then((s) => { if (st.id === id) shown = transcriptOf(s).length; }, () => undefined); };
-  /** what the conversation waits for, said once: a tool run's approval in the Inbox (`approval`: its title), else a person. */
-  const waitingLine = (team?: string, approval?: string) => {
-    if (approval !== undefined) return ui.needs(inboxApprovalWaitText(approval || undefined));
+  /** what the conversation waits for, said once: a tool run's approval in the Inbox (`approval`: its request), else a person. */
+  const waitingLine = (team?: string, approval?: Asked) => {
+    if (approval !== undefined) return ui.needs(requestWaitText(approval));
     const t = teamWords(team);
     return ui.needs(words('chat.waitingForPerson', 'cli', { detail: t ? ` (${t})` : '' }));
   };
-  const waitForPerson = (team?: string, approval?: string) => {
+  /** `line`: said instead of what it waits for ('' says nothing: it only listens again). */
+  const waitForPerson = (team?: string, approval?: Asked, line?: string) => {
     if (approval !== undefined) waitingApproval = approval;
-    io.out(`${waitingLine(team, approval ?? waitingApproval)}\n`);
+    if (line !== '') io.out(`${line ?? waitingLine(team, approval ?? waitingApproval)}\n`);
     if (st.waiting) return;
     const ac = new AbortController(); st.waiting = ac;
     const id = st.id;
@@ -270,8 +272,8 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
     const made: FileRef[] = [];
     const workers = new Map<string, string>();
     let ended: string | undefined;
-    /** the resumed turn asked for another approval (its title): the next Inbox item is that approval. */
-    let asked: string | undefined;
+    /** the resumed turn asked for another approval (its request): the next Inbox item is that approval. */
+    let asked: Asked | undefined;
     /** C18 (2-10): the reply's Markdown drawn as in the turn's own stream (raw in plain output). */
     const drawn = (text: string) => (ui.plain ? text : markdownAfter(ui, text, visibleWidth(`${agent} ${SYM.prompt} `), io.tty && io.columns ? io.columns : 0));
     const flush = () => {
@@ -313,7 +315,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
       else if (ev.type === 'files' && ev.agent === true && Array.isArray(ev.files)) { made.push(...(ev.files as FileRef[])); lines.push(`${ui.grey(`  ${SYM.result} files`)} ${(ev.files as Array<{ name: string }>).map((f) => f.name).join(', ')}`); }
       else if (ev.type === 'error' && typeof ev.message === 'string') lines.push(ui.fail(ev.message));
       else if (ev.type === 'runtime') { if (typeof ev.warning === 'string' && ev.warning) lines.push(ui.amber(`  ! ${ev.warning}`)); else if (ev.runtime === 'claude') lines.push(ui.grey('  runs on Claude')); }
-      else if (ev.type === 'approval_needed') { const t = approvalTitle(ev); if (t !== undefined) asked = t; }
+      else if (ev.type === 'approval_needed') asked = askedRequest(ev) ?? asked;
       else if (ev.type === 'handoff' || ev.type === 'inbox_item') { if (ev.type === 'inbox_item') { flush(); waitingApproval = asked; say(waitingLine(typeof ev.team === 'string' ? ev.team : undefined, asked)); asked = undefined; } }
       // the approval was decided: the resumed turn has the conversation again
       else if (ev.type === 'state' && ev.status === 'active') waitingApproval = undefined;
@@ -355,8 +357,10 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
       const made: FileRef[] = [];
       let handed: { team?: string } | null = null;
       let finished: string | undefined;
-      /** the turn parked on a tool run's approval request (its title): it waits in the Inbox, not for a person's reply. */
-      let asked: string | undefined;
+      /** the turn parked on a tool run's approval request: it waits in the Inbox, not for a person's reply. */
+      let asked: Asked | undefined;
+      /** this chat stopped listening while a request is asked here: its resumed turn comes with the answer. */
+      let listenAgain = false;
       let p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } });
       // step 2 (C22): the model calls this turn made (its turn_summary), so the bar's cost is read again until it has them
       const callsBefore = st.calls ?? 0;
@@ -365,7 +369,8 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
         if (ev.type === 'turn_summary' && typeof ev.calls === 'number') turnCalls += ev.calls;
         // Files a tool made are listed (and saved) once the reply is done.
         if (ev.type === 'files' && ev.agent === true && Array.isArray(ev.files)) { made.push(...(ev.files as FileRef[])); return; }
-        if (ev.type === 'approval_needed') { const t = approvalTitle(ev); if (t !== undefined) asked = t; }
+        if (requests.heard(ev, () => p.end())) { p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } }); handed = null; asked = undefined; waitingApproval = undefined; }
+        if (ev.type === 'approval_needed') asked = askedRequest(ev) ?? asked;
         if (ev.type === 'handoff') handed = { team: (ev.packet as { team?: string } | undefined)?.team };
         else if (ev.type === 'inbox_item' && typeof ev.team === 'string') { handed ??= {}; handed.team ??= ev.team; }
         else if (ev.type === 'state' && ev.status === 'waiting_human') handed ??= {};
@@ -373,9 +378,18 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
         else if (ev.type === 'queued' && typeof ev.text === 'string') { p.end(); io.out(`${ui.grey(`  ${ev.text}`)}\n`); }
         p(ev);
       };
+      requests.left = undefined;
       const opts = {
         onEvent,
+        askRequests: mayAskRequests(io),
         onApproval: async (a: Parameters<typeof describeApproval>[2]) => {
+          if (a.request) {
+            if (st.waiting) { st.waiting.abort(); st.waiting = undefined; listenAgain = true; }
+            p.end();
+            const ok = await requests.ask(a);
+            if (ok) p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } });
+            return ok;
+          }
           p.end(); io.out(describeApproval(ui, agent, a));
           const ok = yes(await io.ask(approvalPrompt(ui)));
           p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } });
@@ -384,9 +398,10 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
       };
       const files = st.attached; st.attached = [];
       let refused = false;
+      let turn: TurnResult | undefined;
       try {
-        if (files.length) await sendWithFiles(api, st.id, text, await readyFiles(api.client, st.id, files), opts);
-        else await api.chat(st.id).send(text, opts);
+        if (files.length) turn = await sendWithFiles(api, st.id, text, await readyFiles(api.client, st.id, files), opts);
+        else turn = await api.chat(st.id).send(text, opts);
       } catch (e) {
         // P8 (2-3b): a message whose files are refused (a type the server does not take, a limit) is said, and the chat
         // goes on
@@ -410,7 +425,8 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, io: I
       if (made.length) await deliverFiles(api, st.id, made, st.files, ui, io, cwd);
       const h = handed as { team?: string } | null;
       const listening = !!st.waiting;
-      if (h) waitForPerson(h.team, asked);
+      if (h) waitForPerson(h.team, turn?.approval?.request ?? asked, requests.left ? requests.leftLine() : undefined);
+      else if (listenAgain) waitForPerson(undefined, undefined, '');
       // its own turn is shown: a reconnect of the subscription shows only what came after it
       if (listening && st.waiting) markShown(st.id);
       if (!refused && finished) io.out(`  ${ui.grey(finishedLine(finished))}\n`);
