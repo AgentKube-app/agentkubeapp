@@ -276,6 +276,18 @@ model (nothing is charged to your organization's model credits). `startAgentChat
 `saveChatTurn(client, id, role, text)` saves each turn; `runAgentChatTool`, `searchAgentChatKnowledge` and
 `agentChatSetup` run a tool, search knowledge and read the setup again.
 
+To stay in one conversation, ask first: `startAgentChat(client, agent, { ifOpen: 'ask' })` creates nothing when you have a
+chat with that agent open, in any app. It then answers `{ created: false, open }` (`conversation`, `app`, `updated` and
+`last`, your last message there); go on with `agentChatSetup(client, open.conversation)`. When the open chat is with an
+agent whose team has this one, it answers `{ created: false, lead }`: start with `{ parent: lead.conversation }`. Without
+`ifOpen`, every call starts a conversation.
+
+```ts
+const chat = await startAgentChat(aka.client, 'support', { ifOpen: 'ask' });
+if ('created' in chat) console.log('Open chat:', chat.open?.conversation ?? chat.lead?.conversation);
+else console.log('Started:', chat.conversation);
+```
+
 An agent with memory: the setup's `memory.entries` is what it remembers (background, not instructions) and `memory.propose`
 how an answer proposes a new memory. A person confirms it in Settings › Memory.
 
@@ -292,12 +304,14 @@ A manager agent's setup has `team`: the agents its steps run and the steps an ag
 linked to the manager's with `{ parent }`, then save its result on the manager's conversation with `from`. A reviewer's
 decision goes with `decision` (`by.agent` is the reviewer); after its last round of changes the draft waits in the Inbox
 for a person, and their decision shows in `agentChatSetup(…).pending`. `agentChatLinked(client, id)` lists the linked chats.
+Say what a worker has to do with `{ parent, task }` (500 characters at most): it shows in the team's hand-overs. When you
+save the manager's answer while linked chats have not returned a result, `saveChatTurn` answers them as `notReported`.
 
 ```ts
 import { startAgentChat, saveChatTurn, agentChatLinked } from '@agentkubeapp/core';
 
 const manager = await startAgentChat(aka.client, 'post-manager');
-const writer = await startAgentChat(aka.client, 'linkedin-writer', { parent: manager.conversation });
+const writer = await startAgentChat(aka.client, 'linkedin-writer', { parent: manager.conversation, task: 'Write the launch post' });
 // … your model plays the writer, saving its turns on writer.conversation …
 await saveChatTurn(aka.client, manager.conversation, 'user', 'Draft: We launched!', { from: writer.conversation });
 
@@ -309,6 +323,34 @@ const r = await saveChatTurn(aka.client, manager.conversation, 'user', 'Review: 
 console.log(r.review, r.waiting); // { decision, round, maxRounds, next }, and the Inbox item when a person decides
 console.log(await agentChatLinked(aka.client, manager.conversation));
 ```
+
+### See what a team is doing
+
+`conversation(client, id)` also answers the team of a manager agent, wherever it was started (an AI app, the CLI, the SDK or
+the console): `linked`, one entry for each worker; `handovers`, who gave what to whom, oldest first; and `askedFrom`.
+`agentChatSetup` answers the same three.
+
+```ts
+import { conversation, teamActivityText, teamStateText, teamSummaryText } from '@agentkubeapp/core';
+
+const c = await conversation(aka.client, manager.conversation);
+const now = Date.now();
+console.log(teamSummaryText(c.linked ?? [], 'sdk')); // "2 workers: 1 done, 1 working"
+for (const w of c.linked ?? []) {
+  console.log(w.agent, teamStateText(w, now, 'sdk'), teamActivityText(w, now, 'sdk'), w.toolRuns);
+  if (w.waiting) console.log('waits for', w.waiting.who, w.waiting.title);
+}
+for (const h of c.handovers ?? []) console.log(h.at, h.from, '›', h.to, h.text);
+```
+
+| Field of a worker | What it says |
+|---|---|
+| `state` | `working`, `waiting` (for a person), `quiet` (no activity for 10 minutes), `ended` (quiet for the gateway's idle time; its next saved turn or tool run starts it again), `done` or `failed` |
+| `activity` | the last thing it did: `at`, `kind` (`answer`, `tool` or `waiting`) and `text` |
+| `toolRuns` | how many tool runs it made |
+| `waiting` | what it waits for: `title`, `who` has to decide, and `inboxItem`, or `you` when it waits for an answer in the chat |
+
+All of them are optional: an older server does not send them.
 
 ## The builder
 

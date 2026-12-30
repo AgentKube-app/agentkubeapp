@@ -4,7 +4,7 @@
 // source, who, the finished line, the team decisions and every file, worked out on the server as the console shows them).
 import { nextLine, table } from '../ui/layout.js';
 import { APP_PREVIEW_WORDS, CONVERSATION_DATE_WORDS, DELETED_CONVERSATION as DELETED, conversationAppOf, fromAppText, conversation as getConversation, conversationAppPreview, conversationRows, deleteConversation, resetConversation, words, type ConversationFilters, type ConversationSummary } from '@agentkubeapp/core';
-import { SYM, markdownAfter, padEnd, visibleWidth, wrapLine } from '../ui/index.js';
+import { SYM, markdownAfter, padEnd, reportsTeam, teamLines, visibleWidth, wrapLine } from '../ui/index.js';
 import { usageOf } from '../commands.js';
 import { client, confirm, failed, json, oneLine, str, when, type Ctx } from './context.js';
 import { conversationFiles } from './conversation-files.js';
@@ -84,12 +84,15 @@ export async function conversation(ctx: Ctx): Promise<number> {
     // a team's decision is an event, not the person's words (the console's TeamDecision line)
     if (d) { io.out(`${ui.grey(`  ${d.approved ? SYM.ok : SYM.result} ${d.team} ${words(d.approved ? 'conversations.decision.approved' : 'conversations.decision.changes', 'cli')}${d.note ? ` · ${d.note}` : ''}`)}\n`); return; }
     // S2-02: another member's conversation: their words under their name, not "you"
-    const who = m.role === 'user' ? ui.blue(`${v && v.mine === false ? v.who : 'you'} ${SYM.prompt}`) : m.role === 'assistant' ? ui.white(`${str(m.agent) || agent} ${SYM.prompt}`) : m.role === 'human' ? ui.white(`${[str(m.name), str(m.team)].filter(Boolean).filter((x, i, a) => a.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i).join(' · ') || words('conversations.personNoName', 'cli')} ${SYM.prompt}`) : ui.white(`${m.role} ${SYM.prompt}`);
+    // a worker's result saved as the person's message: under the worker's name, when the server gives it
+    const worker = m.role === 'user' && !!m.agent;
+    const who = worker ? ui.white(`${str(m.agent)} ${SYM.prompt}`) : m.role === 'user' ? ui.blue(`${v && v.mine === false ? v.who : 'you'} ${SYM.prompt}`) : m.role === 'assistant' ? ui.white(`${str(m.agent) || agent} ${SYM.prompt}`) : m.role === 'human' ? ui.white(`${[str(m.name), str(m.team)].filter(Boolean).filter((x, i, a) => a.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i).join(' · ') || words('conversations.personNoName', 'cli')} ${SYM.prompt}`) : ui.white(`${m.role} ${SYM.prompt}`);
     // C18 (2-10): an agent's or a person's Markdown drawn on a terminal, as in the chat; plain: as written
     // the person's own words: wrapped on words (S2-112), not drawn
-    io.out(ui.plain ? `${who} ${str(m.text)}\n` : m.role === 'user' ? `${who} ${wrapLine(str(m.text), ui.columns, visibleWidth(who) + 1)}\n` : `${who} ${markdownAfter(ui, str(m.text), visibleWidth(who) + 1)}\n`);
+    io.out(ui.plain ? `${who} ${str(m.text)}\n` : m.role === 'user' && !worker ? `${who} ${wrapLine(str(m.text), ui.columns, visibleWidth(who) + 1)}\n` : `${who} ${markdownAfter(ui, str(m.text), visibleWidth(who) + 1)}\n`);
   });
   chatNotes((s.transcript ?? []).length);
+  if (reportsTeam(s)) io.out(`\n${teamLines(ui, s).join('\n')}\n`);
   if (s.chat?.place.where === 'app') io.out(`\n${continueLines(s.chat, s.id).map((l) => ui.grey(`  ${l}`)).join('\n')}\n`);
   if (v?.finish.line) io.out(`${ui.grey(`  ${v.finish.line}`)}\n`);
   const files = v ? v.files.map((f) => f.name) : (s.keptFiles ?? []).map((f) => (f && typeof f === 'object' ? str((f as { name?: unknown }).name) : str(f))).filter(Boolean);

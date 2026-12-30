@@ -105,10 +105,12 @@ export {
 } from './api-knowledge.js';
 export {
   startAgentChat, agentChatSetup, agentChatWaitingText, agentChatLinked, continueChatHere, continueChatText, saveChatTurn, runAgentChatTool, searchAgentChatKnowledge,
-  type AgentChatSetup, type AgentChatStart, type AgentChatTool, type AgentChatToolRun, type AgentChatWaiting, type AgentChatHit,
+  type AgentChatSetup, type AgentChatStart, type AgentChatOpen, type AgentChatOpenLead, type AgentChatNotStarted, type AgentChatTool, type AgentChatToolRun, type AgentChatWaiting, type AgentChatHit,
   type AgentChatTeamRun, type AgentChatTeamReview, type AgentChatLinked, type AgentReviewDecision, type AgentChatTurnSaved, type AgentChatTurnOptions,
   type AgentChatSaveOptions, type AgentChatHistory, type AgentChatHistoryEntry, type AgentChatView,
 } from './api-agent-chats.js';
+// a team's work: each worker's state and last activity, the hand-overs, and their words, the same the console shows
+export { teamAge, teamStateText, teamActivityText, teamSummaryText, type TeamActivity, type TeamHandover, type TeamHandoverKind, type TeamWaiting, type TeamWorkerReport, type TeamWorkerState } from '@agentkubeapp/spec';
 export { agentMemory, memoryProposal, memoryOverview, decideMemoryProposals, type MemoryView, type MemoryOverview, type MemoryDecideAll } from './api-memory.js';
 export { agentSchedules, pauseAgentSchedule, type ScheduleAllowed, type ScheduleInfo, type ScheduleRunInfo, type SchedulesView, type SchedulePaused } from './api-schedules.js';
 export {

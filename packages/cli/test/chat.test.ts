@@ -514,7 +514,7 @@ describe('step 2-2 C4 c: worker progress in the chat, as the console\'s run row'
     expect(t.stdout).toContain('worker writer · LinkedIn (1 of 2) started');
     expect(t.stdout).toContain('worker writer · X (2 of 2) started');
     expect(t.stdout).toMatch(/worker writer · LinkedIn ✓ done/);
-    expect(t.stdout).toMatch(/worker writer · X ✗ failed no result after 12 steps/);
+    expect(t.stdout).toMatch(/worker writer · X ✗ failed  \d\d:\d\d  no result after 12 steps/);
     expect(t.stdout).toContain('collected 2 results into posts');
     expect(t.stdout).toContain('faq › Here are your posts.');
   });

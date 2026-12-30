@@ -29,7 +29,7 @@ export type NameKind = 'agent' | 'name' | 'path' | 'option';
 
 /** A command the CLI runs in main() rather than in commands/ (e.g. `aka agents`): the same `@agentkubeapp/core` call the
  *  command makes, given the caller's client. Its answer is the tool's JSON. Use only when the command cannot run
- *  in-process (adapter.ts says so in the tool's result). */
+ *  in-process (adapter.ts says so in the tool's result) or has no option for one of the tool's inputs. */
 export type CoreCall<I> = (o: { client: Client; sdk: AgentKubeApp; input: I; /** The address the AI app reaches the site at. */ publicUrl?: string }) => Promise<unknown>;
 
 export interface ToolEntry<I extends Record<string, unknown> = Record<string, unknown>> {
@@ -75,6 +75,10 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
   /** The text the chat app reads instead of the answer's JSON (which stays whole in structuredContent), e.g. an agent's
    *  setup, clearly labelled as content written by the organization. */
   text?: (data: unknown, input: I, o: { consoleOpen: boolean; /** the site's address, for a link */ publicUrl?: string }) => string;
+  /** Text above the answer's JSON, when there is something to say first (a conversation's team). */
+  first?: (data: unknown, input: I) => string | undefined;
+  /** Its answer may carry a team's report: the card shows it (team.ts). */
+  team?: boolean;
   /** It may take longer than an AI app waits for an answer: what the door answers then (the call itself goes on). */
   slow?: (input: I) => string;
   /** It reads files or whole texts (an agent, skill, tool, conversation): shown up to TEXT_MAX.whole, not as a list. */

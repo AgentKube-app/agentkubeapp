@@ -15,7 +15,7 @@ knowledge: [website, policies]    # optional, source ids from knowledge.yaml eve
 access: members                   # optional, public | signed-in | members | { teams: [hr, finance] } (absent: public; private = members); see widget.md
 builder:
   type: intake                    # intake | support | scheduler | sales | custom
-  memory: local                   # local | cloud; absent = no memory
+  memory: local                   # local | cloud; absent = no memory, except in chats run in an AI app, the CLI or an SDK (see "Memory")
   memoryProject: true             # optional, default false: also read this project's shared memory (see "Memory")
   memoryDaily: true               # optional, default false: write one digest a day under memory/daily/ (see "Memory")
   channels: [chat]                # chat
@@ -142,7 +142,7 @@ sources:
 
 ## Memory
 
-An agent with `builder.memory` remembers lasting facts that a person accepted from its proposals. Its memory folder:
+An agent with `builder.memory` remembers lasting facts that a person accepted from its proposals. Chats a member runs in an AI app, the CLI or an SDK also read and propose memories when the setting is absent; `memory: false` turns it off there too. Its memory folder:
 
 ```
 agents/<name>/memory/

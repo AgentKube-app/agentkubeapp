@@ -4,6 +4,7 @@
 // refused by the adapter's name guard (`names`, adapter.ts), so a tool can never reach a command of another scope.
 import { z } from 'zod';
 import { decideInboxItem, words } from '@agentkubeapp/core';
+import { leadOf, teamTextOf, type TeamAnswer } from '../team.js';
 import { tool, type ToolEntry } from '../tool.js';
 
 const id = z.string().min(1);
@@ -26,6 +27,7 @@ export const WORK_TOOLS: ToolEntry[] = [
   }),
   tool<{ source?: string; agent?: string; channel?: string; environment?: string; status?: string; date?: string; search?: string }>({
     name: 'list_conversations', command: 'conversations', scope: 'agents:read', hint: 'read', project: true,
+    does: 'The Conversations list of one project, with the console\'s filters. Name the project (project); without it, only the default project\'s chats are listed',
     input: {
       source: z.string().optional(), agent: z.string().optional(), channel: z.string().optional(), environment: z.string().optional(),
       status: z.string().optional(), date: z.enum(['30d', '7d', 'today', 'all']).optional(), search: z.string().optional(),
@@ -36,6 +38,8 @@ export const WORK_TOOLS: ToolEntry[] = [
     name: 'show_conversation', whole: true, command: 'conversation', scope: 'agents:read', hint: 'read', project: true,
     input: { id }, names: { id: 'option' },
     line: (i) => ({ words: ['conversation', i.id] }),
+    // a team's lead: what each worker is doing first, then the conversation as before
+    team: true, first: (d, i) => { const r = (d ?? {}) as TeamAnswer & { agent?: unknown }; return teamTextOf(r, leadOf(r.agent) || i.id); },
   }),
   tool<{ filter?: string; search?: string }>({
     name: 'list_inbox', command: 'inbox', scope: 'inbox:read', hint: 'read',

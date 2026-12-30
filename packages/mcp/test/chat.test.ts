@@ -46,7 +46,7 @@ const START = { conversation: 'c-42', agent: { name: 'support', title: 'Support'
 const SITE_SETUP = { title: 'Support', type: 'support', ...SETUP };
 const SITE_START = { id: 'c-42', agent: 'support', source: 'ai-app', settings: { model: 'caller' }, conversation: 'c-42', setup: SITE_SETUP, note: 'Keep answers short.' };
 const siteContext = (extra: Record<string, unknown> = {}) => ({ agent: 'support', sections: [], totalChars: 0, approxTokens: 0, setup: SITE_SETUP, ...extra });
-const CALLER_BODY = { agent: 'support', settings: { model: 'caller' } };
+const CALLER_BODY = { agent: 'support', settings: { model: 'caller' }, ifOpen: 'ask' };
 
 describe('chat tools: command, scope and hint', () => {
   const contract: Array<[string, string, string, 'read' | 'write' | 'destructive']> = [
@@ -68,7 +68,7 @@ describe('chat tools: command, scope and hint', () => {
   });
   it('no pass-through: no tool takes a command, route, method or URL to run; run_agent_tool takes only one tool name', () => {
     for (const t of TOOLS.filter((x) => contract.some(([n]) => n === x.name))) {
-      for (const k of Object.keys(t.input)) expect(['name', 'conversation', 'role', 'text', 'tool', 'args', 'query', 'top', 'parent', 'from', 'failed', 'decision', 'message', 'position', 'step', 'max_file_mb'], `${t.name}.${k}`).toContain(k);
+      for (const k of Object.keys(t.input)) expect(['name', 'conversation', 'role', 'text', 'tool', 'args', 'query', 'top', 'parent', 'task', 'new', 'from', 'failed', 'decision', 'message', 'position', 'step', 'max_file_mb'], `${t.name}.${k}`).toContain(k);
     }
     expect(TOOLS.map((t) => t.name).filter((n) => /^(run|exec|call)(_any|_command|_route|_api)?$/.test(n))).toEqual([]);
   });
@@ -236,7 +236,7 @@ describe('a team in the chat: a scripted app plays the manager, its writer and i
   it('the manager\'s setup: its team inside the labelled setup, then how to run it (linked chats, parallel when it can, no questions between steps)', async () => {
     const site = stubSite({ 'POST /api/sessions': { status: 201, body: managerStart } });
     const t = textOf(await run('start_agent_chat', { name: 'post-manager' }, site, 'Claude Code'));
-    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions', body: { agent: 'post-manager', settings: { model: 'caller' } } }]);
+    expect(siteCalls(site)).toEqual([{ method: 'POST', path: '/api/sessions', body: { agent: 'post-manager', settings: { model: 'caller' }, ifOpen: 'ask' } }]);
     const teamAt = t.indexOf(`## ${words('agentChat.team', 'sdk')}`);
     expect(teamAt).toBeGreaterThan(t.indexOf(SETUP_LABEL));
     expect(teamAt).toBeLessThan(t.indexOf(SETUP_END));

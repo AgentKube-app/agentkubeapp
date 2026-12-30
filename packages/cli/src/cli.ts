@@ -6,7 +6,7 @@ import { nextLine, table, titleLine, type TableColumn } from './ui/layout.js';
 import { readFileSync, statSync } from 'node:fs';
 import nodePath from 'node:path';
 import {
-  AgentKubeApp, ApiError, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, callbackListenOf, builderSessionKey, channelVendor, clearToken, configDir, healthView, inboxList, servicesReport, SERVICE_STATE_LABEL, servicesNeedingAttention, heldAdvisoriesText, heldApprovedText, heldNeedsText, heldPackagesText, inboxApprovalWaitText, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig, words,
+  AgentKubeApp, ApiError, conversation as readConversation, SIGNIN_TIMEOUT_MS, agentTypeOfFile, browserSignIn, callbackListenOf, builderSessionKey, channelVendor, clearToken, configDir, healthView, inboxList, servicesReport, SERVICE_STATE_LABEL, servicesNeedingAttention, heldAdvisoriesText, heldApprovedText, heldNeedsText, heldPackagesText, inboxApprovalWaitText, loadOrCreateKey, readConfig, resolveBase, unknownChannelText, updateConfig, words,
   type BuilderBlock, type BuilderSessionInfo, type PendingApproval, type StreamEvent,
   // building in your chat (`--in-chat`, `--session`)
   AI_APP_CALLER, type NextItem,
@@ -23,7 +23,7 @@ import { projectRequirementsCommand } from './commands/requirements.js';
 import { gatewayOffline, isGatewayOffline, isPlanLimit, planLimit, runAreaCommand } from './commands/index.js';
 import { UsageError, cliClient, cliSdk, lastChangeText, nearest, plural } from './commands/context.js';
 import { deliverFiles } from './chat/files.js';
-import { SYM, cliVersion, header, headerLine, lineWrapper, makeUi, markdownStream, padEnd, renderMarkdown, spinner, visibleWidth, wordWrap, type HeaderInfo, type MarkdownStream, type SlashItem, type Ui, type WordWrap } from './ui/index.js';
+import { SYM, clockTime, cliVersion, collectedText, header, headerLine, lineWrapper, liveTeam, makeUi, markdownStream, padEnd, renderMarkdown, spinner, visibleWidth, wordWrap, type HeaderInfo, type MarkdownStream, type SlashItem, type TeamRead, type Ui, type WordWrap } from './ui/index.js';
 import { chatScreen } from './chat/chat.js';
 import { runJson } from './chat/run-json.js';
 import { translate, GrammarError, RESERVED_AGENT_NAMES, form } from './grammar.js';
@@ -142,7 +142,8 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
    *  --follow; tag's --remove; install's seccomp sandbox; packages' SBOM. */
   image?: string; 'image-tag'?: string; 'replace-code'?: string; volume?: string; network?: string; tail?: string; remove?: string; follow?: boolean;
   sandbox?: boolean; 'no-sandbox'?: boolean; sbom?: boolean;
-  /** Step 3B: `aka agent <name> edit --new` (the console's New conversation on Build). */
+  /** Step 3B: `aka agent <name> edit --new` (the console's New conversation on Build); `aka agent <name> chat-setup --new`
+   *  (another chat although one is open). */
   new?: boolean;
   /** Step 3C: `aka gallery approve|reject --note`; `aka project <name> set --approval on|off --environments --agents`;
    *  `aka cloud-accounts add --region --secret-ref` (its --status is the one above). */
@@ -613,19 +614,22 @@ export function requestAsker(ui: Ui, on: Io) {
   return asker;
 }
 
-/** C4 c (step 2-2): one line per worker event: started (agent, item, n of m), done or failed, and what was collected.
+/** C4 c (step 2-2): one line per worker event: started (agent, item, n of m), done or failed, and what was collected; with
+ *  when it came (`at`) and what was handed over (the worker's task, its result).
  *  `names` keeps each worker's agent (and item) from its start for its end line. */
-export function workerLine(ui: Ui, ev: StreamEvent, names: Map<string, string>): string {
+export function workerLine(ui: Ui, ev: StreamEvent, names: Map<string, string>, at = new Date()): string {
+  const and = (...more: string[]) => ui.grey(['', clockTime(at), ...more.filter(Boolean)].join('  '));
   const id = typeof ev.id === 'string' ? ev.id : '';
   if (ev.type === 'worker_start') {
     const who = `${typeof ev.agent === 'string' ? ev.agent : 'worker'}${typeof ev.item === 'string' && ev.item ? ` · ${ev.item}` : ''}`;
     names.set(id, who);
+    const task = typeof ev.task === 'string' && ev.task ? ev.task : typeof ev.item === 'string' ? ev.item : '';
     const n = typeof ev.index === 'number' && typeof ev.of === 'number' ? ` (${ev.index + 1} of ${ev.of})` : '';
-    return `${ui.grey(`  ${SYM.tool} worker ${who}${n}`)} ${ui.grey('started')}`;
+    return `${ui.grey(`  ${SYM.tool} worker ${who}${n}`)} ${ui.grey('started')}${and(task && wordText('teamStatus.view.task', 'cli', { task: task.replace(/\s+/g, ' ').trim() }))}`;
   }
   if (ev.type === 'worker_end') {
     const who = names.get(id) ?? 'worker';
-    return ev.ok === true ? `${ui.grey(`  ${SYM.tool} worker ${who}`)} ${ui.green(`${SYM.ok} done`)}` : `${ui.grey(`  ${SYM.tool} worker ${who}`)} ${ui.red(`${SYM.fail} failed`)} ${ui.grey(typeof ev.error === 'string' ? ev.error : '')}`;
+    return ev.ok === true ? `${ui.grey(`  ${SYM.tool} worker ${who}`)} ${ui.green(`${SYM.ok} done`)}${and(collectedText(ev))}` : `${ui.grey(`  ${SYM.tool} worker ${who}`)} ${ui.red(`${SYM.fail} failed`)}${and(typeof ev.error === 'string' ? ev.error : '')}`;
   }
   if (ev.type === 'collect' && typeof ev.into === 'string') return ui.grey(`  ${SYM.result} collected ${typeof ev.count === 'number' ? plural(ev.count, 'result') : 'results'} into ${ev.into}`);
   return '';
@@ -653,7 +657,7 @@ export function actionError(ev: { error?: unknown; result?: unknown; [k: string]
 }
 
 /** Prints a turn's stream (§9.1, §9.5): the reply after `name ›`, tool runs, errors, files. `failed.errors` counts the errors. */
-export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix?: string; tools?: boolean; missing?: { agent?: string }; memory?: { agent: string } } = {}) {
+export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix?: string; tools?: boolean; missing?: { agent?: string }; memory?: { agent: string }; /** The conversation's read, for its team's block. */ team?: () => Promise<TeamRead> } = {}) {
   const failed = o.failed ?? { errors: 0 };
   let inText = false;
   // The moving line while the agent works (the console's status line): "<agent> is reviewing · 4s" (the builder thinks),
@@ -669,9 +673,11 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
     if (tool.running) return `${SYM.tool} ${tool.skill}${times(tool.ok + tool.failed + 1)} · ${secs()}`;
     return `${SYM.tool} ${tool.skill} ${SYM.ok}${times(tool.ok + tool.failed)} · ${who} · ${secs()}`;
   };
+  // the agent's team while it works: one block over the moving line, drawn again in place
+  const team = liveTeam(ui, { out: io.out, read: o.team, redraw: () => { if (wait) { settle(); busy(); } } });
   let wait: { stop: () => void; draw: () => void } | null = spinner(ui, io.out, 80, label);
-  const settle = () => { wait?.stop(); wait = null; };
-  const busy = () => { if (wait) wait.draw(); else if (!inText) wait = spinner(ui, io.out, 80, label); };
+  const settle = () => { wait?.stop(); wait = null; team.erase(); };
+  const busy = () => { if (wait) wait.draw(); else if (!inText) { team.draw(); wait = spinner(ui, io.out, 80, label); } };
   /** The tool's one line, kept: "◆ app-preview-write ✓ ×8", "✓ ×7 ✗ ×1 <the last error>". */
   const toolLine = (t: ToolRun) => {
     const ok = t.ok ? ui.green(`${SYM.ok}${t.failed ? ` ×${t.ok}` : times(t.ok)}`) : '';
@@ -694,6 +700,7 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
     if (ev.type === 'text' && typeof ev.delta === 'string') {
       flushTool(); settle();
       if (!inText) {
+        team.keep(true);
         const prefix = o.prefix ? `${ui.white(`${o.prefix} ${SYM.prompt}`)} ` : '';
         if (prefix) io.out(prefix);
         wrap = ui.plain ? wordWrap(width, visibleWidth(prefix)) : markdownStream(ui, width, visibleWidth(prefix));
@@ -744,11 +751,15 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
       flushTool(); settle(); endText();
       const line = workerLine(ui, ev, workers);
       if (line) io.out(`${line}\n`);
+      team.event(ev);
       busy();
-    } else if (ev.type === 'stopped') { flushTool(); settle(); endText(); io.out(`${ui.grey(words('chat.stopped', 'cli'))}\n`); }
-    else if (ev.type === 'approval_needed' || ev.type === 'done') { flushTool(); settle(); endText(); }
+    } else if (o.tools && (ev.type === 'worker_update' || ev.type === 'worker_question')) {
+      // on a terminal the block says it; else a question is a line of its own
+      if (ui.plain && ev.type === 'worker_question') { flushTool(); settle(); endText(); team.event(ev); busy(); } else { team.event(ev); if (wait) { settle(); busy(); } }
+    } else if (ev.type === 'stopped') { flushTool(); settle(); endText(); team.stopped(); team.keep(); io.out(`${ui.grey(words('chat.stopped', 'cli'))}\n`); }
+    else if (ev.type === 'approval_needed' || ev.type === 'done') { flushTool(); settle(); endText(); team.keep(); }
   };
-  return Object.assign(fn, { end: () => { flushTool(); settle(); endText(); } });
+  return Object.assign(fn, { end: () => { flushTool(); settle(); endText(); team.keep(); team.end(); } });
 }
 
 /** §22: `No agent called "x". Did you mean y?  (aka agents)`. */
@@ -762,23 +773,25 @@ async function runOnce(api: AgentKubeApp, agent: string, message: string, flags:
   const requests = requestAsker(ui, on);
   const io = requests.io;
   const missing: { agent?: string } = {};
-  let p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent } });
-  const r = await api.run(agent, message, {
+  const { id } = await api.createSession(agent);
+  const team = () => readConversation(api.client, id);
+  let p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent }, team });
+  const r = await api.chat(id).send(message, {
     askRequests: flags.yes !== true && mayAskRequests(io),
     onEvent: (ev) => {
-      if (requests.heard(ev, () => p.end())) p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent } });
+      if (requests.heard(ev, () => p.end())) p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent }, team });
       p(ev);
     },
     onApproval: async (a) => {
       if (a.request) {
         p.end();
         const ok = await requests.ask(a);
-        if (ok) p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent } });
+        if (ok) p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent }, team });
         return ok;
       }
       p.end(); io.out(describeApproval(ui, agent, a));
       const ok = flags.yes ? true : yes(await io.ask(approvalPrompt(ui)));
-      p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent } });
+      p = printer(ui, io, { tools: !ui.plain, missing, memory: { agent }, team });
       return ok;
     },
   });

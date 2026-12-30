@@ -4,7 +4,7 @@ import {
   ApiError, clearContext, conversationEvents, createConversation, getContext, getConversation, listModels, patchSettings, sendWithFiles, words,
   type AgentKubeApp, type ContextClear, type FileRef, type SessionSettings, type SettingsPatch, type StreamEvent, type TurnResult, type Upload,
 } from '@agentkubeapp/core';
-import { SYM, markdownAfter, visibleWidth, type SlashItem, type Ui } from '../ui/index.js';
+import { SYM, markdownAfter, visibleWidth, type SlashItem, type TeamRead, type Ui } from '../ui/index.js';
 import { approvalPrompt, describeApproval, mayAskRequests, noSuchAgent, printer, requestAsker, requestWaitText, workerLine, type Io } from '../cli.js';
 import { barHint, settingsBar, type FilesMode } from './bar.js';
 import { contextLines } from './context.js';
@@ -361,7 +361,8 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, on: I
       let asked: Asked | undefined;
       /** this chat stopped listening while a request is asked here: its resumed turn comes with the answer. */
       let listenAgain = false;
-      let p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } });
+      const team = async () => (await getConversation(api, st.id)) as TeamRead;
+      let p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent }, team });
       // step 2 (C22): the model calls this turn made (its turn_summary), so the bar's cost is read again until it has them
       const callsBefore = st.calls ?? 0;
       let turnCalls = 0;
@@ -369,7 +370,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, on: I
         if (ev.type === 'turn_summary' && typeof ev.calls === 'number') turnCalls += ev.calls;
         // Files a tool made are listed (and saved) once the reply is done.
         if (ev.type === 'files' && ev.agent === true && Array.isArray(ev.files)) { made.push(...(ev.files as FileRef[])); return; }
-        if (requests.heard(ev, () => p.end())) { p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } }); handed = null; asked = undefined; waitingApproval = undefined; }
+        if (requests.heard(ev, () => p.end())) { p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent }, team }); handed = null; asked = undefined; waitingApproval = undefined; }
         if (ev.type === 'approval_needed') asked = askedRequest(ev) ?? asked;
         if (ev.type === 'handoff') handed = { team: (ev.packet as { team?: string } | undefined)?.team };
         else if (ev.type === 'inbox_item' && typeof ev.team === 'string') { handed ??= {}; handed.team ??= ev.team; }
@@ -387,12 +388,12 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, on: I
             if (st.waiting) { st.waiting.abort(); st.waiting = undefined; listenAgain = true; }
             p.end();
             const ok = await requests.ask(a);
-            if (ok) p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } });
+            if (ok) p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent }, team });
             return ok;
           }
           p.end(); io.out(describeApproval(ui, agent, a));
           const ok = yes(await io.ask(approvalPrompt(ui)));
-          p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent } });
+          p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent }, team });
           return ok;
         },
       };

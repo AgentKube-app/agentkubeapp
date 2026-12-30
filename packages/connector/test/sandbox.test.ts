@@ -7,6 +7,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { build } from 'esbuild';
 import { checkPrepare, cvss3Score, osvCheck, PackageStore, refusal, resolvedOf, registryHosts, libraryEnv, type InstallExec } from '../src/packages.js';
 import { allowList, hostAllowed, normalizeHost, startProxy } from '../src/proxy.js';
 import { checkSandboxConfig, loadSandboxConfig, memoryLimitMb, planBudget, EVICT_IDLE_MS, EXTRA_IDLE_MS } from '../src/sandbox-config.js';
@@ -506,4 +507,34 @@ describe('the sandbox mode (TP12: never silently as the gateway; TP13: sealed wi
     expect(optIn.refusal).toBeNull();
     await optIn.closeAll();
   });
+
+  it('idle: the sandbox of a team closes after the idle time (never while a tool runs) and its process ends; the next run opens it again on the same files', async () => {
+    if (existsSync(SANDBOX.drop) || existsSync(SANDBOX.bwrap)) return; // only where tools run as this user (the test container)
+    // the supervisor as the connector starts it (main.ts), from this source
+    const script = path.join(dir, 'supervisor.mjs');
+    await build({ stdin: { contents: "import { runSupervisor } from './supervisor.js'; void runSupervisor(process.argv[3]);", resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' }, bundle: true, platform: 'node', format: 'esm', outfile: script, logLevel: 'silent' });
+    const m = new SandboxManager({ dataDir: dir, runDir: path.join(dir, 'run'), config: () => ({ ...SANDBOX_DEFAULTS, idleMinutes: 15 }), script, sameUid: true, tickMs: 3_600_000 });
+    await m.ready;
+    const files = path.join(dir, 'team'); await fs.mkdir(files, { recursive: true }); await fs.mkdir(path.join(dir, 'run'), { recursive: true });
+    const run = (cmd: string) => m.run({ session: 'team', sessionDir: files, cmd, env: { PATH: process.env.PATH! }, cwd: files, stdin: '', timeoutMs: 20_000, allow: null });
+    try {
+      expect((await run('echo kept > note.txt; echo ok')).stdout.trim()).toBe('ok');
+      expect(m.sessions()).toEqual(['team']);
+      const pid = (m as unknown as { boxes: Map<string, { proc: { pid: number } }> }).boxes.get('team')!.proc.pid;
+      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      const min = 60_000;
+      await m.tick(Date.now() + 14 * min);
+      expect([m.sessions(), alive()]).toEqual([['team'], true]);
+      // a tool that runs is activity: not closed, whatever the clock says
+      const long = run('sleep 1; echo done');
+      await new Promise((r) => setTimeout(r, 300));
+      await m.tick(Date.now() + 60 * min);
+      expect(m.sessions()).toEqual(['team']);
+      expect((await long).stdout.trim()).toBe('done');
+      await m.tick(Date.now() + 15 * min + 1000);
+      expect([m.sessions(), alive()]).toEqual([[], false]);
+      expect((await run('cat note.txt')).stdout.trim()).toBe('kept');
+      expect(m.sessions()).toEqual(['team']);
+    } finally { await m.closeAll(); }
+  }, 60_000);
 });

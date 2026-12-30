@@ -9,6 +9,8 @@ import { MCP_DOCS_URL, descriptionOf } from './describe.js';
 import { LOGO_MARK_SVG } from './logo.js';
 import { titleOf } from './adapter.js';
 import type { HeldCard } from './held.js';
+import { openChatSummaryOf } from './open-chat.js';
+import type { TeamCard } from './team.js';
 import type { ToolEntry } from './tool.js';
 
 /** The card's address, the same for every tool. */
@@ -40,6 +42,8 @@ export interface CardData {
   from?: string;
   /** Packages wait for this person's approval: the card asks, with buttons, instead of the lines above (held.ts). */
   hold?: HeldCard;
+  /** The conversation has a team: what each worker is doing, in the place of the summary line (team.ts). */
+  team?: TeamCard;
 }
 
 /** save_agent_file → "Save agent file". */
@@ -57,6 +61,8 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim
 export function summaryOf(t: ToolEntry, input: Record<string, unknown>, result: CallToolResult): string {
   if (result.isError) return 'Not done. The answer says why.';
   const s = (result.structuredContent ?? {}) as Record<string, unknown>;
+  const open = openChatSummaryOf(s, str(input.name));
+  if (open) return open;
   const where = str(input.project) ? ` in ${str(input.project)}` : '';
   const subject = str(s.path) ?? str(input.path)
     ?? (t.name === 'save_agent_file' && str(input.name) ? `agents/${str(input.name)}.md` : undefined)
@@ -156,8 +162,38 @@ const SCRIPT = `
     $('changes').onclick = function () { decide(h, false); };
     document.body.className = 'ready hold';
     size();
-    // the lines wrap again at another width: the host is told the new height
-    if (window.ResizeObserver && !watched) watched = new ResizeObserver(size).observe(document.body), true;
+    watch();
+  }
+  // the lines wrap again at another width: the host is told the new height
+  function watch() { if (window.ResizeObserver && !watched) { watched = true; new ResizeObserver(size).observe(document.body); } }
+  // a time as the person's own device writes it, with its date when that is another day than the answer's
+  function clock(at, now) {
+    var d = new Date(at);
+    return (d.toDateString() === new Date(now).toDateString() ? '' : d.toLocaleDateString() + ' ') + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  function part(li, tag, text, kind) { if (!text) return; var e = document.createElement(tag); e.textContent = text; if (kind) e.className = kind; li.appendChild(e); }
+  // a list longer than its room scrolls: then it is a stop for the keyboard
+  function stops() { ['team-rows', 'team-hands'].forEach(function (id) { var e = $(id); e.tabIndex = e.scrollHeight > e.clientHeight ? 0 : -1; }); }
+  function team(t) {
+    put('team-sum', t.summary);
+    put('team-meta', t.lead.concat(t.asOf.split('{time}').join(clock(t.at, t.at))).join(' · '));
+    var rows = $('team-rows'), hands = $('team-hands'), h = t.handovers;
+    rows.textContent = ''; rows.setAttribute('aria-label', t.label);
+    t.rows.forEach(function (w) {
+      var li = document.createElement('li');
+      part(li, 'b', w.name); part(li, 'span', w.state, 'is-' + w.kind); part(li, 'span', w.runs, 'runs'); part(li, 'small', w.text);
+      rows.appendChild(li);
+    });
+    $('team-more').hidden = !h; hands.textContent = '';
+    if (h) {
+      put('team-count', h.count); hands.setAttribute('aria-label', h.label);
+      h.rows.forEach(function (r) {
+        var li = document.createElement('li');
+        part(li, 'time', clock(r.at, t.at)); part(li, 'span', r.text, r.kind && 'is-' + r.kind);
+        hands.appendChild(li);
+      });
+    }
+    watch();
   }
   function draw(result) {
     var d = result && result._meta && result._meta[KEY];
@@ -173,7 +209,10 @@ const SCRIPT = `
     $('summary').textContent = d.summary || '';
     $('summary').className = 'summary' + (d.error ? ' error' : '');
     $('audit').textContent = 'Shows in the Audit log with From: ' + (d.from || hostName || 'this AI app');
-    document.body.className = 'ready';
+    $('team').hidden = !d.team; $('summary').hidden = !!d.team;
+    if (d.team) team(d.team);
+    document.body.className = d.team ? 'ready team' : 'ready';
+    stops();
     size();
   }
   window.addEventListener('message', function (e) {
@@ -184,6 +223,7 @@ const SCRIPT = `
     else if (m.method === 'ui/notifications/host-context-changed') context(m.params);
     else if (m.id !== undefined) send({ id: m.id, result: {} });
   });
+  $('team-more').addEventListener('toggle', function () { stops(); size(); });
   $('docs').addEventListener('click', function (e) {
     e.preventDefault();
     if (last && last.docs) ask('ui/open-link', { url: last.docs });
@@ -237,6 +277,22 @@ body.hold .card{max-height:none}body.hold .after{display:none}
 #hold-buttons button:disabled{opacity:.55;cursor:default}
 #hold-buttons button:focus-visible,#hold-packages:focus-visible{outline:2px solid var(--ak-accent);outline-offset:2px}
 body:not(.ready) .after{visibility:hidden}
+body.team .card{max-height:none}
+#team{margin-top:6px;padding-top:6px;border-top:1px solid var(--color-border-primary,var(--ak-line));overflow-wrap:anywhere}
+#team-sum{font-weight:600}
+#team-meta,#team small,#team .runs,#team time,#team .is-quiet,#team .is-ended{color:var(--color-text-secondary,var(--ak-muted))}
+#team .is-done{color:var(--ak-green)}#team .is-waiting{color:var(--ak-amber)}#team .is-failed{color:var(--ak-red)}
+#team ul{list-style:none;padding:0;overflow-y:auto}
+#team-rows{margin-top:6px;max-height:480px}#team-hands{margin-top:4px;max-height:260px}
+#team-rows li{display:grid;grid-template-columns:118px minmax(0,1fr) auto;gap:0 10px;padding:4px 0;border-top:1px solid var(--color-border-primary,var(--ak-line))}
+#team b{font-weight:600;grid-row:1/span 2}#team .runs{grid-column:3;white-space:nowrap}
+#team small{grid-column:2/-1}#team small,#team .runs,#team-hands{font-size:12px}
+#team-more{padding-top:6px;border-top:1px solid var(--color-border-primary,var(--ak-line))}
+#team-count{width:fit-content;color:var(--ak-accent);font-weight:600;cursor:pointer}
+#team-hands li{display:flex;flex-wrap:wrap;gap:0 8px;padding:2px 0}#team-hands time{flex:none;min-width:38px}#team-hands span{flex:1 1 140px;min-width:0}
+#team-count:focus-visible,#team ul:focus-visible{outline:2px solid var(--ak-accent);outline-offset:2px;border-radius:4px}
+body.team .audit{margin-top:8px}
+@media(max-width:360px){#team-rows li{grid-template-columns:minmax(0,1fr) auto}#team-rows b,#team small{grid-column:1/-1}#team-rows b{grid-row:auto}#team .runs{grid-column:2}}
 `;
 
 /** The card: one self-contained page (no address it loads, no external resource). */
@@ -249,6 +305,8 @@ export const CARD_HTML = `<!DOCTYPE html>
 <div class="does after" id="does"></div>
 <div class="meta after">Same as <code id="aka"></code><a id="docs" href="#">Docs</a></div>
 <div class="summary after" id="summary"></div>
+<div class="after" id="team" hidden><div id="team-sum"></div><div id="team-meta"></div><ul id="team-rows"></ul>
+<details id="team-more"><summary id="team-count"></summary><ul id="team-hands"></ul></details></div>
 <div class="audit after" id="audit"></div>
 <div id="hold" hidden><div id="hold-title" tabindex="-1"></div><div id="hold-why"></div><ul id="hold-packages" tabindex="0"></ul>
 <div id="hold-note" role="alert" hidden></div><div id="hold-buttons"><button type="button" id="approve"></button><button type="button" id="changes"></button></div></div>
