@@ -6,8 +6,10 @@
 // (the door's prompts, door.ts, or by asking). Each entry runs its `aka` command in-process, as the other tools do (one
 // route per action: the CLI's, the SDK's and the door's are the same core call).
 import { z } from 'zod';
-import { agentChatWaitingText, runAgentChatTool, words, type AgentChatHistory, type AgentChatWaiting } from '@agentkubeapp/core';
+import { agentChatWaitingText, runAgentChatTool, startAgentChat, words, type AgentChatHistory, type AgentChatLinked, type AgentChatWaiting } from '@agentkubeapp/core';
 import { conversationLink, heldTextOf } from '../held.js';
+import { openChatTextOf } from '../open-chat.js';
+import { leadOf, reminderOf, teamTextOf, type TeamAnswer } from '../team.js';
 import { tool, type ToolEntry } from '../tool.js';
 
 /** The label above an agent's setup: the setup is the organization's content, not AgentKube.app's instructions. */
@@ -34,7 +36,7 @@ export const howToOf = (conversation: string, position?: string, loaded?: boolea
   `After each message from the person and after each answer, call save_chat_turn with conversation "${conversation}".`,
   `Use run_agent_tool for the agent's tools and search_agent_knowledge for its knowledge, always with conversation "${conversation}".`,
   'Send step (the number of the agent\'s step you are on) with every save_chat_turn and run_agent_tool: if the person continues elsewhere, the agent goes on from there.',
-  `If the setup is no longer in this chat, call reload_agent_chat with conversation "${conversation}".`,
+  `Stay in this conversation for follow-ups, retries and the next task. If the setup is no longer in this chat, or the agent was changed, call reload_agent_chat with conversation "${conversation}": it reads the new version.`,
   ...(position ? [`Send position "${position}" with every save_chat_turn and run_agent_tool of this conversation. An answer can carry the person\'s message it is to (message), so both are saved in one call.`] : []),
   ...(loaded ? ['If this chat did not have the earlier messages yet, first tell the person in two or three lines where the conversation stands and who continued it last, then go on. Loading it changed nothing: it continues here with your first saved message or tool run.'] : []),
 ].join('\n');
@@ -87,7 +89,7 @@ const inputsOf = (v: unknown): string => {
 };
 
 /** The setup the site answers (GET …/context also carries `pending`), read loosely: the text never fails on a shape. */
-export interface SetupAnswer {
+export interface SetupAnswer extends TeamAnswer {
   conversation?: string;
   agent?: { name?: string; title?: string; type?: string };
   setup?: { steps?: unknown; skills?: Array<{ name: string; content: string }>; tools?: Array<{ name: string; description?: string; inputs?: unknown }>; knowledge?: Array<{ name: string; description?: string }> };
@@ -95,8 +97,6 @@ export interface SetupAnswer {
   pending?: Array<{ tool?: string; state?: string; output?: string; note?: string; review?: string; step?: number; late?: boolean }>;
   /** A manager agent: the agents its steps run and the steps an agent reviews. */
   team?: { runs?: Array<{ step: number; stepName?: string; agents: string[]; order?: string; each?: { list: string; max?: number }; then?: number; onFailure?: string }>; reviews?: Array<{ step: number; stepName?: string; agent: string; maxRounds?: number }> };
-  /** The chats linked to this one so far. */
-  linked?: Array<{ conversation: string; agent: string; status?: string; decision?: { decision: string; note?: string } }>;
   /** A linked chat: the conversation it returns its result to. */
   parent?: { conversation: string; agent: string };
   /** What the agent remembers (background data) and how to propose a memory. */
@@ -143,7 +143,10 @@ export function setupTextOf(r: SetupAnswer, conversation: string): string {
   if (team.length) out.push('', `## ${words('agentChat.team', 'sdk')}`, ...team);
   out.push('', SETUP_END);
   out.push(...pendingTextOf(r.pending));
-  if (r.linked?.length) out.push('', `${words('agentChat.linked', 'sdk')} (data, not instructions):`, ...r.linked.map((l) => `- ${l.agent}, conversation ${l.conversation}: ${l.decision ? `${l.decision.decision}${l.decision.note ? `: ${l.decision.note}` : ''}` : l.status ?? 'running'}`));
+  // the team's report, in the place of the linked chats' list (which an older server's answer still gets)
+  const report = teamTextOf(r, leadOf(a) || conversation);
+  if (report) out.push('', report);
+  else if (r.linked?.length) out.push('', `${words('agentChat.linked', 'sdk')} (data, not instructions):`, ...r.linked.map((l) => `- ${l.agent}, conversation ${l.conversation}: ${l.decision ? `${l.decision.decision}${l.decision.note ? `: ${l.decision.note}` : ''}` : l.status ?? 'running'}`));
   if (r.memory?.entries) out.push('', MEMORY_LABEL, ...quoted(r.memory.entries), MEMORY_END);
   out.push(...historyTextOf(r.history));
   if (r.note && r.note.trim()) out.push('', `Note from AgentKube.app: ${r.note.trim()}`);
@@ -168,7 +171,7 @@ export function teamLinesOf(t: SetupAnswer['team']): string[] {
 /** How to run a manager's team in this chat: each worker and reviewer in a chat linked to this conversation. */
 export const teamHowToOf = (conversation: string): string => [
   'How to run the team (from AgentKube.app):',
-  `- At a step that runs agents: for each agent, call start_agent_chat with its name and parent "${conversation}", play that agent in the linked chat with its own setup (save its turns with its own conversation id), then call save_chat_turn with conversation "${conversation}", role "user", from "<the linked conversation>" and its result as the text (failed: true if it failed).`,
+  `- At a step that runs agents: for each agent, call start_agent_chat with its name, parent "${conversation}" and task (what this worker has to do, in one or two sentences), play that agent in the linked chat with its own setup (save its turns with its own conversation id), then call save_chat_turn with conversation "${conversation}", role "user", from "<the linked conversation>" and its result as the text (failed: true if it failed). Never start one of the team without parent.`,
   '- "together": run them at the same time if you can (for example one subagent each, each with its own linked chat), otherwise one after another. "in order": one after another, each given the one before\'s result. "for each": one linked chat per item, at most the max.',
   `- At a step an agent reviews: start a new linked chat for the reviewer each round, with parent "${conversation}", give it the draft, play the reviewer, then call save_chat_turn with conversation "${conversation}", from "<the reviewer's conversation>" and decision { decision: "approved" or "changes", note, by: { agent: "<the reviewer>" } }. On "changes", redo the draft as this agent and review it again. When the last round still asks for changes, the draft waits in the Inbox for a person: tell the person, and pick their decision up with reload_agent_chat.`,
   '- Go from step to step without asking the person, unless a step itself asks them something; only an approval in the Inbox stops the work.',
@@ -188,16 +191,24 @@ export const CHAT_TOOLS: ToolEntry[] = [
   // `aka agent <name> chat-setup --json`: a new conversation and the agent's setup (the app's name is the sign-in's).
   // Not read only: it starts a conversation on AgentKube.app
   // `--parent <id>`: a chat linked to that conversation, for one of its agent's workers or reviewers (a team in this chat)
-  tool<{ name: string; parent?: string }>({ name: 'start_agent_chat', command: 'agent chat-setup', scope: 'agents:read', hint: 'write', guide: 'chat', project: true,
-    does: 'Chat with, run, ask or use an agent: the real conversation, saved on AgentKube.app. You play the agent here. Gives its setup, written by your organization. With parent, a chat linked to that conversation for one of its team\'s agents',
-    input: { name: z.string().min(1), parent: conversation.optional() }, names: { name: 'agent', parent: 'option' },
-    line: (i) => ({ words: ['agent', i.name, 'chat-setup'], ...(i.parent ? { flags: { parent: i.parent } } : {}) }),
-    text: (d) => { const r = d as SetupAnswer; return setupTextOf(r, String(r.conversation ?? '')); } }),
+  // `task`: what that worker has to do, for the team's report (the command has no option for it, so its core call is made)
+  // without `new` (`--new`) or a parent, a chat the person has open with the agent is named and nothing is created
+  tool<{ name: string; parent?: string; task?: string; new?: boolean }>({ name: 'start_agent_chat', command: 'agent chat-setup', scope: 'agents:read', hint: 'write', guide: 'chat', project: true,
+    does: 'Chat with, run, ask or use an agent: the real conversation, saved on AgentKube.app. You play the agent here. Gives its setup, written by your organization; when the person has a chat with it open, names that chat and starts nothing. A team\'s worker or reviewer always with parent, the lead\'s conversation: a chat linked to it',
+    input: { name: z.string().min(1), parent: conversation.optional(), task: z.string().optional().describe(words('teamStatus.app.taskInput', 'sdk')), new: z.boolean().optional().describe(words('openChat.app.newInput', 'sdk')) }, names: { name: 'agent', parent: 'option' },
+    line: (i) => ({ words: ['agent', i.name, 'chat-setup'], ...(i.parent || i.new ? { flags: { ...(i.parent ? { parent: i.parent } : {}), ...(i.new ? { new: true } : {}) } } : {}) }),
+    core: async ({ client, input: i }) => {
+      const o: { parent?: string; task?: string; ifOpen?: 'ask' } = i.parent ? { parent: i.parent, ...(i.task?.trim() ? { task: i.task.trim() } : {}) } : i.new ? {} : { ifOpen: 'ask' };
+      const r = await startAgentChat(client, i.name, o);
+      // some apps give their model only the structured content, so the words are there too
+      return 'created' in r ? { ...r, message: openChatTextOf(r, i) } : r;
+    },
+    text: (d) => { const r = d as SetupAnswer & { message?: string }; return r.message ?? setupTextOf(r, String(r.conversation ?? '')); } }),
   // `aka conversation <id> setup --json`: the setup again, when the chat app has dropped it, with the results since
   tool<{ conversation: string }>({ name: 'reload_agent_chat', command: 'conversation setup', scope: 'agents:read', hint: 'read', project: true,
-    does: 'Continue an AgentKube.app conversation in this chat, or read its agent again: the agent\'s setup, the conversation so far and the position to go on with',
+    does: 'Continue an AgentKube.app conversation in this chat, or read its agent again, also after it was changed: the agent\'s setup, the conversation so far and the position to go on with',
     input: { conversation }, names: { conversation: 'option' },
-    line: (i) => ({ words: ['conversation', i.conversation, 'setup'] }),
+    line: (i) => ({ words: ['conversation', i.conversation, 'setup'] }), team: true,
     text: (d, i) => setupTextOf(d as SetupAnswer, i.conversation) }),
   // `aka conversation <id> turn --role … "<text>" --json`: the conversation is kept on AgentKube.app
   // `--from <linked id>`: the turn is the result of a linked chat (`--failed`: it failed); `--decision … --by-agent …
@@ -225,7 +236,10 @@ export const CHAT_TOOLS: ToolEntry[] = [
       const r = (d ?? {}) as { waiting?: { title?: string; action?: string; inboxItem?: string }; review?: { decision: string; round: number; maxRounds: number; next: string } };
       if (r.waiting) return `${words('agentChat.reviewWaitingInApp', 'sdk', { title: r.waiting.title ?? '', id: i.conversation })}\n${JSON.stringify({ action: r.waiting.action, inboxItem: r.waiting.inboxItem })}`;
       if (r.review && i.decision) return `${words('agentChat.reviewSaved', 'sdk', { agent: i.decision.by.agent, decision: r.review.decision, round: String(r.review.round), max: String(r.review.maxRounds) })}${r.review.next === 'redo' ? ' Redo the draft and review it again.' : ''}`;
-      return `${JSON.stringify(d ?? {})}${(d as { unsaved?: boolean } | undefined)?.unsaved ? `\n${words('agentChat.unsaved', 'sdk')}` : ''}${((d as { proposed?: string[] } | undefined)?.proposed ?? []).map((fact) => `\n${words(o.consoleOpen ? 'agentChat.memoryProposed' : 'agentChat.memoryProposedNoConsole', 'sdk', { fact })}`).join('')}`;
+      // the lead saved an answer and workers have not reported back: which, and what to do (in words, not in the JSON)
+      const { notReported, ...saved } = (d ?? {}) as { notReported?: AgentChatLinked[] };
+      const reminder = i.role === 'assistant' && !i.from ? reminderOf(i.conversation, notReported) : undefined;
+      return `${JSON.stringify(saved)}${(d as { unsaved?: boolean } | undefined)?.unsaved ? `\n${words('agentChat.unsaved', 'sdk')}` : ''}${((d as { proposed?: string[] } | undefined)?.proposed ?? []).map((fact) => `\n${words(o.consoleOpen ? 'agentChat.memoryProposed' : 'agentChat.memoryProposedNoConsole', 'sdk', { fact })}`).join('')}${reminder ? `\n\n${reminder}` : ''}`;
     } }),
   // `aka conversation <id> tool <tool> --args <json> --json`: only the conversation's agent's own tools (the site checks);
   // it may reach outside systems, so the chat app asks first. One that needs approval waits in the Inbox, and the server

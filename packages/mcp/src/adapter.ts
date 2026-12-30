@@ -296,14 +296,15 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
     if (t.text) {
       const said: CallToolResult = { content: text(t.text(data, input, { consoleOpen: connection.consoleOpen !== false, ...(calls.publicUrl ? { publicUrl: calls.publicUrl } : {}) })), structuredContent: structured };
       // waiting for approval in the Inbox: nothing done yet, so no "Done" header (as a parked call)
-      // (nor while the same run is still going)
-      if (!structured.waiting && !structured.running) return ok(said);
+      // (nor while the same run is still going, nor when a start named the open chat and created nothing)
+      if (!structured.waiting && !structured.running && structured.created !== false) return ok(said);
       // held packages: some apps give their model only the structured content, so the words are there too
       const w = structured.waiting as { held?: unknown[] } | undefined;
       if (w?.held?.length) said.structuredContent = { ...structured, waiting: { ...w, message: (said.content[0] as { text: string }).text } };
       return { result: said, ...(press ? { press } : {}) };
     }
-    return ok({ content: text(shownJson(data, t.whole)), structuredContent: structured });
+    const first = t.first?.(data, input);
+    return ok({ content: text(`${first ? `${first}\n\n` : ''}${shownJson(data, t.whole)}`), structuredContent: structured });
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) return { result: refusedText(words('account.aiAppSignIn', 'sdk')), refusal: { status: 401 } };
     if (e instanceof ApiError && e.status === 403 && (e.body as { error?: unknown } | undefined)?.error === 'insufficient_scope') {

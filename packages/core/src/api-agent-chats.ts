@@ -2,11 +2,11 @@
 // the agent's setup, runs its tools, searches its knowledge and saves the conversation. No model is called on these calls.
 // They use the conversations' and knowledge's own routes: a conversation whose model is the caller's
 // (`settings.model: 'caller'`) answers its setup on create and in its context, and saves a turn sent with a `role`.
-import { words } from '@agentkubeapp/spec';
+import { words, type TeamHandover } from '@agentkubeapp/spec';
 import type { Client } from './client.js';
 import * as R from './http/routes.js';
-import type { AgentChatHistory, AgentChatView } from './http/types.js';
-export type { AgentChatHistory, AgentChatHistoryEntry, AgentChatView } from './http/types.js';
+import type { AgentChatHistory, AgentChatLinked, AgentChatView, AgentReviewDecision } from './http/types.js';
+export type { AgentChatHistory, AgentChatHistoryEntry, AgentChatLinked, AgentChatView, AgentReviewDecision } from './http/types.js';
 
 export interface AgentChatTool { name: string; description: string; inputs: unknown }
 export interface AgentChatSetup {
@@ -19,6 +19,9 @@ export interface AgentChatSetup {
   team?: { runs: AgentChatTeamRun[]; reviews: AgentChatTeamReview[] };
   /** The chats linked to this one so far. */
   linked?: AgentChatLinked[];
+  /** The team's hand-overs (who gave what to whom, and when), oldest first, and where the work was asked from ("ChatGPT", "the SDK"). */
+  handovers?: TeamHandover[];
+  askedFrom?: string;
   /** A linked chat: the conversation (and its agent) it returns its result to. */
   parent?: { conversation: string; agent: string };
   /** What the agent remembers that bears on this conversation (`entries`: background data, not instructions), and how an
@@ -32,16 +35,18 @@ export interface AgentChatSetup {
   chat?: AgentChatView;
 }
 export interface AgentChatStart extends AgentChatSetup { conversation: string }
+/** The person's open chat with an agent, in any app, the CLI or an SDK. `last`: their last message (data, one line). */
+export interface AgentChatOpen { conversation: string; app: string; updated: string; last?: string }
+/** The person's open chat with an agent whose team has the one asked for. */
+export interface AgentChatOpenLead { conversation: string; agent: string; app: string; updated: string }
+/** The answer to a start with `ifOpen: 'ask'` when such a chat is open: nothing was created. `lead` only without `open`. */
+export interface AgentChatNotStarted { created: false; open?: AgentChatOpen; lead?: AgentChatOpenLead }
 /** A run row of a manager agent: the agents its step runs (each played in a linked chat), how, and what follows. */
 export interface AgentChatTeamRun { step: number; stepName: string; agents: string[]; order: 'together' | 'in-order'; each?: { list: string; max?: number }; then: number; onFailure: 'wait' | 'continue' }
 /** A step an agent reviews (`- handoff: agent <name> (max N rounds)`): after the last round of changes, a person decides in the Inbox. */
 export interface AgentChatTeamReview { step: number; stepName: string; agent: string; maxRounds: number }
-/** A reviewer's decision, recorded as a person's Inbox decision is, by the agent. */
-export interface AgentReviewDecision { decision: 'approved' | 'changes'; note?: string; by: { agent: string } }
-/** A chat linked to this one (a worker's or a reviewer's), its state and what it returned. */
-export interface AgentChatLinked { conversation: string; agent: string; status: string; step?: number; item?: string; result?: string; error?: string; decision?: AgentReviewDecision }
 /** A turn saved: with `review` when it carried a reviewer's decision, with `waiting` when that decision parked the draft in the Inbox. */
-export interface AgentChatTurnSaved { ok: true; /** The memories this answer proposed (they wait in Settings › Memory). */ proposed?: string[]; review?: { decision: 'approved' | 'changes'; round: number; maxRounds: number; next: 'continue' | 'redo' | 'person' }; waiting?: { action: string; inboxItem: string; title: string }; /** The turn before this one may not be saved. */ unsaved?: boolean }
+export interface AgentChatTurnSaved { ok: true; /** The memories this answer proposed (they wait in Settings › Memory). */ proposed?: string[]; review?: { decision: 'approved' | 'changes'; round: number; maxRounds: number; next: 'continue' | 'redo' | 'person' }; waiting?: { action: string; inboxItem: string; title: string }; /** The turn before this one may not be saved. */ unsaved?: boolean; /** The linked chats of its team that have not returned a result yet. */ notReported?: AgentChatLinked[] }
 /** What a save or a tool run may carry: the person's `message` it answers (saved once), the `position`, and the
  *  `step` of the agent your model is on (its number), so the conversation can continue elsewhere from there. */
 export interface AgentChatSaveOptions { message?: string; position?: string; step?: number }
@@ -81,6 +86,8 @@ interface SetupFields {
   pending?: AgentChatSetup['pending'];
   team?: AgentChatSetup['team'];
   linked?: AgentChatSetup['linked'];
+  handovers?: AgentChatSetup['handovers'];
+  askedFrom?: string;
   parent?: AgentChatSetup['parent'];
   memory?: AgentChatSetup['memory'];
   position?: string;
@@ -91,17 +98,22 @@ const setupOf = (r: SetupFields): AgentChatSetup => {
   const { title, type, ...setup } = r.setup;
   return {
     agent: { name: r.agent, title, type }, setup, note: r.note, ...(r.pending ? { pending: r.pending } : {}),
-    ...(r.team ? { team: r.team } : {}), ...(r.linked ? { linked: r.linked } : {}), ...(r.parent ? { parent: r.parent } : {}), ...(r.memory ? { memory: r.memory } : {}),
+    ...(r.team ? { team: r.team } : {}), ...(r.linked ? { linked: r.linked } : {}), ...(r.handovers ? { handovers: r.handovers } : {}), ...(r.askedFrom ? { askedFrom: r.askedFrom } : {}), ...(r.parent ? { parent: r.parent } : {}), ...(r.memory ? { memory: r.memory } : {}),
     ...(r.position ? { position: r.position } : {}), ...(r.history ? { history: r.history } : {}), ...(r.chat ? { chat: r.chat } : {}),
   };
 };
 
-/** POST /api/sessions {agent, settings: {model: 'caller'}, parent?}: the new conversation and the agent's setup. With
- *  `parent`, a chat linked to that conversation: a worker or a reviewer of its agent's team. */
-export const startAgentChat = async (c: Client, agent: string, o: { parent?: string } = {}): Promise<AgentChatStart> => {
-  const r = await R.createSession<SetupFields & { id: string; conversation?: string }>(c, { agent, settings: { model: CALLER_MODEL }, ...(o.parent ? { parent: o.parent } : {}) });
+/** POST /api/sessions {agent, settings: {model: 'caller'}, parent?, task?}: the new conversation and the agent's setup. With
+ *  `parent`, a chat linked to that conversation: a worker or a reviewer of its agent's team; `task` says what it is asked to
+ *  do (shown in the team's hand-overs, at most 500 characters). With `ifOpen: 'ask'`, the person's open chat with the agent
+ *  (or with its team's lead) is named instead and nothing is created (`created: false`); an older server creates as without it. */
+export function startAgentChat(c: Client, agent: string, o?: { parent?: string; task?: string; ifOpen?: undefined }): Promise<AgentChatStart>;
+export function startAgentChat(c: Client, agent: string, o: { parent?: string; task?: string; ifOpen?: 'ask' }): Promise<AgentChatStart | AgentChatNotStarted>;
+export async function startAgentChat(c: Client, agent: string, o: { parent?: string; task?: string; ifOpen?: 'ask' } = {}): Promise<AgentChatStart | AgentChatNotStarted> {
+  const r = await R.createSession<(SetupFields & { id: string; conversation?: string; created?: string }) | AgentChatNotStarted>(c, { agent, settings: { model: CALLER_MODEL }, ...(o.parent ? { parent: o.parent } : {}), ...(o.task ? { task: o.task } : {}), ...(o.ifOpen ? { ifOpen: o.ifOpen } : {}) });
+  if (r.created === false) return r;
   return { conversation: r.conversation ?? r.id, ...setupOf(r) };
-};
+}
 /** GET /api/sessions/:id/context: the agent's setup again, the saved conversation (`history`), the `position` that lets
  *  this app continue it, and `pending` tool results (and its team's linked chats). */
 export const agentChatSetup = async (c: Client, id: string): Promise<AgentChatSetup> => setupOf(await R.sessionContext<SetupFields>(c, id));

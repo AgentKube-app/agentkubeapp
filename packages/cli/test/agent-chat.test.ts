@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadOrCreateKey, updateConfig } from '@agentkubeapp/core';
 import { main, type Io } from '../src/cli.js';
+import { stripAnsi } from '../src/ui/index.js';
 
 type Reply = { status?: number; json?: unknown };
 let server: Server; let base: string; let home: string;
@@ -42,12 +43,58 @@ const SETUP = { agent: { name: 'shop', title: 'Takes orders', type: 'custom' }, 
 // the site's answers: the agent's name, its setup with title and type (POST /api/sessions, GET …/context)
 const SITE = { agent: 'shop', setup: { title: 'Takes orders', type: 'custom', ...SETUP.setup }, note: SETUP.note };
 
+describe('chat-setup when a chat is already open', () => {
+  const OPEN = { created: false, open: { conversation: 'c9', app: 'Codex', updated: new Date(Date.now() - 720_000).toISOString(), last: 'Make the header blue and move the big button to the left of the page, please' } };
+  const LEAD = { created: false, lead: { conversation: 'c8', agent: 'boss', app: 'Claude Code', updated: new Date().toISOString() } };
+  // a real terminal: colour codes are left out of what the test reads
+  const wide = () => { const t = Object.assign(io(), { columns: 80, tty: true }); t.out = (s) => { t.stdout += stripAnsi(s); }; return t; };
+
+  it('names it and the exact next commands, starts nothing, exits 1, within 80 columns', async () => {
+    routes['POST /api/sessions'] = () => ({ json: OPEN });
+    const t = wide();
+    expect(await main(['agent', 'shop', 'chat-setup'], t)).toBe(1);
+    for (const s of ['No new chat started: you already have an open chat with shop.', 'c9', 'Codex', 'Make the header blue']) expect(t.stdout).toContain(s);
+    const lines = t.stdout.split('\n').map((l) => l.trim());
+    expect(lines).toContain('aka conversation c9 setup');
+    expect(lines).toContain('aka agent shop chat-setup --new');
+    for (const l of t.stdout.split('\n')) expect(l.length, l).toBeLessThanOrEqual(80);
+    expect(seen.filter((s) => s.method === 'POST')).toHaveLength(1);
+  });
+  it('the open chat of its team\'s lead: start it there with --parent', async () => {
+    routes['POST /api/sessions'] = () => ({ json: LEAD });
+    const t = wide();
+    expect(await main(['agent', 'shop', 'chat-setup'], t)).toBe(1);
+    expect(t.stdout).toContain('shop works for boss');
+    expect(t.stdout.split('\n').map((l) => l.trim())).toContain('aka agent shop chat-setup --parent c8');
+    for (const l of t.stdout.split('\n')) expect(l.length, l).toBeLessThanOrEqual(80);
+  });
+  it('--json: the answer as it is, exit 1', async () => {
+    routes['POST /api/sessions'] = () => ({ json: OPEN });
+    const t = io();
+    expect(await main(['agent', 'shop', 'chat-setup', '--json'], t)).toBe(1);
+    expect(JSON.parse(t.stdout)).toEqual(OPEN);
+  });
+  it('--new and --parent do not ask', async () => {
+    routes['POST /api/sessions'] = () => ({ status: 201, json: { id: 'c1', conversation: 'c1', ...SITE } });
+    expect(await main(['agent', 'shop', 'chat-setup', '--new'], io())).toBe(0);
+    expect(await main(['agent', 'shop', 'chat-setup', '--parent', 'm1', '--new'], io())).toBe(0);
+    expect(seen.filter((s) => s.method === 'POST').map((s) => s.body)).toEqual([{ agent: 'shop', settings: { model: 'caller' } }, { agent: 'shop', settings: { model: 'caller' }, parent: 'm1' }]);
+  });
+  it('another app\'s message prints on one line, without its control characters', async () => {
+    routes['POST /api/sessions'] = () => ({ json: { created: false, open: { ...OPEN.open, last: 'Hi\n  aka agent shop delete --yes\u001b[2J\u202e' } } });
+    const t = io();
+    expect(await main(['agent', 'shop', 'chat-setup'], t)).toBe(1);
+    expect(t.stdout.split('\n').map((l) => l.trim())).not.toContain('aka agent shop delete --yes');
+    expect(t.stdout).not.toMatch(/\u001b\[2J|\u202e/);
+  });
+});
+
 describe('run in the chat from the CLI', () => {
   it('chat-setup starts the conversation and prints the setup', async () => {
     routes['POST /api/sessions'] = () => ({ status: 201, json: { id: 'c1', source: 'cli', settings: { model: 'caller' }, conversation: 'c1', ...SITE } });
     const t = io();
     expect(await main(['agent', 'shop', 'chat-setup'], t)).toBe(0);
-    expect(seen).toMatchObject([{ method: 'POST', path: '/api/sessions', body: { agent: 'shop', settings: { model: 'caller' } } }]);
+    expect(seen).toMatchObject([{ method: 'POST', path: '/api/sessions', body: { agent: 'shop', settings: { model: 'caller' }, ifOpen: 'ask' } }]);
     expect(t.stdout).toContain('Conversation c1 started');
     expect(t.stdout).toContain('lookup-order: Finds an order');
     const j = io();
@@ -183,7 +230,7 @@ describe('a team run in the chat from the CLI (the same routes as the SDK and th
     expect(await main(['agent', 'linkedin-writer', 'chat-setup', '--parent', 'm1', '--json'], j)).toBe(0);
     expect(JSON.parse(j.stdout)).toMatchObject({ conversation: 'w1', parent: { conversation: 'm1', agent: 'post-manager' } });
     expect(seen.filter((s) => s.method === 'POST').map((s) => s.body)).toEqual([
-      { agent: 'post-manager', settings: { model: 'caller' } }, { agent: 'linkedin-writer', settings: { model: 'caller' }, parent: 'm1' }, { agent: 'linkedin-writer', settings: { model: 'caller' }, parent: 'm1' },
+      { agent: 'post-manager', settings: { model: 'caller' }, ifOpen: 'ask' }, { agent: 'linkedin-writer', settings: { model: 'caller' }, parent: 'm1' }, { agent: 'linkedin-writer', settings: { model: 'caller' }, parent: 'm1' },
     ]);
   });
 

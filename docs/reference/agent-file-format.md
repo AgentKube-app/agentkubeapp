@@ -62,7 +62,7 @@ Ask for their email, then book the first free slot.
 | `a2a` | | `true`: the agent answers the open [A2A (Agent2Agent)](../guides/a2a.md) protocol: its Agent Card at `/api/agents/<name>/agent-card.json` and its JSON-RPC endpoint at `/api/agents/<name>/a2a`, for callers with an API key (scope `api`). Absent or `false`: off, both answer 404. Another value is a warning (off). Turn it on with `aka agent <name> a2a on` |
 | `builder.type` | | The agent type: `intake`, `support`, `scheduler`, `sales`, `custom` or `workflow` ship; an organization may add its own (`aka agent-types`) |
 | `builder.handoff.team` | | A team in `teams.yaml` |
-| `builder.memory` | | `local` or `cloud`: the agent remembers accepted facts (absent: no memory) |
+| `builder.memory` | | `local` or `cloud`: the agent remembers accepted facts (absent: no memory). Chats a member runs in an AI app, the CLI or an SDK also read and propose memories when it is absent; `false` turns it off there too |
 | `builder.memoryProject` | | `true`: also read its own project's shared memory, `projects/<slug>/memory/` (default `false`) |
 | `builder.memoryDaily` | | `true`: write one digest a day under `memory/daily/` with the default model (default `false`) |
 

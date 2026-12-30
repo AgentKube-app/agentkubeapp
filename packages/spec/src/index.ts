@@ -121,6 +121,7 @@ export {
   conversationAppPreview, safeLinkHref, appPreviewForLink, type AppPreview,
 } from './app-preview.js';
 export { heldPackagesText, heldAdvisoriesText, heldNeedsText, heldApprovedText, type HeldPackage, type RequestApprover } from './held-approval-chat.js';
+export { TEAM_QUIET_MINUTES, teamWorkerState, teamAge, teamStateText, teamActivityText, teamSummaryText, type TeamWorkerState, type TeamActivity, type TeamWaiting, type TeamWorkerReport, type TeamHandover, type TeamHandoverKind, type TeamStateInput } from './team-status.js';
 export { DOWNLOAD_ALL_ZIP, DOWNLOAD_ALL_ZIP_TITLE, conversationZipName, storedZip } from './files-zip.js';
 export { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME, GATEWAY_LABEL, GATEWAY_PLACE, GATEWAY_OFFLINE, gatewayOfflineText } from './gateway-names.js';
 export {

@@ -1,9 +1,10 @@
 // Run in the chat: `aka agent <name> chat-setup` starts a conversation whose model is the caller's own (no model call on
 // AgentKube.app) and prints the agent's setup; `aka conversation <id> turn|tool|knowledge|setup|continue` save a turn, run one of
 // the agent's tools, search its knowledge, print the setup again with the saved conversation, and continue it here. The same core calls as the SDK and the MCP tools.
-import { agentChatSetup, agentChatWaitingText, continueChatHere, continueChatText, conversation as getConversation, runAgentChatTool, saveChatTurn, searchAgentChatKnowledge, startAgentChat, words, type AgentChatHistory, type AgentChatSetup, type AgentChatView } from '@agentkubeapp/core';
+import { agentChatSetup, agentChatWaitingText, continueChatHere, continueChatText, conversation as getConversation, runAgentChatTool, saveChatTurn, searchAgentChatKnowledge, startAgentChat, words, type AgentChatHistory, type AgentChatNotStarted, type AgentChatSetup, type AgentChatView } from '@agentkubeapp/core';
 import { usageOf } from '../commands.js';
-import { client, confirm, failed, json, str, type Ctx } from './context.js';
+import { reportsTeam, teamLines } from '../ui/index.js';
+import { ago, client, confirm, failed, fields, json, oneLine, str, type Ctx } from './context.js';
 
 function printSetup(ctx: Ctx, s: AgentChatSetup): void {
   const { io, ui } = ctx;
@@ -22,7 +23,8 @@ function printSetup(ctx: Ctx, s: AgentChatSetup): void {
     for (const r of team.runs) io.out(`    step ${r.step}: ${r.each ? `${r.agents[0]} for each ${r.each.list}${r.each.max ? ` (max ${r.each.max})` : ''}` : r.agents.join(', ')} ${r.order === 'together' ? 'together' : 'in order'} -> step ${r.then}${r.onFailure === 'wait' ? ', on failure: wait' : ''}\n`);
     for (const r of team.reviews) io.out(`    step ${r.step}: reviewed by agent ${r.agent} (max ${r.maxRounds} rounds)\n`);
   }
-  if (s.linked?.length) io.out(`\n  ${words('agentChat.linked', 'cli')}\n${s.linked.map((l) => `    ${l.conversation} ${l.agent} (${l.decision ? `${l.decision.decision}${l.decision.note ? `: ${l.decision.note}` : ''}` : l.status})`).join('\n')}\n`);
+  if (reportsTeam(s)) io.out(`\n${teamLines(ui, s).join('\n')}\n`);
+  else if (s.linked?.length) io.out(`\n  ${words('agentChat.linked', 'cli')}\n${s.linked.map((l) => `    ${l.conversation} ${l.agent} (${l.decision ? `${l.decision.decision}${l.decision.note ? `: ${l.decision.note}` : ''}` : l.status})`).join('\n')}\n`);
   if (s.memory?.entries) io.out(`\n${s.memory.entries.split('\n').map((l) => `    ${l}`).join('\n')}\n`);
   if (s.memory?.propose) io.out(`\n${s.memory.propose.split('\n').map((l) => `    ${l}`).join('\n')}\n    ${words('agentChat.memoryIn', 'cli')}\n`);
   if (s.history) printHistory(ctx, s.history);
@@ -79,12 +81,32 @@ async function continueHere(ctx: Ctx, id: string): Promise<number> {
   return chatScreen(ctx.sdk(), str(s.agent), ui, io, id);
 }
 
-/** `aka agent <name> chat-setup [--parent <id>] [--json]`. */
+/** The open chat a start named instead of creating one, and the next command, each on a line of its own. */
+function printOpenChat({ io, ui, flags }: Ctx, name: string, { open, lead }: AgentChatNotStarted): void {
+  // another app's words: one line, no control characters
+  const said = (v: unknown) => oneLine(str(v).replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' '));
+  const next = (label: string, command: string) => io.out(`\n  ${label}\n  ${ui.blue(`${command}${flags.project ? ` --project ${flags.project}` : ''}`)}\n`);
+  const chat = open ?? lead;
+  if (chat) {
+    const id = said(chat.conversation);
+    io.out(`  ${lead && !open ? words('openChat.cli.foundLead', 'cli', { agent: name, lead: said(lead.agent) }) : words('openChat.cli.found', 'cli', { agent: name })}\n\n`);
+    io.out(fields(ui, [
+      [words('openChat.cli.conversation', 'cli'), id], [words('openChat.cli.app', 'cli'), said(chat.app)], [words('openChat.cli.updated', 'cli'), ago(chat.updated)],
+      ...(open?.last ? [[words('openChat.cli.last', 'cli'), said(open.last)] as [string, string]] : []),
+    ]));
+    if (open) next(words('openChat.cli.continue', 'cli'), `aka conversation ${id} setup`);
+    else next(words('openChat.cli.lead', 'cli', { agent: name }), `aka agent ${name} chat-setup --parent ${id}`);
+  }
+  next(words('openChat.cli.another', 'cli'), `aka agent ${name} chat-setup --new`);
+}
+
+/** `aka agent <name> chat-setup [--parent <id>] [--new] [--json]`. Exit 1 when a chat is open and nothing was started. */
 export async function chatSetup(ctx: Ctx): Promise<number> {
   const [name, , ...extra] = ctx.words;
   const parent = ctx.flags.parent;
   if (!name || extra.length || (parent !== undefined && !parent.trim())) throw ctx.usage(usageOf('agent chat-setup'));
-  const r = await startAgentChat(client(ctx), name, parent ? { parent } : {});
+  const r = await startAgentChat(client(ctx), name, parent ? { parent } : ctx.flags.new ? {} : { ifOpen: 'ask' });
+  if ('created' in r) { if (!json(ctx, r)) printOpenChat(ctx, name, r); return 1; }
   if (json(ctx, r)) return 0;
   ctx.io.out(`  ${parent ? words('agentChat.linkedStarted', 'cli', { id: r.conversation, agent: r.agent.name, parent }) : words('agentChat.started', 'cli', { id: r.conversation, agent: r.agent.name })}\n\n`);
   printSetup(ctx, r);

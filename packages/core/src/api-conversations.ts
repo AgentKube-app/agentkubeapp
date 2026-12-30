@@ -1,7 +1,8 @@
 // Past conversations (api-operations.md §6).
+import type { TeamHandover } from '@agentkubeapp/spec';
 import type { Client } from './client.js';
 import * as R from './http/routes.js';
-import type { AgentChatView } from './http/types.js';
+import type { AgentChatLinked, AgentChatView } from './http/types.js';
 
 export interface ConversationSummary { id: string; agent?: string; created?: string; updated?: string; preview?: string; title?: string; test?: boolean; channel?: string; tag?: string; environment?: string; row?: ConversationRow; [k: string]: unknown }
 export interface ConversationView {
@@ -12,6 +13,11 @@ export interface ConversationView {
   view?: ConversationDerived;
   /** A conversation that started in an app: where it is now, its switches, and the two ways to continue it. */
   chat?: AgentChatView;
+  /** Its team: each worker's chat with what it is doing now, the hand-overs (oldest first), and where the work was asked
+   *  from ("ChatGPT", "the CLI", "the SDK", "the console"). An older server does not send them. */
+  linked?: AgentChatLinked[];
+  handovers?: TeamHandover[];
+  askedFrom?: string;
   [k: string]: unknown;
 }
 

@@ -1,4 +1,5 @@
 // The shapes the SDK and the console both read, written once (each side re-exports them under its own names).
+import type { TeamWorkerReport } from '@agentkubeapp/spec';
 
 // ---- a conversation's settings, models and context --------------------------------------------------------------------
 export type HarnessMode = 'auto' | 'manual' | 'plan';
@@ -202,6 +203,11 @@ export type AgentChatHistoryEntry =
   | { type: 'move' | 'missing'; text: string };
 /** `earlier`: the older messages left out of a long conversation; `more` says how to read them. */
 export interface AgentChatHistory { entries: AgentChatHistoryEntry[]; total: number; earlier: number; more?: string }
+/** A reviewer's decision, recorded as a person's Inbox decision is, by the agent. */
+export interface AgentReviewDecision { decision: 'approved' | 'changes'; note?: string; by: { agent: string } }
+/** A chat linked to this one (a worker's or a reviewer's), its state and what it returned, and what it is doing now
+ *  (`state`, `activity`, `toolRuns`, `waiting`; an older server does not send them). */
+export interface AgentChatLinked extends TeamWorkerReport { conversation: string; agent: string; status: string; step?: number; item?: string; result?: string; error?: string; decision?: AgentReviewDecision }
 /** Where a conversation that started in an app is now, its switches (`at`: the message it came before), where a message may
  *  be missing, and the two ways to continue it. On GET /api/sessions/:id as `chat`, and in the reload's answer. */
 export interface AgentChatView {

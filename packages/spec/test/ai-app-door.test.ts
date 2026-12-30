@@ -26,7 +26,7 @@ describe('the door\'s server instructions', () => {
     const s = mcpServerInstructions();
     expect(s).toContain('Build agents in this chat: new_agent or edit_agent gives the guide, builder_message sends files');
     expect(s).toContain('then show_build_proposal and apply_build_proposal');
-    expect(s).toContain('Chat with, run, ask or use an agent: start_agent_chat, the real chat. A try is only for when the person asks to try or demo.');
+    expect(s).toContain('Chat with, run, ask or use an agent: start_agent_chat, the real chat; stay in it. A try: only if the person asks to try or demo.');
     expect(s).not.toMatch(/builder "agentkube"|AgentKube\.app's builder|own key|in the plan/);
     expect(s).toContain('save_agent_file, save_skill and save_tool: small edits to existing files only');
     expect(s).toContain("run_agent, rerun_test and test_model run on your organization's model: call them only when the person asks for exactly that.");

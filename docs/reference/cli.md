@@ -1009,13 +1009,14 @@ aka agent support knowledge detach help-center
 ### agent <name> chat-setup
 
 ```bash
-aka agent <name> chat-setup [--parent <id>] [--json]
+aka agent <name> chat-setup [--parent <id>] [--new] [--json]
 ```
 
-Run in your chat: start a conversation your own model plays (no model call on AgentKube.app) and print the agent's setup and the conversation id; with --parent, a chat linked to that conversation for one of its agent's workers or reviewers.
+Run in your chat: start a conversation your own model plays (no model call on AgentKube.app) and print the agent's setup and the conversation id; with --parent, a chat linked to that conversation for one of its agent's workers or reviewers. When you have a chat with the agent open, in any app, it names that chat, starts nothing and exits 1; --new starts another.
 
 ```bash
 aka agent support chat-setup
+aka agent support chat-setup --new
 aka agent support chat-setup --json
 aka agent linkedin-writer chat-setup --parent 42
 ```

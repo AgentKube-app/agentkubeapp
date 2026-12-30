@@ -151,7 +151,7 @@ Each tool runs the `aka` command shown, as you.
 | <a id="list_knowledge"></a>`list_knowledge` | `aka agent knowledge` | `agents:read` |
 | <a id="test_knowledge"></a>`test_knowledge` | `aka agent knowledge test` | `agents:read` |
 | <a id="attach_knowledge"></a>`attach_knowledge` | `aka agent knowledge attach` | `agents:write` |
-| <a id="list_conversations"></a>`list_conversations` | `aka conversations` | `agents:read` |
+| <a id="list_conversations"></a>`list_conversations` | `aka conversations` (one project's chats; without `project`, the default project's) | `agents:read` |
 | <a id="show_conversation"></a>`show_conversation` | `aka conversation` | `agents:read` |
 | <a id="golive_snippet"></a>`golive_snippet` | `aka golive` | `agents:read` |
 | <a id="list_inbox"></a>`list_inbox` | `aka inbox` | `inbox:read` |
@@ -305,8 +305,8 @@ Each tool runs the `aka` command shown, as you.
 | <a id="remove_group_member"></a>`remove_group_member` | `aka groups remove` | `members:write` |
 | <a id="set_group_roles"></a>`set_group_roles` | `aka groups role` | `members:write` |
 | <a id="check_approvals"></a>`check_approvals` | `aka inbox` | `account:read` |
-| <a id="start_agent_chat"></a>`start_agent_chat` | `aka agent <name> chat-setup [--parent <id>]` (a new conversation and the agent's setup; with `parent`, a chat linked to that conversation for one of its team) | `agents:read` |
-| <a id="reload_agent_chat"></a>`reload_agent_chat` | `aka conversation <id> setup` (the setup, the conversation so far and its position; continues a conversation in another app) | `agents:read` |
+| <a id="start_agent_chat"></a>`start_agent_chat` | `aka agent <name> chat-setup [--parent <id>] [--new]` (a new conversation and the agent's setup, or the chat you already have open with it; with `parent`, a chat linked to that conversation for one of its team; with `task`, what that worker has to do, shown in the team's report, 500 characters at most) | `agents:read` |
+| <a id="reload_agent_chat"></a>`reload_agent_chat` | `aka conversation <id> setup` (the setup, the conversation so far and its position, and what each worker of its team is doing; continues a conversation in another app) | `agents:read` |
 | <a id="save_chat_turn"></a>`save_chat_turn` | `aka conversation <id> turn --role user\|assistant "…" [--message "…"] [--position <position>] [--step <n>] [--from <id> [--failed] [--decision approved\|changes --by-agent <name> --note "…"]]` | `agents:read` |
 | <a id="run_agent_tool"></a>`run_agent_tool` | `aka conversation <id> tool <tool> --args <json> [--max-file-mb <n>] [--message "…"] [--position <position>] [--step <n>]` (only that agent's tools; an approval waits in the Inbox) | `agents:write` |
 | <a id="search_agent_knowledge"></a>`search_agent_knowledge` | `aka conversation <id> knowledge "…" [--top <n>]` | `agents:read` |
@@ -343,15 +343,33 @@ You can chat with one of your agents right in Claude. Claude's own model plays t
 
 These tools use the conversations' own routes: the chat starts as a conversation whose model is your app's (`settings.model: "caller"`), its setup comes back in the conversation's context, each turn is saved as a message with its role, and the knowledge search is the knowledge test limited to the agent's sources.
 
+### One job, one conversation
+
+A job stays in one conversation: follow-ups, retries, the next task and work after the agent was changed (`reload_agent_chat` reads the new version). When you ask for an agent you already have a chat open with, in any app, `start_agent_chat` starts nothing: it names that chat, its app, when it was last saved and your last message, and Claude continues it with `reload_agent_chat`. When the open chat is with an agent whose team has the one you asked for, it names that chat, and the agent starts there with `parent`. A chat counts as open when you started it, it has not ended and it was saved in the last 24 hours.
+
+For a second chat, say so ("start a new chat"): Claude then sends `new: true`. It is for an unrelated job or work in parallel. A team's workers and reviewers get their own linked chats, as described below.
+
 ### A team in your chat
 
 An agent that runs other agents (a step with `run agents [a, b] together|in order`, or `run agent x for each <list> (max N)`) or has a step reviewed by an agent (`- handoff: agent <name> (max N rounds)`, 3 rounds when not set) runs in Claude too, the whole team on your Claude plan. Its setup lists the team. Claude plays each agent in a chat linked to the manager's:
 
-1. At a step that runs agents, Claude calls `start_agent_chat` with that agent's name and `parent` (the manager's conversation), plays the agent with its own setup and saves its turns there. Then it calls `save_chat_turn` on the manager's conversation with `from` (the linked conversation) and the agent's result (`failed: true` if it failed; the step's `on failure` setting says what happens next). Agents that run `together` may run at the same time when the app can (Claude Code: one subagent each); otherwise one after another.
+1. At a step that runs agents, Claude calls `start_agent_chat` with that agent's name, `parent` (the manager's conversation) and `task` (what this worker has to do, in one or two sentences), plays the agent with its own setup and saves its turns there. Then it calls `save_chat_turn` on the manager's conversation with `from` (the linked conversation) and the agent's result (`failed: true` if it failed; the step's `on failure` setting says what happens next). Agents that run `together` may run at the same time when the app can (Claude Code: one subagent each); otherwise one after another.
 2. At a step an agent reviews, Claude starts a new linked chat for the reviewer each round, gives it the draft, and saves the reviewer's decision on the manager's conversation: `from` and `decision: { decision: "approved" | "changes", note, by: { agent: "<reviewer>" } }`. On `changes` the draft is redone and reviewed again. When the last round still asks for changes, the draft waits in the Inbox for a person; their **Approve** or **Request changes** shows when Claude calls `reload_agent_chat`.
 3. Claude goes from step to step without asking you, unless a step asks you something; only an approval in the Inbox stops the work.
 
 Every linked chat is a conversation on AgentKube.app, From: Claude, at 0 model cost. In Conversations it shows with the manager's conversation (its workers), and `reload_agent_chat` on the manager lists them with their results and decisions.
+
+**See what each worker is doing.** Ask "How is the team doing?". `reload_agent_chat` and `show_conversation` on the manager's conversation answer with the team as of that moment:
+
+- a summary ("6 workers: 1 done, 2 working, 1 waiting for approval, 1 with no activity, 1 failed") and where the work was asked from;
+- each worker's state (Working, Waiting, No activity for 12 minutes, Ended, Done or Failed), what it did last and its number of tool runs, or a reviewer's decision;
+- the hand-overs: who gave what to whom, and when. Text answers give times in UTC; the card in apps that show cards gives them in your own time.
+
+The report does not change by itself: ask again for a new one. The same team shows in Conversations in the console, with `aka conversation <id>` and in the SDK's `conversation`.
+
+A worker without activity for 10 minutes says so. After your organization's idle time for the gateway (15 minutes unless changed) it says Ended; its next saved turn or tool run starts it again, with the same chat and files. A worker that waits for a person never ends.
+
+When Claude saves the manager's answer while workers have not reported back, the answer to `save_chat_turn` names them and says what to do for each: send its result if its work is finished, finish the work first if it is not, or tell you now when it waits for an approval.
 
 `run_agent`, `rerun_test` and `test_model` are different: they run on AgentKube.app with your organization's model, which uses model credits (the `agents:run` scope). Your AI app calls them only when you ask for exactly that.
 

@@ -12,6 +12,7 @@ import { SIGNIN_UNAVAILABLE, aiAppScopeRefusal, mcpServerInstructions, wayOpen }
 import { DOOR_VERSION, agentNameProblems, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal, type ToolRun } from './adapter.js';
 import { CARD_HTML, CARD_MIME, CARD_URI, cardDataOf, cardResourceMeta, toolCardMeta, withCard } from './card.js';
 import { CARD_APPROVE_APPS, heldCardOf } from './held.js';
+import { teamCardOf } from './team.js';
 import { SCOPES, annotationsOf, type ToolEntry } from './tool.js';
 import { TOOLS } from './tools/index.js';
 
@@ -58,7 +59,7 @@ export const chatPromptOf = (a: { name: string; title: string }) => ({
   description: `Chat with the ${a.name} agent here. AgentKube.app gives its setup, written by your organization, runs its tools and keeps the conversation.`,
 });
 /** What picking the prompt puts in the chat, as the person's own message. */
-export const chatPromptText = (name: string) => `Chat with the AgentKube.app agent "${name}": call start_agent_chat with name "${name}", then play the agent using the setup it returns.`;
+export const chatPromptText = (name: string) => `Chat with the AgentKube.app agent "${name}": call start_agent_chat with name "${name}", then play the agent using the setup it returns. If a chat with it is already open, continue that one. Stay in it for what comes next.`;
 
 const NO_STORE = { 'cache-control': 'no-store' };
 const jsonAnswer = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -144,7 +145,8 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
         const run = t.slow ? await inTime(call, t.slow(args), (o.answerWithinMs ?? 50_000) - (Date.now() - since)) : await call;
         if (run.refusal) refusal.value = run.refusal;
         const hold = heldCardOf((run.result.structuredContent as { waiting?: Record<string, unknown> } | undefined)?.waiting, run.press, String(args.tool ?? ''));
-        return withCard(run.result, { ...cardDataOf(t, args, run.result, app), ...(hold ? { hold } : {}) });
+        const team = t.team && !run.result.isError ? teamCardOf(run.result.structuredContent) : undefined;
+        return withCard(run.result, { ...cardDataOf(t, args, run.result, app), ...(hold ? { hold } : {}), ...(team ? { team } : {}) });
       });
     }
     return s;
