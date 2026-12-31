@@ -161,5 +161,6 @@ export async function callA2a(o: A2ACall): Promise<A2AResult> {
   } finally {
     clearTimeout(timer);
     o.signal?.removeEventListener('abort', stop);
+    ac.abort(); // ends an answer nobody read
   }
 }

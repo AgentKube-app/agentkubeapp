@@ -130,4 +130,6 @@ export interface ModelResolver {
 export interface ProviderRegistry extends ModelResolver {
   file?: import('@agentkubeapp/spec').ProvidersFile | null;
   adapters?: Map<string, ProviderAdapter>;
+  /** The fetch the adapters were made with (hosted: it checks every address); absent: the usual one. */
+  fetch?: typeof fetch;
 }

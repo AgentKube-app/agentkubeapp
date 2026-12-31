@@ -34,6 +34,8 @@ export interface ProviderRegistry {
   adapters: Map<string, ProviderAdapter>;
   /** Non-fatal problems: parse warnings and providers skipped because their protocol is not implemented. */
   diagnostics: Diagnostic[];
+  /** The fetch the adapters were made with; absent: the usual one. */
+  fetch?: typeof fetch;
   /** Resolve `<provider>/<model>` (or 'default' / undefined) to an adapter + bare model id. */
   resolve(ref?: string): { adapter: ProviderAdapter; model: string; capabilities?: ProviderConfig['capabilities'] } | null;
 }
@@ -57,6 +59,7 @@ export function buildRegistry(file: ProvidersFile, opts: CreateAdapterOptions = 
     file,
     adapters,
     diagnostics,
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
     resolve(ref?: string) {
       const r = resolveModel(ref, file);
       if (!r) return null;

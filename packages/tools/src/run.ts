@@ -8,6 +8,14 @@ import { keepErrorEnd } from './error-text.js';
 import { callA2a } from './a2a.js';
 import { words } from '@agentkubeapp/spec';
 
+/** Throws when a database host or URL must not be reached from here (private, link-local, metadata addresses). */
+export interface OutboundCheck {
+  (target: string): Promise<void>;
+  /** fetch, and the socket of a database connection, that check the address they connect to. Absent: the usual ones. */
+  fetch?: typeof fetch;
+  socket?: () => import('node:net').Socket;
+}
+
 export interface RunContext {
   env: Record<string, string | undefined>;
   /** The agent folder (cwd for commands). */
@@ -20,8 +28,8 @@ export interface RunContext {
   timeoutMs?: number;
   /** Hosted connectors set these. Absent = today's behaviour: commands run, any address. */
   allowCommand?: boolean;
-  /** Throws when a database host or URL must not be reached from here (private, link-local, metadata addresses). */
-  checkOutbound?: (target: string) => Promise<void>;
+  /** Where a call may go, and how it connects there. */
+  checkOutbound?: OutboundCheck;
   /** The customer-run connector sets this: every {arg} put into a command line is shell-quoted, so arguments a model
    *  chose (possibly from a website visitor's message) can never add shell syntax. Absent = today's behaviour. The arguments
    *  also reach the command as JSON on stdin, either way. */
@@ -96,6 +104,7 @@ export async function runTool(t: ToolFile, rawArgs: Record<string, unknown>, ctx
     if (a.type === 'number' && Number.isNaN(args[a.name])) return { ok: false, error: `argument "${a.name}" must be a number` };
   }
   if (ctx.signal?.aborted) return { ok: false, error: STOPPED };
+  const fetchImpl = ctx.fetchImpl ?? ctx.checkOutbound?.fetch;
   try {
     if (t.kind === 'sql') {
       const conn = ctx.env[t.connection ?? 'DATA_DATABASE_URL'];
@@ -106,13 +115,13 @@ export async function runTool(t: ToolFile, rawArgs: Record<string, unknown>, ctx
       if (ctx.checkOutbound) await ctx.checkOutbound(conn);
       const pools = ctx.pools ?? (ctx.pools = new Map());
       let pool = pools.get(conn);
-      if (!pool) { const pg = await import('pg'); pool = new pg.default.Pool({ connectionString: conn }); pool.on('error', () => undefined); pools.set(conn, pool); } // a dropped idle connection is replaced on the next query instead of ending the process
+      if (!pool) { const pg = await import('pg'); pool = new pg.default.Pool({ connectionString: conn, ...(ctx.checkOutbound?.socket ? { stream: ctx.checkOutbound.socket } : {}) }); pool.on('error', () => undefined); pools.set(conn, pool); } // a dropped idle connection is replaced on the next query instead of ending the process
       const { text, values } = bindSql(t.sql ?? '', args, Object.fromEntries(t.args.map((a) => [a.name, a.type])));
       const r = await pool.query(text, values);
       return { ok: true, result: r.rows };
     }
     if (t.kind === 'http' && t.http) {
-      const f = ctx.fetchImpl ?? fetch;
+      const f = fetchImpl ?? fetch;
       const url = sub(t.http.url, args, ctx.env);
       const headers: Record<string, string> = {};
       for (const [k, v] of Object.entries(t.http.headers ?? {})) headers[k] = sub(v, args, ctx.env);
@@ -155,6 +164,7 @@ export async function runTool(t: ToolFile, rawArgs: Record<string, unknown>, ctx
             res = await f(target, { method: t.http.method, headers, body, signal: ac.signal, redirect: 'manual' });
             const loc = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
             if (!loc) break;
+            await res.body?.cancel();
             if (++hops > 5) return { ok: false, error: 'too many redirects' };
             target = new URL(loc, target).toString();
           }
@@ -181,7 +191,7 @@ export async function runTool(t: ToolFile, rawArgs: Record<string, unknown>, ctx
         ...(typeof args.task === 'string' && args.task ? { task: args.task } : {}),
         ...(typeof args.context === 'string' && args.context ? { context: args.context } : {}),
         timeoutMs: t.a2a.timeout !== undefined ? t.a2a.timeout * 1000 : (ctx.timeoutMs ?? 60_000),
-        ...(ctx.fetchImpl ? { fetchImpl: ctx.fetchImpl } : {}), ...(ctx.checkOutbound ? { checkOutbound: ctx.checkOutbound } : {}), ...(ctx.signal ? { signal: ctx.signal } : {}),
+        ...(fetchImpl ? { fetchImpl } : {}), ...(ctx.checkOutbound ? { checkOutbound: ctx.checkOutbound } : {}), ...(ctx.signal ? { signal: ctx.signal } : {}),
       });
     }
     if (t.kind === 'command' && t.command) {
