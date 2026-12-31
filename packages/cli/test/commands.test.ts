@@ -1833,7 +1833,7 @@ describe('capability 3: members, groups and roles on the one route shape', () =>
     await run(['groups', 'delete', 'qa-team'], ['GET /api/account/orgs/acme/groups/qa-team'], { code: 1, answers: [''] });
     for (const argv of [['groups', 'create', 'X'], ['groups', 'delete'], ['groups', 'add', 'qa-team'], ['groups', 'nope']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
   });
-  it('TP15 groups linked to a directory group: create --members-from, link entra:<id>|off, sync [<id>]', async () => {
+  it('groups linked to a directory group: create --members-from, link entra:<id>|off, sync [<id>]', async () => {
     const REF = 'entra:4f1c2b7e-0000-4000-8000-000000000001';
     const LINKED = { ...GROUP, id: 'approvers', name: 'Approvers', source: 'entra', membersFrom: REF, members: ['bo@acme.test', 'cy@acme.test'], roles: [], labels: [] };
     const SYNC = { id: 'approvers', name: 'Approvers', membersFrom: REF, added: ['bo@acme.test', 'cy@acme.test'], removed: [], members: 2 };
@@ -1863,7 +1863,7 @@ describe('capability 3: members, groups and roles on the one route shape', () =>
     expect(t.stderr).toContain('read only here');
     for (const argv of [['groups', 'create', 'X', '--members-from', REF, '--members', 'a@acme.test'], ['groups', 'link', 'approvers'], ['groups', 'sync', 'a', 'b']]) expect(await main(argv, io()), argv.join(' ')).toBe(2);
   });
-  it('TP15 aka project <name> team: list, add <email|group:<id>|entra:<id>> <roles> [--env <env>,…|all], remove (asks first)', async () => {
+  it('aka project <name> team: list, add <email|group:<id>|entra:<id>> <roles> [--env <env>,…|all], remove (asks first)', async () => {
     const REF = 'entra:4f1c2b7e-0000-4000-8000-000000000001';
     const ROW = { project: 'support', subjectType: 'group', subject: 'approvers', roles: ['qa'], labels: ['QA'] };
     route({ 'GET /api/account/orgs/acme/projects/support/roles': { project: 'support', roles: [{ project: 'support', subjectType: 'person', subject: 'vi@acme.test', roles: ['developer'], labels: ['Developer'] }, { ...ROW, environments: ['prod'] }] }, 'DELETE /api/account/orgs/acme/projects/support/roles/group/entra%3A4f1c2b7e-0000-4000-8000-000000000001': { ok: true }, 'DELETE /api/account/orgs/acme/projects/support/roles/person/vi%40acme.test': { ok: true } });
@@ -2754,7 +2754,7 @@ describe('capability 15: aka teams, as Project team › Hand-off teams', () => {
     t = await run(['teams', 'add', 'new-one', '--members', 'a@acme.test'], [LIST], { code: 1 });
     expect(t.stderr).toContain('✗ New team · needs write on Team (you are Viewer)');
   });
-  it('TP10: --members-from and `members <id> from` send membersFrom on the team route (the same Save); off sends null; a malformed group is refused before sending', async () => {
+  it('--members-from and `members <id> from` send membersFrom on the team route (the same Save); off sends null; a malformed group is refused before sending', async () => {
     const G = '99999999-8888-7777-6666-555555555555';
     let sent: Record<string, unknown> = {};
     route({ [LIST]: { ...VIEW, teams: [BILLING, { ...NURSES, membersFrom: `entra:${G}` }] } });
@@ -3143,7 +3143,7 @@ describe('G3: aka sso, aka teams members|sync, aka keys create --team, aka login
     seen = [];
     const sj = await run(['sso', 'steps', '--provider', 'entra', '--json'], ['POST /api/telemetry']);
     expect(JSON.parse(sj.stdout).provider).toBe('entra');
-    // TP6: --json carries the values to copy; on a terminal they are in the brand blue
+    // --json carries the values to copy; on a terminal they are in the brand blue
     const cb = `${new URL(base).origin}/signin/sso/callback`;
     expect(JSON.parse(sj.stdout).steps[0].copy).toEqual([cb]);
     const ct = { ...io(), tty: true, columns: 200 } as Io & { stdout: string; stderr: string };

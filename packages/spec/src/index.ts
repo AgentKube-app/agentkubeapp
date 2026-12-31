@@ -168,7 +168,7 @@ export * from './release-contract.js';
 export * from './audit-row.js';
 // Skills import: the known sources, the limits, the source note and the helpers that show the server's answers.
 export * from './skill-sources.js';
-// TP11: the commands for Azure Container Instances and Google Cloud Run, one builder for the server, CLI and SDK.
+// the commands for Azure Container Instances and Google Cloud Run, one builder for the server, CLI and SDK.
 export * from './gateway-targets.js';
 // Feature telemetry: the client tag, the feature table, the counter, the events route, heartbeat schema 3, the on/off flag.
 export * from './telemetry.js';

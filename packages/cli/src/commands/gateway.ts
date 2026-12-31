@@ -24,10 +24,10 @@ import { SYM, type Ui } from '../ui/index.js';
 import { UsageError, cliSdk, confirm, plural, type Ctx } from './context.js';
 import type { Io } from '../cli.js';
 import { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME } from '@agentkubeapp/core'; // one source for the gateway's names
-import { cloudTargetText, installTargetOf, type CloudTarget } from '@agentkubeapp/core'; // TP11: add --target aci|cloudrun
+import { cloudTargetText, installTargetOf, type CloudTarget } from '@agentkubeapp/core'; // add --target aci|cloudrun
 import { secretGatewayName, secretGatewayOf, secretNameProblem, secretSentTo, secretValueProblem, setGatewaySecret, type SecretAddress } from '@agentkubeapp/core'; // secrets set
 import { environmentsView } from '@agentkubeapp/core'; // add --via --env all: the environments the organization defines
-// TP14–TP18: deploys and changes through an ALM provider
+// deploys and changes through an ALM provider
 import { almProviders, deployFinished, deployGateway, deployRefusalOf, gatewayDeploy, gatewayDeploys, rollbackGateway, updateGateway, type AlmProviderInfo, type DeployCan, type GatewayDeploy, type GatewayRowDeployFields, type StartedDeploy } from '@agentkubeapp/core';
 
 // ---- Docker -----------------------------------------------------------------------------------------------------------
@@ -144,7 +144,7 @@ export const GATEWAY_FLAGS = {
   value: new Set(['base', 'project', 'image', 'image-tag', 'name', 'volume', 'network', 'tail', 'remove', 'port', 'target', 'out', 'replace-code']),
   bool: new Set(['plain', 'follow', 'help', 'yes', 'json', 'sandbox', 'no-sandbox', 'sbom']),
 };
-// TP14–TP18: the release subcommands' own options (and `secrets`'), taken by those only (any other subcommand refuses them as before)
+// the release subcommands' own options (and `secrets`'), taken by those only (any other subcommand refuses them as before)
 const RELEASE_FLAGS: Record<string, { value: string[]; bool: string[] }> = {
   deploy: { value: ['env', 'via', 'to', 'reason'], bool: ['override'] },
   deploys: { value: [], bool: ['watch'] },
@@ -273,7 +273,7 @@ function dockerElsewhere(c: GatewayCtx, action: GatewayManageAction, p: GatewayD
   c.io.out(`${commands.map((l) => `    ${l}`).join('\n')}\n${note ? `  ${c.ui.grey(note)}\n` : ''}`);
   return 1;
 }
-/** TP39: the organization's Docker gateways these commands can be about: the one called --name, else all of them. */
+/** the organization's Docker gateways these commands can be about: the one called --name, else all of them. */
 const dockerGateways = (c: GatewayCtx, list: readonly GatewayView[]) => {
   const name = str(c.f.name);
   return list.filter((g) => (!g.deployMethod || g.deployMethod === 'docker' || g.deployMethod === 'podman') && (!name || g.container?.name === name));
@@ -389,7 +389,7 @@ async function chooseImage(c: GatewayCtx, right: (st: GatewayStatus) => GatewayA
     }
   }
   sandboxFlagFor(image);
-  // TP11: a cloud target takes no seccomp profile, so there is no sandbox question (its note says what it gets)
+  // a cloud target takes no seccomp profile, so there is no sandbox question (its note says what it gets)
   let sandbox = cloud ? false : image.sandbox === 'always' ? true : image.sandbox === 'none' ? false : f['no-sandbox'] === true ? false : f.sandbox === true ? true : undefined;
   // a choice, not a go-ahead: asked even with --yes
   if (sandbox === undefined) sandbox = json ? true : await confirm(c, 'Seccomp sandbox?', { default: true, loose: true, always: true });
@@ -406,7 +406,7 @@ const NOT_AVAILABLE = "Pairing a gateway isn't available for this account (GET /
 /** A one-time pairing code and the server's command, through the console's route (POST /api/connector/pairing): what add
  *  prints and install runs. A refusal other than signed out is the manual line (exit 1). */
 async function pairOnce(c: GatewayCtx, ch: AddChoice, params: Omit<GatewayPairParams, 'image' | 'sandbox' | 'port'>): Promise<GatewayPairing | number> {
-  // TP11: a cloud target takes no seccomp choice (the server refuses Docker-only fields there)
+  // a cloud target takes no seccomp choice (the server refuses Docker-only fields there)
   const cloud = params.target !== undefined && params.target !== 'docker';
   try {
     return await addGateway(ch.api, {
@@ -414,7 +414,7 @@ async function pairOnce(c: GatewayCtx, ch: AddChoice, params: Omit<GatewayPairPa
     });
   } catch (e) {
     if (e instanceof ApiError && e.status !== 401) return manualPair(c, `The pairing code wasn't issued (POST /api/connector/pairing: ${e.status} ${e.message}).`);
-    // TP11: an older server answered Docker's command for a cloud target (the SDK's refusal, the same words)
+    // an older server answered Docker's command for a cloud target (the SDK's refusal, the same words)
     if (cloud && e instanceof Error && e.message === words('install.olderServer', 'console', { target: words(`install.target.${params.target as CloudTarget}`, 'console') })) return manualPair(c, e.message);
     throw e;
   }
@@ -427,7 +427,7 @@ async function add(c: GatewayCtx): Promise<number> {
   const json = f.json === true;
   if (f.via !== undefined) return addVia(c);
   for (const k of ['image-tag', 'network'] as const) if (f[k] !== undefined) throw new UsageError(`--${k} is for aka gateway install (Docker on this machine)`);
-  // TP11: where it runs (the console's Where): docker (default), aci or cloudrun, checked with the server's rule
+  // where it runs (the console's Where): docker (default), aci or cloudrun, checked with the server's rule
   const target = f.target === undefined ? 'docker' : installTargetOf(f.target === true ? '' : f.target, 'cli');
   if (typeof target !== 'string') throw new UsageError(target.error);
   const cloud = target !== 'docker';
@@ -450,7 +450,7 @@ async function add(c: GatewayCtx): Promise<number> {
   // where the gateway runs is another machine: no hostname, profile file or local image from here (the server's text fills
   // the machine's own name and saves the profile there)
   const s: GatewaySettings = { name: str(f.name) ?? DEFAULT_NAME, volume: str(f.volume) ?? DEFAULT_VOLUME, image: ch.image.id, ref: ch.image.ref, url: gatewayUrl(c.base), sandbox: ch.sandbox, ...(ch.port !== undefined ? { port: ch.port } : {}) };
-  // TP39: names only when typed; else the server picks ones no other gateway of the organization uses
+  // names only when typed; else the server picks ones no other gateway of the organization uses
   const pairing = await pairOnce(c, ch, { url: s.url, ...(str(f.name) ? { name: s.name } : {}), ...(str(f.volume) ? { volume: s.volume } : {}), ...(previousCode ? { previousCode } : {}) });
   if (typeof pairing === 'number') return pairing;
   const command = addCommand(pairing, s);
@@ -509,7 +509,7 @@ async function addVia(c: GatewayCtx): Promise<number> {
   return 0;
 }
 
-/** TP11: add for Azure Container Instances or Google Cloud Run: the server builds that target's commands with the code
+/** add for Azure Container Instances or Google Cloud Run: the server builds that target's commands with the code
  *  (POST /api/connector/pairing with `target`); printed, and with --out saved as the files the console downloads. */
 async function addCloud(c: GatewayCtx, ch: AddChoice, target: CloudTarget, json: boolean, previousCode?: string): Promise<number> {
   const { io, ui, f } = c;
@@ -552,7 +552,7 @@ export function addCommand(pairing: GatewayPairing, s: GatewaySettings): string 
 
 async function install(c: GatewayCtx): Promise<number> {
   const { io, ui, f } = c;
-  // TP11: install is Docker on this machine; a cloud target is aka gateway add --target
+  // install is Docker on this machine; a cloud target is aka gateway add --target
   for (const k of ['target', 'out', 'replace-code'] as const) if (f[k] !== undefined) throw new UsageError(`--${k} is for aka gateway add (install runs Docker on this machine)`);
   const step = (n: number, title: string) => io.out(`${ui.blue(`[${n}/4]`)} ${ui.white(title)}\n`);
   // 1. Image (the server's images, dev preselected) and, for dev, the seccomp sandbox when selected. S2-50: the choice comes
@@ -619,7 +619,7 @@ async function install(c: GatewayCtx): Promise<number> {
   const replaces = was && before.connectors.some((x) => x.id === was) ? was : undefined;
   // the same request as aka gateway add, with this machine's name, its profile file and its own names
   const pairing = await pairOnce(c, { ...ch, sandbox: !!sandbox }, {
-    // TP39: --name without --volume: the server picks the volume, so two gateways never share one
+    // --name without --volume: the server picks the volume, so two gateways never share one
     url: s.url, hostname: s.hostname, name: s.name, ...(str(f.volume) || !str(f.name) ? { volume: s.volume } : {}),
     ...(s.network ? { network: s.network } : {}), ...(local ? { ref: local } : {}), ...(seccomp ? { seccompFile: seccomp } : {}), ...(replaces ? { replaces } : {}),
   });
@@ -804,7 +804,7 @@ async function switchImage(c: GatewayCtx, rest: string[]): Promise<number> {
   const s = current(c);
   if (!s) {
     io.out(`  ${line}\n`);
-    // TP39: each gateway's own commands (its names and port); the same text once
+    // each gateway's own commands (its names and port); the same text once
     const all = dockerGateways(c, st.connectors).map((g) => ({ label: g.label, cmds: (g.images ?? st.images)?.[to] }));
     const each = all.filter((x, i) => x.cmds && all.findIndex((y) => y.cmds?.docker === x.cmds!.docker) === i);
     if (!each.length && st.images) each.push({ label: '', cmds: st.images[to] });
@@ -1145,7 +1145,7 @@ async function sandboxCommand(c: GatewayCtx, args: string[]): Promise<number> {
   return 0;
 }
 
-// ---- TP14–TP18, R1–R9: `aka gateway deploy | deploys | update --via | rollback` ------------------------------------------
+// ---- `aka gateway deploy | deploys | update --via | rollback` ------------------------------------------
 // Through the shared routes (POST /api/connector/:id/deploy, GET …/deploys, POST …/change). Who may start, the
 // builder-is-not-the-deployer rule and the override are the server's; a refusal is its words (exit 1), a usage mistake
 // exit 2. The provider's name and words come from GET /api/alm/providers, never hard-coded.
@@ -1163,7 +1163,7 @@ function deployStateText(ui: Ui, d: GatewayDeploy, providerName: string): string
   return d.status === 'online' ? ui.green(t) : d.status === 'failed' || d.status === 'refused' ? ui.red(t) : d.status === 'waiting_for_approval' ? ui.amber(t) : t;
 }
 
-/** TP14–TP18: a gateway row's deploy fields, as the console's row shows them (each only when the server sends it). */
+/** a gateway row's deploy fields, as the console's row shows them (each only when the server sends it). */
 function deployLines(c: GatewayCtx, g: { label: string; id: string } & GatewayRowDeployFields): void {
   const { io, ui } = c;
   if (g.updatedOutside?.version) io.out(`  ${ui.amber(`${words('change.updatedOutside', 'cli')} (${g.updatedOutside.version.replace(/^v/, '')})`)}\n`);
@@ -1224,7 +1224,7 @@ async function deployCommand(c: GatewayCtx, rest: string[]): Promise<number> {
   if (d.change) io.out(`  ${ui.grey(`${p?.words.change ?? 'Change'} ${d.change.id}: ${d.change.url}`)}\n`);
   io.out(`  ${d.status === 'failed' || d.status === 'refused' ? ui.red(SYM.fail) : ui.amber(SYM.agent)} ${deployStateText(ui, d, pname)}${d.error ? ui.grey(` · ${d.error}`) : ''}\n`);
   if (d.url) io.out(`  ${ui.blue(d.url)}\n`);
-  // TP14: the lines the person runs (in order), as the console shows them: the by-hand note for the secret or the
+  // the lines the person runs (in order), as the console shows them: the by-hand note for the secret or the
   // run (never a run line on a protected environment, the server's rule), and for an Owner or Admin why the protection
   // setup line is theirs to run
   if (d.commands?.length) {

@@ -2,7 +2,7 @@
 // edge entry (fetch.ts) has no file system; test/client-tag.test.ts keeps the two equal.
 import { telemetryClientValue } from '@agentkubeapp/spec';
 
-export const CORE_VERSION = '0.4.0';
+export const CORE_VERSION = '0.5.0';
 
 /** The tag of a call made through the SDK (`sdk/<version>`), unless the app using it names itself (ClientOptions `client`). */
 export const SDK_CLIENT = telemetryClientValue('sdk', CORE_VERSION);

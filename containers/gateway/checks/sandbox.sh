@@ -7,7 +7,7 @@
 #      (each open sandbox runs as a user of its own from the pool 20000-20999, the same limits and proxy; F5 D);
 #   2. --security-opt seccomp=containers/gateway/seccomp.json, our profile (Docker's default plus what bubblewrap needs;
 #      F5 C): user namespaces allowed, so each conversation is sealed in bubblewrap.
-#   CLOUD=1 adds the hosts where akc-drop cannot switch users (TP12, TP13; docs/connector/sandbox.md):
+#   CLOUD=1 adds the hosts where akc-drop cannot switch users (docs/connector/sandbox.md):
 #   3. our profile + --security-opt no-new-privileges (what Cloud Run enforces): sealed in a user namespace (sealed-userns);
 #   4. our profile + --cap-drop ALL: sealed-userns;
 #   5. Docker's defaults + no-new-privileges: no user namespaces either, so every tool run is refused (refused);

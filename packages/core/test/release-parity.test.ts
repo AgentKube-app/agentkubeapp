@@ -46,7 +46,7 @@ const CONSOLE: Record<string, string> = {
   'sso.defaultRole': 'Settings › Identity & SSO › Default role: None',
 };
 
-/** Capabilities completed by the linked-groups work (TP15: `linkGroup`, `syncGroups`, the project-role functions,
+/** Capabilities completed by the linked-groups work (`linkGroup`, `syncGroups`, the project-role functions,
  *  `aka groups link | sync`, `aka project <name> team`). Checked here once complete: while one is incomplete its test
  *  passes and says what is missing; once complete it fails until it is taken off this list, so from then on it is checked
  *  like the rest. */

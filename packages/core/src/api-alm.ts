@@ -1,4 +1,4 @@
-// TP14: the organization's ALM providers (Settings › Deployment & Pipelines, `aka alm`): list them, get the page that
+// the organization's ALM providers (Settings › Deployment & Pipelines, `aka alm`): list them, get the page that
 // connects one, disconnect one. Thin wrappers on the shared routes (spec RELEASE_ROUTES alm.*); the server knows
 // the providers, checks the role and records the audit. No surface names a provider: the id is a string from the list.
 import type { AlmConnectAnswer, AlmDisconnectAnswer, AlmIdentity, AlmIdentityLinkAnswer, AlmIdentityUnlinkAnswer, AlmProvidersAnswer } from '@agentkubeapp/spec';

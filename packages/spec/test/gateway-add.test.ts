@@ -54,7 +54,7 @@ describe('the docker commands for the gateway\'s machine', () => {
   });
 });
 
-describe('TP39: the next gateway\'s names and port', () => {
+describe('the next gateway\'s names and port', () => {
   const one = { name: 'agentkubeapp-gateway', volume: 'agentkubeapp-gateway', port: 8800 };
   const two = { name: 'agentkubeapp-gateway-2', volume: 'agentkubeapp-gateway-2', port: 8801 };
   const three = { name: 'agentkubeapp-gateway-3', volume: 'agentkubeapp-gateway-3', port: 8802 };

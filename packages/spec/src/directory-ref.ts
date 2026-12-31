@@ -1,4 +1,4 @@
-// TP10: a team's directory group (`membersFrom` on the team route; `members_from:` in teams.yaml), one rule for every
+// a team's directory group (`membersFrom` on the team route; `members_from:` in teams.yaml), one rule for every
 // surface: `<directory>:<group id>`, e.g. `entra:<group object id>`. The team route, the teams.yaml parser, the CLI's
 // `--members-from` and the console's picker all read it from here.
 //

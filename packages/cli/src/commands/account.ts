@@ -118,7 +118,7 @@ export async function members(ctx: Ctx): Promise<number> {
 
 const GROUPS_USAGE = 'Usage: aka groups [create <name> [--role <role>[,<role>…]] [--members <email>,… | --members-from entra:<id>] [--env <env>,…|all] | link <id> entra:<id>|off | sync [<id>] | delete <id> [--yes] | add <id> <email> | remove <id> <email> | role <id> <role>[,<role>…] [--env <env>,…|all]]';
 const CREATE_GROUP_USAGE = 'Usage: aka groups create <name> [--role <role>[,<role>…]] [--members <email>,… | --members-from entra:<id>] [--env <env>,…|all] (--role is needed unless --members-from)';
-/** TP15: one linked group's sync line, in the contract's words (groups.synced), or its error. */
+/** one linked group's sync line, in the contract's words (groups.synced), or its error. */
 const syncLine = (ui: Ctx['ui'], s: { name?: string; id?: string; added?: string[]; removed?: string[]; error?: string }) =>
   s.error ? `  ${ui.fail(`${s.name ?? s.id ?? ''}: ${s.error}`)}` : `  ${ui.ok(words('groups.synced', 'cli', { name: s.name ?? s.id ?? '', added: String(s.added?.length ?? 0), removed: String(s.removed?.length ?? 0) }))}`;
 
@@ -129,7 +129,7 @@ export async function groups(ctx: Ctx): Promise<number> {
     const name = args.join(' ').trim();
     const roles = list(ctx.flags.role);
     const from = ctx.flags['members-from']?.trim();
-    // TP15: a group linked to a directory group takes its members from there (roles optional: project roles only)
+    // a group linked to a directory group takes its members from there (roles optional: project roles only)
     if (!name || (!from && !roles.length) || (from && ctx.flags.members !== undefined)) throw ctx.usage(CREATE_GROUP_USAGE);
     const done = await createGroup(client(ctx), { name, ...(from ? { membersFrom: from } : { members: list(ctx.flags.members) }), roles, ...envScope(ctx) });
     if (json(ctx, done)) return 0;

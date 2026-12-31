@@ -3,7 +3,7 @@
 ### Open-source AI development lifecycle (AI-DLC)
 
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-0.4.0-informational.svg)](release-notes/0.4.0.md)
+[![Release](https://img.shields.io/badge/release-0.5.0-informational.svg)](release-notes/0.5.0.md)
 [![Docs](https://img.shields.io/badge/docs-getting%20started-informational.svg)](docs/start/getting-started.md)
 
 **Build, run and govern AI agents from your terminal, your code, or inside your own application.** Agents are plain
@@ -16,7 +16,7 @@ is reviewed, approved and recorded.
 **Security and compliance:**
 **[Compliance (SOC 2, SOX, ISO 27001, HIPAA)](docs/project/compliance.md)** · **[Security](docs/project/security.md)** · **[Architecture](docs/concepts/architecture.md)** · **[Roles and access](docs/concepts/roles-and-access.md)**
 
-**More:** [What's new in 0.4.0](release-notes/0.4.0.md) · [Documentation](docs/README.md) · [Real-world use cases](docs/overview/use-cases.md) · [Two ways to integrate](docs/overview/two-ways-to-integrate.md) · [Why it's different](docs/overview/why-different.md) · [agentkube.app](https://agentkube.app)
+**More:** [What's new in 0.5.0](release-notes/0.5.0.md) · [Documentation](docs/README.md) · [Real-world use cases](docs/overview/use-cases.md) · [Two ways to integrate](docs/overview/two-ways-to-integrate.md) · [Why it's different](docs/overview/why-different.md) · [agentkube.app](https://agentkube.app)
 
 ## Two problems AgentKube.app solves
 
@@ -140,7 +140,7 @@ agent only after you approve.
 Or from the source code: `git clone https://github.com/AgentKube-app/agentkubeapp.git && cd agentkubeapp && sh scripts/install-cli.sh`.
 
 The full walk-through is the **[CLI quick start: build your own agentic environment](docs/start/cli-quickstart.md)**
-(0.4.0). To call AgentKube.app from your own code, see the **[SDK reference](docs/reference/sdk.md)**. To run your
+(0.5.0). To call AgentKube.app from your own code, see the **[SDK reference](docs/reference/sdk.md)**. To run your
 agents' tools next to your data, see [Connect your gateway](docs/guides/connect-gateway.md).
 
 ## This repository

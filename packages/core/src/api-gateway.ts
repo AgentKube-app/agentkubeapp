@@ -61,17 +61,17 @@ export interface GatewayInstall {
   port?: number;
   profile: string | null; seccompFile: string | null; prepare: string[] | null; args: string[]; again: string[];
 }
-/** A one-time pairing code. `expiresAt`: ISO time. Docker (no target): `docker`, `podman`, `install`. A cloud target (TP11):
+/** A one-time pairing code. `expiresAt`: ISO time. Docker (no target): `docker`, `podman`, `install`. A cloud target:
  *  `target`, `commands`, `update`, `files`, `variables`, `secrets`, `notes`, `isolation`, `guide` instead. */
 export interface GatewayPairing extends PairingTargetAnswer { code: string; expiresAt: string | number; docker?: string; podman?: string; image?: string; install?: GatewayInstall }
-/** What the CLI tells the server about where the gateway runs; the server builds the command from it. `target` (TP11):
+/** What the CLI tells the server about where the gateway runs; the server builds the command from it. `target`:
  *  `docker` (absent), `aci` or `cloudrun`. */
 export interface GatewayPairParams extends PairingTargetBody {
   image: GatewayPairImage; sandbox?: boolean; url?: string; hostname?: string; name?: string; volume?: string; network?: string; ref?: string; seccompFile?: string;
   /** Re-pair: the gateway the new one replaces (it is disconnected when the code is used), so the plan's limit allows it. */
   replaces?: string;
   /** The port on the gateway's machine for app previews, 1024–65535 (default 8800). The gateway keeps 8800 inside its
-   *  container; only `-p 127.0.0.1:<port>:8800` and the preview address change. TP39: without `name`, `volume` or `port`,
+   *  container; only `-p 127.0.0.1:<port>:8800` and the preview address change. without `name`, `volume` or `port`,
    *  the server picks ones no other gateway of the organization uses (the answer's `install`). */
   port?: number;
 }
@@ -116,7 +116,7 @@ export async function gatewayStatus(api: AgentKubeApp): Promise<GatewayStatus> {
  *  refused before any request (Error, the same words as the CLI and the server). */
 export function addGateway(api: AgentKubeApp, p: GatewayPairParams | GatewayPairImage = 'standard'): Promise<GatewayPairing> {
   const body: GatewayPairParams = typeof p === 'string' ? { image: p } : p;
-  // TP11: the target, the Docker-only fields and the port checked before any request, with the server's words (spec
+  // the target, the Docker-only fields and the port checked before any request, with the server's words (spec
   // pairingBodyProblem, shared with the console; the CLI's names the flag)
   const problem = pairingBodyProblem(body);
   if (problem) return Promise.reject(new Error(problem));
@@ -137,7 +137,7 @@ export const gatewayPairing = addGateway;
  *  this code runs (spec: the CLI's message and the console's gateway card show the same). */
 export { gatewayDockerCommands, gatewayDockerText, dockerLine, type GatewayContainer, GATEWAY_MANAGE_ACTIONS, gatewayPortOf, GATEWAY_PORT_RANGE, appPreviewLocalUrl, type GatewayManageAction, type GatewayDockerParams } from '@agentkubeapp/spec';
 import { installTargetOf, words, pairingAnswerProblem, pairingBodyProblem, type GatewayRowDeployFields, type InstallTarget, type PairingTargetAnswer, type PairingTargetBody } from '@agentkubeapp/spec';
-/** TP11: the server builds a cloud target's commands (one interface); `cloudTargetText` is how `aka gateway add` prints them. */
+/** the server builds a cloud target's commands (one interface); `cloudTargetText` is how `aka gateway add` prints them. */
 export { cloudTargetText, installTargetOf, INSTALL_TARGETS, type InstallTarget, type CloudTarget, type PairingTargetAnswer, type PairingTargetBody, type GeneratedFile } from '@agentkubeapp/spec';
 
 /** GET /api/connector/sandbox. */

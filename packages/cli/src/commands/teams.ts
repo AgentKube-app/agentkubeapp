@@ -4,7 +4,7 @@
 //   aka teams [--json]                                       the cards: name, pick, hours, id, members, channels, agents handing off
 //   aka teams add <id> [--name …] [--members a,b] [--channels chat,email] [--email …] [--hours "…"] [--pick queue|round-robin]
 //        [--members-from entra:<group id>|off]               the form's Save: New team, or Edit team for an id that exists;
-//                                                            TP10: --members-from links the team to a directory group
+//                                                            --members-from links the team to a directory group
 //   aka teams remove <id> [--yes]                            the form's Remove (asks first, the console's question)
 //   aka teams notify <id> [teams [<webhook url> | off]]      G5: the team's channel settings (Teams: its Workflows webhook,
 //                                                            write-only); setting it adds teams to the team's channels
@@ -12,7 +12,7 @@
 // Everything is the server's (GET /api/teams?scope=project&view=1, PUT / DELETE /api/teams/:id): which teams.yaml the current
 // project edits, a new team's id, the checks before saving and their texts, the YAML written in place, who may, the notes.
 //   aka teams members <id> [set|add|remove <email>,…]         G3: a team's members (also with an api key listing the team)
-//   aka teams members <id> from entra:<group id>|off          TP10: the team takes its members from a directory group (or not)
+//   aka teams members <id> from entra:<group id>|off          the team takes its members from a directory group (or not)
 //   aka teams sync                                           G3: the teams with members_from take their directory group's members
 import {
   changeTeamMembers, channelState, connectChannel, disconnectChannel, handoffTeams, removeHandoffTeam, removeTeamNotify, saveHandoffTeam,
@@ -29,7 +29,7 @@ const listOf = (v: string) => Array.from(new Set(v.split(/[,\s]+/).map((m) => m.
 /** The card's "Receives hand-offs on" tags. */
 const channelLabels = (t: HandoffTeam) => [...(t.channels.includes('chat') ? [words('teams.channel.inbox', 'cli')] : []), ...(t.channels.includes('email') ? [t.email ? `${words('teams.channel.email', 'cli')} · ${t.email}` : words('teams.channel.email', 'cli')] : []), ...(t.channels.includes('teams') ? [words('teams.channel.teams', 'cli')] : [])];
 
-/** TP10: `--members-from` / `members <id> from`: a directory group (`entra:<group id>`, the spec's rule) or `off` (null:
+/** `--members-from` / `members <id> from`: a directory group (`entra:<group id>`, the spec's rule) or `off` (null:
  *  the link removed); anything else is refused before sending, in the spec's words. */
 function membersFromFlag(ctx: Ctx, v: string): string | null {
   const s = v.trim();
@@ -37,7 +37,7 @@ function membersFromFlag(ctx: Ctx, v: string): string | null {
   if (!parseDirectoryRef(s)) throw ctx.usage(words('teams.membersFrom.bad', 'cli'));
   return s;
 }
-/** TP10: what a save did to the team's directory group, in the spec's words (nothing when it is unchanged). */
+/** what a save did to the team's directory group, in the spec's words (nothing when it is unchanged). */
 function membersFromLine(ctx: Ctx, id: string, before: string | undefined, after: string | undefined, asked: boolean): string {
   if (!asked || (before ?? null) === (after ?? null)) return '';
   return `  ${ctx.ui.grey(after ? words('teams.membersFrom.set', 'cli', { id, ref: after }) : words('teams.membersFrom.cleared', 'cli', { id }))}\n`;
@@ -143,7 +143,7 @@ export async function teams(ctx: Ctx): Promise<number> {
     if (!id || extra.length) throw ctx.usage(USAGE);
     const f = ctx.flags;
     if (f.pick !== undefined && f.pick !== 'queue' && f.pick !== 'round-robin') throw ctx.usage('--pick is queue or round-robin');
-    // TP10: the team's directory group (off removes it), checked before anything is sent; its members then come from the
+    // the team's directory group (off removes it), checked before anything is sent; its members then come from the
     // group, so --members is not taken with it
     let membersFrom: string | null | undefined;
     if (f['members-from'] !== undefined) {
@@ -195,7 +195,7 @@ export async function teams(ctx: Ctx): Promise<number> {
     const [what, emails, ...more] = extra;
     const MUSAGE = 'Usage: aka teams members <id> [set|add|remove <email>,… | from <directory>:<group id>|off]';
     if (!id || more.length || (what && !['set', 'add', 'remove', 'from'].includes(what)) || (what && !emails)) throw ctx.usage(MUSAGE);
-    // TP10: the team's directory group set or removed: the team's Save (PUT /api/teams/:id) with membersFrom, as
+    // the team's directory group set or removed: the team's Save (PUT /api/teams/:id) with membersFrom, as
     // `aka teams add <id> --members-from` sends it
     if (what === 'from') {
       const membersFrom = membersFromFlag(ctx, emails);

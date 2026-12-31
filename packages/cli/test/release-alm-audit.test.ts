@@ -1,4 +1,4 @@
-// Release (TP14–TP18, R6, R7, R10): `aka alm`, `aka alm connect | disconnect`, `aka gateway deploy | deploys | update --via
+// Release: `aka alm`, `aka alm connect | disconnect`, `aka gateway deploy | deploys | update --via
 // | rollback`, `aka audit [export]`, `aka env protect | unprotect`, `--env` on roles, against a stand-in of the API:
 // the routes called, the bodies sent, the words printed and the exit codes (0 done, 1 refused, 2 usage).
 import { createServer, type Server } from 'node:http';

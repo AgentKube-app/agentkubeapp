@@ -1,4 +1,4 @@
-// TP11: where "Add a gateway" installs besides Docker on a machine: Azure Container Instances and Google Cloud Run. One
+// where "Add a gateway" installs besides Docker on a machine: Azure Container Instances and Google Cloud Run. One
 // builder per target, so the server's pairing answer (POST /api/connector/pairing with `target`), the console's step 3,
 // `aka gateway add --target` and the SDK's addGateway({ target }) carry the same commands, files and notes. The person runs
 // them in their own cloud; AgentKube never deploys for them.
@@ -7,7 +7,7 @@
 // the gateway version, the one-time code kept secret (ACI secure variable, Cloud Run Secret Manager), /data on storage that
 // outlives the container (Azure Files share, Cloud Storage bucket). No app preview port: the preview router is started only
 // with AGENTKUBEAPP_PREVIEW_LOCAL, the address a browser on the gateway's own machine uses, and there is none here.
-// The sandbox is not promised sealed (TP12/TP13): each answer carries the note the person reads before running it.
+// The sandbox is not promised sealed: each answer carries the note the person reads before running it.
 //
 // The code is never written into the commands or the files: the first command asks for it (hidden) unless
 // AGENTKUBEAPP_PAIR is already set, and the rest use "$AGENTKUBEAPP_PAIR". The commands can be run again: storage,

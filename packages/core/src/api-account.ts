@@ -4,7 +4,7 @@
 import { ApiError, type Client } from './client.js';
 import * as R from './http/routes.js';
 import type { AiAppsChanged, AiAppsView, ConnectedAppRevoked, ConnectedAppsView, SsoGroupSearch, SsoGroups, SsoInput, SsoTest, SsoView, TrustedAppsView } from './http/index.js';
-import type { AccessCheckMinutes, EnvironmentScope, MemberRolesBody, ProjectRoleBody } from '@agentkubeapp/spec'; // R6: environment-scoped grants; TP15: project roles
+import type { AccessCheckMinutes, EnvironmentScope, MemberRolesBody, ProjectRoleBody } from '@agentkubeapp/spec'; // R6: environment-scoped grants; project roles
 
 export interface Me {
   user?: { email?: string; org?: string; role?: string; labels?: string[]; [k: string]: unknown };
@@ -22,7 +22,7 @@ export interface OrgInvite { email: string; role: string; roles?: string[]; labe
 /** One row of Role assignments, merged by the server. */
 export interface RoleAssignment { type: 'group' | 'person'; id: string; orgRoles: string[]; orgLabels: string[]; projectRoles: string[]; projectLabels: string[]; roles: string[]; labels: string[] }
 export interface OrgMembers { members?: OrgMember[]; invites?: OrgInvite[]; project?: string; assignments?: RoleAssignment[]; roleChoices?: Array<{ id: string; label: string }> }
-export interface OrgGroup { id: string; name: string; source?: string; externalId?: string | null; /** TP15: the directory group it is linked to (`entra:<id>`); null: typed members. */ membersFrom?: string | null; members: string[]; roles: string[]; labels?: string[]; /** The account API's dates and who changed it last. */ created?: string; updated?: string; by?: string; [k: string]: unknown }
+export interface OrgGroup { id: string; name: string; source?: string; externalId?: string | null; /** the directory group it is linked to (`entra:<id>`); null: typed members. */ membersFrom?: string | null; members: string[]; roles: string[]; labels?: string[]; /** The account API's dates and who changed it last. */ created?: string; updated?: string; by?: string; [k: string]: unknown }
 /** The roles table (GET /api/access/roles-table): the sections and every role's cells in that order. */
 export interface RolesTableView { sections: string[]; roles: Array<{ id: string; label: string; description: string; cells: string[] }> }
 /** A key as the server lists it (S2-63): its id, the masked `ak_…abcd`, and the value only for a widget-only key; a new
@@ -68,13 +68,13 @@ export const orgGroups = (c: Client, org?: string) => orgCall(c, (prefix) => R.o
 /** GET /api/account/orgs/:org/groups/:id (else /api/org/groups/:id): one group. */
 export const orgGroup = (c: Client, id: string, org?: string) => orgCall(c, (prefix) => R.orgGroup<{ group: OrgGroup }>(c, prefix, id), org);
 /** POST /api/account/orgs/:org/groups (else /api/org/groups): a local group with members and default roles, as the console's New group.
- *  R6: `environments`: where its roles apply (empty = all). TP15: `membersFrom: 'entra:<id>'` (an Owner-allowed directory
+ *  R6: `environments`: where its roles apply (empty = all). `membersFrom: 'entra:<id>'` (an Owner-allowed directory
  *  group) links it instead: its members come from the directory (synced every 15 minutes and at each sign-in) and are read
  *  only; `members` is then left out. */
 export const createGroup = (c: Client, body: { name: string; members?: string[]; roles?: string[]; membersFrom?: string } & EnvironmentScope, org?: string) => orgCall(c, (prefix) => R.createOrgGroup<{ ok: boolean; group: OrgGroup; sync?: LinkedGroupSync | { error: string } }>(c, prefix, {
   name: body.name, ...(body.membersFrom ? { membersFrom: body.membersFrom } : { source: 'local', members: body.members ?? [] }), roles: body.roles ?? [], ...(body.environments ? { environments: body.environments } : {}),
 }), org);
-/** TP15: one linked group's sync (the server's answer). */
+/** one linked group's sync (the server's answer). */
 export interface LinkedGroupSync { id: string; name: string; membersFrom: string; added: string[]; removed: string[]; members?: number; error?: string }
 /** PATCH /api/account/orgs/:org/groups/:id { membersFrom } (else /api/org/groups/:id): link a group to an allowed directory
  *  group (`entra:<id>`; its members are then synced and read only), or unlink it (`null`: the members stay, typed). */
@@ -86,7 +86,7 @@ export interface ProjectRoleRow { project: string; subjectType: 'person' | 'grou
 /** GET /api/account/orgs/:org/projects/:project/roles (else /api/org/projects/:project/roles): who holds roles on a project. */
 export const projectRoles = (c: Client, project: string, org?: string) => orgCall(c, (prefix) => R.projectRoles<{ project: string; roles: ProjectRoleRow[] }>(c, prefix, project), org);
 /** PUT /api/account/orgs/:org/projects/:project/roles (else /api/org/projects/:project/roles): give a person or a group roles
- *  on one project. TP15: a group `subject` may be `entra:<id>`: the group linked to that directory group (made when none is). */
+ *  on one project. a group `subject` may be `entra:<id>`: the group linked to that directory group (made when none is). */
 export const setProjectRole = (c: Client, project: string, body: ProjectRoleBody, org?: string) => orgCall(c, (prefix) => R.setProjectRole<{ ok: boolean; role: ProjectRoleRow }>(c, prefix, project, body), org);
 /** DELETE /api/account/orgs/:org/projects/:project/roles/:type/:subject (else /api/org/…): take a person's or a group's roles on a project away (`entra:<id>`: its linked group). */
 export const removeProjectRole = (c: Client, project: string, subjectType: 'person' | 'group', subject: string, org?: string) => orgCall(c, (prefix) => R.removeProjectRole<{ ok: boolean }>(c, prefix, project, subjectType, subject), org);
@@ -108,7 +108,7 @@ export const removeSso = (c: Client) => R.removeSso<SsoView>(c);
 export const testSso = (c: Client) => R.testSso<SsoTest>(c);
 /** GET /api/org/sso/groups. */
 export const ssoGroups = (c: Client) => R.ssoGroups<SsoGroups>(c);
-/** POST /api/org/sso/groups: a group (its id, or `entra:<id>`) added to the list (Owner). TP9: without `name`, the server
+/** POST /api/org/sso/groups: a group (its id, or `entra:<id>`) added to the list (Owner). without `name`, the server
  *  looks the group's name up in the directory (as search does); a lookup that fails still adds the group, by its id. */
 export const addSsoGroup = (c: Client, group: string, name?: string) => R.addSsoGroup<SsoGroups>(c, group, name);
 /** GET /api/org/sso/groups/search?q=: the directory's groups whose name matches (an Owner). */

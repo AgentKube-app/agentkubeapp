@@ -70,7 +70,7 @@ export async function projectSetCommand(ctx: Ctx, slug: string, args: string[]):
   return 0;
 }
 
-// ---- TP15: `aka project <name> team [add|remove]` (the project's people and groups, as the console's Project team) ----
+// ---- `aka project <name> team [add|remove]` (the project's people and groups, as the console's Project team) ----
 const TEAM_USAGE = 'Usage: aka project <name> team [add <email|group:<id>|entra:<id>> <role>[,<role>…] [--env <env>,…|all] | remove <email|group:<id>|entra:<id>> [--yes]]';
 /** Who a team line names: an email (a person), `group:<id>` (an organization group) or `entra:<id>` (the group linked to
  *  that directory group; the server finds it, or makes it when adding). */

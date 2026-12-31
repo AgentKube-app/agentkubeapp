@@ -12,7 +12,7 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 
 ### Start
 
-- [CLI quick start: build your own agentic environment](start/cli-quickstart.md): the `aka` 0.4.0 CLI from
+- [CLI quick start: build your own agentic environment](start/cli-quickstart.md): the `aka` 0.5.0 CLI from
   an empty account to a working setup: Entra single sign-on, teams and groups, a self-hosted gateway, three example
   agents, keys, change control and the audit log
 - [Getting started](start/getting-started.md): sign up, build your first agent, try it, go live

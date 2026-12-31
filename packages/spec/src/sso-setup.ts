@@ -4,7 +4,7 @@
 
 import { words } from './words.js';
 
-/** One step: its title and detail lines (plain text, as before). TP6: `copy`, when present, lists the values in the detail
+/** One step: its title and detail lines (plain text, as before). `copy`, when present, lists the values in the detail
  *  lines the admin copies or types exactly (the redirect URI, a permission's name); each surface styles them (the CLI in the
  *  brand blue, the console as a code chip) and may split a line with `copySegments`. A surface that ignores `copy` shows
  *  the same text as before. */
@@ -13,7 +13,7 @@ export interface SetupStep { title: string; detail: string[]; copy?: string[] }
 /** A piece of a detail line: `copy` when it is one of the step's values to copy. */
 export interface CopySegment { text: string; copy?: true }
 
-/** TP6: a detail line split into its plain text and the step's copy values (each occurrence, longest value first), in order;
+/** a detail line split into its plain text and the step's copy values (each occurrence, longest value first), in order;
  *  joined back, the pieces are the line. */
 export function copySegments(line: string, copy: readonly string[] | undefined): CopySegment[] {
   const values = [...new Set((copy ?? []).filter((v) => v.length > 0))].sort((a, b) => b.length - a.length);

@@ -18,7 +18,7 @@ matters. This page lists exactly what is counted, what is never sent, and how it
 Every call a client makes carries one header that names the client and its version:
 
 ```
-x-agentkubeapp-client: cli/0.4.0
+x-agentkubeapp-client: cli/0.5.0
 ```
 
 The surfaces are `console`, `cli`, `sdk`, `widget`, `desktop` and `mobile`. A call with no header, or one the server
@@ -39,7 +39,7 @@ One counter per day, per organization, feature, surface, client version, outcome
 | Feature | `agents.list`, `screen:settings.models`, `cmd:help` | the route's name, or a listed screen or command |
 | Area | `agents` | one of: agents, chat, gateway, deploy, audit, groups, environments, knowledge, skills, tools, settings |
 | Surface | `cli` | from the header above |
-| Client version | `0.4.0` | from the header above |
+| Client version | `0.5.0` | from the header above |
 | Outcome | `ok`, `refused` or `error` | `ok` for 2xx and 3xx answers; `refused` for 401, 403 and 429; `error` for anything else, or no answer |
 | Speed | `fast` or `slow` | `slow` from 2 seconds to the first byte of the answer |
 | Calls | `17` | how many times |

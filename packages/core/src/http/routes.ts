@@ -254,7 +254,7 @@ export const gatewayDependencies = <T = unknown>(t: Transport, mode: string) => 
 /** CycloneDX JSON. */
 export const gatewaySbom = <T = unknown>(t: Transport) => t.call<T>('GET', '/api/connector/packages/sbom');
 
-// ---- TP14–TP18: ALM providers, gateway deploys and changes (top-priority contract; spec RELEASE_ROUTES) -----------------
+// ---- ALM providers, gateway deploys and changes (top-priority contract; spec RELEASE_ROUTES) -----------------
 /** GET /api/alm/providers: every ALM provider the server knows, connected or not (no surface names a provider). */
 export const almProviders = <T = AlmProvidersAnswer>(t: Transport) => t.call<T>('GET', '/api/alm/providers');
 /** POST /api/alm/:provider/connect: the page that installs or consents, to open in a browser. */
@@ -290,7 +290,7 @@ export const auditLog = <T = AuditAnswer>(t: Transport, q: AuditQuery = {}) => t
  *  `requestBytes` (as sessionFilesZipPath). */
 export const auditExportPath = (q: AuditQuery & { format?: AuditExportFormat } = {}) => `/api/audit/export${auditQuery({ format: 'xlsx', ...q } as AuditQuery)}`;
 
-// ---- R7: protected environments; TP15: project roles and linked groups -------------------------------------------------
+// ---- R7: protected environments; project roles and linked groups -------------------------------------------------
 /** PUT /api/org/environments/:name/protected: the Protected switch (on: Owner, Admin; off: Owner). */
 export const setEnvironmentProtected = <T = EnvironmentProtectedAnswer>(t: Transport, name: string, on: boolean) => t.call<T>('PUT', `/api/org/environments/${enc(name)}/protected`, { protected: on } satisfies EnvironmentProtectedBody);
 /** Project roles under `prefix` (accountPath(org, '') or ORG_PATH), as members and groups. */

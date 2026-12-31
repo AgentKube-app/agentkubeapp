@@ -737,7 +737,7 @@ describe('aka gateway add', () => {
     expect(existsSync(path.join(home, 'gateway', 'gateway.json'))).toBe(false);
   });
 
-  it('TP39: a second gateway: the server\'s names and port are printed with what to change if they are taken; --name and --volume go as typed', async () => {
+  it('a second gateway: the server\'s names and port are printed with what to change if they are taken; --name and --volume go as typed', async () => {
     signIn();
     routes['GET /api/connector'] = () => offer([gw()]);
     routes['POST /api/connector/pairing'] = () => ({ json: { code: 'acme.B1', expiresAt: now(), docker: 'docker run -d --name agentkubeapp-gateway-2 …', notes: ['Name or port already used on that machine?'], install: { port: 8801 } } });
@@ -755,7 +755,7 @@ describe('aka gateway add', () => {
     expect(await main(['gateway', 'install', '--replace-code', 'acme.B1'], io(fakeDocker().docker))).toBe(2);
   });
 
-  it('TP39: without Docker here, logs, start, stop and switch name each gateway\'s own container; install --name alone never shares a volume', async () => {
+  it('without Docker here, logs, start, stop and switch name each gateway\'s own container; install --name alone never shares a volume', async () => {
     signIn();
     const own = { container: { name: 'agentkubeapp-gateway-2', volume: 'agentkubeapp-gateway-2', port: 8801 }, images: { standard: { docker: 'docker OWN standard', podman: 'podman OWN standard' }, dev: { docker: 'docker OWN dev', podman: 'podman OWN dev' } } };
     const images = { standard: { docker: 'docker FIRST standard', podman: 'p' }, dev: { docker: 'docker FIRST dev', podman: 'p' } };
@@ -855,7 +855,7 @@ describe('aka gateway add', () => {
     expect(runArgs({ name: 'g', volume: 'v', image: 'slim', ref: REFS.slim, url: 'https://agentkube.app', port: 18005 }).join(' ')).toContain('-p 127.0.0.1:18005:8800');
   });
 
-  // TP11: the server builds the target's commands (spec cloudTargetCommands); the CLI prints them and saves them with --out
+  // the server builds the target's commands (spec cloudTargetCommands); the CLI prints them and saves them with --out
   const cloudRoute = (code: string) => (body: unknown) => {
     const b = body as PairBody & { target: 'aci' | 'cloudrun' };
     return { json: { code, expiresAt: now(), image: b.image, ...cloudTargetCommands({ target: b.target, image: (b.image ?? 'standard') as 'standard', version: '0.2.1', url: b.url ?? 'https://agentkube.app', name: b.name, volume: b.volume }) } };

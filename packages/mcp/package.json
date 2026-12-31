@@ -1,6 +1,6 @@
 {
   "name": "@agentkubeapp/mcp",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "description": "The AgentKubeApp MCP door: the aka commands as MCP tools over streamable HTTP, for AI apps such as Claude and ChatGPT. Every tool runs an aka command's own code with the caller's token.",
   "license": "Apache-2.0",
@@ -41,11 +41,11 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@agentkubeapp/core": "^0.4.0",
-    "@agentkubeapp/spec": "^0.4.0",
+    "@agentkubeapp/core": "^0.5.0",
+    "@agentkubeapp/spec": "^0.5.0",
     "@hono/node-server": "1.19.18",
     "@modelcontextprotocol/sdk": "1.32.1",
-    "agentkubeapp": "^0.4.0",
+    "agentkubeapp": "^0.5.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

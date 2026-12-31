@@ -18,7 +18,7 @@ export function gatewayContainerOf(v: unknown): GatewayContainer | undefined {
   if (typeof name !== 'string' || !DOCKER_NAME.test(name) || typeof volume !== 'string' || !DOCKER_NAME.test(volume)) return undefined;
   return typeof port === 'number' && typeof gatewayPortOf(port) === 'number' ? { name, volume, port } : undefined;
 }
-/** TP39: the names and port of the next Docker or Podman gateway. `active`: the organization's gateways that run by Docker
+/** the names and port of the next Docker or Podman gateway. `active`: the organization's gateways that run by Docker
  *  (undefined: paired before this was recorded; each is taken to hold the next default name). None: today's names. Else a free
  *  name for both the container and the volume (agentkubeapp-gateway-2, -3…) and a free port (8801, 8802…). `past`: what
  *  disconnected gateways held, whose containers may still be on the machine. */

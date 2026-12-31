@@ -1,4 +1,4 @@
-// `aka alm`, `aka alm connect <provider>`, `aka alm disconnect <provider>` (TP14): the organization's ALM providers as
+// `aka alm`, `aka alm connect <provider>`, `aka alm disconnect <provider>`: the organization's ALM providers as
 // Settings › Deployment & Pipelines lists them, on the shared routes (GET
 // /api/alm/providers, POST /api/alm/:provider/connect, DELETE /api/alm/:provider). Connecting happens in the browser, on the
 // provider's own consent page; the CLI opens it and waits until the list says connected. No provider is named here: the

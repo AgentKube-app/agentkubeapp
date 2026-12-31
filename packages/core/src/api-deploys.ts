@@ -1,4 +1,4 @@
-// TP14 / TP16 / TP18 / R1–R9: a gateway's deploys through an ALM provider: Start deploy (`aka gateway deploy`), the deploys
+// a gateway's deploys through an ALM provider: Start deploy (`aka gateway deploy`), the deploys
 // list, and the change (update to a version, roll back) the way the gateway was deployed. Thin wrappers on the shared
 // routes (spec RELEASE_ROUTES gateway.deploy, gateway.deploys, gateway.change); who may start, the builder-is-not-the-
 // deployer rule, the override and the audit are the server's. A refusal throws `DeployRefusedError` (an ApiError) with
@@ -63,7 +63,7 @@ export interface DeployGatewayOptions { env: string; via?: string; to?: string; 
 
 /** POST /api/connector/:id/deploy: Start deploy for a gateway in an environment (`name`: its id, gateways.yaml name or
  *  label). The answer is the deploy as started (`waiting_for_approval` while the provider's reviewers decide). A refusal
- *  throws DeployRefusedError. TP14: with the answer's `commands` (the lines the person runs, in order) and, for an
+ *  throws DeployRefusedError. with the answer's `commands` (the lines the person runs, in order) and, for an
  *  Owner or Admin, `why` (why the protection setup line is theirs to run), as the console shows them. */
 export async function deployGateway(aka: AgentKubeApp, name: string, o: DeployGatewayOptions): Promise<StartedDeploy> {
   const id = await gatewayIdOf(aka, name);

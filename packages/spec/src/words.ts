@@ -1302,7 +1302,7 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'action.engine.runtime': { text: 'Agent runtime' },
   // Settings › Organization › Re-check agent access every (PUT /api/access/agent-check), the organization's Owner or Admin
   'action.access.check': { text: 'Re-check agent access' },
-  // TP14/TP18/R7/R10 (top-priority contract): Start deploy, a gateway update, a pairing code, the Admin override, the
+  // Start deploy, a gateway update, a pairing code, the Admin override, the
   // Protected switch on and off, and the audit log (spec-cloud ACTION_ROLES holds who)
   'action.gateway.startDeploy': { text: 'Start deploy' },
   'action.gateway.update': { text: 'Update' },
@@ -1433,7 +1433,7 @@ export const WORD_SECTIONS: Readonly<Record<string, Readonly<Record<string, Word
   'skills-import': skillsImportWords(),
   // the CLI screen's slash menu, before s4c too
   'cli-menu': cliMenuWords(),
-  // TP11–TP19 (top-priority contract), before s4c too
+  // before s4c too
   'top-priority': topPriorityWords(),
   // MCP sign-in: Connected apps and the AI apps switch, before s4c too
   'mcp-oauth': mcpOauthWords(),
@@ -1701,7 +1701,7 @@ function s4cWords() {
     'teams.members.fromGroup': { text: '{count} · from the directory group' },
     'teams.members.changed': { text: 'Team {id}: {changes}' },
     'teams.members.noChange': { text: 'Team {id}: no change.' },
-    // TP10: a team linked to a directory group (membersFrom), the same words on every surface
+    // a team linked to a directory group (membersFrom), the same words on every surface
     'teams.membersFrom.bad': { text: 'Members from a directory group is <directory>:<group id>, such as entra:<group object id>', cli: '--members-from is <directory>:<group id>, such as entra:<group object id>, or off' },
     'teams.membersFrom.set': { text: 'Team {id} takes its members from {ref}; they fill at the next directory sync (every 15 minutes, or Sync from directory)', cli: 'Team {id} takes its members from {ref}; they fill at the next sync (every 15 minutes, or aka teams sync)' },
     'teams.membersFrom.cleared': { text: 'Team {id} no longer takes its members from a directory group; its members are typed emails again' },
@@ -1966,7 +1966,7 @@ function cliMenuWords() {
 // provider's AlmProviderInfo (name, words), never hard-coded. A function (hoisted), so WORDS above can take it in.
 function topPriorityWords() {
   return {
-    // TP11: where "Add a gateway" installs
+    // where "Add a gateway" installs
     'install.target.docker': { text: 'Docker on this machine' },
     'install.target.aci': { text: 'Azure Container Instances' },
     'install.target.cloudrun': { text: 'Google Cloud Run' },
@@ -1974,7 +1974,7 @@ function topPriorityWords() {
     'install.how': { text: 'How' },
     'install.how.commands': { text: 'Run the commands' },
     'install.targetBad': { text: 'Pick where the gateway runs: Docker, Azure Container Instances or Google Cloud Run.', cli: '--target is docker, aci or cloudrun' },
-    // TP14: ALM providers (Settings › Deployment & Pipelines, aka alm)
+    // ALM providers (Settings › Deployment & Pipelines, aka alm)
     'alm.deployWith': { text: 'Deploy with {provider}' },
     'alm.connect': { text: 'Connect {provider}' },
     'alm.disconnect': { text: 'Disconnect {provider}' },
@@ -2012,7 +2012,7 @@ function topPriorityWords() {
     'alm.identity.failed': { text: '{provider} didn’t confirm the sign-in. Start again: Profile › Link {provider}, or aka {id} link.' },
     'alm.identity.cancelled': { text: 'The {provider} sign-in was cancelled. Nothing was linked.' },
     'alm.identity.done': { text: 'Your {provider} account {login} is linked to {member}. You can close this window.' },
-    // TP14/R1–R9: gateway deploys
+    // gateway deploys
     'deploy.start': { text: 'Start deploy' },
     'deploy.startConfirm': { text: 'Deploy {environment}: AgentKube starts the {pipeline} for {environment}; {provider} waits for its approvers, then deploys.' },
     'deploy.reviewIn': { text: 'Review in {provider}' },
@@ -2041,7 +2041,7 @@ function topPriorityWords() {
     'alm.protectionWhy': { text: 'AgentKube doesn’t ask for {provider} admin rights, so it can never change the reviewers and branch rules that check its own deploys. A repository admin runs this once, or turns on AgentKube under {settingsPath}.' },
     'deploy.auditRefusedAuthor': { text: 'Deploy refused: author of the change (builder ≠ deployer)' },
     'deploy.auditRefusedRole': { text: 'Deploy refused: not a Release manager or Admin' },
-    // TP16/TP18/U1: the change (update, roll back) and updates made elsewhere
+    // the change (update, roll back) and updates made elsewhere
     'change.update': { text: 'Update' },
     'change.updateTo': { text: 'Update to {version}' },
     'change.rollback': { text: 'Roll back' },
@@ -2086,7 +2086,7 @@ function topPriorityWords() {
     'audit.inbox.closed': { text: 'Closed without a decision: {what}' },
     'audit.inbox.step': { text: '{agent}, step {step}' },
     'audit.inbox.tool': { text: '{agent}, {tool}' },
-    // TP15: groups linked to a directory group
+    // groups linked to a directory group
     'groups.fromDirectory': { text: 'From your directory' },
     'groups.membersFrom.typed': { text: 'Typed emails' },
     'groups.membersFrom.directory': { text: 'From a directory group' },
@@ -2219,7 +2219,7 @@ function topPriorityWords() {
     'deploy.protection.notStarted': { text: '{environment} deploys start only from Start deploy in AgentKube.' },
     'deploy.protection.notProtected': { text: '{environment} isn’t protected in AgentKube, so AgentKube’s approver check doesn’t apply.' },
     'deploy.protection.rerun': { text: 'A re-run can’t deploy {environment}. Use Retry in AgentKube: it starts a new deploy under the same rules.' },
-    // TP11: a cloud target's step 3, `aka gateway add --target`, addGateway({ target }) (spec gateway-targets.ts)
+    // a cloud target's step 3, `aka gateway add --target`, addGateway({ target }) (spec gateway-targets.ts)
     'install.lead.aci': { text: 'Run these with the Azure CLI, signed in to your subscription. Fill in the names in <angle brackets>. Run the saved script (it asks for the pairing code), or set AGENTKUBEAPP_PAIR to the code first and then paste the rest. The code is used once; the commands can be run again with a new code.' },
     'install.lead.cloudrun': { text: 'Run these with the Google Cloud CLI, signed in to your project. Fill in the names in <angle brackets>. Run the saved script (it asks for the pairing code), or set AGENTKUBEAPP_PAIR to the code first and then paste the rest. The code is used once; the commands can be run again with a new code.' },
     'install.updateLead': { text: 'To update it later (the same name and storage, a new image; no new code):' },
@@ -2245,7 +2245,7 @@ function topPriorityWords() {
     'deploy.pending': { text: '{deploys} waiting for approval' },
     'deploy.method': { text: 'Deploy method' },
     'deploy.canStart': { text: 'Can start deploy' },
-    // TP10/TP15 (the approved team-form and project-groups screens): the members choice, the picker and its lines
+    // the approved team-form and project-groups screens: the members choice, the picker and its lines
     'groups.membersFrom.teamLine': { text: 'Members come from this group and stay in step with it: synced every 15 minutes, or Sync from directory. Only groups an Owner allowed (Settings › Identity & SSO) are listed.' },
     'groups.membersFrom.groupLine': { text: 'Members come from this group and stay in step with it: synced every 15 minutes, and at each sign-in. Only groups an Owner allowed (Settings › Identity & SSO) are listed.' },
     'groups.membersFrom.none': { text: 'No directory groups to pick from. An Owner allows them in Settings › Identity & SSO › Syncable directory groups.' },

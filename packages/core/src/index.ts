@@ -157,7 +157,7 @@ export function fromConfig(o: { base?: string; project?: string; dir?: string } 
   return new AgentKubeApp({ base: resolveBase({ flag: o.base, config: cfg }), token: cfg.token, privateKey: o.dir ? loadKey(o.dir) : loadKey(), project: o.project, session: o.dir ? configSessionStore(o.dir) : configSessionStore(), org: cfg.org });
 }
 export { setupSteps, providersWithSteps, ssoRedirectUri, copySegments, SSO_SETUP_STEPS, SSO_PROVIDER_NAMES, type SetupStep, type CopySegment, type SsoProviderId } from '@agentkubeapp/spec';
-// TP10: a team's directory group (`membersFrom`), checked by the same rule as the team route
+// a team's directory group (`membersFrom`), checked by the same rule as the team route
 export { parseDirectoryRef, membersFromProblem, MEMBERS_FROM_OFF, type DirectoryRef } from '@agentkubeapp/spec';
 // The words file: every message, read with words(key, 'sdk' | 'cli', vars?), so the CLI and the SDK say what
 // the console says from one place.
@@ -185,17 +185,17 @@ export { setGatewaySecret } from './api-gateway.js';
 export { secretNameProblem, secretValueProblem } from '@agentkubeapp/spec';
 export { mcpSignInNeed, MCP_KEY_HEADER, type McpKeyView, type McpSignInNeed, type McpSignInState, type McpSignInView } from '@agentkubeapp/spec'; // signing in to an MCP server's company
 export { secretGatewayName, secretGatewayOf, secretSentTo, type SecretAddress, type SecretAddressConfirmed, type SecretGateway, type SecretSaved } from './http/secrets.js';
-// TP11: addGateway({ target: 'aci' | 'cloudrun' }) and the text aka gateway add prints for it
+// addGateway({ target: 'aci' | 'cloudrun' }) and the text aka gateway add prints for it
 export { cloudTargetText, installTargetOf, INSTALL_TARGETS, type InstallTarget, type CloudTarget, type PairingTargetAnswer, type PairingTargetBody, type GeneratedFile } from './api-gateway.js';
 export { addCloudAccount, removeCloudAccount, type CloudAccountInput } from './api-cloud-accounts.js';
 export { gallerySubmissions, gallerySubmission, decideGallerySubmission, type GallerySubmissionView, type GalleryFileDiff } from './api-gallery.js';
 // ---- end: s3c ----
-// ---- block: TP15 ----
+// ---- block: groups ----
 // Linked groups (an organization group linked to an allowed Entra group) and project roles.
 export { linkGroup, syncGroups, projectRoles, setProjectRole, removeProjectRole, type LinkedGroupSync, type ProjectRoleRow } from './api-account.js';
-// ---- end: TP15 ----
+// ---- end: groups ----
 // ---- block: top-priority ----
-// TP14–TP18, R6, R7, R10: ALM providers, gateway deploys and changes, the audit log, the Protected
+// ALM providers, gateway deploys and changes, the audit log, the Protected
 // switch, one function per route of spec RELEASE_ROUTES (core/test/release-parity.test.ts checks every one).
 export { connectProjectRepository } from './api-repository.js';
 export { almProviders, almConnectUrl, almConnect, disconnectAlm, almIdentity, linkAlmIdentity, unlinkAlmIdentity, type AlmIdentity, type AlmIdentityLinkAnswer, type AlmIdentityUnlinkAnswer, type AlmConnectAnswer, type AlmDisconnectAnswer, type AlmPermissions, type AlmProviderInfo, type AlmProvidersAnswer, type AlmWords } from './api-alm.js';

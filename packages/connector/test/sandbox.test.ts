@@ -414,7 +414,7 @@ describe('weak mode: a user of its own for each open sandbox (F5 D)', () => {
   });
 });
 
-describe('the sandbox mode (TP12: never silently as the gateway; TP13: sealed without akc-drop)', () => {
+describe('the sandbox mode (never silently as the gateway; sealed without akc-drop)', () => {
   const base: ProbeFacts = { drop: true, dropOk: true, inToolsGroup: true, sameUid: false, uid: 1001 };
   const NNP = 'akc-drop: cannot switch to the tools user: Operation not permitted';
 

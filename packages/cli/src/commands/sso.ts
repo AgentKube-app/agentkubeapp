@@ -115,7 +115,7 @@ export async function sso(ctx: Ctx): Promise<number> {
     if (!steps) throw ctx.usage(`No set-up steps for ${provider}. Providers with steps: ${providersWithSteps().join(', ')}. ${STEPS_USAGE}`);
     if (json(ctx, { provider, steps })) return 0;
     io.out(`  ${ui.white(`${SSO_PROVIDER_NAMES[provider as SsoProviderId]}: set-up steps`)}\n`);
-    // TP6: the values to copy (the redirect URI, the permission's name) in the brand blue; --json carries them as `copy`
+    // the values to copy (the redirect URI, the permission's name) in the brand blue; --json carries them as `copy`
     steps.forEach((s, i) => { io.out(`\n  ${i + 1}. ${ui.white(s.title)}\n`); for (const d of s.detail) io.out(`     ${copySegments(d, s.copy).map((p) => (p.copy ? ui.blue(p.text) : p.text)).join('')}\n`); });
     io.out(`\n  ${ui.grey(`Then: aka sso set --provider ${provider}${provider === 'entra' ? ' --tenant <tenant id>' : ''} --client-id <id> --client-secret-file <path> --domains <domain>; aka sso test`)}\n`);
     return 0;

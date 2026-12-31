@@ -139,7 +139,7 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   require?: string; join?: string; 'default-role'?: string; 'groups-claim'?: string; team?: string;
   /** G5: `aka teams bot set --app-id <guid> [--tenant <guid>]` (the Teams bot's settings; its password is asked). */
   'app-id'?: string;
-  /** TP10: `aka teams add <id> --members-from entra:<group id>|off` (the team's directory group; off removes it). */
+  /** `aka teams add <id> --members-from entra:<group id>|off` (the team's directory group; off removes it). */
   'members-from'?: string;
   /** Go live's rows: `aka golive publish <env> --hosted-page on|off` (the row's Hosted chat page switch). */
   'hosted-page'?: string;
@@ -370,7 +370,7 @@ export async function main(argv: string[], io0: Io): Promise<number> {
         if (!w1) throw new UsageError(`Usage: ${command('project')!.usage}`);
         // capability 7: the project's requirements (the console's Requirements); approve stays "not available yet", as before
         if (rest[0] === 'requirements') return await projectRequirementsCommand(areaCtx(), w1, rest.slice(1), () => notYet('project requirements'));
-        // team (TP15), repo / connect / disconnect (capability 6) and set (step 3C) run in runAreaCommand above (commands/index.ts)
+        // team, repo / connect / disconnect (capability 6) and set (step 3C) run in runAreaCommand above (commands/index.ts)
         if (rest.length) throw new UsageError(`Usage: ${command('project')!.usage}`);
         needSignIn();
         const { project } = await sdk().project(w1);

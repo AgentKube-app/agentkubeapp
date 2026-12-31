@@ -33,7 +33,7 @@ describe('addGateway()', () => {
     expect(calls).toEqual([]);
   });
 
-  it('TP11: sends the target; a bad target or a port with a cloud target throws before any request, with the server\'s words', async () => {
+  it('sends the target; a bad target or a port with a cloud target throws before any request, with the server\'s words', async () => {
     const { calls, api } = server({ code: 'acme.C3', expiresAt: '2099-01-01T00:00:00Z', target: 'aci', commands: ['az container create …'] });
     const r = await addGateway(api, { image: 'standard', target: 'aci' });
     expect(r.target).toBe('aci');
@@ -45,7 +45,7 @@ describe('addGateway()', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('TP11: an older server\'s Docker answer to a cloud target is refused (the CLI\'s words), never handed back as the cloud\'s', async () => {
+  it('an older server\'s Docker answer to a cloud target is refused (the CLI\'s words), never handed back as the cloud\'s', async () => {
     const { calls, api } = server({ code: 'acme.C4', expiresAt: '2099-01-01T00:00:00Z', docker: 'docker run … acme.C4' });
     await expect(addGateway(api, { image: 'standard', target: 'cloudrun' })).rejects.toThrow('This server doesn’t build the commands for Google Cloud Run yet.');
     expect(calls).toHaveLength(1);

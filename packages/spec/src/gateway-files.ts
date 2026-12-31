@@ -1,4 +1,4 @@
-// TP46: what a paired gateway leaves in a repository's files. gateways.yaml: an entry with its name (the tags are a
+// what a paired gateway leaves in a repository's files. gateways.yaml: an entry with its name (the tags are a
 // person's, gateway-tags.ts); .mcp.json: the gateway's MCP address, as the install page gives it to an AI app. runtime.yaml's
 // facts are written by the runtime's own writer (updateRuntimeGateways). Pure: text in, text out; comments, other entries
 // and keys these functions don't know stay, and the same text comes back when nothing changed.

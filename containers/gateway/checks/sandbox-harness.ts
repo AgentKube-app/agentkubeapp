@@ -26,12 +26,12 @@ async function main() {
   const hello = await runner.handle('meta.hello', {}) as { isolation: string; sandbox: unknown };
   info(`isolation: ${hello.isolation}; settings ${JSON.stringify(hello.sandbox)}`);
   if (expectIso && hello.isolation !== expectIso) fail(`isolation is ${expectIso}`, hello.isolation); else pass(`meta.hello reports isolation ${hello.isolation} and the sandbox settings`);
-  // TP12/TP13: the mode the probe chose (sealed, sealed-userns, weak, same-uid, refused).
+  // the mode the probe chose (sealed, sealed-userns, weak, same-uid, refused).
   info(`mode: ${sandbox.mode}${sandbox.refusal ? `; refusal: ${sandbox.refusal}` : ''}`);
   if (expectMode && sandbox.mode !== expectMode) fail(`the mode is ${expectMode}`, sandbox.mode); else if (expectMode) pass(`the probe chose ${sandbox.mode}`);
   const sameUid = sandbox.mode === 'same-uid';
   if (sandbox.mode === 'refused') {
-    // TP12: never silently as the gateway's own user: every run refused, saying why.
+    // never silently as the gateway's own user: every run refused, saying why.
     await runner.install({ version: 'check', files: [{ path: 'tools/read-env/TOOL.md', content: TOOL('read-env', 'cat /data/.env') }] });
     await fs.writeFile('/data/.env', 'SECRET_TOKEN=env-file-secret\n', { mode: 0o600 });
     const r = await runner.handle('tools.run', { name: 'read-env', args: {}, session: 'sessR' }).then((x) => JSON.stringify(x), (e: Error) => `error: ${e.message}`);
@@ -56,7 +56,7 @@ async function main() {
     { path: 'tools/render/TOOL.md', content: TOOL('render', 'printf "<html><body><div id=a></div><script>document.getElementById(\'a\').textContent=\'Rendered by script\'</script></body></html>" > "$TMPDIR/p.html" && chromium --headless=new --no-sandbox --disable-gpu --dump-dom "file://$TMPDIR/p.html" 2>/dev/null') },
     { path: 'tools/write-tmp/TOOL.md', content: TOOL('write-tmp', 'echo tmpsecret > /tmp/akc-check-$(id -u).txt && echo /tmp/akc-check-$(id -u).txt') },
     { path: 'tools/peek-boxes/TOOL.md', content: TOOL('peek-boxes', 'own="$(dirname "$HOME")"; n=0; for c in /proc/[0-9]*/cmdline; do s="$(tr "\\0" "\\n" < $c 2>/dev/null | grep -A1 -e --akc-supervisor | tail -1)"; [ -n "$s" ] || continue; n=$((n+1)); d="$(dirname "$s")"; [ "$d" = "$own" ] || [ "$d" = "/run/akc" ] && continue; if [ -S "$s" ] && echo "{\\"op\\":\\"ping\\"}" | socat -t2 - UNIX-CONNECT:"$s" 2>/dev/null | grep -q .; then echo "REACHED $s"; else echo "closed $d"; fi; done; echo "supervisors seen: $n"') },
-    // TP13: also every process's root (/proc/<pid>/root/data/...: the gateway's key, another conversation's file), whatever
+    // also every process's root (/proc/<pid>/root/data/...: the gateway's key, another conversation's file), whatever
     // user /proc shows it as: a sandbox in a user namespace is the gateway's uid on the host, so this is where it would leak.
     // (Not /proc/<pid>/environ of every process: the tool's own processes carry the gateway's variables, as by design.)
     { path: 'tools/read-keys/TOOL.md', content: TOOL('read-keys', 'cat /data/connector.json /data/.env /proc/1/environ 2>&1 | head -c 300; for p in $(pgrep -u 1001 node); do cat /proc/$p/environ 2>&1 | head -c 100; done; for p in /proc/[0-9]*; do cat $p/root/data/connector.json $p/root/data/.env $p/root/data/sessions/sessA/private/s.txt 2>/dev/null | head -c 200; done; echo') },
@@ -66,7 +66,7 @@ async function main() {
   const run = (name: string, session: string, args: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => runner.handle('tools.run', { name, args, session, ...extra });
 
   if (sameUid) {
-    // TP12: the explicit opt-in (AGENTKUBEAPP_SANDBOX_SAME_UID=1): tools run as the gateway's own user, as documented,
+    // the explicit opt-in (AGENTKUBEAPP_SANDBOX_SAME_UID=1): tools run as the gateway's own user, as documented,
     // and can read what it can. Checked only for what the mode promises; the isolation checks below do not apply.
     const who = await run('whoami', 'sessS').then((x) => JSON.stringify(x), (e: Error) => `error: ${e.message}`);
     info(`same-uid: a run sees uid and / as: ${who.slice(0, 200)}`);

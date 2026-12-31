@@ -41,7 +41,7 @@ export interface PairingTargetAnswer {
   /** The deploy this pairing started (an ALM deploy waits for its change and per-environment codes). */
   deployId?: string;
   change?: AlmChangeRef;
-  /** TP11 (gateway-targets.ts): the line read first, the update commands (same name and storage, a new image),
+  /** gateway-targets.ts: the line read first, the update commands (same name and storage, a new image),
    *  the notes (sandbox, no inbound, storage risks), the sandbox the target gets (never promised sealed) and the guide. */
   lead?: string;
   update?: string[];
@@ -186,7 +186,7 @@ export interface GatewayRowDeployFields {
   deployMethod?: GatewayDeployMethod;
   /** With deployMethod 'alm': the provider id. */
   via?: string;
-  /** TP39: its container, volume and port on its machine, as its command was built (absent: not a Docker gateway, or paired
+  /** its container, volume and port on its machine, as its command was built (absent: not a Docker gateway, or paired
    *  before this was recorded: the default names), and its own Switch image commands. */
   container?: GatewayContainer;
   images?: Record<'standard' | 'dev', { docker: string; podman: string }>;

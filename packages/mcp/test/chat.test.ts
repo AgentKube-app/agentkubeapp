@@ -98,7 +98,7 @@ describe('start_agent_chat and reload_agent_chat: the setup, labelled as the org
     expect(t.endsWith(howToOf('c-42'))).toBe(true);
     expect(howToOf('c-42')).toContain('save_chat_turn with conversation "c-42"');
   });
-  it('TP58: a tool whose inputs are a JSON Schema shows each input\'s name, type and need, never the schema\'s own keys', async () => {
+  it('a tool whose inputs are a JSON Schema shows each input\'s name, type and need, never the schema\'s own keys', async () => {
     const shown = async (inputs: unknown) => {
       const setup = { ...SITE_SETUP, tools: [{ name: 'SEARCH', description: 'Finds tools', inputs }] };
       return textOf(await run('start_agent_chat', { name: 'support' }, stubSite({ 'POST /api/sessions': { status: 201, body: { ...SITE_START, setup } } })))
@@ -391,7 +391,7 @@ describe('a proposed memory, by organization', () => {
   });
 });
 
-describe('a tool that takes longer than an AI app waits (TP54)', () => {
+describe('a tool that takes longer than an AI app waits', () => {
   const door = (ms: number, takes: number, answer: Answer = { body: { ok: true, output: 'made it' } }) => {
     const site = stubSite({ 'POST /api/sessions/c-42/tools/render': answer, 'GET /api/tools': { body: { tools: [], can: { newTool: { allowed: true }, testTool: { allowed: true } } } }, 'POST /api/tools/render/test': { body: { ok: true, output: 'made it' } } });
     let done = 0;

@@ -1,4 +1,4 @@
-// TP10: a team's directory group, one rule for the team route, teams.yaml, the CLI and the console.
+// a team's directory group, one rule for the team route, teams.yaml, the CLI and the console.
 import { describe, it, expect } from 'vitest';
 import { parseDirectoryRef, directoryRefText, membersFromProblem, MEMBERS_FROM_OFF, words } from '../src/index.js';
 

@@ -16,7 +16,7 @@
 // feature, the outcome and speed buckets). No recording, storing or sending lives here.
 import { cutEnd } from './linear.js';
 
-/** The header every surface sends on every call: `<surface>/<version>`, e.g. `cli/0.4.0`. */
+/** The header every surface sends on every call: `<surface>/<version>`, e.g. `cli/0.5.0`. */
 export const TELEMETRY_CLIENT_HEADER = 'x-agentkubeapp-client';
 
 /** Where a call came from. `unknown`: no tag, or one this server does not know. */

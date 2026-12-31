@@ -1,4 +1,4 @@
-// TP46: gateways.yaml and .mcp.json as pairing, renaming, tagging and disconnecting a gateway change them.
+// gateways.yaml and .mcp.json as pairing, renaming, tagging and disconnecting a gateway change them.
 import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 import { changeGatewayEntries, gatewayMcpUrl, isGatewayMcpServer, parseGatewaysFile, withGatewayMcp, withoutGatewayMcp } from '../src/index.js';

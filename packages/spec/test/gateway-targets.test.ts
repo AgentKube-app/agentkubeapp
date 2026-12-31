@@ -1,4 +1,4 @@
-// TP11: the commands for Azure Container Instances and Google Cloud Run (one builder; the server, the CLI and the SDK carry
+// the commands for Azure Container Instances and Google Cloud Run (one builder; the server, the CLI and the SDK carry
 // the same text), and the target check's one message.
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

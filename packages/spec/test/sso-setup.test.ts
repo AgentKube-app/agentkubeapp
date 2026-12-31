@@ -11,14 +11,14 @@ describe('setupSteps', () => {
     expect(steps.map((s) => s.title)).toEqual(['Register an app', 'Copy two ids', 'Create a client secret', 'Grant API permissions', 'Send groups in the sign-in token (optional)', 'Save and test']);
     expect(steps[0].detail).toContain(`Redirect URI: platform Web, ${uri}`);
   });
-  it('TP6: marks the values to copy (the redirect URI, the permission name); the detail lines stay plain strings', () => {
+  it('marks the values to copy (the redirect URI, the permission name); the detail lines stay plain strings', () => {
     const steps = setupSteps('entra', uri)!;
     expect(steps[0].copy).toEqual([uri]);
     expect(steps[3].copy).toEqual(['GroupMember.Read.All']);
     expect(steps.every((s) => s.detail.every((d) => typeof d === 'string'))).toBe(true);
     for (const s of steps) for (const v of s.copy ?? []) expect(s.detail.some((d) => d.includes(v)), v).toBe(true);
   });
-  it('TP6: copySegments splits a line into plain text and copy values, joined back it is the line', () => {
+  it('copySegments splits a line into plain text and copy values, joined back it is the line', () => {
     const line = `Redirect URI: platform Web, ${uri}`;
     expect(copySegments(line, [uri])).toEqual([{ text: 'Redirect URI: platform Web, ' }, { text: uri, copy: true }]);
     expect(copySegments('a X b X', ['X'])).toEqual([{ text: 'a ' }, { text: 'X', copy: true }, { text: ' b ' }, { text: 'X', copy: true }]);
