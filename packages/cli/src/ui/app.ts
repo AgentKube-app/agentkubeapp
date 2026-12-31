@@ -10,6 +10,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { words as wordText } from '@agentkubeapp/core';
 import { NOT_AVAILABLE, slashItems } from '../commands.js';
 import { completeWords, liveLookup } from '../commands/completion.js';
+import { EARLY_QUIET_MS } from '../lines.js';
 import { SYM, padEnd, rule, stripAnsi, truncate, visibleWidth } from './box.js';
 import type { Ui } from './ui.js';
 import { wrapLine } from './wrap.js';
@@ -58,6 +59,9 @@ export interface AppIo {
   ask: (prompt: string) => Promise<string | null>;
   /** As `ask` for a secret: what is typed is never drawn, echoed or kept in the history. */
   askHidden: (prompt: string) => Promise<string | null>;
+  /** `early`: what was typed before the next question is taken off the input line, until the keys are quiet. A paste is one
+   *  answer here already, so there is nothing else to take. */
+  drain: (early?: 'early') => Promise<string[]>;
   onInterrupt: (fn: () => void) => () => void;
   columns: number;
   /** Lines shown under the input line instead of the status bar (the chat's settings bar, §9.1); null puts the status bar back. */
@@ -353,6 +357,10 @@ export function runApp(o: AppOptions): Promise<number> {
       if (closed) return Promise.resolve(null);
       write(prompt);
       return new Promise((res) => { secret = { typed: [], done: (l) => { secret = null; write('\n'); res(l); } }; });
+    },
+    drain: async (early) => {
+      if (early) do { buf = []; cur = 0; syncMenu(); await new Promise((r) => setTimeout(r, EARLY_QUIET_MS)); } while (!closed && buf.length);
+      return [];
     },
     onInterrupt: (fn) => { interrupts.push(fn); return () => { const i = interrupts.lastIndexOf(fn); if (i >= 0) interrupts.splice(i, 1); }; },
     get columns() { return size().cols; },

@@ -909,15 +909,25 @@ async function setSecret(c: GatewayCtx, rest: string[]): Promise<number> {
   const add = r.can?.addValue;
   if (add && !add.allowed) return no(add.title);
   if (!r.keys.some((k) => k.name === name)) return no(words('gateway.secretNotListed', 'cli', { name }));
-  const at = r.keys.find((k) => k.name === name)?.address;
+  let at = r.keys.find((k) => k.name === name)?.address;
   // the console's Confirm address: the old and the new one, then the person's own yes (--yes does not answer it)
-  if (f['confirm-address']) {
+  while (f['confirm-address']) {
     if (at?.several) return no(words('gateway.secretBox.sentToSeveral', 'cli', { name }));
     if (!at?.confirm) return no(words('gateway.secretAddress.nothing', 'cli', { name }));
     if (io.interactive === false) return no(words('gateway.secretAddress.person', 'cli', { name }));
     if (f.json !== true) io.out(addressLines(ui, at).map((l) => `  ${l}\n`).join(''));
     if (!(await confirm(c, words('gateway.secretAddress.question', 'cli', { name, address: at.address }), { always: true, no: 'Nothing changed.' }))) return 1;
-    const done = await setGatewaySecret(c.api(), { name, confirmAddress: at.address });
+    let done;
+    try { done = await setGatewaySecret(c.api(), { name, confirmAddress: at.address }); } catch (e) {
+      // it changed meanwhile: said, then asked again with the address it has now
+      if (!(e instanceof ApiError) || (e.body as { reason?: unknown } | null)?.reason !== 'address') throw e;
+      const now = await gatewaySecrets(c.api()); const next = now.keys?.find((k) => k.name === name)?.address;
+      if (now.status !== 200 || !next?.confirm || next.address === at.address) throw e;
+      io.err(`${ui.fail(e.message)}\n`); at = next;
+      // an extra press of the last yes is no answer to an address not shown yet
+      await io.drain?.('early');
+      continue;
+    }
     io.out(f.json === true ? jsonText(done, io) : `  ${ui.green(SYM.agent)} ${done.message}\n`);
     return 0;
   }

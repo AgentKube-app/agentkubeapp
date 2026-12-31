@@ -44,7 +44,7 @@ if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.pl
     ...(chatInApp ? { start: { words: argv, leave: true } } : {}),
     refreshAfter: (words) => (stale = refreshesHeader(words)),
     run: (words, appIo) => main(words, {
-      out: appIo.out, err: appIo.err, ask: appIo.ask, askHidden: appIo.askHidden, onInterrupt: appIo.onInterrupt, open: openBrowser, setStatus: appIo.setStatus, pick: appIo.pick, setCommands: appIo.setCommands,
+      out: appIo.out, err: appIo.err, ask: appIo.ask, askHidden: appIo.askHidden, drain: appIo.drain, onInterrupt: appIo.onInterrupt, open: openBrowser, setStatus: appIo.setStatus, pick: appIo.pick, setCommands: appIo.setCommands,
       env: process.env, interactive: true, tty: true, columns: appIo.columns, inApp: true,
     }),
   });

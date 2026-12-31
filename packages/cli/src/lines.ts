@@ -8,8 +8,10 @@ type RawInput = NodeJS.ReadableStream & { setRawMode?: (raw: boolean) => unknown
 
 /** 2-1b (P7): how long after a line the rest of a paste is still arriving (a paste reaches the terminal in one burst). */
 export const PASTE_SETTLE_MS = 30;
+/** How long no key may come before a question that must not be answered by an extra press of the one before. */
+export const EARLY_QUIET_MS = 500;
 
-export function lineReader(input: NodeJS.ReadableStream, output: NodeJS.WritableStream, terminal: boolean): { rl: Interface; ask: (prompt: string) => Promise<string | null>; askHidden: (prompt: string) => Promise<string | null>; drain: () => Promise<string[]> } {
+export function lineReader(input: NodeJS.ReadableStream, output: NodeJS.WritableStream, terminal: boolean): { rl: Interface; ask: (prompt: string) => Promise<string | null>; askHidden: (prompt: string) => Promise<string | null>; drain: (early?: 'early') => Promise<string[]> } {
   /** While a secret is typed, nothing readline draws reaches the terminal. */
   let hidden = false;
   const drawn = new Proxy(output, {
@@ -62,10 +64,15 @@ export function lineReader(input: NodeJS.ReadableStream, output: NodeJS.Writable
   };
   // P7: in a terminal, the lines that arrived with the last one are a paste and belong to it. Piped input is answers, one
   // per prompt, so nothing is drained (""" … """ joins lines there).
-  const drain = async (): Promise<string[]> => {
+  const drain = async (early?: 'early'): Promise<string[]> => {
     if (!terminal) return [];
     if (!closed) { raw(true); rl.resume(); }
-    await new Promise((r) => setTimeout(r, PASTE_SETTLE_MS));
+    if (early) {
+      // a line half typed is dropped too: it would become the start of the next answer
+      const half = rl as unknown as { line: string; cursor: number }; hidden = true;
+      do { lines.length = 0; half.line = ''; half.cursor = 0; await new Promise((r) => setTimeout(r, EARLY_QUIET_MS)); } while (!closed && (lines.length || half.line));
+      hidden = false;
+    } else await new Promise((r) => setTimeout(r, PASTE_SETTLE_MS));
     if (!closed) { rl.pause(); raw(false); }
     return lines.splice(0);
   };

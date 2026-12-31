@@ -87,6 +87,41 @@ describe('aka gateway secrets set', () => {
     address = { server: 'crm', address: 'https://new.example', kept: 'https://new.example' };
     const none = io(null, { ask: async () => 'y' }); expect(await main(argv, none)).toBe(1); expect(none.text).toContain('There is no new address to confirm for A_KEY.');
   });
+  it('--confirm-address, changed meanwhile: said, then asked again with the new address; only a new yes sends that one', async () => {
+    const to = (a: string) => ({ server: 'crm', address: a, kept: 'https://old.example', confirm: true });
+    const run = async (answers: string[]) => {
+      let now = 'https://b.example'; address = to(now); posts = []; const questions: string[] = [];
+      const o = io(null, { ask: async (q: string) => { questions.push(q); return answers.shift() ?? 'n'; } }); const plain = o.fetch;
+      o.fetch = (async (u: unknown, init?: RequestInit) => {
+        if (init?.method !== 'POST') return plain(u as never, init);
+        // it changes twice: once before each of the first two answers arrive
+        const sent = JSON.parse(String(init.body)) as { address: string }; if (now === 'https://b.example') now = 'https://c.example'; else if (now === 'https://c.example') now = 'https://d.example';
+        if (sent.address === now) return plain(u as never, init);
+        posts.push(sent); address = to(now);
+        return Response.json({ error: `The address of A_KEY in .mcp.json changed meanwhile: it is now ${now}. Look at it again, then confirm.`, reason: 'address' }, { status: 409 });
+      }) as typeof fetch;
+      return { code: await main(['gateway', 'secrets', 'set', 'A_KEY', '--confirm-address'], o), questions, text: o.text };
+    };
+    const yes = await run(['y', 'y', 'y']);
+    expect(yes.code).toBe(0); expect(yes.questions.map((q) => /https:\/\/\w/.exec(q)?.[0].slice(-1))).toEqual(['b', 'c', 'd']);
+    expect(yes.text).toContain('it is now https://c.example'); expect(yes.text).toContain('New: https://d.example'); expect(posts.map((p) => p.address)).toEqual(['https://b.example', 'https://c.example', 'https://d.example']);
+    const no = await run(['y', 'n']);
+    expect(no.code).toBe(1); expect(posts).toHaveLength(1); expect(no.text).toContain('Nothing changed.');
+  });
+  it('--confirm-address, y pressed twice while it changes: the extra press confirms nothing, the new address waits for its own yes', async () => {
+    const to = (a: string) => ({ server: 'crm', address: a, kept: 'https://old.example', confirm: true });
+    address = to('https://b.example'); const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => undefined }); let shown = '';
+    const t = lineReader(input, new Writable({ write(c, _e, cb) { shown += String(c); cb(); } }), true); const o = io(null, { ask: t.ask, drain: t.drain }); const plain = o.fetch;
+    o.fetch = (async (u: unknown, init?: RequestInit) => {
+      if (init?.method !== 'POST') return plain(u as never, init);
+      const sent = JSON.parse(String(init.body)) as { address: string }; if (sent.address === 'https://c.example') return plain(u as never, init);
+      posts.push(sent); address = to('https://c.example'); return Response.json({ error: 'it is now https://c.example', reason: 'address' }, { status: 409 });
+    }) as typeof fetch;
+    const done = main(['gateway', 'secrets', 'set', 'A_KEY', '--confirm-address'], o); const until = async (s: string) => { for (let i = 0; i < 300 && !shown.includes(s); i++) await new Promise((r) => setTimeout(r, 10)); expect(shown).toContain(s); };
+    await until('Send A_KEY to https://b.example?'); input.write('y\ry\r');
+    await until('Send A_KEY to https://c.example?'); await new Promise((r) => setTimeout(r, 100)); expect(posts.map((p) => p.address)).toEqual(['https://b.example']);
+    input.write('y\r'); expect(await done).toBe(0); expect(posts.map((p) => p.address)).toEqual(['https://b.example', 'https://c.example']); t.rl.close();
+  });
   it('a value for an MCP server\'s key: says the one address first', async () => {
     address = { server: 'crm', address: 'https://crm.example' };
     const o = io(VALUE); expect(await main(['gateway', 'secrets', 'set', 'A_KEY'], o)).toBe(0);
@@ -117,6 +152,15 @@ describe('typing it hidden (lines.ts)', () => {
     expect(t.shown()).toContain('seen');
     expect(t.shown()).not.toContain('made-up');
     r.rl.close();
+  });
+  it('drain early: what was typed before the next question is dropped, a half line too, until the keys are quiet; piped answers stay', async () => {
+    const t = tty(); const r = lineReader(t.input, t.out, true);
+    const p = r.ask('First: '); t.input.write('y\ry\r'); expect(await p).toBe('y');
+    const d = r.drain('early'); setTimeout(() => t.input.write('y\r'), 200); setTimeout(() => t.input.write('y'), 600); expect(await d).toEqual([]);
+    let got: string | null = 'nothing yet'; const q = r.ask('Second: ').then((l) => { got = l; }); await new Promise((x) => setTimeout(x, 50)); expect(got).toBe('nothing yet');
+    t.input.write('\r'); await q; expect(got).toBe(''); r.rl.close();
+    const input = new PassThrough(); const l = lineReader(input, tty().out, false); input.end('y\nn\n');
+    expect(await l.ask('')).toBe('y'); expect(await l.drain('early')).toEqual([]); expect(await l.ask('')).toBe('n');
   });
   it('a pasted second line comes with it (so it is refused); piped: all of it, one trailing line end dropped', async () => {
     const t = tty(); const r = lineReader(t.input, t.out, true);

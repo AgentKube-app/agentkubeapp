@@ -460,6 +460,17 @@ describe('the aka app: the slash menu and Tab', () => {
     expect(await a.done).toBe(0);
   });
 
+  it('drain early: what was typed before the next question is taken off the input line, so Enter alone does not answer it', async () => {
+    const got: Array<string | null> = [];
+    const a = start(async (_w, io) => { got.push(await io.ask('First? ')); await new Promise((r) => setTimeout(r, 100)); await io.drain('early'); got.push(await io.ask('Second? ')); return 0; });
+    await tick();
+    a.input.write('go\r'); await tick(); a.input.write('y\ry\r'); await tick(1500);
+    expect(a.screen.text().join('\n')).toContain('Second?'); expect(got).toEqual(['y']);
+    a.input.write('\r'); await tick(); expect(got).toEqual(['y', '']);
+    a.input.write('\x15\x04');
+    expect(await a.done).toBe(0);
+  });
+
   it('filters as it is typed: the words first, then forms that start with it, then those that contain it; "no matching command" runs as typed', async () => {
     const ran: string[][] = [];
     const a = start(async (w) => { ran.push(w); return 0; });

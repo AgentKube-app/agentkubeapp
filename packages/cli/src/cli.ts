@@ -66,8 +66,9 @@ export interface Io {
   setCommands?: (list: SlashItem[] | null) => void;
   /** Where ./out/ and /attach paths are; default the process's folder. */
   cwd?: string;
-  /** 2-1b (P7): the lines that came with the last answer (a paste into a terminal), taken off the input; none when piped. */
-  drain?: () => Promise<string[]>;
+  /** 2-1b (P7): the lines that came with the last answer (a paste into a terminal), taken off the input; none when piped.
+   *  `early`: everything typed before the next question instead, until the keys are quiet; it is dropped. */
+  drain?: (early?: 'early') => Promise<string[]>;
 }
 
 /** The message for a model that isn't set up (§22); other messages pass through. */
