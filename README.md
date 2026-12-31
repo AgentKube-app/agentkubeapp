@@ -3,7 +3,7 @@
 ### Open-source AI development lifecycle (AI-DLC)
 
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-0.3.0-informational.svg)](release-notes/0.3.0.md)
+[![Release](https://img.shields.io/badge/release-0.4.0-informational.svg)](release-notes/0.4.0.md)
 [![Docs](https://img.shields.io/badge/docs-getting%20started-informational.svg)](docs/start/getting-started.md)
 
 **Build, run and govern AI agents from your terminal, your code, or inside your own application.** Agents are plain
@@ -16,7 +16,7 @@ is reviewed, approved and recorded.
 **Security and compliance:**
 **[Compliance (SOC 2, SOX, ISO 27001, HIPAA)](docs/project/compliance.md)** · **[Security](docs/project/security.md)** · **[Architecture](docs/concepts/architecture.md)** · **[Roles and access](docs/concepts/roles-and-access.md)**
 
-**More:** [What's new in 0.3.0](release-notes/0.3.0.md) · [Documentation](docs/README.md) · [Real-world use cases](docs/overview/use-cases.md) · [Two ways to integrate](docs/overview/two-ways-to-integrate.md) · [Why it's different](docs/overview/why-different.md) · [agentkube.app](https://agentkube.app)
+**More:** [What's new in 0.4.0](release-notes/0.4.0.md) · [Documentation](docs/README.md) · [Real-world use cases](docs/overview/use-cases.md) · [Two ways to integrate](docs/overview/two-ways-to-integrate.md) · [Why it's different](docs/overview/why-different.md) · [agentkube.app](https://agentkube.app)
 
 ## Two problems AgentKube.app solves
 
@@ -68,7 +68,7 @@ Users build and interact with agents without leaving the application they alread
 - Agent testing, deployment and monitoring.
 - Execution gateways within your own infrastructure: Docker, Podman, Azure Container Instances or Google Cloud Run.
 - Change control: protected environments, deploys through GitHub, and the person who starts a deploy can't approve it.
-- An audit log of who did what and from where (console, CLI or SDK), exportable to Excel.
+- An audit log of who did what and from where (console, CLI, SDK or your AI app), exportable to Excel.
 - Human approvals for sensitive operations.
 - Version-controlled agent definitions.
 
@@ -85,6 +85,32 @@ access from your directory groups, and read or export the audit log.
 | Connect a gateway next to your data | Settings › Execution & Gateway | `aka gateway add` | `addGateway` |
 | Deploy the gateway through GitHub | Settings › Deployment & Pipelines | `aka gateway add --via github` | `addGateway` with `via: 'github'` · `deployGateway` |
 | See who did what, and export it | Audit log › Export to Excel | `aka audit` · `aka audit export --out <file>` | `audit` · `auditExport` |
+
+## Use it from your AI app
+
+AgentKube.app works inside your AI app through its MCP server at `https://agentkube.app/mcp`: build agents, check
+knowledge and decide Inbox items from the chat you already use.
+
+| AI app | Where |
+|---|---|
+| Claude | Claude.ai (web and desktop) and Claude Code |
+| Codex | The Codex CLI, the Codex IDE extension and the ChatGPT desktop app |
+| ChatGPT | Business, Enterprise and Edu, on the web |
+| GitHub Copilot | VS Code, Visual Studio, JetBrains and the Copilot CLI |
+| Microsoft Copilot Studio | The agents you build in Copilot Studio |
+
+Microsoft 365 Copilot Chat is coming soon.
+
+- You sign in with your AgentKube.app account (or your organization's SSO) in the browser. No key to copy.
+- The app acts as you: it sees only what your role allows, and only what you allowed on the consent screen.
+- Deleting, resetting, disconnecting, publishing and member changes wait for approval in the Inbox. The audit log names
+  the app on the changes it records.
+- You can also build an agent or chat with one there: your AI app's own model does the work, so your organization's
+  model credits are not used.
+
+**Only want AI apps?** [Sign up for AI apps](https://agentkube.app/signup/developer?for=ai-apps) before you connect the
+app: there is no approval to wait for, and AI apps are already on. In any other account, an Owner turns on AI apps first.
+The setup for each app is in **[Use AgentKube.app from your AI app](docs/mcp.md)**.
 
 ## Quick start
 
@@ -114,7 +140,7 @@ agent only after you approve.
 Or from the source code: `git clone https://github.com/AgentKube-app/agentkubeapp.git && cd agentkubeapp && sh scripts/install-cli.sh`.
 
 The full walk-through is the **[CLI quick start: build your own agentic environment](docs/start/cli-quickstart.md)**
-(0.3.0). To call AgentKube.app from your own code, see the **[SDK reference](docs/reference/sdk.md)**. To run your
+(0.4.0). To call AgentKube.app from your own code, see the **[SDK reference](docs/reference/sdk.md)**. To run your
 agents' tools next to your data, see [Connect your gateway](docs/guides/connect-gateway.md).
 
 ## This repository
@@ -129,7 +155,7 @@ The full table of contents is in **[docs/README.md](docs/README.md)**:
 
 - **Start**: [Getting started](docs/start/getting-started.md), [CLI quick start](docs/start/cli-quickstart.md), [Accounts](docs/start/accounts.md), [Install options](docs/start/install-options.md), [Hosted console](docs/start/hosted-console.md)
 - **Concepts**: [Architecture](docs/concepts/architecture.md), [Container types](docs/concepts/container-types.md), [Projects and agents](docs/concepts/projects-and-agents.md), [Files and repository](docs/concepts/files-and-repository.md), [Roles and access](docs/concepts/roles-and-access.md), [Feature flags](docs/concepts/feature-flags.md)
-- **Guides**: [Connect your gateway](docs/guides/connect-gateway.md), [Go live](docs/guides/go-live.md), [Deploy](docs/guides/deploy.md), [Keys and secrets](docs/guides/keys-and-secrets.md), [Self-hosted](docs/guides/self-hosted.md), [OpenShift and Kubernetes](docs/guides/openshift-kubernetes.md)
+- **Guides**: [Connect your gateway](docs/guides/connect-gateway.md), [Use it from your AI app](docs/mcp.md), [A2A (Agent2Agent)](docs/guides/a2a.md), [Go live](docs/guides/go-live.md), [Deploy](docs/guides/deploy.md), [Keys and secrets](docs/guides/keys-and-secrets.md), [Self-hosted](docs/guides/self-hosted.md), [OpenShift and Kubernetes](docs/guides/openshift-kubernetes.md)
 - **Reference**: [CLI](docs/reference/cli.md), [SDK](docs/reference/sdk.md), [Platform API](docs/reference/platform-api.md), [API](docs/reference/api.md), [Configuration](docs/reference/configuration.md), [Agent file format](docs/reference/agent-file-format.md), [Telemetry](docs/reference/telemetry.md), [Troubleshooting](docs/reference/troubleshooting.md)
 - **Project**: [Compliance](docs/project/compliance.md), [Security](docs/project/security.md), [Contributing](docs/project/contributing.md), [Licence](docs/project/licence.md)
 
@@ -142,7 +168,8 @@ The full table of contents is in **[docs/README.md](docs/README.md)**:
 | `packages/core` | The SDK (`@agentkubeapp/core`): a client on the AgentKube.app API, sign-in and request signing; the CLI uses it too |
 | `packages/api` | The Platform API contract (`@agentkubeapp/api`, `openapi.yaml`) |
 | `packages/providers` | Model adapters (`@agentkubeapp/providers`): Anthropic, OpenAI-compatible, Gemini, Bedrock, and the provider registry |
-| `packages/tools` | Tool files (`@agentkubeapp/tools`): the `TOOL.md` parser, the tool runner (sql, http, command), HTML to text, the Northwind demo tools and data |
+| `packages/tools` | Tool files (`@agentkubeapp/tools`): the `TOOL.md` parser, the tool runner (sql, http, command, a2a), HTML to text, the Northwind demo tools and data |
+| `packages/mcp` | The MCP server behind `https://agentkube.app/mcp`, for AI apps. Source only: it is not published to npm |
 | `packages/connector` | The gateway: runs your tools on your machine and connects out (image `agentkubeapp/gateway`) |
 | `packages/licence-check` | Verifies AgentKube.app licence tokens with the public key (`@agentkubeapp/licence-check`) |
 | `containers/gateway` | The `agentkubeapp/gateway` image: standard, dev and slim tags |

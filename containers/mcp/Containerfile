@@ -1,11 +1,11 @@
 # agentkubeapp/mcp: the MCP door. AI apps (Claude, ChatGPT) connect to /mcp with an OAuth token; every tool runs an `aka`
 # command's own code as that person and calls AgentKubeApp's console API over HTTP(S). No secret is in the image: the door's
 # shared secret comes from the environment (MCP_DOOR_SECRET) when it runs.
-# Build from the agentkubeapp folder: docker build -f containers/mcp/Containerfile -t agentkubeapp/mcp:0.3.0 .
+# Build from the agentkubeapp folder: docker build -f containers/mcp/Containerfile -t agentkubeapp/mcp:0.4.0 .
 # (Containerfile.dockerignore beside it decides what enters the build; Podman: add
 # --ignorefile containers/mcp/Containerfile.dockerignore).
 # Run:      docker run --rm -p 4700:4700 -e MCP_DOOR_SECRET -e AGENTKUBEAPP_BASE=https://agentkube.app/console \
-#             -e MCP_PUBLIC_URL=https://agentkube.app agentkubeapp/mcp:0.3.0
+#             -e MCP_PUBLIC_URL=https://agentkube.app agentkubeapp/mcp:0.4.0
 FROM node:24-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json* ./
@@ -37,7 +37,7 @@ RUN npm run build -w @agentkubeapp/spec \
  && if find /opt/mcp/node_modules/@agentkubeapp /opt/mcp/node_modules/agentkubeapp \( -name '*.map' -o -name '*.test.*' \) | grep -q .; then echo 'maps or tests in our packages' >&2; exit 1; fi
 
 FROM node:24-slim
-ARG VERSION=0.3.0
+ARG VERSION=0.4.0
 LABEL org.opencontainers.image.title="agentkubeapp/mcp" \
       org.opencontainers.image.description="The AgentKubeApp MCP door: aka commands as MCP tools for AI apps." \
       org.opencontainers.image.source="https://github.com/AgentKube-app/agentkubeapp" \

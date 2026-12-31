@@ -173,7 +173,7 @@ new access. It keeps your user id and username with the time you linked.
 
 ```sh
 aka gateway deploy acme-prod --env prod
-#   Deploy acme-prod to prod · GitHub · image 0.3.0
+#   Deploy acme-prod to prod · GitHub · image 0.4.0
 #   ✓ workflow started · run #121
 #   ● Waiting for approval in GitHub
 aka gateway deploys acme-prod --watch     # follow it until it is online, failed or refused
@@ -217,7 +217,7 @@ The SDK throws `DeployRefusedError` (an `ApiError` with `refusal`) when refused;
 
 ```sh
 aka gateway update acme-prod --via github               # opens a pull request to the latest version
-aka gateway update acme-prod --via github --to 0.3.0    # or a given one
+aka gateway update acme-prod --via github --to 0.4.0    # or a given one
 aka gateway rollback acme-prod                          # back to the version before the last update
 ```
 
