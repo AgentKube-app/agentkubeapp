@@ -292,6 +292,8 @@ export const AUDIT_ACTIONS = {
   groupLinked: 'group.linked',
   /** The organization's own repository was changed (from, to, the commit). */
   repositoryChanged: 'repository.changed',
+  /** An approval in the Inbox was decided: approved, changes requested, or closed without a decision (`detail.decision`). */
+  inboxDecision: 'inbox.decision',
   /** Export to Excel of the audit log. */
   auditExported: 'audit.exported',
 } as const;

@@ -2070,6 +2070,12 @@ function topPriorityWords() {
     'audit.commit': { text: 'commit {commit}' },
     // the "What" text's subject: the person, group or member an action was about, with the roles it gave them
     'audit.subject': { text: '{who} as {roles}' },
+    // an Inbox decision's "What" text: the outcome, and what it was about (an agent's step, its tools, an AI app's command)
+    'audit.inbox.approved': { text: 'Approved: {what}' },
+    'audit.inbox.changes': { text: 'Changes requested: {what}' },
+    'audit.inbox.closed': { text: 'Closed without a decision: {what}' },
+    'audit.inbox.step': { text: '{agent}, step {step}' },
+    'audit.inbox.tool': { text: '{agent}, {tool}' },
     // TP15: groups linked to a directory group
     'groups.fromDirectory': { text: 'From your directory' },
     'groups.membersFrom.typed': { text: 'Typed emails' },
@@ -2304,6 +2310,7 @@ function topPriorityWords() {
     'audit.action.alm.identity.removed': { text: 'Removed a member’s linked deploy provider account' },
     'audit.action.github.added': { text: 'Added a GitHub organization' },
     'audit.action.group.linked': { text: 'Linked a group to a directory group' },
+    'audit.action.inbox.decision': { text: 'Decided in the Inbox' },
     'environment.unprotectConfirm': { text: 'Turn off Protected for {name}? Updates and pairing codes there are no longer limited to Owner, Admin and Release manager. The change is audited.' },
     'audit.leadProject': { text: 'Who did what in {project}, from which surface (console, CLI, SDK, your deploy provider), in which environment.' },
   } satisfies Record<string, WordEntry>;

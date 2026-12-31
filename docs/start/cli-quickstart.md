@@ -1025,7 +1025,7 @@ A refused deploy says why. On a protected environment these rules apply:
 An Owner or Admin can override with `--override --reason "<text>"`, and the override is recorded.
 
 ### 8.4 The audit log (in your terminal)
-The log records sign-ins, invitations, role and group changes, group syncs, SSO changes, gateway changes, deploys, overrides and protection changes. It shows **Who** (with their role), **What**, and **From** (Console, CLI, SDK or the AI app's name).
+The log records sign-ins, invitations, role and group changes, group syncs, SSO changes, gateway changes, deploys, overrides, protection changes and Inbox decisions. It shows **Who** (with their role), **What**, and **From** (Console, CLI, SDK or the AI app's name).
 ```bash
 aka audit
 ```

@@ -137,7 +137,8 @@ every member sees the page. CLI: `aka alm`, `aka alm connect github`, `aka alm d
 **Audit log** in the left rail (Owners and Admins; anyone else sees why it isn't available) shows who did what in your
 organization, from which surface, in which environment: deploys and their approvals, overrides, refusals, updates
 (including ones made outside AgentKube.app), pairing codes, the Protected switch, deploy-provider connections, linked
-GitHub accounts, linked groups and their syncs, and exports.
+GitHub accounts, linked groups and their syncs, approvals decided in the Inbox (approved, changes requested, or closed
+without a decision), and exports.
 
 - **Filters**: **Date** (Last 24 hours, Last 7 days, Last 30 days, Last 90 days, Any time), **Who**, **Action**,
   **Gateway**, **Project**, and **All** or **Deploys**.
