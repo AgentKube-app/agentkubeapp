@@ -1,5 +1,6 @@
 // Anthropic Messages API protocol adapter (api.anthropic.com and compatible proxies).
 import type { ProviderConfig } from '@agentkubeapp/spec';
+import { saysTokenLimit } from './context-words.js';
 import { errorFromResponse, keyRejected, extractErrorMessage, networkError, parseRetryAfter, withRetry, type RetryOptions, fetchWithTimeout } from './errors.js';
 import { parseArguments, sseEvents } from './openai-chat.js';
 import {
@@ -413,7 +414,7 @@ export function kindForErrorType(type: string | undefined, message?: string): Pr
     case 'not_found_error': return 'not_found';
     case 'api_error': return 'overloaded';
     case 'invalid_request_error':
-      return message && /context|prompt is too long|too many tokens|maximum.*tokens|tokens.*(limit|exceed)/i.test(message) ? 'context_too_long' : 'invalid_request';
+      return message && (/context|prompt is too long|too many tokens/i.test(message) || saysTokenLimit(message)) ? 'context_too_long' : 'invalid_request';
     default: return 'unknown';
   }
 }

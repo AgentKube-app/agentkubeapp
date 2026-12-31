@@ -56,8 +56,11 @@ export function parseWait(raw: unknown, opts: { messages?: boolean } = {}): { wa
   const out: WaitSetting = {};
   let parts: unknown[] | null = null;
   if (typeof raw === 'number') parts = [raw];
-  else if (typeof raw === 'string') parts = raw.split(/\s*(?:,|\bthen\b|\band\b|-|–|—|\/)\s*/i).filter((x) => x.trim());
-  else if (Array.isArray(raw)) parts = raw;
+  else if (typeof raw === 'string') {
+    // the spaces around a separator belong to it; those at the text's own ends stay
+    const cut = raw.split(/,|\bthen\b|\band\b|-|–|—|\//i);
+    parts = cut.map((x, i) => (i > 0 ? x.trimStart() : x)).map((x, i) => (i < cut.length - 1 ? x.trimEnd() : x)).filter((x) => x.trim());
+  } else if (Array.isArray(raw)) parts = raw;
   if (parts) {
     if (!parts.length || parts.length > 2) { errors.push(`wait takes one or two durations ("60s - 180s") or off, not ${JSON.stringify(raw)}`); return { errors }; }
     const f = checkSeconds(parts[0], 'the first wait', errors); if (f !== undefined) out.first = f;

@@ -2,7 +2,7 @@
 // output for a read and a change, errors unchanged, and elicitation before a change: the exact question, accept runs,
 // decline does not, a client without elicitation runs as before.
 import { describe, expect, it } from 'vitest';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';

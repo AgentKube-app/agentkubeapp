@@ -5,7 +5,7 @@
 // project never switches the local project; a new project is not made the current one).
 // A command that reads and changes is two tools (list_… / decide_…). Never --yes for a run (an approval waits in the Inbox),
 // never --override, --accept-unverified or --accept-responsibility; nothing that writes local files (./out/, --out, --open).
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { getContext, healthView, inboxApprovalWaitText, projectRepo, projectRequirements, servicesReport, updateRequirements, words } from '@agentkubeapp/core';
 import { suggestedAgentName } from 'agentkubeapp/dist/cli.js';
 import { tool, type ToolEntry } from '../tool.js';

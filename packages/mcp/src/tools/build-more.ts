@@ -3,7 +3,7 @@
 // in-process with --json. Nothing here reads or writes a local file: commands that do (knowledge add, files view, gallery
 // download / import) are not tools. Never --accept-unverified or --accept-responsibility: an unverified template or a
 // third-party skill stays the person's own step in the console or the CLI.
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { tool, type ToolEntry } from '../tool.js';
 
 const id = z.string().min(1);

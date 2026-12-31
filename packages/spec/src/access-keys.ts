@@ -4,6 +4,7 @@
 // keeps secret keys sealed, lists every key masked with its id, and revokes by id.
 // Some of the words are entries of the words file (words.ts, section account-keys-teams-gallery); their names here stay.
 import { words } from './words.js';
+import { cutEnd } from './linear.js';
 
 /** `builder`: the embedded builder's key (`<agent-builder key="…">`): the builder chat and what the element reads to show it,
  *  nothing else. A secret key, shown once, like `mcp` and `api`; an `api` key never reaches the builder.
@@ -85,7 +86,7 @@ export function normalizeOrigin(s: string): string {
   if (scheme) return `${scheme[1].toLowerCase()}://`;
   const m = /^(https?):\/\/(.*)$/i.exec(t);
   const [proto, rest] = m ? [m[1].toLowerCase(), m[2]] : ['https', t];
-  const r = rest.replace(/\/+$/, '');
+  const r = cutEnd(rest, '/');
   if (!r) return m ? `${proto}://` : '';
   const cut = r.indexOf('/');
   const host = cut < 0 ? r : r.slice(0, cut);

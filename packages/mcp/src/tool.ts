@@ -1,7 +1,8 @@
 // One MCP tool = one entry naming an `aka` command of the CLI's registry (commands.ts, commands/registry.ts). The entry
 // says only what the registry does not: the scope, the hints, the input and how the input becomes the command line. The
 // title and description are the registry entry's; the code that runs is the command's own (adapter.ts).
-import type { ZodRawShape } from 'zod';
+// zod 4's package through its zod/v3 entry, in every file here: the published schemas and the error texts stay the same
+import type { ZodRawShape } from 'zod/v3';
 import type { AgentKubeApp, Client } from '@agentkubeapp/core';
 
 /** The OAuth scopes a connection can be given (the OAuth contract; `inbox:read` for Inbox reads): spec's OAUTH_SCOPES. */

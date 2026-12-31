@@ -1,7 +1,8 @@
 // HTTP status / body → ProviderError mapping, plus a small retry helper.
+import { saysTokenLimit } from './context-words.js';
 import { ProviderError, type ProviderErrorKind } from './types.js';
 
-const CONTEXT_RE = /context|length|too many tokens|maximum.*tokens|tokens.*(limit|exceed)/i;
+const CONTEXT_RE = /context|length|too many tokens/i;
 
 /** Pull a human-readable message out of a provider error body (OpenAI shape, plain string, or raw text). */
 export function extractErrorMessage(body: unknown): string | undefined {
@@ -35,7 +36,7 @@ export function kindForStatus(status: number, bodyText?: string): ProviderErrorK
   if (status === 401 || status === 403) return 'auth';
   if (status === 404) return 'not_found';
   if (status === 408 || status === 429) return 'rate_limited';
-  if (status === 400 || status === 422) return bodyText && CONTEXT_RE.test(bodyText) ? 'context_too_long' : 'invalid_request';
+  if (status === 400 || status === 422) return bodyText && (CONTEXT_RE.test(bodyText) || saysTokenLimit(bodyText)) ? 'context_too_long' : 'invalid_request';
   if (status === 500 || status === 502 || status === 503 || status === 529) return 'overloaded';
   return 'unknown';
 }

@@ -4,9 +4,10 @@
 // WWW-Authenticate naming the metadata, so the AI app starts its OAuth sign-in. A scope the connection lacks: 403 when
 // signing in again can give it; a scope the organization keeps off for AI apps: the tool's error, saying who turns it on.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { ZodRawShapeCompat } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { ErrorCode, GetPromptRequestSchema, ListPromptsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { ApiError, whoAmI, words } from '@agentkubeapp/core';
 import { SIGNIN_UNAVAILABLE, aiAppScopeRefusal, mcpServerInstructions, wayOpen } from '@agentkubeapp/spec';
 import { DOOR_VERSION, agentNameProblems, callerSdk, descriptionOf, runTool, titleOf, type DoorCalls, type Refusal, type ToolRun } from './adapter.js';
@@ -74,6 +75,14 @@ async function inTime(call: Promise<ToolRun>, running: string, ms: number): Prom
   try { return await Promise.race([call, late]); } finally { clearTimeout(timer); }
 }
 
+/** The path without the slashes at its end: `path.replace(/\/+$/, '')`, read from its end only (as spec's own cutEnd). Anyone
+ *  can send a long path of slashes, before any sign-in. */
+function withoutEndSlashes(path: string): string {
+  let n = path.length;
+  while (n > 0 && path[n - 1] === '/') n--;
+  return path.slice(0, n);
+}
+
 export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<Response> } {
   const base = o.publicUrl.replace(/\/+$/, '');
   const tools = o.tools ?? TOOLS;
@@ -133,7 +142,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
       s.registerTool(t.name, {
         title,
         description: descriptionOf(t),
-        inputSchema: { ...t.input, ...(t.project ? { project: z.string().optional() } : {}) },
+        inputSchema: { ...t.input, ...(t.project ? { project: z.string().optional() } : {}) } as ZodRawShapeCompat,
         annotations: { title, ...annotationsOf(t) },
         _meta: toolCardMeta(),
       }, async (args: Record<string, unknown>) => {
@@ -202,7 +211,7 @@ export function createDoor(o: DoorOptions): { fetch: (req: Request) => Promise<R
   return {
     async fetch(req: Request): Promise<Response> {
       const url = new URL(req.url);
-      const p = url.pathname.replace(/\/+$/, '') || '/';
+      const p = withoutEndSlashes(url.pathname) || '/';
       if (METADATA_PATHS.includes(p)) return req.method === 'GET' || req.method === 'HEAD' ? jsonAnswer(200, metadata) : jsonAnswer(405, { error: 'method_not_allowed' }, { allow: 'GET' });
       if (p === '/mcp') return mcp(req, url);
       return jsonAnswer(404, { error: 'not_found' });

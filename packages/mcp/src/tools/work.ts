@@ -2,7 +2,7 @@
 // Contract: docs/plans/mcp-oauth/p1a-tools.md rows 11-20. Each runs its `aka` command in-process with --json.
 // Names the CLI would route as a command (`aka agent approve knowledge …` would run approve) or read as an option are
 // refused by the adapter's name guard (`names`, adapter.ts), so a tool can never reach a command of another scope.
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { decideInboxItem, words } from '@agentkubeapp/core';
 import { leadOf, teamTextOf, type TeamAnswer } from '../team.js';
 import { tool, type ToolEntry } from '../tool.js';

@@ -4,7 +4,7 @@
 // approval gate (approval-rules.ts) parks it in the Inbox and runs it once approved. What would write a file on this
 // machine returns the contents instead: deploy with the door-only --files-inline, the files and the audit export as core
 // calls (the same @agentkubeapp/core calls the commands make, see CoreCall).
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { askConversationUpload, audit, conversationFileList, getBytes, getFile, viewConversationFile, viewRepositoryFile, type AgentKubeApp, type AuditRecord, type BuilderBlock, type Client, type ProjectGitHubList, type RepoChoice, type ViewAnswer } from '@agentkubeapp/core';
 import { AI_APP_CALLER, LARGE_FILE_BYTES, UPLOAD_HEADER, auditCommitOf, auditFromOf, words, type BuildFile, type NextItem } from '@agentkubeapp/spec';
 import { tool, type ToolEntry } from '../tool.js';

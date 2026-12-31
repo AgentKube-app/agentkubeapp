@@ -4,6 +4,7 @@
 //             (the gateway's a2a.ts maps them onto the Conversations interface: a task is a conversation)
 //   outbound  a tool of kind `a2a` (@agentkubeapp/tools) sends a step's message to another organization's A2A agent
 // Field names are the protocol's ProtoJSON names (lowerCamelCase); enums are their string names (TASK_STATE_WORKING).
+import { cutEnd } from './linear.js';
 
 /** The protocol version this runtime speaks (Major.Minor, as the spec versions it). */
 export const A2A_PROTOCOL_VERSION = '1.0';
@@ -115,9 +116,9 @@ export function a2aTextOf(parts: readonly A2APart[] | null | undefined): string 
 
 /** The Agent Card's address for an agent, under a runtime's API base (`https://agentkube.app/console`, a self-hosted
  *  runtime's own address). */
-export const a2aCardUrl = (apiBase: string, agent: string) => `${apiBase.replace(/\/+$/, '')}/api/agents/${encodeURIComponent(agent)}/agent-card.json`;
+export const a2aCardUrl = (apiBase: string, agent: string) => `${cutEnd(apiBase, '/')}/api/agents/${encodeURIComponent(agent)}/agent-card.json`;
 /** The agent's JSON-RPC endpoint (its card's interface url). */
-export const a2aEndpointUrl = (apiBase: string, agent: string) => `${apiBase.replace(/\/+$/, '')}/api/agents/${encodeURIComponent(agent)}/a2a`;
+export const a2aEndpointUrl = (apiBase: string, agent: string) => `${cutEnd(apiBase, '/')}/api/agents/${encodeURIComponent(agent)}/a2a`;
 
 /** `a2a:` in an agent file's frontmatter: true turns the agent's A2A card and endpoint on; absent or false: off. */
 export function parseA2aFlag(v: unknown): { value?: boolean; warning?: string } {

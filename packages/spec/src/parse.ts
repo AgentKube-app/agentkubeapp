@@ -3,6 +3,7 @@ import { checkSchedules } from './schedules.js';
 import { parseWait } from './wait.js';
 import { AGENT_ACCESS_INVALID, parseAgentAccess } from './agent-access.js';
 import { parseA2aFlag } from './a2a.js';
+import { headingText } from './linear.js';
 import type {
   AgentFile, Branch, Diagnostic, DoAction, Frontmatter, Guardrail, ParseResult,
   RunRow, Sequence, Step, StepMode, Target, ToolRule,
@@ -28,8 +29,15 @@ export function ruleSentence(key: string, rule: ToolRule): string {
   }
 }
 
-const STEP_HEADING = /^#\s+Step\s+(\d+)\s*:\s*(.+?)\s*$/i;
-const H1 = /^#\s+(.+?)\s*$/;
+const STEP_MARK = /^#\s+Step\s+(\d+)\s*:/i;
+/** "# Step 2: Name" → its number and name; null for any other line. */
+function stepHeading(line: string): { n: number; name: string } | null {
+  const mark = STEP_MARK.exec(line);
+  const name = mark && headingText(line.slice(mark[0].length), 0);
+  return mark && name ? { n: Number(mark[1]), name } : null;
+}
+/** "# Name" → the name; null for any other line. */
+const h1Text = (line: string): string | null => (line.startsWith('#') ? headingText(line.slice(1), 1) : null);
 const H2_GUARD = /^##\s+Guardrails\s*$/i;
 const MUST_SAY = /^Must say:\s*"([^"]+)"/i;
 const SAY_EXACTLY = /^Say exactly:\s*"([^"]+)"/i;
@@ -273,12 +281,12 @@ export function parseAgent(src: string): ParseResult {
   let cur: Section | null = null;
   lines.forEach((raw, i) => {
     const lineNo = bodyStartLine + i;
-    const sm = raw.match(STEP_HEADING);
-    const hm = raw.match(H1);
-    if (sm) { cur = { kind: 'step', heading: sm[2], n: Number(sm[1]), start: lineNo, lines: [] }; sections.push(cur); return; }
+    const sm = stepHeading(raw);
+    const hm = h1Text(raw);
+    if (sm) { cur = { kind: 'step', heading: sm.name, n: sm.n, start: lineNo, lines: [] }; sections.push(cur); return; }
     if (hm && !raw.startsWith('##')) {
-      const kind = /^guardrails$/i.test(hm[1]) ? 'guardrails' : 'prose';
-      cur = { kind, heading: hm[1], start: lineNo, lines: [] }; sections.push(cur); return;
+      const kind = /^guardrails$/i.test(hm) ? 'guardrails' : 'prose';
+      cur = { kind, heading: hm, start: lineNo, lines: [] }; sections.push(cur); return;
     }
     if (!cur) { if (raw.trim()) diagnostics.push({ level: 'warning', message: 'text before the first heading is ignored', line: lineNo }); return; }
     cur.lines.push(raw);

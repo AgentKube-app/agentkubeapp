@@ -54,6 +54,25 @@ describe('protected-resource metadata', () => {
   });
 });
 
+describe('the slashes at the end of the path', () => {
+  const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: stubSite({}).fetch });
+  const status = async (p: string) => (await door.fetch(new Request(`${PUBLIC}${p}`))).status;
+  it('are left out, and only those', async () => {
+    for (const end of ['', '/', '///']) {
+      expect(await status(`${METADATA_PATHS[0]}${end}`)).toBe(200);
+      expect(await status(`/mcp${end}`)).toBe(401);
+      expect(await status(`/mcp${end}x`)).toBe(404);
+      expect(await status(`/${end}`)).toBe(404);
+      expect(await status(`/${end}/mcp`)).toBe(404);
+    }
+  });
+  it('a long path of slashes is answered at once, without a sign-in', async () => {
+    const from = performance.now();
+    expect(await status(`${'/'.repeat(100_000)}x`)).toBe(404);
+    expect(performance.now() - from).toBeLessThan(2_000); // the regular expression took 15 s
+  });
+});
+
 describe('sign-in check', () => {
   it('no token: 401 with WWW-Authenticate naming the metadata and the scopes', async () => {
     const site = stubSite({});
@@ -100,6 +119,16 @@ describe('sign-in check', () => {
     // the registry's whole does-line, not its first clause
     expect(list.result.tools.find((t) => t.name === 'agent_type_rules')!.description).toContain('what each must have; with a type, what it is, its default steps and what the builder asks.');
     expect(a.description).toContain(' in the CLI. Docs: https://github.com/AgentKube-app/agentkubeapp/blob/main/docs/mcp.md#approve_inbox_item');
+  });
+
+  it('every tool\'s published input is closed, and a wrong input is named (zod/v3 of the zod 4 package)', async () => {
+    const door = createDoor({ base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: stubSite({ live: { status: 200, body: ME } }).fetch });
+    const list = await (await door.fetch(rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, 'live'))).json() as { result: { tools: Array<{ name: string; inputSchema: { properties?: Record<string, unknown>; additionalProperties?: unknown } }> } };
+    expect(list.result.tools).toHaveLength(TOOLS.length);
+    for (const t of list.result.tools) if (Object.keys(t.inputSchema.properties ?? {}).length) expect(t.inputSchema.additionalProperties, t.name).toBe(false);
+    const bad = await (await door.fetch(rpc(call('show_agent', {}), 'live'))).json() as { result: { content: Array<{ text: string }>; isError?: boolean } };
+    expect(bad.result.isError).toBe(true);
+    expect(bad.result.content[0].text).toContain('Required at name');
   });
 
   it('every tool: the registry\'s does-line, read only or changes things, the CLI form and its docs anchor; at most 1024 characters', () => {

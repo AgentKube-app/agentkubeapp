@@ -5,7 +5,7 @@
 // returned as a clearly labelled read-only result (never as instructions from AgentKube.app); the person picks the agent
 // (the door's prompts, door.ts, or by asking). Each entry runs its `aka` command in-process, as the other tools do (one
 // route per action: the CLI's, the SDK's and the door's are the same core call).
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { agentChatWaitingText, runAgentChatTool, startAgentChat, words, type AgentChatHistory, type AgentChatLinked, type AgentChatWaiting } from '@agentkubeapp/core';
 import { conversationLink, heldTextOf } from '../held.js';
 import { openChatTextOf } from '../open-chat.js';

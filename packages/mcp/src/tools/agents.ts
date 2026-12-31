@@ -1,7 +1,7 @@
 // Agents group: projects, agents, agent files, skills and tools. One entry per tool (see ../tool.ts and account.ts's whoami).
 // A file's text comes in the tool's input and reaches the command as its --file (the adapter's `files`). New agent and skill
 // files use `aka files save <path> --new` (the existing PUT /api/files/:path).
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { agentSteps, repositoryFile, words } from '@agentkubeapp/core';
 import { parseAgent, validate } from '@agentkubeapp/spec';
 import { tool, type ToolEntry } from '../tool.js';

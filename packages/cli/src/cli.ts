@@ -1032,7 +1032,7 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
       if (/^\/attach\b/.test(text.trim())) { io.err(`  ${ui.fail('Usage: /attach <file> [what to do with it]')}\n`); continue; }
       // the playback's guardrails: "go ahead 1 3" (or y 1 3, or just 1 3) keeps those suggestions, as ticking them
       if (rails.length) {
-        const pick = /^(?:(?:y(?:es)?|go ahead|ok(?:ay)?|confirm(?:ed)?|looks good)\b[\s,.:]*)?((?:\d+[\s,]*)*)$/i.exec(text.trim());
+        const pick = /^(?:(?:y(?:es)?|go ahead|ok(?:ay)?|confirm(?:ed)?|looks good)\b[\s,.:]*)?((?:\d[\d\s,]*)?)$/i.exec(text.trim());
         if (pick && (pick[1].trim() || !yesOrNo(text) || /^y(es)?$/i.test(text.trim()))) {
           const nums = (pick[1].match(/\d+/g) ?? []).map(Number);
           const sug = suggestions();

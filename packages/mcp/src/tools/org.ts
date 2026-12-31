@@ -4,7 +4,7 @@
 // whose answer carries no key, token, client secret, webhook secret or pairing code (keys: the masked form; the embedded
 // builder: its public pk_ key only). The set/add/remove/rotate/create/revoke/invite/link/sync forms are not tools.
 // Inputs that become words of the command line are checked by the adapter's name guard (`names`, adapter.ts).
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { projectRoles } from '@agentkubeapp/core';
 import { tool, type ToolEntry } from '../tool.js';
 

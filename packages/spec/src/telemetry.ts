@@ -14,6 +14,7 @@
 //
 // Declarations, the feature table and the small pure rules every side must read the same way (the tag's form, a request's
 // feature, the outcome and speed buckets). No recording, storing or sending lives here.
+import { cutEnd } from './linear.js';
 
 /** The header every surface sends on every call: `<surface>/<version>`, e.g. `cli/0.4.0`. */
 export const TELEMETRY_CLIENT_HEADER = 'x-agentkubeapp-client';
@@ -429,7 +430,7 @@ export function telemetryPathOf(url: string): string {
   if (p.startsWith('/console/api/')) p = p.slice('/console'.length);
   const acct = /^\/api\/account\/orgs\/[^/]+(\/.*)?$/.exec(p);
   if (acct) p = `/api/org${acct[1] ?? ''}`;
-  return p.length > 1 ? p.replace(/\/+$/, '') : p;
+  return p.length > 1 ? cutEnd(p, '/') : p;
 }
 
 const SEGS = TELEMETRY_FEATURES.map((x) => ({ x, segs: x.path.split('/').slice(1) }));

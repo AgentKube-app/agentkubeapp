@@ -2,7 +2,7 @@
 // tool whose command needs approval from AI apps never runs directly: it is parked in the Inbox (POST /api/inbox),
 // and after Approve the door picks it up at the start of the next tool call and runs it as the current caller.
 import { describe, expect, it } from 'vitest';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { APPROVAL_RULES, approvalLineOf, approvalStoredCommand } from '@agentkubeapp/spec';
 import { command } from 'agentkubeapp/dist/commands.js';
 import { approvalHold, runTool, tool, TOOLS } from '../src/index.js';

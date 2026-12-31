@@ -12,7 +12,13 @@ export interface InviteRow { line: number; email: string; role: string }
 export interface InviteListProblem { line: number; message: string }
 export interface InviteList { rows: InviteRow[]; problems: InviteListProblem[] }
 
-const EMAIL = /^[^\s@,;"']+@[^\s@,;"']+\.[^\s@,;"']+$/;
+const EMAIL_PARTS = /^[^\s@,;"']+@([^\s@,;"']+)$/;
+/** One @, and a dot inside the part after it. */
+const isEmail = (e: string): boolean => {
+  const domain = EMAIL_PARTS.exec(e)?.[1] ?? '';
+  const dot = domain.indexOf('.', 1);
+  return dot > 0 && dot < domain.length - 1;
+};
 const cell = (s: string) => s.trim().replace(/^"(.*)"$/, '$1').trim();
 
 /** Reads a list of people to invite. `defaultRole` is used for a line without a role. Nothing is sent. */
@@ -29,7 +35,7 @@ export function parseInviteList(text: string, defaultRole?: string): InviteList 
     const [email = '', role = ''] = cells;
     if (rows.length === 0 && problems.length === 0 && /^e-?mail( address)?$/i.test(email)) return; // the header row
     const e = email.toLowerCase();
-    if (!EMAIL.test(e)) { problems.push({ line, message: `"${email.slice(0, 80)}" is not an email address` }); return; }
+    if (!isEmail(e)) { problems.push({ line, message: `"${email.slice(0, 80)}" is not an email address` }); return; }
     if (seen.has(e)) { problems.push({ line, message: `${e} is listed twice` }); return; }
     const r = role.toLowerCase() || fallback;
     if (!r) { problems.push({ line, message: `${e} has no role (add one, or choose a default role)` }); return; }

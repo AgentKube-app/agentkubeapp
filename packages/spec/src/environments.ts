@@ -12,6 +12,7 @@
 // Nothing here deploys: the deploy files are rendered, saved and run by the person.
 
 import { GATEWAY_IMAGE } from './gateway-names.js';
+import { cutEnd } from './linear.js';
 /** The connector image every command and rendered file names. Never agentkubeapp/runtime. */
 export const DEPLOY_IMAGE = GATEWAY_IMAGE; // one name, from gateway-names.ts
 export const DEFAULT_DEPLOY_PORT = 4000;
@@ -77,7 +78,7 @@ export function envChoices(local: boolean, orgEnvs: string[] | undefined): strin
 
 /** An environment name as the console's Define slugs it (letters, digits and dashes, at most 32). */
 export function slugEnv(s: string): string {
-  return s.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+  return cutEnd(s.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, ''), '-').slice(0, 32);
 }
 
 /** Runtimes check in every 10 minutes; connected means seen within two and a half intervals (today's Environments). */

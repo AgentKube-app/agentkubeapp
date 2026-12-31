@@ -3,6 +3,7 @@
 // the hosted chat page's link, where the widget loads from (the base URL, per environment), which widget key goes in, and
 // the Live / Draft / Not reachable state. Nothing here changes server state: snippets are copied, links opened.
 import type { EnvironmentDefinition } from './environments.js';
+import { cutEnd, lastLineAt } from './linear.js';
 
 export const DEFAULT_WELCOME = 'Hi! How can I help?';
 const q = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -35,11 +36,11 @@ export interface ReachabilityInfo { mode: 'cloud' | 'local'; publicUrl?: string;
 /** Where the widget loads from. Hosted: today's URL (the public address, else this page's origin). Self-hosted, per
  *  environment: the gateway's own address as its runtime reports it, else the public address. */
 export function widgetBase(opts: { hosted: boolean; reach: ReachabilityInfo | null | undefined; origin: string; env?: Pick<EnvironmentDefinition, 'runtimes' | 'urls'> }): string {
-  const today = (opts.reach?.publicUrl || opts.origin).replace(/\/+$/, '');
+  const today = cutEnd(opts.reach?.publicUrl || opts.origin, '/');
   if (opts.hosted || !opts.env) return today;
   const urls = { ...(opts.env.runtimes.find((r) => r.urls)?.urls ?? {}), ...opts.env.urls };
   const u = urls.widget || urls.gateway || urls.console || urls.public;
-  return (u || today).replace(/\/+$/, '');
+  return cutEnd(u || today, '/');
 }
 
 export type GoLiveState = 'Live' | 'Draft' | 'Unreachable';
@@ -59,7 +60,11 @@ export function widgetKeyFor<K extends { scopes: readonly string[]; agents: read
 }
 
 /** The host of an address, as the hosted page's little mock shows it. */
-export const hostOf = (u: string) => u.replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '');
+export const hostOf = (u: string) => {
+  const s = u.replace(/^[a-z]+:\/\//i, '');
+  const path = s.indexOf('/', lastLineAt(s));
+  return path < 0 ? s : s.slice(0, path);
+};
 
 /** One agent's Go live, as the console's cards draw it and `aka golive` prints it. */
 export interface GoLiveAgentView {

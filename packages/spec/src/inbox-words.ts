@@ -3,6 +3,7 @@
 // are kept exactly: the filters' names and their API query, and how a refusal "picked by <Name>" reads to the person.
 // The words themselves are in the words file (words.ts, section inbox-policy-tests-knowledge); these names read them.
 import { words } from './words.js';
+import { lastLineAt } from './linear.js';
 
 /** The Inbox's filters (the console's chips): All, For me, Team, Done. */
 export type InboxFilter = 'all' | 'forme' | 'team' | 'done';
@@ -19,8 +20,10 @@ export const isInboxFilter = (v: unknown): v is InboxFilter => INBOX_FILTERS.som
 /** The person who holds an item, from the server's refusal "picked by <Name>" (pick 409, the other actions 403); null when
  *  the message is another one. */
 export function inboxPickerOf(message: string | undefined): string | null {
-  const m = /picked by (.+)$/i.exec(message ?? '');
-  return m ? m[1].trim() : null;
+  const line = (message ?? '').slice(lastLineAt(message ?? ''));
+  const at = line.search(/picked by /i);
+  const name = at < 0 ? '' : line.slice(at + 'picked by '.length);
+  return name ? name.trim() : null;
 }
 /** Someone else got there first (the refusal "picked by <Name>", reworded as the console's Inbox shows it). */
 export const inboxTookOverText = (name: string): string => words('inbox.tookOver', 'console', { name });

@@ -5,7 +5,7 @@
 // Not here (they run Docker or write files where aka runs, start or change a deploy, or resend): gateway add, add --via,
 // install, start, stop, logs, update, switch, disconnect, deploy, rollback; packages dependencies; audit export; webhooks
 // redeliver.
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { tool, type ToolEntry } from '../tool.js';
 
 const id = z.string().min(1);
