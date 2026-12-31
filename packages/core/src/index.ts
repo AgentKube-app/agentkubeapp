@@ -7,7 +7,7 @@ import { setRequestSigner } from './client.js';
 import { signCliRequest as signWithKey } from './sign.js';
 setRequestSigner((o) => signWithKey({ ...o, privateKey: o.privateKey as KeyObject }));
 export type { ApprovalRequestInfo } from './api-approval.js';
-export { AgentKubeApp, type AppliedProposals, type BuilderBlock, type BuilderSessionCreated, type BuilderSessionInfo, type FileRef, type PendingApproval, type RunOptions, type TurnResult } from './api.js';
+export { AgentKubeApp, type AppliedProposals, type SavedIn, type BuilderBlock, type BuilderSessionCreated, type BuilderSessionInfo, type FileRef, type PendingApproval, type RunOptions, type TurnResult } from './api.js';
 export { browserSignIn, listenForCallback, newState, sameState, signinUrl, deviceLabel, callbackListenOf, callbackPortInUse, CALLBACK_PORT_ENV, CALLBACK_HOST_ENV, SIGNED_IN_PAGE, SIGNIN_TIMEOUT_MS, TIMEOUT_MESSAGE, type Callback, type CallbackListen, type TokenGrant } from './auth.js';
 export { DEFAULT_BASE, builderSessionKey, clearToken, configDir, configSessionStore, keyFile, loadKey, loadOrCreateKey, readConfig, resolveBase, updateConfig, writeConfig, type CliConfig } from './config.js';
 export { CLI_HEADERS, MAX_CLOCK_SKEW_MS, checkCliRequest, newCliKey, privateKeyFromPem, publicKeyFromRaw, rawPublicKey, requestText, signCliRequest, signText, verifyText } from './sign.js';

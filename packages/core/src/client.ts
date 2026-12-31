@@ -4,7 +4,7 @@
 // the CLI's key needs node:crypto, so the Node entry hands its signer in (setRequestSigner); the edge entry has none.
 // ApiError, the error words, the event-stream reader and the routes are the shared API layer's (./http, @agentkubeapp/core/http);
 // a Client is one of its transports (`call`).
-import { TELEMETRY_CLIENT_HEADER } from '@agentkubeapp/spec';
+import { TELEMETRY_CLIENT_HEADER, projectHeaderValue } from '@agentkubeapp/spec';
 import { ApiError, errorMessage, parseFrame, readBody, readEvents, type CallOptions, type StreamEvent, type Transport } from './http/index.js';
 import { SDK_CLIENT } from './version.js';
 export { ApiError, parseFrame, type StreamEvent };
@@ -86,7 +86,7 @@ export class Client implements Transport {
       if (!requestSigner) throw new Error('Signing with a private key needs the Node.js entry (@agentkubeapp/core); use an API key here.');
       Object.assign(h, requestSigner({ privateKey: this.privateKey, method, path, body }));
     }
-    if (this.project) h['x-agentkubeapp-project'] = this.project;
+    if (this.project) h['x-agentkubeapp-project'] = projectHeaderValue(this.project);
     h[TELEMETRY_CLIENT_HEADER] = this.client;
     const session = this.token ? this.session?.get() : undefined;
     if (session) h.cookie = `${SESSION_COOKIE}=${encodeURIComponent(session)}`;

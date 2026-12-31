@@ -20,7 +20,7 @@ export {
 } from './rename.js';
 export {
   DEFAULT_PROJECT, PROJECT_TYPES, PROJECT_HEADER, PROJECT_SLUG, PROJECTS_DIR, PROJECT_FILE, REQUIREMENTS_FILE, projectRoot, projectPaths, normalizePath, projectOfPath, agentOfPath, slugify, isProjectType,
-  parseProjectYaml, renderProjectYaml, projectOfAgent, agentConflicts, CONFLICT_PROJECT, explicitProject, requirementsTemplate, renderFirstAgent, templateHasApproval, defaultProject,
+  parseProjectYaml, renderProjectYaml, projectOfAgent, agentConflicts, CONFLICT_PROJECT, explicitProject, sentProject, projectHeaderValue, projectsNamed, requirementsTemplate, renderFirstAgent, templateHasApproval, defaultProject,
   type ProjectType, type Project, type ChannelBinding, type FirstAgentTemplate,
 } from './projects.js';
 export { DEFAULT_WAIT, MIN_WAIT_SECONDS, MAX_WAIT_SECONDS, MAX_WAIT_MESSAGE, waitSeconds, parseWait, waitToString, type WaitSetting } from './wait.js';

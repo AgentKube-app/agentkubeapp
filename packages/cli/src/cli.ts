@@ -941,7 +941,7 @@ async function buildInChat(api: AgentKubeApp, name: string, description: string,
     if (!rel || rel.startsWith('..') || nodePath.isAbsolute(rel)) throw new UsageError(`${p}: ${wordText('buildInChat.problem.notRelative', 'cli')}`);
     return { path: rel, content: readFileSync(nodePath.resolve(cwd, p), 'utf8').replace(/\r\n/g, '\n') };
   });
-  const out: { taken: string[]; refused: string[]; next?: NextItem[]; text?: string; applied?: unknown } = { taken: [], refused: [] };
+  const out: { taken: string[]; refused: string[]; notes?: string[]; next?: NextItem[]; text?: string; applied?: unknown } = { taken: [], refused: [] };
   if (files.length || text) {
     await api.builderSend(session, text, (ev) => {
       if (ev.type === 'error' && typeof ev.message === 'string') out.refused.push(ev.message);
@@ -949,6 +949,7 @@ async function buildInChat(api: AgentKubeApp, name: string, description: string,
       const b = ev.block as { type?: string; path?: string; text?: string; tone?: string; items?: NextItem[] };
       if ((b.type === 'source' || b.type === 'diff') && b.path) out.taken.push(b.path);
       else if (b.type === 'notice' && b.tone === 'warn' && b.text) out.refused.push(b.text);
+      else if (b.type === 'notice' && b.tone === 'note' && b.text) (out.notes ??= []).push(b.text);
       else if (b.type === 'next') { out.next = b.items ?? []; out.text = b.text; }
     }, undefined, files.length ? { files } : {});
   }
@@ -964,10 +965,15 @@ async function buildInChat(api: AgentKubeApp, name: string, description: string,
   if (flags.json) { io.out(jsonText(out, io)); return 0; }
   if (out.taken.length) io.out(`  ${ui.ok(wordText('buildInChat.taken', 'cli', { paths: out.taken.join(', ') }))}\n`);
   for (const r of out.refused) io.out(`  ${ui.fail(r)}\n`);
-  const applied = out.applied as { created?: string[]; applied?: string[]; next?: NextItem[]; notices?: Array<{ text: string }> } | undefined;
+  for (const n of out.notes ?? []) io.out(`  ${n}\n`);
+  const applied = out.applied as { created?: string[]; applied?: string[]; next?: NextItem[]; notices?: Array<{ text: string; tone?: string }> } | undefined;
   if (applied?.next?.length) for (const n of applied.notices ?? []) io.out(`  ${ui.fail(n.text)}\n`);
   if (applied?.created?.length) io.out(`  ${ui.ok(`Created ${applied.created.join(', ')}`)}\n`);
   if (applied?.applied?.length) io.out(`  ${ui.ok(`Applied ${applied.applied.join(', ')}`)}\n`);
+  if (!applied?.next?.length) for (const n of applied?.notices ?? []) {
+    if (/ is also used by /.test(n.text)) io.out(`  ${ui.needs(n.text)}\n`);
+    else if (n.tone === 'ok') io.out(`  ${ui.grey(n.text)}\n`);
+  }
   io.out(nextLines(ui, out.next, out.text));
   return out.refused.length ? 1 : 0;
 }
@@ -1101,6 +1107,8 @@ async function build(sdk: () => AgentKubeApp, nameArg: string | undefined, descr
     if (r.applied.length) io.out(`  ${ui.ok(`Applied ${r.applied.join(', ')}`)}\n`);
     // 2-4 (C6): an organization tool or skill other projects use was copied into this project, not changed: the console's note
     for (const n of r.notices ?? []) if (/ is also used by /.test(n.text)) io.out(`  ${ui.needs(n.text)}\n`);
+    // where the files were saved, when a project has its own repository
+    for (const n of r.notices ?? []) if (n.tone === 'ok') io.out(`  ${ui.grey(n.text)}\n`);
     if (r.failed.length) io.out(`  ${ui.fail(`Not applied: ${r.failed.join('; ')}.`)} ${ui.grey('Everything else was applied.')}\n`);
     for (const h of r.held) io.out(`  ${ui.fail(words('build.notCreated', 'cli', { items: h.path }))} ${ui.grey(`· waits for ${h.waitsFor.join(', ')}`)}\n`);
     if (r.skipped.length) {

@@ -174,6 +174,23 @@ export function explicitProject(path: string, header: string | null | undefined,
   return v && PROJECT_SLUG.test(v) ? v : null;
 }
 
+/** The project as the caller sent it: the header (percent-encoded when the name has letters a header can't carry), else
+ *  ?project=. '' = none sent. It may be a slug or a project's name ("My Alpha"). */
+export function sentProject(header: string | null | undefined, query?: string | null): string {
+  const h = (header ?? '').trim();
+  if (h && /%[0-9a-f]{2}/i.test(h)) { try { return decodeURIComponent(h).trim(); } catch { return h; } }
+  return h || (query ?? '').trim();
+}
+/** A project name as the header carries it: as it is when plain, percent-encoded otherwise. */
+export const projectHeaderValue = (project: string): string => (/^[\x20-\x24\x26-\x7e]*$/.test(project) ? project : encodeURIComponent(project));
+/** The projects a sent name means: the one with that slug, else every one with that name (any letter case). */
+export function projectsNamed<P extends { slug: string; name: string }>(sent: string, projects: readonly P[]): P[] {
+  const v = sent.trim().toLowerCase();
+  if (!v) return [];
+  const own = projects.find((p) => p.slug === v);
+  return own ? [own] : projects.filter((p) => p.name.trim().toLowerCase() === v);
+}
+
 // ---- new projects: the first files -----------------------------------------------------------------------------------
 
 /** The requirements document a new project starts with. `example`: the design's open enrollment sample. */

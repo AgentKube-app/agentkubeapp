@@ -71,7 +71,10 @@ interface AppliedAnswer {
   maxAutoRounds: number;
   /** Building in your chat: nothing applied while something is still to build (`ready` false, the list in `next`). */
   ready?: boolean; next?: NextItem[]; text?: string;
+  repositories?: SavedIn[];
 }
+/** The repository files were saved in: a project's own (`project` its id, `name` its name) or the organization's. */
+export interface SavedIn { stored: 'own' | 'organization'; project?: string; name?: string; label?: string; paths: string[] }
 /** What `applyProposals` gives the CLI: the files written, the ones with errors (`skipped`, with the reason), the agents
  *  waiting for a tool or skill, what Apply all could not apply, the notices, and the builder's follow-up texts. */
 export interface AppliedProposals {
@@ -90,6 +93,8 @@ export interface AppliedProposals {
   maxAutoRounds: number;
   /** Building in your chat: Apply wrote nothing because `next` names what is still to build (`text` says it). */
   ready?: boolean; next?: NextItem[]; text?: string;
+  /** Where the files were saved, when a project of the organization has its own repository (also said in `notices`). */
+  repositories?: SavedIn[];
 }
 
 /** POST /api/builder/sessions: the session; built in your chat (`caller: 'ai-app'`), with the build guide and what is still
@@ -226,6 +231,7 @@ export class AgentKubeApp {
       ...(r.carryOn ? { carryOn: r.carryOn } : {}),
       maxAutoRounds: r.maxAutoRounds,
       ...(r.next ? { ready: r.ready ?? !r.next.length, next: r.next, ...(r.text ? { text: r.text } : {}) } : {}),
+      ...(r.repositories?.length ? { repositories: r.repositories } : {}),
     };
   }
 

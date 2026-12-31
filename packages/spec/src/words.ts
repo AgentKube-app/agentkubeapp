@@ -591,6 +591,13 @@ const AGENTS_CHAT_FILES = {
   'build.planHeading': { text: 'Here is the flow', cli: "Here's what I'll build:" },
   'build.guardrailRequired': { text: 'required', cli: '(required, always kept)' },
   'build.notCreated': { text: 'Not created: {items}' },
+  // where a build's files were saved, and other agents that use another copy of what was changed
+  'build.savedInProject': { text: "Saved in project {project}'s repository{repo}: {paths}" },
+  'build.savedInOrg': { text: "Saved in the organization's repository{repo}: {paths}" },
+  'build.otherCopy': { text: '{path} is also used by {agents} from another copy, which was not changed.' },
+  'build.otherAgents': { text: 'agents in other projects' },
+  'project.unknown': { text: 'project "{name}" not found' },
+  'project.nameTwice': { text: 'Several projects are called "{name}". Use the project\'s id: {ids}.' },
   // Conversation files (W2: console chat/Panel.tsx, work1/ConversationView.tsx; CLI commands/conversation-files.ts)
   // a website in a zip a person sent: asked before a link is made (the server's answer carries the first four)
   'files.site.title': { text: 'This zip holds a website. Open it at a link?' },
@@ -989,6 +996,7 @@ const ACCOUNT_KEYS_TEAMS_GALLERY = {
   'buildInChat.nextHeading': { text: 'Still to build:' },
   'buildInChat.refused': { text: '{path} was not taken: {problems}' },
   'buildInChat.taken': { text: 'Taken: {paths}' },
+  'buildInChat.kept': { text: '{path}: {entries} stay as they are, because the file you sent leaves them out. To remove one, send the change ({ path, diff }).' },
   'buildInChat.filesNotHere': { text: 'Files are sent only to a conversation built in your chat. Start one with new_agent or edit_agent.' },
   'buildInChat.notThisChat': { text: 'This build was not started from an AI app. Start one here with new_agent or edit_agent.' },
   'buildInChat.newAgentHere': { text: 'A new agent is built in this chat: call new_agent (it gives the build guide), send its files with builder_message, then apply_build_proposal.' },
