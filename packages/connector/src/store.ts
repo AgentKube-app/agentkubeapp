@@ -31,9 +31,11 @@ export async function ensureDir(dir: string): Promise<void> {
 /** Write a file only its owner can read, atomically (a crash never leaves half a key). */
 export async function writePrivate(file: string, content: string): Promise<void> {
   const tmp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, content, { mode: 0o600 });
-  await fs.chmod(tmp, 0o600);
-  await fs.rename(tmp, file);
+  try {
+    await fs.writeFile(tmp, content, { mode: 0o600 });
+    await fs.chmod(tmp, 0o600);
+    await fs.rename(tmp, file);
+  } catch (e) { await fs.rm(tmp, { force: true }).catch(() => undefined); throw e; } // a full disk leaves no part of it
 }
 
 async function readJson<T>(file: string): Promise<T | null> {
@@ -61,11 +63,16 @@ export const saveState = (dir: string, s: State) => writePrivate(path.join(dir, 
 export function readDotEnv(file: string): Record<string, string> {
   let text = '';
   try { text = readFileSync(file, 'utf8'); } catch { return {}; }
+  return parseDotEnv(text);
+}
+/** A line of /data/.env that sets a name (the line trimmed): its name and what follows the =. */
+const ENV_LINE = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
+export function parseDotEnv(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    const m = ENV_LINE.exec(line);
     if (!m) continue;
     let v = m[2];
     if ((v.startsWith('"') && v.endsWith('"') && v.length >= 2) || (v.startsWith("'") && v.endsWith("'") && v.length >= 2)) v = v.slice(1, -1);
@@ -73,4 +80,19 @@ export function readDotEnv(file: string): Record<string, string> {
     out[m[1]] = v;
   }
   return out;
+}
+
+/** The text of a .env file with `name` set to exactly `value`: its line replaced (the last one, which is the one that
+ *  counts), else one line added at the end; every other line and comment stays as it is. The value goes between double
+ *  quotes as typed: parseDotEnv takes only the outer pair off, so quotes, spaces, # and = inside come back unchanged. */
+export function withDotEnvLine(text: string, name: string, value: string): string {
+  const line = `${name}="${value}"`;
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const t = lines[i].trim();
+    if (t.startsWith('#') || ENV_LINE.exec(t)?.[1] !== name) continue;
+    lines[i] = `${/^export\s/.test(t) ? 'export ' : ''}${line}${lines[i].endsWith('\r') ? '\r' : ''}`;
+    return lines.join('\n');
+  }
+  return `${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`;
 }

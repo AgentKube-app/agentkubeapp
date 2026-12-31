@@ -17,7 +17,7 @@
 - Tab completion: `aka completion bash|zsh|fish` prints the script for your shell (agent and project names complete
   live).
 
-242 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
+244 commands. Those marked *not available yet* are listed so scripts can rely on the names; they do nothing yet.
 
 **On this page**
 
@@ -1650,16 +1650,41 @@ aka mcp reconnect github
 ### mcp add <name> (--url <url>
 
 ```bash
-aka mcp add <name> (--url <url> [--header "<Name: value>"] | --command "<command line>")
+aka mcp add <name> (--url <url> [--header "<Name>" | --header "<Name: value>" --not-secret] | --command "<command line>")
 aka mcp add --demo [--json]
 ```
 
-+ Add server › Add and connect (streamable-http with --url, stdio with --command), or Add the demo MCP: one more server in .mcp.json, then reconnect.
++ Add server › Add and connect (streamable-http with --url, stdio with --command), or Add the demo MCP: one more server in .mcp.json, then reconnect. A header is a secret unless you add --not-secret: give its name only, then save its value with aka gateway secrets set.
 
 ```bash
 aka mcp add --demo
-aka mcp add github --url https://mcp.acme.com/mcp --header "Authorization: Bearer $TOKEN"
+aka mcp add github --url https://mcp.acme.com/mcp --header "Authorization: Bearer"
 aka mcp add files --command "npx -y @modelcontextprotocol/server-filesystem ./data"
+```
+
+### mcp sign-in <server>
+
+```bash
+aka mcp sign-in <server> [--json]
+```
+
+Sign in to an MCP server's company, for a server that offers it: opens the company's own page in your browser and waits. The sign-in is kept on your gateway, for every agent in your organization. Owners and Admins. --json gives the link and does not wait.
+
+```bash
+aka mcp sign-in producthunt
+```
+
+### mcp sign-out <server>
+
+```bash
+aka mcp sign-out <server> [--yes] [--json]
+```
+
+Sign out of an MCP server's company (asks first): the gateway deletes the sign-in and ends it at the company. Owners and Admins.
+
+```bash
+aka mcp sign-out producthunt
+aka mcp sign-out producthunt --yes
 ```
 
 ### agent <name> schedules
@@ -1912,13 +1937,15 @@ aka gateway status --json
 ### gateway secrets
 
 ```bash
-aka gateway secrets [--json]
+aka gateway secrets [set <NAME> [--confirm-address]] [--name <gateway>] [--json]
 ```
 
-The keys your agents, tools and channels need, set or missing on your gateway (Settings › Secrets & Credentials).
+The keys your agents, tools and channels need, set or missing on your gateway (Settings › Secrets & Credentials); set <NAME> saves a value: typed hidden or piped on stdin, never an argument, and locked on your machine so only your gateway can open it (--name picks the gateway when you have several); --confirm-address: an MCP server has a new address, see it and say yes before its key is sent there.
 
 ```bash
 aka gateway secrets
+aka gateway secrets set STRIPE_API_KEY
+aka gateway secrets set MY_CRM_KEY --confirm-address
 ```
 
 ### gateway disconnect

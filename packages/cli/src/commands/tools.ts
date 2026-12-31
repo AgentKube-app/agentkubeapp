@@ -20,11 +20,13 @@
 import { nextLine, table, wrapWords } from '../ui/layout.js';
 import { form } from '../grammar.js';
 import { usageOf } from '../commands.js';
-import { addMcpServer, addSkill,gatewayPlacement, gatewayStatus, mcpView, placeOf, reconnectMcp, saveTool, skillImportFoundWord, skillsView, testTool, toolsView, wordOf, words, type GatewayPlacement, type McpServer, type ToolForm, type ToolPlace, type ToolsAllowed, type WordKey, type WordRef } from '@agentkubeapp/core';
+import { MCP_KEY_HEADER, addMcpServer, addSkill,gatewayPlacement, gatewayStatus, mcpView, placeOf, reconnectMcp, saveTool, skillImportFoundWord, skillsView, testTool, toolsView, wordOf, words, type GatewayPlacement, type McpServer, type ToolForm, type ToolPlace, type ToolsAllowed, type WordKey, type WordRef } from '@agentkubeapp/core';
 import { ApiError, routes as R, skillSearch, type SkillCheckItem, type SkillCheckRow, type SkillFound, type SkillImportDone, type SkillImportKind, type SkillImportRefusal, type SkillImportRequest, type SkillImportView, type SkillSourceInfo, type SkillSourceRow } from '@agentkubeapp/core/http';
 import { SYM, padEnd, visibleWidth, type Ui } from '../ui/index.js';
 import { client, failed, json, oneLine, plural, rows, seconds, str, when, type Ctx } from './context.js';
 import { gatewayOffline, isGatewayOffline } from './messages.js';
+import { mayAskRequests } from '../cli.js';
+import { signInCommand, signInMark, signInNotes, signOutCommand } from './mcp-sign-in.js';
 
 const usedBy = (v: string[] | undefined) => (v?.length ? `used by ${v.join(', ')}` : 'not used yet');
 /** The console's project label: "in <project>" for a project's item (the organization's carry none). */
@@ -189,8 +191,9 @@ function serverRows(ui: Ui, list: McpServer[]): string {
     const ok = s.status === 'ok';
     const stateText = `● ${str(s.state ?? s.status)}`;
     const state = (ok ? ui.green : ui.red)(stateText);
-    const count = s.count ? `· ${s.count}` : '';
-    let error = !ok && s.error ? oneLine(s.error, 60) : '';
+    const mark = signInMark(ui, s);
+    const count = [s.count, s.keyNeeded?.label ?? s.signIn?.label].filter(Boolean).map((x) => `· ${x}`).join(' ');
+    let error = !ok && s.error && !s.keyNeeded ? oneLine(s.error, 60) : '';
     let target = str(s.target);
     if (!ui.plain) {
       const fixed = nameW + 3 + stateText.length + (count ? count.length + 1 : 0) + 1;
@@ -199,7 +202,7 @@ function serverRows(ui: Ui, list: McpServer[]): string {
       const left = ui.columns - fixed - [...target].length - 3;
       if (error && error.length > left) error = left >= 12 ? oneLine(error, left) : '';
     }
-    const tail = ui.grey([count, error ? `· ${error}` : ''].filter(Boolean).join(' '));
+    const tail = mark ? [s.count ? ui.grey(`· ${s.count}`) : '', `${ui.grey('·')} ${mark}`, error ? ui.grey(`· ${error}`) : ''].filter(Boolean).join(' ') : ui.grey([count, error ? `· ${error}` : ''].filter(Boolean).join(' '));
     return [s.name, `${ui.grey(`${target} ·`)} ${state}${tail ? ` ${tail}` : ''}`];
   }));
 }
@@ -219,23 +222,25 @@ export async function mcp(ctx: Ctx): Promise<number> {
     if (only && !list.length) throw ctx.usage(`No MCP server called "${only}". ${ui.grey('(aka mcp)')}`);
     if (json(ctx, { servers: list })) return 0;
     // Reconnect's note, the console's words from the server ("Reconnected to every server in .mcp.json")
-    io.out(`${r.message ? `  ${ui.ok(r.message)}\n` : ''}${serverRows(ui, list)}`);
+    io.out(`${r.message ? `  ${ui.ok(r.message)}\n` : ''}${serverRows(ui, list)}${notesOf(ui, list)}`);
     return 0;
   }
   if (sub === 'add') return await add(ctx);
-  if (sub) throw ctx.usage('Usage: aka mcp [reconnect [server] | add <name> --url <url> [--header "<Name: value>"] | add <name> --command "<command line>" | add --demo]');
+  if (sub === 'sign-in') return await signInCommand(ctx);
+  if (sub === 'sign-out') return await signOutCommand(ctx);
+  if (sub) throw ctx.usage('Usage: aka mcp [reconnect [server] | add <name> --url <url> [--header "<Name>" | --header "<Name: value>" --not-secret] | add <name> --command "<command line>" | add --demo | sign-in <server> | sign-out <server>]');
   // the view: each row with the MCP screen's words (state, "N tools")
   const r = await mcpView(client(ctx));
   if (json(ctx, r)) return 0;
   const list = r.servers ?? [];
   if (!list.length) { io.out(`  ${words('mcp.none', 'cli')}\n`); return 0; }
-  io.out(serverRows(ui, list));
+  io.out(`${serverRows(ui, list)}${notesOf(ui, list)}`);
   const offline = list.filter((s) => isGatewayOffline(str(s.error)));
   if (offline.length) io.out(`\n${gatewayOffline(ui, `${offline.map((s) => s.name).join(', ')}'s tools`)}\n`);
   return 0;
 }
 
-const ADD_USAGE = 'Usage: aka mcp add <name> --url <url> [--header "<Name: value>"] | aka mcp add <name> --command "<command line>" | aka mcp add --demo';
+const ADD_USAGE = 'Usage: aka mcp add <name> --url <url> [--header "<Name>" | --header "<Name: value>" --not-secret] | aka mcp add <name> --command "<command line>" | aka mcp add --demo';
 
 /** + Add server › Add and connect, or Add the demo MCP: the server adds the entry to .mcp.json, then Reconnect. */
 async function add(ctx: Ctx): Promise<number> {
@@ -244,19 +249,33 @@ async function add(ctx: Ctx): Promise<number> {
   const [, , name, ...extra] = ctx.words;
   const demo = !!f.demo;
   // the form: a name, and a URL (streamable-http) or a command (stdio); the demo takes neither
-  if (extra.length || (demo ? name || f.url !== undefined || f.command !== undefined || f.header !== undefined : !name || (f.url === undefined) === (f.command === undefined) || (f.command !== undefined && f.header !== undefined))) throw ctx.usage(ADD_USAGE);
+  if (extra.length || (demo ? name || f.url !== undefined || f.command !== undefined || f.header !== undefined : !name || (f.url === undefined) === (f.command === undefined) || (f.command !== undefined && f.header !== undefined)) || (f['not-secret'] && f.header === undefined)) throw ctx.usage(ADD_USAGE);
   const c = client(ctx);
   const view = await mcpView(c);
   if (refused(ctx, demo ? view.can?.addDemo : view.can?.addServer)) return 1;
   // the console offers Add the demo MCP only while the demo is not one of the servers
   if (demo && view.demo && !view.demo.offered) { io.err(`${ui.fail('The demo MCP is already one of your servers.')} ${ui.grey('(aka mcp)')}\n`); return 1; }
   let w;
-  try { w = await addMcpServer(c, demo ? { demo: true } : f.url !== undefined ? { name: name!, kind: 'http', target: f.url, header: str(f.header) } : { name: name!, kind: 'stdio', target: str(f.command) }); } catch (e) { return failed(ctx, e); }
+  try { w = await addMcpServer(c, demo ? { demo: true } : f.url !== undefined ? { name: name!, kind: 'http', target: f.url, header: str(f.header), ...(f['not-secret'] ? { secret: false } : {}) } : { name: name!, kind: 'stdio', target: str(f.command) }); } catch (e) { return failed(ctx, e); }
   // …and connect (the console's next step)
   const r = await reconnectMcp(c);
   if (json(ctx, { ...w, servers: r.servers ?? [] })) return 0;
-  io.out(`  ${ui.ok(w.message)}\n${r.message ? `  ${ui.ok(r.message)}\n` : ''}${serverRows(ui, r.servers ?? [])}`);
+  const said = (list: McpServer[]) => io.out(`${serverRows(ui, list)}${notesOf(ui, list, f['not-secret'] ? undefined : w.name)}`);
+  io.out(`  ${ui.ok(w.message)}\n${r.message ? `  ${ui.ok(r.message)}\n` : ''}`); said(r.servers ?? []);
+  // it needs a key and does not say in which header: asked here, as the console does; its value comes next, on the gateway
+  const k = (r.servers ?? []).find((s) => s.name === w.name)?.keyNeeded;
+  if (!k || k.inFile || k.header || !k.can.allowed || !mayAskRequests(io)) return 0;
+  const a = await io.ask(`\n  ${ui.needs(words('mcp.keyNeeded.header', 'cli'))} ${ui.grey(`[${MCP_KEY_HEADER}]`)} `);
+  if (a === null) return 0;
+  try { await addMcpServer(c, { name: w.name, kind: 'http', target: f.url!, header: a.trim() || MCP_KEY_HEADER }); said(((await reconnectMcp(c)).servers ?? []).filter((s) => s.name === w.name)); } catch (e) { return failed(ctx, e); }
   return 0;
+}
+/** Under the rows: what a server's key needs. One whose key is still in .mcp.json, one just added whose value comes next. */
+function notesOf(ui: Ui, list: McpServer[], added?: string): string {
+  return list.flatMap((s) => {
+    const said = s.keyNote ?? (s.status !== 'ok' && !s.signIn && (!s.keyNeeded || (s.keyNeeded.inFile && s.name === added)) && (s.name === added || /--confirm-address/.test(str(s.error))) ? s.error : undefined);
+    return said ? [`\n  ${ui.white(s.name)}  ${ui.amber(said)}\n`] : [];
+  }).join('') + signInNotes(ui, list, added);
 }
 
 /** Step 3B: `aka skills add <name> --description <text>`, Settings › Skills › + New skill › Create skill. The form's two

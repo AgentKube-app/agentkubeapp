@@ -2,7 +2,7 @@
 // the agent's setup, runs its tools, searches its knowledge and saves the conversation. No model is called on these calls.
 // They use the conversations' and knowledge's own routes: a conversation whose model is the caller's
 // (`settings.model: 'caller'`) answers its setup on create and in its context, and saves a turn sent with a `role`.
-import { words, type TeamHandover } from '@agentkubeapp/spec';
+import { words, type McpSignInNeed, type TeamHandover } from '@agentkubeapp/spec';
 import type { Client } from './client.js';
 import * as R from './http/routes.js';
 import type { AgentChatHistory, AgentChatLinked, AgentChatView, AgentReviewDecision } from './http/types.js';
@@ -54,7 +54,7 @@ export interface AgentChatSaveOptions { message?: string; position?: string; ste
 export interface AgentChatTurnOptions extends AgentChatSaveOptions { from?: string; failed?: boolean; decision?: AgentReviewDecision }
 /** A tool run: its result (`earlier`: when the run it is from finished, not run again), the Inbox approval it waits for, or,
  *  for an AI app, that the same run is still going (its result is in the setup's `pending` when it ends). */
-export type AgentChatToolRun = { ok: boolean; output: string; /** The person's message before this run may not be saved. */ unsaved?: boolean; earlier?: string } | { waiting: AgentChatWaiting } | { running: { tool: string } };
+export type AgentChatToolRun = { ok: boolean; output: string; /** The person's message before this run may not be saved. */ unsaved?: boolean; earlier?: string; /** It did not run: nobody is signed in to the MCP server's company. `may`: the caller may, at `link`. */ signIn?: McpSignInNeed & { may: boolean; link?: string } } | { waiting: AgentChatWaiting } | { running: { tool: string } };
 /** The approval a tool waits for: what it installs on the gateway (`packages`), and who has to approve it (`you`: the caller may). */
 export interface AgentChatWaiting {
   action: string; inboxItem: string; title: string; packages?: string[]; approver?: { you: boolean; who: string };

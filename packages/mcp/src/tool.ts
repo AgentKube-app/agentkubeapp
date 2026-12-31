@@ -77,7 +77,7 @@ export interface ToolEntry<I extends Record<string, unknown> = Record<string, un
    *  setup, clearly labelled as content written by the organization. */
   text?: (data: unknown, input: I, o: { consoleOpen: boolean; /** the site's address, for a link */ publicUrl?: string }) => string;
   /** Text above the answer's JSON, when there is something to say first (a conversation's team). */
-  first?: (data: unknown, input: I) => string | undefined;
+  first?: (data: unknown, input: I, o: { consoleOpen: boolean; publicUrl?: string }) => string | undefined;
   /** Its answer may carry a team's report: the card shows it (team.ts). */
   team?: boolean;
   /** It may take longer than an AI app waits for an answer: what the door answers then (the call itself goes on). */

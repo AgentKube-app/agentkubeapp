@@ -146,7 +146,7 @@ export async function main(o: MainOptions = {}): Promise<number> {
       log(`app previews: ${previewUrl}/${me.org}/<agent>/<id>/`);
     } catch (e) { log(`app previews: off (${(e as Error).message})`); }
   } else if (previewUrl) log('app previews: off (they need the conversation sandbox)');
-  const runner = new Runner({ dataDir, env, fetchImpl: o.toolFetch, log, render: chromiumRenderer(findChromium()), capabilities, sandbox, schedules, appPreviews });
+  const runner = new Runner({ dataDir, env, fetchImpl: o.toolFetch, log, render: chromiumRenderer(findChromium()), capabilities, sandbox, schedules, appPreviews, identity: { org: me.org, connectorId: me.connectorId } });
   runnerRef = runner;
   if (!sandbox) log('sandbox: off (command tools run as the gateway\'s own user)');
   log(`image: ${capabilities.flavour}; can run: ${capabilities.commands.join(', ') || 'node'}`);

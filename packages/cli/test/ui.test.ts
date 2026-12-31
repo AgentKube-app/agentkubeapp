@@ -443,6 +443,23 @@ describe('the aka app: the slash menu and Tab', () => {
     expect(await a.done).toBe(0);
   });
 
+  it('askHidden: a secret is never drawn, nor kept in the history; Esc answers null; a pasted second line comes with it', async () => {
+    const got: Array<string | null> = [];
+    const a = start(async (_w, io) => { got.push(await io.askHidden('Value: ')); return 0; });
+    await tick();
+    const all: string[] = [];
+    const typed = async (s: string, ms?: number) => { a.input.write(s); await tick(ms); all.push(a.screen.text().join('\n')); };
+    await typed('set\r'); await typed('/made-up'); await typed('\x7fp'); await typed('\r');
+    await typed('set\r'); await typed('made-up'); await typed('\x1b', 600);
+    await typed('set\r'); await typed('\x1b[200~made\rup\x1b[201~'); await typed('\r');
+    await typed('\x1b[A');
+    expect(got).toEqual(['/made-up', null, 'made\nup']);
+    expect(all.join('\n')).not.toContain('made');
+    expect(inputLine(a.screen.text())).toBe('› set');
+    a.input.write('\x15\x04');
+    expect(await a.done).toBe(0);
+  });
+
   it('filters as it is typed: the words first, then forms that start with it, then those that contain it; "no matching command" runs as typed', async () => {
     const ran: string[][] = [];
     const a = start(async (w) => { ran.push(w); return 0; });

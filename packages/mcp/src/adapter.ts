@@ -293,17 +293,19 @@ async function runOne(t: ToolEntry, input: Record<string, unknown>, token: strin
       structured = { ...structured, then: answers };
       data = structured;
     }
+    const site = { consoleOpen: connection.consoleOpen !== false, ...(calls.publicUrl ? { publicUrl: calls.publicUrl } : {}) };
     if (t.text) {
-      const said: CallToolResult = { content: text(t.text(data, input, { consoleOpen: connection.consoleOpen !== false, ...(calls.publicUrl ? { publicUrl: calls.publicUrl } : {}) })), structuredContent: structured };
+      const said: CallToolResult = { content: text(t.text(data, input, site)), structuredContent: structured };
       // waiting for approval in the Inbox: nothing done yet, so no "Done" header (as a parked call)
       // (nor while the same run is still going, nor when a start named the open chat and created nothing)
-      if (!structured.waiting && !structured.running && structured.created !== false) return ok(said);
+      // (nor when the tool needs a sign-in first: it did not run)
+      if (!structured.waiting && !structured.signIn && !structured.running && structured.created !== false) return ok(said);
       // held packages: some apps give their model only the structured content, so the words are there too
       const w = structured.waiting as { held?: unknown[] } | undefined;
       if (w?.held?.length) said.structuredContent = { ...structured, waiting: { ...w, message: (said.content[0] as { text: string }).text } };
       return { result: said, ...(press ? { press } : {}) };
     }
-    const first = t.first?.(data, input);
+    const first = t.first?.(data, input, site);
     return ok({ content: text(`${first ? `${first}\n\n` : ''}${shownJson(data, t.whole)}`), structuredContent: structured });
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) return { result: refusedText(words('account.aiAppSignIn', 'sdk')), refusal: { status: 401 } };

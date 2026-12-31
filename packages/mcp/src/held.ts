@@ -1,8 +1,8 @@
 // A tool that waits for packages held for a security advisory: what the AI app says (every app), and what the card shows in
 // an app on CARD_APPROVE_APPS. Only a person approves: the server's proof of their press goes to the card alone (a result's
 // _meta), never into the text or the structured content, which the app's model reads.
-import { words, type AgentChatWaiting } from '@agentkubeapp/core';
-import { DEFAULT_PROJECT } from '@agentkubeapp/spec';
+import { mcpSignInNeed, words, type AgentChatWaiting, type McpServer } from '@agentkubeapp/core';
+import { DEFAULT_PROJECT, mcpSignInLink } from '@agentkubeapp/spec';
 
 type Held = NonNullable<AgentChatWaiting['held']>;
 type Waiting = Partial<AgentChatWaiting>;
@@ -17,6 +17,27 @@ const consoleLink = (publicUrl: string, path: string, project?: string): string 
   `${publicUrl.replace(/\/+$/, '')}/console${project && project !== DEFAULT_PROJECT ? `/p/${encodeURIComponent(project)}` : ''}${path}`;
 /** The conversation in the console, where its approval card is. */
 export const conversationLink = (publicUrl: string, conversation: string, project?: string): string => consoleLink(publicUrl, `/conversations?c=${encodeURIComponent(conversation)}`, project);
+/** Where a person adds a key's value: the console's Settings › Secrets & Credentials. An app never takes one. */
+export const secretsLink = (publicUrl: string): string => consoleLink(publicUrl, '/settings/keys-and-secrets');
+/** A tool that did not run because nobody is signed in to its MCP server's company: the sentence, and the link to our page
+ *  for someone who may; for anyone else, who has to. */
+export function signInTextOf(v: unknown): string | undefined {
+  const need = mcpSignInNeed(v); if (!need) return undefined;
+  const { may, link } = v as { may?: unknown; link?: unknown };
+  return `${words('mcp.signIn.tool', 'sdk', { company: need.company, tool: need.tool })}\n${may === true && typeof link === 'string' ? `[${words('mcp.signIn.to', 'sdk', { company: need.company })}](${link})` : words('mcp.signIn.person', 'sdk', { company: need.company })}`;
+}
+/** Above a list of MCP servers: for each one that needs a sign-in or a key, the sentence, and the link (or who may). */
+export function serverNeedsText(data: unknown, publicUrl: string | undefined): string | undefined {
+  const list = (data as { servers?: unknown } | null)?.servers;
+  const lines = (Array.isArray(list) ? list as McpServer[] : []).flatMap((s) => {
+    const { signIn: v, keyNeeded: k } = s;
+    const link = (text: string, to: string) => `[${text}](${to})`;
+    if (k) return [[k.text, ...(!k.can.allowed ? [k.can.title] : publicUrl ? [link(k.can.title, consoleLink(publicUrl, '/settings/mcp'))] : [])].join('\n')];
+    if (v && v.state !== 'signed-in') return [[v.text, ...(!v.can.allowed ? [v.can.title] : publicUrl ? [link(words('mcp.signIn.to', 'sdk', { company: v.company }), mcpSignInLink(publicUrl, s.name))] : [])].join('\n')];
+    return [];
+  });
+  return lines.length ? lines.join('\n\n') : undefined;
+}
 /** The Inbox item in the console. */
 export const inboxLink = (publicUrl: string, id: string): string => consoleLink(publicUrl, `/inbox/${encodeURIComponent(id)}`);
 

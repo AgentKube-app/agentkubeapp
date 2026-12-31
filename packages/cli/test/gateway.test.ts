@@ -626,7 +626,7 @@ describe('2-5 part 2: install order, Re-pair, status, secrets and switch', () =>
     routes['GET /api/connector/secrets'] = () => ({ json: { paired: true, online: true, keys, line: { title: 'Local gateway connected', sub: 'found 1 key' }, can: { addValue: { allowed: true, title: 'Add value' } } } });
     const o = io(fakeDocker().docker);
     expect(await main(['gateway', 'secrets'], o)).toBe(0);
-    expect(o.stdout).toContain('Add a value on your gateway (AgentKubeApp never sees it): a line K=…');
+    expect(o.stdout).toContain('Add a value on your gateway (AgentKubeApp never sees it): aka gateway secrets set K, or a line K=…');
   });
 
   it('switch: refused first with the console\'s title; not installed here: the console\'s line and commands; installed: switched, sealed, same name and volume', async () => {

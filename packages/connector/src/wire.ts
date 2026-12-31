@@ -7,8 +7,9 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, ran
 /** 2: connectors that run a project's own copy of a tool: the bundle may carry projects/<slug>/tools/<name>/<file>,
  *  and tools.run names the copy's project in `toolProject`. AgentKubeApp sends both only to connectors that report wire 2 or
  *  later with their polls; an older connector never gets them, and a run of a project's edited copy is refused for it.
- *  3: files over 10 MB, up to the limit AgentKubeApp sends for the conversation (LARGE_FILES_WIRE). */
-export const WIRE_VERSION = 3;
+ *  3: files over 10 MB, up to the limit AgentKubeApp sends for the conversation (LARGE_FILES_WIRE).
+ *  4: MCP requests sent by the gateway with its own keys, and a key's value saved there (GATEWAY_KEYS_WIRE). */
+export const WIRE_VERSION = 4;
 /** The gateway version this build ships (AgentKubeApp answers it as the newest gateway, so the console and `aka gateway
  *  status` can say when a gateway is older). */
 export { VERSION as CONNECTOR_VERSION } from './version.js';
@@ -17,6 +18,8 @@ export const PROJECT_COPIES_WIRE = 2;
 /** The first wire whose gateway takes a conversation's own file limit, over 10 MB (files.put `maxBytes`, tools.run
  *  `maxFileBytes`). */
 export const LARGE_FILES_WIRE = 3;
+/** The first wire that sends MCP requests with the gateway's keys (mcp.fetch) and saves a value (secrets.set). */
+export const GATEWAY_KEYS_WIRE = 4;
 /** The version in every signed text: unchanged by the wire version, so connectors of every version keep verifying. */
 const SIGNED_WIRE = 1;
 
@@ -26,7 +29,13 @@ const SIGNED_WIRE = 1;
  *  and secrets): the organization's ${NAME} references, where each is used and whether this gateway has a value; names only. */
 export const CONNECTOR_OPERATIONS = ['meta.hello', 'mcp.listTools', 'mcp.run', 'mcp.describe', 'tools.run', 'secrets.names', 'web.read', 'files.put', 'files.get', 'files.drop', 'files.remove', 'work.cancel', 'tools.prepare', 'sandbox.config', 'schedules.sync', 'secrets.inventory', 'packages.list', 'packages.remove', 'packages.approve',
   // 2-3b: Previews (previews.ts): a viewable copy made in the sandbox, its bytes, and one file of a site
-  'previews.convert', 'previews.get', 'previews.site'] as const;
+  'previews.convert', 'previews.get', 'previews.site',
+  // wire 4: one HTTP request of the MCP client, with the keys its headers name (mcp-fetch.ts)
+  'mcp.fetch',
+  // saving a key's value, locked for this gateway (secrets-set.ts)
+  'secrets.set',
+  // signing in to an MCP server's company; the sign-in is made and kept on the gateway (mcp-sign-ins.ts)
+  'mcp.signIn.start', 'mcp.signIn.finish', 'mcp.signIn.forget'] as const;
 export type ConnectorOperation = (typeof CONNECTOR_OPERATIONS)[number];
 export const isConnectorOperation = (op: unknown): op is ConnectorOperation => typeof op === 'string' && (CONNECTOR_OPERATIONS as readonly string[]).includes(op);
 
@@ -96,7 +105,7 @@ export type Block = (typeof BLOCKS)[number];
 export const BLOCK_COMMAND = 'agentkube-block';
 /** What a connector reports about itself: its image flavour, the commands it found and the blocks it has (none on older
  *  connectors and on images without `agentkube-block`). */
-export interface Capabilities { flavour: Flavour; commands: string[]; blocks?: string[] }
+export interface Capabilities { flavour: Flavour; commands: string[]; blocks?: string[]; /** It can sign in to MCP servers (mcp.signIn.*, and mcp.fetch with `signIn`). Absent: an older gateway. */ mcpSignIn?: true }
 
 export interface PollRequest {
   version: string;
@@ -281,12 +290,71 @@ export interface SecretUse { file: string; kind: SecretUseKind; /** e.g. the age
 /** One name: where it is used, whether the gateway has a value for it, and which source has it (null when missing).
  *  Never the value. `source` is a source id: 'env' (the container's environment) or '.env' (/data/.env); a vault later. */
 export interface SecretKeyStatus { name: string; usedBy: SecretUse[]; status: 'set' | 'missing'; source: string | null }
-export interface InventoryResult { keys: SecretKeyStatus[]; scanned: number; sources: string[] }
+export interface InventoryResult { keys: SecretKeyStatus[]; scanned: number; sources: string[];
+  /** From wire 4: this gateway's public locking key (spec sealed-value.ts), which a value is locked with, and its time now,
+   *  which the lock holds: a value locked before the name's last save is refused. */
+  sealKey?: string; sealAt?: number }
+/** secrets.set: a value locked for this organization, gateway and name, and the one address an MCP server's key may be sent
+ *  to (the lock holds it). Without `sealed`: the address alone, which a person confirmed. The answer never holds the value.
+ *  `shadowed`: the container's environment has the same name, and it wins. */
+export interface SecretsSetArgs { name: string; sealed?: SealedValue; address?: string }
+export interface SecretsSetResult { name: string; source?: '.env'; shadowed?: true; address?: string }
 /** A secret name: the one rule, shared with Gallery templates (@agentkubeapp/spec catalog.ts). */
 export { SECRET_NAME } from '@agentkubeapp/spec';
-import type { HeldAdvisory } from '@agentkubeapp/spec';
+import type { HeldAdvisory, SealedValue } from '@agentkubeapp/spec';
 import { GATEWAY_OFFLINE, type GatewayContainer } from '@agentkubeapp/spec'; // one source for the gateway's names
 export type { HeldAdvisory };
+
+// ---- keys and secrets: mcp.fetch -----------------------------------------------------------------------------------
+
+/** One HTTP request of AgentKubeApp's MCP client. `headers` may name keys as ${NAME}: the gateway fills them in, there and
+ *  nowhere else. */
+export interface McpFetchArgs { /** The server's name in .mcp.json. */ server: string; url: string; method: string; headers: Record<string, string>; body?: string; timeoutMs: number;
+  /** The one address AgentKube.app keeps for each key. The gateway keeps its own too: a key goes only where both say. */ addresses: Record<string, string>;
+  /** Send it with the sign-in kept here for this server, at exactly this address. */ signIn?: true }
+/** The server's answer: the status, the few headers the client reads and the whole body as text. */
+export interface McpFetchResult { status: number; headers: Record<string, string>; body: string }
+/** Why a request was not answered. Codes and names only, AgentKubeApp has the words: nothing the server or the network said.
+ *  `network`: `detail` is the system's error code. The first six are decided before anything is sent:
+ *  `other_address` the key is kept for another address, `no_address` it is kept for none yet. With `signIn`: `signed_out` no
+ *  sign-in is kept here for this server and address, `ended` the company does not renew it any more. */
+export type McpFetchCode = 'no_value' | 'reserved' | 'other_address' | 'no_address' | 'address' | 'refused' | 'redirect' | 'too_large' | 'timeout' | 'network' | 'signed_out' | 'ended';
+export interface McpFetchFailure { code: McpFetchCode; /** The key's name. */ name?: string; /** other_address: the address the key is kept for. */ address?: string; detail?: string }
+const MCP_FETCH_FAILURE = 'mcp.fetch: ';
+/** A failure as the work answer's error text, and back (null: another error). */
+export const mcpFetchError = (f: McpFetchFailure): string => MCP_FETCH_FAILURE + JSON.stringify(f);
+export function mcpFetchFailure(error: string): McpFetchFailure | null {
+  if (!error.startsWith(MCP_FETCH_FAILURE)) return null;
+  try {
+    const f = JSON.parse(error.slice(MCP_FETCH_FAILURE.length)) as Record<string, unknown>;
+    if (typeof f?.code !== 'string') return null;
+    const text = (k: string) => (typeof f[k] === 'string' ? { [k]: (f[k] as string).slice(0, 300) } : {});
+    return { code: f.code as McpFetchCode, ...text('name'), ...text('address'), ...text('detail') };
+  } catch { return null; }
+}
+
+// ---- signing in to MCP servers -------------------------------------------------------------------------------------
+
+/** mcp.signIn.start: what the server publishes about its sign-in, read by AgentKube.app, and the state it made. The answer is
+ *  the company's own page to open. `clientId`: our published client file; without it, `registrationEndpoint`. */
+export interface McpSignInStartArgs {
+  /** This sign-in, made by AgentKube.app. */ id: string; /** The server's name in .mcp.json, and its address there. */ server: string; url: string;
+  state: string; issuer: string; resource: string; redirectUri: string; scope?: string;
+  authorizationEndpoint: string; tokenEndpoint: string; revocationEndpoint?: string; registrationEndpoint?: string; clientId?: string;
+  /** The company says it names itself in the return (RFC 9207). */ issRequired?: true;
+}
+export interface McpSignInFinishArgs { state: string; code: string; iss?: string }
+export interface McpSignInForgetArgs { server: string; id: string }
+/** Why a sign-in did not work: codes only. `expired`: the state is unknown, used or too old. `issuer`: another company
+ *  answered. `denied`: the company refused. `register`: it did not take the registration. `answer`: no usable answer. */
+export type McpSignInCode = 'expired' | 'issuer' | 'denied' | 'register' | 'answer' | 'address' | 'refused' | 'network' | 'signed_out' | 'ended';
+export interface McpSignInFailure { code: McpSignInCode }
+const MCP_SIGN_IN_FAILURE = 'mcp.signIn: ';
+export const mcpSignInError = (f: McpSignInFailure): string => MCP_SIGN_IN_FAILURE + JSON.stringify(f);
+export function mcpSignInFailure(error: string): McpSignInFailure | null {
+  if (!error.startsWith(MCP_SIGN_IN_FAILURE)) return null;
+  try { const f = JSON.parse(error.slice(MCP_SIGN_IN_FAILURE.length)) as { code?: unknown }; return typeof f?.code === 'string' ? { code: f.code as McpSignInCode } : null; } catch { return null; }
+}
 
 // ---- keys and signatures (Ed25519) ---------------------------------------------------------------------------------
 

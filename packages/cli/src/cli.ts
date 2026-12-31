@@ -10,6 +10,7 @@ import {
   type BuilderBlock, type BuilderSessionInfo, type PendingApproval, type StreamEvent,
   // building in your chat (`--in-chat`, `--session`)
   AI_APP_CALLER, type NextItem,
+  mcpSignInNeed,
   // the words file (words.ts) under another name: `words` here is the command's words
   words as wordText,
   // step 3B: the builder's New conversation (`edit --new`, `/new`) keeps the last chat on the runtime first
@@ -38,6 +39,9 @@ export interface Io {
   err: (text: string) => void;
   /** One line from the person; null at end of input. */
   ask: (prompt: string) => Promise<string | null>;
+  /** A secret value: typed without showing it, or all of a piped stdin. Never echoed or kept in the history; several lines
+   *  come joined. Null at end of input. */
+  askHidden?: (prompt: string) => Promise<string | null>;
   /** Opens a URL in the browser. */
   open: (url: string) => void | Promise<void>;
   /** Calls `fn` on Ctrl-C until the returned function is called. */
@@ -171,7 +175,9 @@ export interface Flags { base?: string; project?: string; file?: string; filter?
   'files-inline'?: boolean;
   /** Building in your chat: `aka agent new <name> --in-chat` (the build guide and a session), `aka agent <name> edit --session
    *  <id> --propose <file…>` (send the files; --yes applies them). */
-  'in-chat'?: boolean; session?: string; propose?: string }
+  'in-chat'?: boolean; session?: string; propose?: string;
+  /** `aka mcp add … --header "X-Region: eu" --not-secret`; `aka gateway secrets set <NAME> --confirm-address`. */
+  'not-secret'?: boolean; 'confirm-address'?: boolean }
 const VALUE_FLAGS = new Set(['sso', 'provider', 'tenant', 'issuer', 'client-id', 'client-secret-file', 'domains', 'require', 'join', 'default-role', 'groups-claim', 'team', 'base', 'project', 'file', 'filter', 'step', 'type', 'agent', 'role', 'args', 'members', 'branch', 'source', 'channel', 'status', 'search', 'path', 'date', 'environment', 'name', 'channels', 'email', 'hours', 'pick',
   'description', 'kind', 'method', 'url', 'headers', 'body', 'sql', 'connection', 'command', 'inputs', 'notes', 'header', 'id', 'include', 'refresh', 'label', 'scope', 'expires', 'ttl', 'audience', 'target', 'out', 'env', 'category', 'title', 'sample', 'tool', 'skill', 'window', 'resolve', 'readme', 'readme-file',
   'events', 'endpoint', 'state', 'event', 'limit', 'app-id', 'hosted-page', 'note', 'approval', 'environments', 'agents', 'region', 'secret-ref', 'members-from']);
@@ -189,7 +195,7 @@ VALUE_FLAGS.add('session'); VALUE_FLAGS.add('propose');
 for (const f of ['parent', 'decision', 'by-agent']) VALUE_FLAGS.add(f);
 // run in the chat: `turn --message "<the person's message>" --position <p>`, `tool … --message … --position <p>`
 for (const f of ['message', 'position', 'max-file-mb']) VALUE_FLAGS.add(f);
-const BOOL_FLAGS = new Set(['failed', 'example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats', 'accept-responsibility', 'in-chat']);
+const BOOL_FLAGS = new Set(['failed', 'example', 'require-approval', 'keep-memory', 'remove-memory', 'yes', 'help', 'version', 'plain', 'json', 'demo', 'all', 'org', 'by-project', 'by-model', 'no-agent', 'open', 'zip', 'unverified', 'accept-unverified', 'now', 'new', 'by-environment', 'stats', 'accept-responsibility', 'in-chat', 'not-secret']);
 /** Skills import: after `skills import` or `tools import`, `--version` takes the version picked (a tag, branch or commit). */
 const takesVersion = (words: string[]) => (words[0] === 'skills' || words[0] === 'tools') && words[1] === 'import';
 
@@ -734,6 +740,13 @@ export function printer(ui: Ui, io: Io, o: { failed?: { errors: number }; prefix
       endText();
       // P11 (2-3b): a tool whose own result says it failed ({ ok: false }) is a failure too, and a traceback is cut to its
       // last line (the exception), as the console's tool row does. The same tool again counts on its one line.
+      const need = mcpSignInNeed(ev.signIn);
+      if (need) { // nobody is signed in to the MCP server's company: said, not a failure of the tool
+        if (tool) { tool.running = false; if (tool.skill === ev.skill && !tool.ok && !tool.failed) tool = null; }
+        flushTool(); settle();
+        io.out(`${ui.grey(`  ${SYM.tool} ${wordText('chat.toolRan', 'cli', { skill: ev.skill })}`)} ${ui.amber(wordText('mcp.signIn.label.needed', 'cli'))}\n${ui.needs(wordText('mcp.signIn.tool', 'cli', { company: need.company, tool: need.tool }))}\n`);
+        busy(); return;
+      }
       const err = actionError(ev);
       if (tool && tool.skill !== ev.skill) flushTool();
       tool ??= { skill: ev.skill, ok: 0, failed: 0, err: null, running: false };

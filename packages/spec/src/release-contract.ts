@@ -270,6 +270,15 @@ export const AUDIT_ACTIONS = {
   gatewayUpdated: 'gateway.updated',
   updatedOutside: 'gateway.updatedOutside',
   pairingCode: 'gateway.pairingCode',
+  /** A key's value was saved to a gateway: the name and the gateway, never the value. */
+  secretSaved: 'gateway.secretSaved',
+  /** A person confirmed the address a key may be sent to: the name, the old address and the new one. */
+  secretAddressConfirmed: 'gateway.secretAddressConfirmed',
+  /** An Owner or Admin signed in to an MCP server's company or out of it, or the sign-in ended: the server, the company and
+   *  the gateway that keeps it, never a token. */
+  mcpSignedIn: 'mcp.signedIn',
+  mcpSignedOut: 'mcp.signedOut',
+  mcpSignInEnded: 'mcp.signInEnded',
   environmentProtected: 'environment.protected',
   environmentUnprotected: 'environment.unprotected',
   almConnected: 'alm.connected',

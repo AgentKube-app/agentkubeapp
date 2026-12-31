@@ -6,6 +6,7 @@
 import type { AgentKubeApp } from './api.js';
 import { ApiError } from './client.js';
 import * as R from './http/routes.js';
+import { confirmSecretAddress, saveSecretValue, type SecretAddress, type SecretAddressConfirmed, type SecretGateway, type SecretSaved } from './http/secrets.js';
 import type { GatewayPlacement, ToolPlace } from './http/index.js';
 
 /** The images offered at install: standard, dev (the default) and slim. */
@@ -82,13 +83,17 @@ export interface GatewaySandbox { online: boolean; paired: boolean; isolation: '
 /** The conversation sandbox's settings (Settings › Execution & Gateway › Conversation sandbox). */
 export interface GatewaySandboxConfig { budgetPct: number; idleMinutes: number; callMemoryMb: number; callSeconds: number }
 /** One key of the scan: names and status only, never a value; `detail` is the console's second line. */
-export interface GatewaySecretKey { name: string; status: 'set' | 'missing'; source: string | null; usedBy: Array<{ file: string; kind: string; label: string }>; detail?: string; rotated?: string; auto?: boolean }
+export interface GatewaySecretKey { name: string; status: 'set' | 'missing'; source: string | null; usedBy: Array<{ file: string; kind: string; label: string }>; detail?: string; rotated?: string; auto?: boolean;
+  /** For a key an MCP server's header uses: the address it can be sent to, and one that waits for a person. */ address?: SecretAddress }
 /** GET /api/connector/secrets, an answer or a state; `line` is the console's gateway line (absent from older servers). */
 export interface GatewaySecrets {
   status: number; keys: GatewaySecretKey[]; error?: string; reason?: string;
   line?: { title: string; sub: string }; connector?: { id: string; label: string; version: string };
   /** Who may use Add value (guidance only), as the console fades it (absent from older servers: everyone). */
   can?: { addValue: GatewayAllowed };
+  /** For saving a value (setGatewaySecret): the organization and the gateways one can go to (absent from older servers and
+   *  while every gateway is older). */
+  org?: string; gateways?: SecretGateway[];
 }
 
 const OFF: GatewayStatus = { available: false, max: 0, connectors: [] };
@@ -131,7 +136,7 @@ export const gatewayPairing = addGateway;
 /** The `docker` commands to run on the gateway's machine for logs, start, stop, update or switch, when Docker isn't where
  *  this code runs (spec: the CLI's message and the console's gateway card show the same). */
 export { gatewayDockerCommands, gatewayDockerText, dockerLine, type GatewayContainer, GATEWAY_MANAGE_ACTIONS, gatewayPortOf, GATEWAY_PORT_RANGE, appPreviewLocalUrl, type GatewayManageAction, type GatewayDockerParams } from '@agentkubeapp/spec';
-import { installTargetOf, pairingAnswerProblem, pairingBodyProblem, type GatewayRowDeployFields, type InstallTarget, type PairingTargetAnswer, type PairingTargetBody } from '@agentkubeapp/spec';
+import { installTargetOf, words, pairingAnswerProblem, pairingBodyProblem, type GatewayRowDeployFields, type InstallTarget, type PairingTargetAnswer, type PairingTargetBody } from '@agentkubeapp/spec';
 /** TP11: the server builds a cloud target's commands (one interface); `cloudTargetText` is how `aka gateway add` prints them. */
 export { cloudTargetText, installTargetOf, INSTALL_TARGETS, type InstallTarget, type CloudTarget, type PairingTargetAnswer, type PairingTargetBody, type GeneratedFile } from '@agentkubeapp/spec';
 
@@ -158,6 +163,24 @@ export async function gatewaySecrets(api: AgentKubeApp): Promise<GatewaySecrets>
     }
     throw e;
   }
+}
+
+/** Saves a key's value to the customer's gateway (POST /api/connector/secrets): the console's "Save to gateway" and
+ *  `aka gateway secrets set`. The value is locked here, on this machine, with the gateway's own key: only that gateway can
+ *  open it, and AgentKubeApp never sees it. `gateway`: its id or name, needed only with several. `secrets`: a scan just read
+ *  (gatewaySecrets), not asked again. Only names the scan lists.
+ *
+ *  An MCP server's key is only sent to the address its server had when the value was saved. When that address changes,
+ *  gatewaySecrets says `address.confirm` for the key; `confirmAddress` is a person's yes to the new one (`address.address`,
+ *  as you showed it): the console's "Confirm address" and `--confirm-address`. Signed in as an Owner or Admin, never with an
+ *  API key. */
+export function setGatewaySecret(api: AgentKubeApp, i: { name: string; value: string; gateway?: string; secrets?: GatewaySecrets }): Promise<SecretSaved>;
+export function setGatewaySecret(api: AgentKubeApp, i: { name: string; confirmAddress: string }): Promise<SecretAddressConfirmed>;
+export async function setGatewaySecret(api: AgentKubeApp, i: { name: string; value: string; gateway?: string; secrets?: GatewaySecrets } | { name: string; confirmAddress: string }): Promise<SecretSaved | SecretAddressConfirmed> {
+  if ('confirmAddress' in i) return confirmSecretAddress(api.client, { name: i.name, address: i.confirmAddress });
+  const s = i.secrets ?? await gatewaySecrets(api);
+  if (s.status !== 200) throw new Error(s.error ?? words('gateway.secretsUnavailable', 'sdk'));
+  return saveSecretValue(api.client, s, i, 'sdk');
 }
 
 // ---- 2-3a: "Installed on this gateway", the console's Settings › Engine and gateway › Installed ---------------

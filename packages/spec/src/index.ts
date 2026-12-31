@@ -4,7 +4,10 @@ export { serializeAgent, stepToMarkdown, targetToString, doToString, sequenceToS
 export { parseSkill, parseProviders, resolveModel } from './skill.js';
 export { PRODUCT_NAME, PRODUCT_TAGLINE } from './brand.js';
 export { CLI_FORM } from './cli-forms.js';
-export { SECRET_NAME, secretRefs } from './secrets.js';
+export { SECRET_NAME, secretRefs, reservedSecretName } from './secrets.js';
+// saving a key's value to a gateway: the lock every side uses (sealed-value.ts)
+export * from './sealed-value.js';
+export * from './mcp-sign-in.js';
 export {
   checkSchedules, everySeconds, parseCron, nextCron, nextSlot, slotsBetween, slotText, isTimeZone,
   SCHEDULE_ID, MIN_EVERY_SECONDS, MAX_EVERY_SECONDS, MAX_SCHEDULES_PER_AGENT, MAX_SAY_LENGTH, SCHEDULES_SYNC_OP, EVENTS_PATH,

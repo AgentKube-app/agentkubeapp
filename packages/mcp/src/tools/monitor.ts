@@ -6,12 +6,14 @@
 // install, start, stop, logs, update, switch, disconnect, deploy, rollback; packages dependencies; audit export; webhooks
 // redeliver.
 import { z } from 'zod/v3';
+import { words } from '@agentkubeapp/core';
+import { secretsLink } from '../held.js';
 import { tool, type ToolEntry } from '../tool.js';
 
 const id = z.string().min(1);
 const windowOf = z.enum(['7d', '30d', '90d', 'all']).optional();
 /** The gateway command line the door runs: `aka gateway <words…>` in this process, as the caller. */
-const gw = (words: string[], flags: Record<string, string | boolean | undefined> = {}) => ({ words: ['gateway', ...words], flags: { ...flags, 'in-process': true } });
+const gw = (line: string[], flags: Record<string, string | boolean | undefined> = {}) => ({ words: ['gateway', ...line], flags: { ...flags, 'in-process': true } });
 const num = (n: unknown) => (n === undefined || n === null ? undefined : String(n));
 
 /** The sandbox's settings as `aka gateway sandbox set` types them (the input's names, then the command's words). */
@@ -67,7 +69,14 @@ export const MONITOR_TOOLS: ToolEntry[] = [
   }),
   tool({
     name: 'gateway_secrets', command: 'gateway secrets', scope: 'monitor:read', hint: 'read', world: true,
+    does: 'the names of the keys the agents, tools and channels need, each set or missing on the gateway; never a value, and never takes one',
     input: {}, line: () => gw(['secrets']),
+    // names only: a value is added by a person on that page, never through an app
+    first: (data, _input, { consoleOpen, publicUrl }) => {
+      const names = ((data as { keys?: Array<{ name: string; status: string }> }).keys ?? []).filter((k) => k.status === 'missing').map((k) => k.name).join(', ');
+      if (!names) return undefined;
+      return consoleOpen && publicUrl ? words('gateway.secretMissingForApp', 'sdk', { names, link: secretsLink(publicUrl) }) : words('gateway.secretMissingForAppNoConsole', 'sdk', { names });
+    },
   }),
   tool({
     name: 'gateway_packages', command: 'gateway packages', scope: 'monitor:read', hint: 'read', world: true,

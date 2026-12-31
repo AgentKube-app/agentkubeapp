@@ -255,3 +255,23 @@ describe('changes', () => {
     expect(site.calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path}`)).toEqual(['DELETE /api/agents/support/packages/lookup']);
   });
 });
+
+describe('a key\'s value never comes through an AI app', () => {
+  const keys = { body: { keys: [{ name: 'STRIPE_KEY', usedBy: [], status: 'missing', source: null }, { name: 'SET_KEY', usedBy: [], status: 'set', source: '.env' }] } };
+  const said = async (o: { consoleOpen?: boolean } = {}) => {
+    const site = stubSite({ 'GET /api/connector/secrets': keys });
+    const r = await runTool(byName('gateway_secrets'), {}, 'live', { base: BASE, secret: SECRET, publicUrl: PUBLIC, fetch: site.fetch }, undefined, o);
+    return (r.result.content as Array<{ text: string }>).map((c) => c.text).join('\n');
+  };
+  it('gateway_secrets names the missing key and links to the page a person adds it on; no console: how, without a link', async () => {
+    expect((await said()).split('\n')).toContain('Not set on the gateway: STRIPE_KEY. Never ask for a value in the chat. A person adds it here: https://agentkube.app/console/settings/keys-and-secrets');
+    const none = (await said({ consoleOpen: false })).split('\n').find((l) => l.startsWith('Not set on the gateway'))!;
+    expect(none).toContain('/data/.env');
+    expect(none).not.toContain('http');
+  });
+  it('it takes no input, and no tool runs `gateway secrets` with more words', () => {
+    expect(Object.keys(byName('gateway_secrets').input ?? {})).toEqual([]);
+    expect(byName('gateway_secrets').line({ name: 'STRIPE_KEY', value: 'x', set: 'x' }).words).toEqual(['gateway', 'secrets']);
+    expect(TOOLS.filter((t) => t.command === 'gateway secrets').map((t) => t.name)).toEqual(['gateway_secrets']);
+  });
+});

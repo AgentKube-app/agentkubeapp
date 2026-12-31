@@ -6,8 +6,10 @@
 // A command that reads and changes is two tools (list_… / decide_…). Never --yes for a run (an approval waits in the Inbox),
 // never --override, --accept-unverified or --accept-responsibility; nothing that writes local files (./out/, --out, --open).
 import { z } from 'zod/v3';
-import { getContext, healthView, inboxApprovalWaitText, projectRepo, projectRequirements, servicesReport, updateRequirements, words } from '@agentkubeapp/core';
+import { getContext, healthView, inboxApprovalWaitText, projectRepo, mcpSignInNeed, mcpView, projectRequirements, servicesReport, updateRequirements, words } from '@agentkubeapp/core';
+import { mcpSignInLink, type McpSignInNeed } from '@agentkubeapp/spec';
 import { suggestedAgentName } from 'agentkubeapp/dist/cli.js';
+import { signInTextOf } from '../held.js';
 import { tool, type ToolEntry } from '../tool.js';
 
 const id = z.string().min(1);
@@ -119,15 +121,19 @@ export const AGENT_MORE_TOOLS: ToolEntry[] = [
     does: 'One message and one answer on AgentKube.app, using your organization\'s model credits. Only when the person asks for exactly this. To chat with, run, ask or use an agent: start_agent_chat',
     input: { name, message: z.string().min(1) }, names: { name: 'agent' },
     line: (i) => ({ words: ['agent', i.name, 'run', i.message] }),
-    core: async ({ sdk, input }) => {
-      const r = await sdk.run(input.name, input.message);
+    core: async ({ client, sdk, input, publicUrl }) => {
+      const needs = new Map<string, McpSignInNeed>();
+      const r = await sdk.run(input.name, input.message, { onEvent: (ev) => { const n = ev.type === 'action' ? mcpSignInNeed(ev.signIn) : undefined; if (n) needs.set(n.server, n); } });
+      // a tool needs a sign-in at its company: the sentence, and the link for someone who may
+      const servers = needs.size ? (await mcpView(client).catch(() => undefined))?.servers ?? [] : [];
+      const signIn = [...needs.values()].map((n) => signInTextOf({ ...n, may: servers.find((s) => s.name === n.server)?.signIn?.can.allowed === true, ...(publicUrl ? { link: mcpSignInLink(publicUrl, n.server) } : {}) })).join('\n');
       let cost: number | null = null;
       try { cost = (await getContext(sdk, r.session)).usage?.totals.cost ?? null; } catch { /* the cost stays null */ }
       const a = r.approval;
       const waiting = a ? (a.request ? inboxApprovalWaitText(a.request.title) : `Waiting for approval: ${a.items.map((x) => x.skill).join(', ') || 'a step'}`) : undefined;
       return {
         agent: input.name, conversation: r.session, reply: r.text, files: [...new Set(r.files.map((f) => f.name))], cost,
-        ...(r.errors.length ? { errors: r.errors } : {}), ...(waiting ? { waiting } : {}),
+        ...(r.errors.length ? { errors: r.errors } : {}), ...(waiting ? { waiting } : {}), ...(signIn ? { signIn } : {}),
       };
     } }),
 

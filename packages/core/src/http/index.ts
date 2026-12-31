@@ -7,4 +7,5 @@ export * from './types.js';
 export * as routes from './routes.js';
 export { uploadInParts, type PartSource, type SentUpload, type UploadStart } from './uploads.js';
 export { skillSearch } from './skill-search.js';
+export { confirmSecretAddress, saveSecretValue, secretGatewayName, secretGatewayOf, secretSentTo, type SecretAddress, type SecretAddressConfirmed, type SecretGateway, type SecretSaved, type SecretsSaveInfo } from './secrets.js';
 export { createTelemetryTracker, type TelemetryEvent, type TelemetryEventsBody, type TelemetrySurface, type TelemetryTracker, type TelemetryTrackerOptions } from './telemetry.js';

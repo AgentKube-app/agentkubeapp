@@ -620,6 +620,24 @@ code). At the plan's gateway limit it throws an `ApiError` with status 409.
 
 `gatewayPairing()` is the same function under its earlier name; it keeps working.
 
+**A key's value.** `setGatewaySecret(aka, { name, value, gateway? })` saves a value on your gateway, as the console's
+**Save to gateway** and `aka gateway secrets set` do. It is locked on your machine and only that gateway can open it. It
+answers `{ name, source, gateway, message }`, plus `shadowed` and `note` when the container's own `-e` value wins.
+`gateway` (an id or a name) is needed only with several gateways. `gatewaySecrets(aka)` lists the names it can save.
+
+**The address of an MCP server's key.** The key is only sent to the address its server had when the value was saved. When that
+address changes, `gatewaySecrets` answers `address: { server, address, kept, confirm: true }` for the key. Show a person both,
+then `setGatewaySecret(aka, { name, confirmAddress: address.address })`, signed in as an Owner or Admin. It is refused with an
+API key, and when `.mcp.json` has another address by then.
+
+**A header of an MCP server.** `addMcpServer(aka.client, { name, kind: 'http', target, header: 'Authorization: Bearer' })` writes
+the key's name in `.mcp.json`; save its value next. For a header that is not a secret, send it whole with `secret: false`.
+
+**Signing in to an MCP server's company.** A server whose company offers a sign-in has `signIn` in `GET /api/actions`: its
+`state` (`needed`, `signed-in` or `ended`), the sentence, who may. `mcpSignIn(aka.client, name)` answers `{ url }`, the
+company's own page, for a person to open; `mcpSignOut(aka.client, name)` ends it. Both need an Owner or Admin who signed in, not
+an API key. When an agent's tool needed it, its run carries `signIn: { server, company, tool }`.
+
 **In Azure Container Instances or Google Cloud Run.** `target` picks where the gateway runs: `docker` (the default,
 today's answer), `aci` or `cloudrun`. For a cloud target the answer has no `docker`, `podman` or `install`; it has the
 target's commands, built by the server, for you to run with `az` or `gcloud`:

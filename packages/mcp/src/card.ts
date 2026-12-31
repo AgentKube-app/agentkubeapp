@@ -61,6 +61,7 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim
 export function summaryOf(t: ToolEntry, input: Record<string, unknown>, result: CallToolResult): string {
   if (result.isError) return 'Not done. The answer says why.';
   const s = (result.structuredContent ?? {}) as Record<string, unknown>;
+  if (s.signIn && s.ok === false) return 'Not done. The answer says why.';
   const open = openChatSummaryOf(s, str(input.name));
   if (open) return open;
   const where = str(input.project) ? ` in ${str(input.project)}` : '';

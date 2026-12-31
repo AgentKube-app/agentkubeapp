@@ -11,7 +11,7 @@ export function detectCapabilities(env: Record<string, string | undefined> = pro
   const commands = CAPABILITY_COMMANDS.filter((c) => has(c) || (c === 'chromium' && !!env.AGENTKUBEAPP_CHROMIUM && exists(env.AGENTKUBEAPP_CHROMIUM)));
   const flavour = (FLAVOURS as readonly string[]).includes(env.AGENTKUBEAPP_FLAVOUR ?? '') ? env.AGENTKUBEAPP_FLAVOUR as Flavour : 'custom';
   // The gateway blocks come with the `agentkube-block` command (standard and dev images).
-  return { flavour, commands: [...commands], ...(has(BLOCK_COMMAND) ? { blocks: [...BLOCKS] } : {}) };
+  return { flavour, commands: [...commands], ...(has(BLOCK_COMMAND) ? { blocks: [...BLOCKS] } : {}), mcpSignIn: true };
 }
 
 function exists(p: string): boolean { try { accessSync(p, constants.X_OK); return true; } catch { return false; } }

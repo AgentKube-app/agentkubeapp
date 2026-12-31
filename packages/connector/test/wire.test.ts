@@ -25,7 +25,7 @@ describe('wire', () => {
     expect(checkWork(w, { connectorId: 'c1', serverKey: server.publicKey, seen: s })).toBe('replayed work item');
     const forged = signWork({ id: 'w2', connectorId: 'c1', op: 'tools.run', args: {}, expiresAt: Date.now() + 10_000, nonce: 'n2' }, other.privateKey);
     expect(checkWork(forged, { connectorId: 'c1', serverKey: server.publicKey, seen: s })).toBe('bad signature');
-    const bad = signWork({ id: 'w3', connectorId: 'c1', op: 'secrets.set' as never, args: {}, expiresAt: Date.now() + 10_000, nonce: 'n3' }, server.privateKey);
+    const bad = signWork({ id: 'w3', connectorId: 'c1', op: 'secrets.get' as never, args: {}, expiresAt: Date.now() + 10_000, nonce: 'n3' }, server.privateKey);
     expect(checkWork(bad, { connectorId: 'c1', serverKey: server.publicKey, seen: s })).toMatch(/not allowed/);
     const expired = signWork({ id: 'w4', connectorId: 'c1', op: 'meta.hello', args: {}, expiresAt: Date.now() - 1, nonce: 'n4' }, server.privateKey);
     expect(checkWork(expired, { connectorId: 'c1', serverKey: server.publicKey, seen: s })).toBe('work item expired');
@@ -49,7 +49,7 @@ describe('wire', () => {
 
   it('allows only the six operations and only tools/ files', () => {
     for (const op of ['meta.hello', 'mcp.listTools', 'mcp.run', 'mcp.describe', 'tools.run', 'secrets.names']) expect(isConnectorOperation(op)).toBe(true);
-    for (const op of ['secrets.set', 'files.read', 'builder.run', 'models.complete', '']) expect(isConnectorOperation(op)).toBe(false);
+    for (const op of ['secrets.get', 'files.read', 'builder.run', 'models.complete', '']) expect(isConnectorOperation(op)).toBe(false);
     expect(isShippableToolPath('tools/send-sms/TOOL.md')).toBe(true);
     for (const p of ['agents/a.md', 'tools/x/../../.env', 'tools/.env', 'tools/x/.env', 'tools/x/y/z.md', '/tools/x/TOOL.md', 'tools/X/TOOL.md']) expect(isShippableToolPath(p), p).toBe(false);
   });

@@ -4,6 +4,7 @@
 // download / import) are not tools. Never --accept-unverified or --accept-responsibility: an unverified template or a
 // third-party skill stays the person's own step in the console or the CLI.
 import { z } from 'zod/v3';
+import { serverNeedsText } from '../held.js';
 import { tool, type ToolEntry } from '../tool.js';
 
 const id = z.string().min(1);
@@ -13,6 +14,9 @@ const pairs = (v: unknown): string | undefined => {
   const s = Object.entries(v as Record<string, unknown>).map(([a, b]) => `${a}=${String(b)}`).join(',');
   return s || undefined;
 };
+
+/** Said where an app reads about MCP servers: it never writes a key. */
+const NO_KEYS = 'never write a key, token or password in a file or in this chat: a header of .mcp.json holds only a name such as ${MY_CRM_KEY}, and a person adds the value on their gateway';
 
 export const BUILD_MORE_TOOLS: ToolEntry[] = [
   // ---- knowledge (Settings › Knowledge) ----
@@ -67,10 +71,11 @@ export const BUILD_MORE_TOOLS: ToolEntry[] = [
     input: { path: id }, names: { path: 'path' }, line: (i) => ({ words: ['files', 'history', i.path] }) }),
 
   // ---- MCP servers ----
-  tool({ name: 'list_mcp_servers', command: 'mcp', scope: 'agents:read', hint: 'read', project: true, input: {}, line: () => ({ words: ['mcp'] }) }),
-  tool<{ server?: string }>({ name: 'reconnect_mcp', command: 'mcp reconnect', scope: 'agents:write', hint: 'write', world: true, project: true,
+  tool({ name: 'list_mcp_servers', command: 'mcp', scope: 'agents:read', hint: 'read', project: true, does: `MCP servers and their actions; ${NO_KEYS}`, input: {}, line: () => ({ words: ['mcp'] }),
+    first: (d, _i, o) => serverNeedsText(d, o.consoleOpen ? o.publicUrl : undefined) }),
+  tool<{ server?: string }>({ name: 'reconnect_mcp', command: 'mcp reconnect', scope: 'agents:write', hint: 'write', world: true, project: true, does: `Reconnect every MCP server (a name only picks the one to report); ${NO_KEYS}`,
     input: { server: z.string().optional() }, names: { server: 'name' },
-    line: (i) => ({ words: ['mcp', 'reconnect', ...(i.server ? [i.server] : [])] }) }),
+    line: (i) => ({ words: ['mcp', 'reconnect', ...(i.server ? [i.server] : [])] }), first: (d, _i, o) => serverNeedsText(d, o.consoleOpen ? o.publicUrl : undefined) }),
 
   // ---- models ----
   tool({ name: 'list_models', command: 'models', scope: 'org:settings:read', hint: 'read', input: {}, line: () => ({ words: ['models'] }) }),

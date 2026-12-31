@@ -25,6 +25,7 @@ import { UsageError, cliSdk, confirm, plural, type Ctx } from './context.js';
 import type { Io } from '../cli.js';
 import { GATEWAY_IMAGE, GATEWAY_CONTAINER, GATEWAY_VOLUME } from '@agentkubeapp/core'; // one source for the gateway's names
 import { cloudTargetText, installTargetOf, type CloudTarget } from '@agentkubeapp/core'; // TP11: add --target aci|cloudrun
+import { secretGatewayName, secretGatewayOf, secretNameProblem, secretSentTo, secretValueProblem, setGatewaySecret, type SecretAddress } from '@agentkubeapp/core'; // secrets set
 import { environmentsView } from '@agentkubeapp/core'; // add --via --env all: the environments the organization defines
 // TP14–TP18: deploys and changes through an ALM provider
 import { almProviders, deployFinished, deployGateway, deployRefusalOf, gatewayDeploy, gatewayDeploys, rollbackGateway, updateGateway, type AlmProviderInfo, type DeployCan, type GatewayDeploy, type GatewayRowDeployFields, type StartedDeploy } from '@agentkubeapp/core';
@@ -143,10 +144,12 @@ export const GATEWAY_FLAGS = {
   value: new Set(['base', 'project', 'image', 'image-tag', 'name', 'volume', 'network', 'tail', 'remove', 'port', 'target', 'out', 'replace-code']),
   bool: new Set(['plain', 'follow', 'help', 'yes', 'json', 'sandbox', 'no-sandbox', 'sbom']),
 };
-// TP14–TP18: the release subcommands' own options, taken by those only (any other subcommand refuses them as before)
+// TP14–TP18: the release subcommands' own options (and `secrets`'), taken by those only (any other subcommand refuses them as before)
 const RELEASE_FLAGS: Record<string, { value: string[]; bool: string[] }> = {
   deploy: { value: ['env', 'via', 'to', 'reason'], bool: ['override'] },
   deploys: { value: [], bool: ['watch'] },
+  // `aka gateway secrets set <NAME> --confirm-address`
+  secrets: { value: [], bool: ['confirm-address'] },
   rollback: { value: ['env', 'via'], bool: [] },
   // `aka gateway update` with --via (the change through a provider); without it, today's Docker update and its options
   'update --via': { value: ['env', 'via', 'to'], bool: [] },
@@ -195,7 +198,7 @@ export async function gatewayCommand(ctx: Ctx): Promise<number> {
   // refuses any option GATEWAY_FLAGS lacks): the caller's SDK (ctx.sdk), and never Docker on the door's machine
   const door = (flags as Record<string, unknown>)['in-process'] === true;
   const c: GatewayCtx = {
-    ...ctx, io, f: flags as Record<string, string | true>, gdir: gatewayDir(io.env),
+    ...ctx, io, door, f: flags as Record<string, string | true>, gdir: gatewayDir(io.env),
     docker: door ? async () => ({ code: 127, out: '', err: NO_DOCKER }) : io.docker ?? dockerRunner,
     sleep: io.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     waitMs: io.waitMs ?? 120_000,
@@ -209,7 +212,7 @@ export async function gatewayCommand(ctx: Ctx): Promise<number> {
       case 'start': return await start(c);
       case 'stop': return await stop(c);
       case 'logs': return await logs(c);
-      case 'secrets': return await secrets(c);
+      case 'secrets': return await secrets(c, words.slice(1));
       case 'disconnect': return await disconnect(c, words.slice(1));
       case 'packages': return await packages(c, words.slice(1));
       case 'switch': return await switchImage(c, words.slice(1));
@@ -234,6 +237,8 @@ export async function gatewayCommand(ctx: Ctx): Promise<number> {
 
 /** What the gateway's subcommands get: the command's Ctx, its options as typed, the gateway folder, Docker and the clock. */
 interface GatewayCtx extends Ctx {
+  /** Run by the MCP door for an AI app, never typed by a person. */
+  door: boolean;
   io: GatewayIo; f: Record<string, string | true>; gdir: string;
   docker: DockerRunner; sleep: (ms: number) => Promise<void>; waitMs: number;
   api: () => AgentKubeApp;
@@ -850,8 +855,9 @@ async function switchImage(c: GatewayCtx, rest: string[]): Promise<number> {
 
 /** Settings › Keys and secrets: the gateway line, then each key with set or missing and the console's second line. The scan
  *  runs on the gateway; values never leave it. The states (no gateway, offline, needs an update, no answer) exit 1. */
-async function secrets(c: GatewayCtx): Promise<number> {
+async function secrets(c: GatewayCtx, rest: string[] = []): Promise<number> {
   const { io, ui } = c;
+  if (rest.length || c.f['confirm-address']) return setSecret(c, rest);
   const r = await gatewaySecrets(c.api());
   if (c.f.json === true) { io.out(jsonText(r, io)); return r.status === 200 ? 0 : 1; }
   const ok = r.status === 200;
@@ -864,6 +870,9 @@ async function secrets(c: GatewayCtx): Promise<number> {
     const w = Math.max(0, ...r.keys.map((k) => k.name.length));
     for (const k of r.keys) {
       io.out(`\n  ${ui.white(k.name.padEnd(w))}  ${k.status === 'set' ? ui.green(words('models.keySet', 'cli')) : ui.amber(words('models.keyMissing', 'cli'))}${k.auto ? ui.grey('  auto') : ''}\n  ${ui.grey(k.detail ?? '')}\n`);
+      const a = k.address;
+      if (a?.confirm) io.out(addressLines(ui, a).map((l) => `  ${l}\n`).join('') + `  ${ui.grey(words('gateway.secretAddress.how', 'cli', { name: k.name }))}\n`);
+      else if (a?.several) io.out(`  ${ui.amber(words('gateway.secretBox.sentToSeveral', 'cli', { name: k.name }))}\n`);
     }
     const missing = r.keys.filter((k) => k.status === 'missing');
     // S2-49: the Add value guidance only for someone who may (the console fades Add value on Settings write); the others get
@@ -875,6 +884,61 @@ async function secrets(c: GatewayCtx): Promise<number> {
   }
   if (['no-connector', 'offline', 'update', 'timeout'].includes(r.reason ?? '')) io.out(`  ${ui.grey(words('gateway.secretsNeedsOnline', 'cli'))} ${ui.blue(settingsPage(c.base))}\n`);
   return 1;
+}
+
+/** The console's lines of an address that waits for a person: what happened, then the old and the new one. */
+const addressLines = (ui: GatewayCtx['ui'], a: SecretAddress): string[] => [
+  ui.amber(words(a.kept ? 'gateway.secretAddress.changed' : 'gateway.secretAddress.first', 'cli', { server: a.server })),
+  ...(a.kept ? [ui.grey(words('gateway.secretAddress.old', 'cli', { address: a.kept })), ui.white(words('gateway.secretAddress.new', 'cli', { address: a.address }))] : [ui.white(words('gateway.secretAddress.only', 'cli', { address: a.address }))]),
+];
+
+/** `aka gateway secrets set <NAME>`: the console's Save to gateway. The value is typed hidden or piped on stdin, never an
+ *  argument; it is locked on this machine (core setGatewaySecret) and never printed. With several gateways: --name, or a
+ *  question. Never for an AI app: the MCP door refuses it. */
+async function setSecret(c: GatewayCtx, rest: string[]): Promise<number> {
+  const { io, ui, f } = c;
+  // the words are never repeated: one of them may be a value typed by mistake
+  if (rest[0] !== 'set' || rest.length !== 2) throw new UsageError(`Usage: ${usage('secrets')}`);
+  if (c.door || !io.askHidden) { io.err(`${ui.fail(words('gateway.secretNotForApps', 'cli'))}\n`); return 1; }
+  const name = rest[1];
+  const bad = secretNameProblem(name);
+  if (bad) throw new UsageError(bad);
+  const no = (m: string) => { io.err(`${ui.fail(m)}\n`); return 1; };
+  const r = await gatewaySecrets(c.api());
+  if (r.status !== 200) return no(r.error ?? words('gateway.secretsUnavailable', 'cli'));
+  const add = r.can?.addValue;
+  if (add && !add.allowed) return no(add.title);
+  if (!r.keys.some((k) => k.name === name)) return no(words('gateway.secretNotListed', 'cli', { name }));
+  const at = r.keys.find((k) => k.name === name)?.address;
+  // the console's Confirm address: the old and the new one, then the person's own yes (--yes does not answer it)
+  if (f['confirm-address']) {
+    if (at?.several) return no(words('gateway.secretBox.sentToSeveral', 'cli', { name }));
+    if (!at?.confirm) return no(words('gateway.secretAddress.nothing', 'cli', { name }));
+    if (io.interactive === false) return no(words('gateway.secretAddress.person', 'cli', { name }));
+    if (f.json !== true) io.out(addressLines(ui, at).map((l) => `  ${l}\n`).join(''));
+    if (!(await confirm(c, words('gateway.secretAddress.question', 'cli', { name, address: at.address }), { always: true, no: 'Nothing changed.' }))) return 1;
+    const done = await setGatewaySecret(c.api(), { name, confirmAddress: at.address });
+    io.out(f.json === true ? jsonText(done, io) : `  ${ui.green(SYM.agent)} ${done.message}\n`);
+    return 0;
+  }
+  let gateway = str(f.name);
+  const all = r.gateways ?? [];
+  if (gateway === undefined && all.length > 1 && io.interactive !== false && f.json !== true) {
+    io.out(`  ${ui.needs('Which gateway?')}\n${all.map((g, i) => `    ${ui.blue(String(i + 1))} ${secretGatewayName(g, all)}`).join('\n')}\n`);
+    gateway = all[Number(((await io.ask(`  ${ui.blue(SYM.prompt)} `)) ?? '').trim()) - 1]?.id;
+  }
+  const g = secretGatewayOf(r, gateway, 'cli');
+  if (typeof g === 'string') return no(g);
+  if (io.interactive !== false && f.json !== true) io.out(`  ${ui.grey(`${words('gateway.secretBox.locked', 'cli')} ${words('gateway.secretBox.savesTo', 'cli', { gateway: g.label })}`)}\n`);
+  const to = secretSentTo(at);
+  if (to && io.interactive !== false && f.json !== true) io.out(`  ${ui.grey(words('gateway.secretBox.sentTo', 'cli', { address: to }))}\n`);
+  const value = await io.askHidden(io.interactive === false ? '' : `  ${ui.needs(words('gateway.secretBox.label', 'cli', { name }))} `);
+  if (!value) return no(secretValueProblem('')!);
+  const saved = await setGatewaySecret(c.api(), { name, value, gateway: g.id, secrets: r });
+  if (f.json === true) { io.out(jsonText(saved, io)); return 0; }
+  io.out(`  ${ui.green(SYM.agent)} ${saved.message}\n`);
+  if (saved.note) io.out(`  ${ui.amber(saved.note)}\n`);
+  return 0;
 }
 
 // ---- packages (2-3a): Settings › Engine and gateway › Installed --------------------------------------------------

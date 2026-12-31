@@ -22,11 +22,14 @@ import type { ScheduleClock } from './schedules.js';
 import { readDotEnv } from './store.js';
 import { heldHowText, withOldSettingNames } from '@agentkubeapp/spec';
 import { readPage, type WebDeps } from './web.js';
+import { mcpFetch } from './mcp-fetch.js';
+import { McpSignIns } from './mcp-sign-ins.js';
 import { checkSession, SessionStore, type FileRef } from './files.js';
 import { Previews, sitesInOut } from './previews.js';
 import { packageSetHash } from './wire.js';
 import { VERSION } from './version.js';
 import { envSources, inventory, type SecretSource } from './inventory.js';
+import { SecretKeeper } from './secrets-set.js';
 import type { AppPreviews } from './app-preview.js';
 import { APP_PREVIEW_BASE_ENV, APP_PREVIEW_ENV, APP_PREVIEW_MINUTES } from '@agentkubeapp/spec';
 
@@ -61,6 +64,8 @@ export interface RunnerOptions {
   schedules?: ScheduleClock | null;
   /** Keys and secrets: where secrets.inventory looks for values. Default: the environment, then /data/.env. */
   secretSources?: SecretSource[];
+  /** The pairing: a value saved from the console is locked for this organization and gateway (secrets.set). */
+  identity?: { org: string; connectorId: string };
   /** App preview: the local router (AGENTKUBEAPP_PREVIEW_LOCAL); none: no previews. */
   appPreviews?: AppPreviews | null;
 }
@@ -150,7 +155,11 @@ export class Runner {
   /** The package checkpoint (registry-gate.ts): with a sandbox, every package download of a run or an install goes through it. */
   readonly gate: RegistryGate;
 
+  private keeper: SecretKeeper;
+  private signIns: McpSignIns;
   constructor(private o: RunnerOptions) {
+    this.keeper = new SecretKeeper({ dataDir: o.dataDir, env: o.env ?? process.env, ...(o.identity ? { identity: o.identity } : {}) });
+    this.signIns = new McpSignIns({ dataDir: o.dataDir, ...(o.identity ? { org: o.identity.org } : {}), fetchImpl: o.fetchImpl, resolve: o.resolve, log: (m) => this.log(m) });
     this.sessions = new SessionStore(o.dataDir, (m) => this.log(m));
     this.sandboxConfig = loadSandboxConfig(o.dataDir);
     this.gate = new RegistryGate({ dataDir: o.dataDir, env: o.env, fetchImpl: o.fetchImpl, log: (m) => this.log(m) });
@@ -692,8 +701,23 @@ export class Runner {
       'tools.run': () => this.run(args.name, args.args, args.session, args.folder, args as NetArgs, args.agent, args.project, args.toolProject),
       'mcp.run': () => this.run(args.skill, args.args, args.session, args.folder, args as NetArgs, args.agent, args.project),
       'secrets.names': () => this.secrets(),
-      'secrets.inventory': () => inventory({ files: args.files, installed: [...this.own.values()], sources: this.o.secretSources ?? envSources(this.o.env ?? process.env, this.o.dataDir) }),
+      'secrets.inventory': async () => {
+        const found = inventory({ files: args.files, installed: [...this.own.values()], sources: this.o.secretSources ?? envSources(this.o.env ?? process.env, this.o.dataDir) });
+        // without a locking key (its file can't be written) the list still answers; a value can't be saved then
+        const sealKey = await this.keeper.sealKey().catch((e: Error) => { this.log(`no locking key for saved values: ${e.message}`); return undefined; });
+        return { ...found, ...(sealKey ? { sealKey, sealAt: this.keeper.sealAt() } : {}) };
+      },
+      'secrets.set': async () => {
+        const r = await this.keeper.set(args);
+        if (!r.source) this.log(`the key ${r.name} may now be sent to ${r.address}`);
+        else this.log(`a value for ${r.name} was saved in /data/.env${r.shadowed ? ' (the container\'s environment has the same name and wins)' : ''}`);
+        return r;
+      },
       'web.read': () => readPage(args as { url?: unknown; allow?: unknown }, { fetchImpl: this.o.fetchImpl, resolve: this.o.resolve, render: this.o.render ?? null }),
+      'mcp.fetch': () => mcpFetch(args, { env: () => this.env(), dataDir: this.o.dataDir, fetchImpl: this.o.fetchImpl, resolve: this.o.resolve, log: (m) => this.log(m), signIns: this.signIns }),
+      'mcp.signIn.start': () => this.signIns.start(args),
+      'mcp.signIn.finish': () => this.signIns.finish(args),
+      'mcp.signIn.forget': () => this.signIns.forget(args),
       'files.put': () => this.sessions.put(args),
       'files.get': () => this.sessions.get(args),
       'files.drop': () => this.sessions.drop(args.session),

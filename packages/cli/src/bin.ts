@@ -9,7 +9,7 @@ import { defaultModel } from './chat/model.js';
 import { PUT_BACK, makeUi, queryBackground, runApp } from './ui/index.js';
 
 function openBrowser(url: string): void {
-  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
+  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url.replace(/[&^|<>()]/g, '^$&')]] : ['xdg-open', [url]];
   const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
   child.on('error', () => undefined);
   child.unref();
@@ -44,14 +44,14 @@ if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.pl
     ...(chatInApp ? { start: { words: argv, leave: true } } : {}),
     refreshAfter: (words) => (stale = refreshesHeader(words)),
     run: (words, appIo) => main(words, {
-      out: appIo.out, err: appIo.err, ask: appIo.ask, onInterrupt: appIo.onInterrupt, open: openBrowser, setStatus: appIo.setStatus, pick: appIo.pick, setCommands: appIo.setCommands,
+      out: appIo.out, err: appIo.err, ask: appIo.ask, askHidden: appIo.askHidden, onInterrupt: appIo.onInterrupt, open: openBrowser, setStatus: appIo.setStatus, pick: appIo.pick, setCommands: appIo.setCommands,
       env: process.env, interactive: true, tty: true, columns: appIo.columns, inApp: true,
     }),
   });
   restoreNeeded = false;
   process.exit(code);
 } else {
-  const { rl, ask, drain } = lineReader(process.stdin, process.stdout, process.stdin.isTTY === true);
+  const { rl, ask, askHidden, drain } = lineReader(process.stdin, process.stdout, process.stdin.isTTY === true);
 
   const interrupts: Array<() => void> = [];
   const onSigint = () => { const fn = interrupts[interrupts.length - 1]; if (fn) fn(); else { process.stdout.write('\n'); process.exit(130); } };
@@ -62,6 +62,7 @@ if ((!argv.length || chatInApp) && tty && process.stdin.isTTY === true && !ui.pl
     out: (t) => { process.stdout.write(t); },
     err: (t) => { process.stderr.write(t); },
     ask,
+    askHidden,
     drain,
     open: openBrowser,
     onInterrupt: (fn) => { interrupts.push(fn); return () => { const i = interrupts.lastIndexOf(fn); if (i >= 0) interrupts.splice(i, 1); }; },

@@ -1,11 +1,12 @@
 // `aka agent <name> chat` (cli-look-and-feel.md §9): the conversation, the settings bar under the input (§9.1), the slash
 // commands (§9.2), files saved to ./out/, and the hand-off to a person (§9.7). Every setting, file and report is the API's.
 import {
-  ApiError, clearContext, conversationEvents, createConversation, getContext, getConversation, listModels, patchSettings, sendWithFiles, words,
-  type AgentKubeApp, type ContextClear, type FileRef, type SessionSettings, type SettingsPatch, type StreamEvent, type TurnResult, type Upload,
+  ApiError, clearContext, conversationEvents, createConversation, getContext, getConversation, listModels, patchSettings, sendWithFiles, mcpSignInNeed, words,
+  type McpSignInNeed, type AgentKubeApp, type ContextClear, type FileRef, type SessionSettings, type SettingsPatch, type StreamEvent, type TurnResult, type Upload,
 } from '@agentkubeapp/core';
 import { SYM, markdownAfter, visibleWidth, type SlashItem, type TeamRead, type Ui } from '../ui/index.js';
 import { approvalPrompt, describeApproval, mayAskRequests, noSuchAgent, printer, requestAsker, requestWaitText, workerLine, type Io } from '../cli.js';
+import { askSignIn } from '../commands/mcp-sign-in.js';
 import { barHint, settingsBar, type FilesMode } from './bar.js';
 import { contextLines } from './context.js';
 import { deliverFiles, readUpload, readyFiles, size, type Attached } from './files.js';
@@ -338,10 +339,16 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, on: I
     io.out(`${ui.blue(SYM.agent)} ${ui.white(agent)}  ${ui.grey(`· ${resume}${io.setStatus ? '' : ' · / for commands · an empty line or Ctrl-D ends'}`)}\n\n`);
     await refresh();
   } else await begin();
+  /** The next message, already known: the person just signed in, and the agent runs its tool again. */
+  let carryOn: string | undefined;
+  /** The servers this message already asked about. */
+  let askedServers = new Set<string>();
   try {
     for (;;) {
+      if (carryOn === undefined) askedServers = new Set();
+      const again = carryOn; carryOn = undefined;
       asking = true;
-      const text = await io.ask(you(ui));
+      const text = again ?? await io.ask(you(ui));
       asking = false;
       if (text === null || !text.trim()) return failed.errors ? 1 : 0;
       if (text.trim().startsWith('/')) {
@@ -361,6 +368,9 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, on: I
       let asked: Asked | undefined;
       /** this chat stopped listening while a request is asked here: its resumed turn comes with the answer. */
       let listenAgain = false;
+      /** a tool needs a sign-in at its company, and what the turn said after that */
+      let need: McpSignInNeed | undefined;
+      let held: StreamEvent[] | undefined;
       const team = async () => (await getConversation(api, st.id)) as TeamRead;
       let p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent }, team });
       // step 2 (C22): the model calls this turn made (its turn_summary), so the bar's cost is read again until it has them
@@ -377,13 +387,19 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, on: I
         else if (ev.type === 'state' && ev.status === 'waiting_human') handed ??= {};
         else if (ev.type === 'state') finished = ev.status === 'ended' || ev.status === 'resolved' ? String(ev.status) : undefined;
         else if (ev.type === 'queued' && typeof ev.text === 'string') { p.end(); io.out(`${ui.grey(`  ${ev.text}`)}\n`); }
+        if (held) { held.push(ev); return; } // what follows a needed sign-in waits for the person's answer
         p(ev);
+        const n = ev.type === 'action' ? mcpSignInNeed(ev.signIn) : undefined;
+        if (n && !askedServers.has(n.server) && mayAskRequests(io)) { askedServers.add(n.server); need = n; held = []; p.end(); }
       };
+      /** The held part of the turn, shown after all. */
+      const release = () => { const h = held; held = undefined; if (!h) return; if (h.length) p = printer(ui, io, { failed, prefix: agent, tools: true, missing, memory: { agent }, team }); for (const ev of h) p(ev); };
       requests.left = undefined;
       const opts = {
         onEvent,
         askRequests: mayAskRequests(io),
         onApproval: async (a: Parameters<typeof describeApproval>[2]) => {
+          release();
           if (a.request) {
             if (st.waiting) { st.waiting.abort(); st.waiting = undefined; listenAgain = true; }
             p.end();
@@ -421,7 +437,11 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, on: I
           if (b?.finished) io.out(`  ${ui.grey(finishedLine(String(b.status ?? 'resolved')))}\n`);
           if (files.length) st.attached = files;
         }
-      } finally { p.end(); off(); await stopping; }
+      } finally { if (!need || stopping) release(); p.end(); off(); await stopping; }
+      if (need && held) {
+        if (await askSignIn(api.client, ui, io, need)) { held = undefined; carryOn = words('mcp.signIn.carryOn', 'cli', { company: need.company }); }
+        else { release(); p.end(); }
+      }
       if (missing.agent) await noSuchAgent(api, ui, io, missing.agent);
       if (made.length) await deliverFiles(api, st.id, made, st.files, ui, io, cwd);
       const h = handed as { team?: string } | null;
@@ -431,7 +451,7 @@ export async function chatScreen(api: AgentKubeApp, agent: string, ui: Ui, on: I
       // its own turn is shown: a reconnect of the subscription shows only what came after it
       if (listening && st.waiting) markShown(st.id);
       if (!refused && finished) io.out(`  ${ui.grey(finishedLine(finished))}\n`);
-      io.out('\n');
+      if (carryOn === undefined) io.out('\n');
       await refresh();
       // C22: the turn's `done` arrives before the server keeps its usage, so the first read can still be the turn before
       // ("$0.00" after a paid turn): read once more when the server has kept it (the console's Context panel does the same)

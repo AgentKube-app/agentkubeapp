@@ -7,6 +7,7 @@ import { accessSync, constants } from 'node:fs';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { htmlToText } from '@agentkubeapp/tools/html';
+import { pinnedFetch } from './pinned-fetch.js';
 
 export const WEB_LIMITS = { maxBytes: 2 * 1024 * 1024, timeoutMs: 10_000, maxRedirects: 5, maxLinks: 150, browserTimeoutMs: 20_000 };
 
@@ -46,13 +47,19 @@ export function privateAddress(ip: string): boolean {
 
 const defaultResolve = async (host: string) => (await lookup(host, { all: true })).map((r) => r.address);
 
-async function checkTarget(target: URL, allow: string[], resolve: (h: string) => Promise<string[]>): Promise<void> {
+/** The host's addresses, all public (a private, loopback or metadata one throws): connect to these, never to the name again. */
+export async function checkPublic(host: string, resolve: (h: string) => Promise<string[]> = defaultResolve): Promise<string[]> {
+  const addrs = isIP(host) ? [host] : await resolve(host);
+  if (!addrs.length || addrs.some(privateAddress)) throw new Error(`${host} is not a public address`);
+  return addrs;
+}
+
+async function checkTarget(target: URL, allow: string[], resolve: (h: string) => Promise<string[]>): Promise<string[]> {
   if (target.protocol !== 'https:' && target.protocol !== 'http:') throw new Error(`only http and https pages can be read, not ${target.protocol}`);
   if (target.username || target.password) throw new Error('a page address may not carry a user name or password');
   const host = target.hostname.replace(/^\[|\]$/g, '');
   if (!siteAllowed(host, allow)) throw new Error(`${host} is not in this agent's web: list`);
-  const addrs = isIP(host) ? [host] : await resolve(host);
-  if (!addrs.length || addrs.some(privateAddress)) throw new Error(`${host} is not a public address`);
+  return checkPublic(host, resolve);
 }
 
 async function readCapped(res: Response, max: number): Promise<string> {
@@ -79,7 +86,6 @@ export async function readPage(args: { url?: unknown; allow?: unknown }, deps: W
   if (typeof args.url !== 'string' || !args.url.trim()) throw new Error('read_page needs url');
   const allow = Array.isArray(args.allow) ? args.allow.filter((x): x is string => typeof x === 'string') : [];
   if (!allow.length) throw new Error('this agent lists no sites under web:, so it cannot read pages');
-  const f = deps.fetchImpl ?? fetch;
   const resolve = deps.resolve ?? defaultResolve;
   let target: URL;
   try { target = new URL(args.url.trim()); } catch { throw new Error(`not a web address: ${args.url.slice(0, 200)}`); }
@@ -87,8 +93,8 @@ export async function readPage(args: { url?: unknown; allow?: unknown }, deps: W
   try {
     let res: Response; let hops = 0;
     for (;;) {
-      await checkTarget(target, allow, resolve);
-      res = await f(target.toString(), { method: 'GET', redirect: 'manual', signal: ac.signal, headers: { accept: 'text/html,text/plain;q=0.9,*/*;q=0.5', 'user-agent': 'agentkubeapp-gateway' } });
+      const addrs = await checkTarget(target, allow, resolve);
+      res = await (deps.fetchImpl ?? pinnedFetch(addrs))(target.toString(), { method: 'GET', redirect: 'manual', signal: ac.signal, headers: { accept: 'text/html,text/plain;q=0.9,*/*;q=0.5', 'user-agent': 'agentkubeapp-gateway' } });
       const loc = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
       if (!loc) break;
       if (++hops > WEB_LIMITS.maxRedirects) throw new Error('too many redirects');

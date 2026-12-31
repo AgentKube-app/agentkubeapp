@@ -70,7 +70,7 @@ describe('runner', () => {
     expect(await r.handle('tools.run', { name: 'lookup-invoice', args: { invoice: '24011' } })).toMatchObject({ invoice: 'INV-24011', patient: 'Dana Whitfield', balance: 50 });
     // The demo's own connection variable is not a secret the customer must set.
     expect(await r.handle('secrets.names', {})).toEqual([]);
-    expect(await r.handle('meta.hello', {})).toMatchObject({ wire: 3, tools: 5, demo: true });
+    expect(await r.handle('meta.hello', {})).toMatchObject({ wire: 4, tools: 5, demo: true });
     await r.setDemo(false);
     expect(await r.handle('mcp.listTools', {})).toEqual([]);
   });

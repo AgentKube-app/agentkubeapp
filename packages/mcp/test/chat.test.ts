@@ -190,6 +190,12 @@ describe('save_chat_turn, run_agent_tool, search_agent_knowledge', () => {
     expect(textOf(r)).toContain(`${TOOL_OUTPUT_LABEL}\n{\n  "status": "shipped"\n}`);
     expect(r.result.structuredContent).toEqual({ ok: true, output: { status: 'shipped' } });
   });
+  it('run_agent_tool: a tool that needs a sign-in: the sentence and the link, or who has to; never a link for someone who may not', async () => {
+    const need = { server: 'producthunt', company: 'Product Hunt', tool: 'get_my_account' }; const link = `${PUBLIC}/mcp/sign-in?server=producthunt`;
+    const ask = async (signIn: object) => textOf(await run('run_agent_tool', { conversation: 'c-42', tool: 'get_my_account' }, stubSite({ 'POST /api/sessions/c-42/tools/get_my_account': { body: { ok: false, output: 'error: x', signIn } } })));
+    expect(await ask({ ...need, may: true, link })).toBe(`Product Hunt needs a sign-in before get_my_account can run.\n[Sign in to Product Hunt](${link})`);
+    expect(await ask({ ...need, may: false })).toBe('Product Hunt needs a sign-in before get_my_account can run.\nAn Owner or Admin has to sign in to Product Hunt.');
+  });
   it('run_agent_tool: a 202 waits for approval in the Inbox, in the approval words; nothing said done', async () => {
     const site = stubSite({ 'POST /api/sessions/c-42/tools/refund': { status: 202, body: { waiting: { action: 'a-1', inboxItem: 'i-7', title: 'Refund order 1042' } } } });
     const r = await run('run_agent_tool', { conversation: 'c-42', tool: 'refund', args: { order: '1042' } }, site);

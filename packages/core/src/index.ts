@@ -147,7 +147,7 @@ export {
   type WebhooksView, type WebhookEndpointInfo, type WebhookEndpointInput, type WebhookSecretAnswer, type WebhookDeliveryInfo, type WebhookAttemptInfo,
   type VerifyWebhookInput, type VerifyWebhookResult, type WebhookEvent, type WebhookEventType,
 } from './api-webhooks.js';
-export { mcpServers, reconnectMcp, skillList, testTool, toolList, toolsView, saveTool, skillsView, mcpView, addMcpServer, type McpServer, type SkillEntry, type ToolEntry, type ToolTest, type ToolsAllowed, type ToolForm, type McpServerInput } from './api-tools.js';
+export { mcpServers, reconnectMcp, skillList, testTool, toolList, toolsView, saveTool, skillsView, mcpView, addMcpServer, mcpSignIn, mcpSignOut, type McpServer, type SkillEntry, type ToolEntry, type ToolTest, type ToolsAllowed, type ToolForm, type McpServerInput } from './api-tools.js';
 
 import { AgentKubeApp } from './api.js';
 import { configSessionStore, loadKey, readConfig, resolveBase } from './config.js';
@@ -180,6 +180,11 @@ export { OAUTH_SCOPES, isOAuthScope } from '@agentkubeapp/spec';
 export { aiAppsAllowed, connectedApps, revokeConnectedApp, setAiAppsAllowed, type AiAppsChanged, type AiAppsView, type ConnectedApp, type ConnectedAppRevoked, type ConnectedAppsView, type OAuthScope } from './api-account.js';
 export { updateProject, type ProjectPatch } from './api-projects.js';
 export { setGatewaySandbox, type GatewaySandboxConfig } from './api-gateway.js';
+// saving a key's value to the gateway, locked on this machine
+export { setGatewaySecret } from './api-gateway.js';
+export { secretNameProblem, secretValueProblem } from '@agentkubeapp/spec';
+export { mcpSignInNeed, MCP_KEY_HEADER, type McpKeyView, type McpSignInNeed, type McpSignInState, type McpSignInView } from '@agentkubeapp/spec'; // signing in to an MCP server's company
+export { secretGatewayName, secretGatewayOf, secretSentTo, type SecretAddress, type SecretAddressConfirmed, type SecretGateway, type SecretSaved } from './http/secrets.js';
 // TP11: addGateway({ target: 'aci' | 'cloudrun' }) and the text aka gateway add prints for it
 export { cloudTargetText, installTargetOf, INSTALL_TARGETS, type InstallTarget, type CloudTarget, type PairingTargetAnswer, type PairingTargetBody, type GeneratedFile } from './api-gateway.js';
 export { addCloudAccount, removeCloudAccount, type CloudAccountInput } from './api-cloud-accounts.js';

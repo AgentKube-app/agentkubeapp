@@ -233,6 +233,7 @@ export const TELEMETRY_FEATURES: readonly TelemetryFeature[] = [
   f('gateway.status', 'gateway', 'GET', '/api/connector'),
   f('gateway.pairing', 'gateway', 'POST', '/api/connector/pairing'),
   f('gateway.secrets', 'gateway', 'GET', '/api/connector/secrets'),
+  f('gateway.setSecret', 'gateway', 'POST', '/api/connector/secrets'),
   f('gateway.sandbox', 'gateway', 'GET', '/api/connector/sandbox'),
   f('gateway.setSandbox', 'gateway', 'PUT', '/api/connector/sandbox'),
   f('gateway.placement', 'gateway', 'PUT', '/api/connector/placement'),
@@ -328,6 +329,8 @@ export const TELEMETRY_FEATURES: readonly TelemetryFeature[] = [
   f('mcp.servers', 'tools', 'GET', '/api/actions'),
   f('mcp.reconnect', 'tools', 'POST', '/api/actions/reconnect'),
   f('mcp.addServer', 'tools', 'POST', '/api/actions/servers'),
+  f('mcp.signIn', 'tools', 'POST', '/api/actions/servers/:name/sign-in'),
+  f('mcp.signOut', 'tools', 'DELETE', '/api/actions/servers/:name/sign-in'),
   // the Gallery
   f('gallery.templates', 'agents', 'GET', '/api/catalog/templates'),
   f('gallery.snapshot', 'agents', 'POST', '/api/catalog/snapshot'),

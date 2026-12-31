@@ -9,8 +9,17 @@ type RawInput = NodeJS.ReadableStream & { setRawMode?: (raw: boolean) => unknown
 /** 2-1b (P7): how long after a line the rest of a paste is still arriving (a paste reaches the terminal in one burst). */
 export const PASTE_SETTLE_MS = 30;
 
-export function lineReader(input: NodeJS.ReadableStream, output: NodeJS.WritableStream, terminal: boolean): { rl: Interface; ask: (prompt: string) => Promise<string | null>; drain: () => Promise<string[]> } {
-  const rl = createInterface({ input, output, terminal });
+export function lineReader(input: NodeJS.ReadableStream, output: NodeJS.WritableStream, terminal: boolean): { rl: Interface; ask: (prompt: string) => Promise<string | null>; askHidden: (prompt: string) => Promise<string | null>; drain: () => Promise<string[]> } {
+  /** While a secret is typed, nothing readline draws reaches the terminal. */
+  let hidden = false;
+  const drawn = new Proxy(output, {
+    get(t, k) {
+      if (k === 'write') return (...a: Parameters<typeof output.write>) => (hidden ? true : t.write(...a));
+      const v: unknown = Reflect.get(t, k, t);
+      return typeof v === 'function' ? v.bind(t) : v;
+    },
+  });
+  const rl = createInterface({ input, output: drawn, terminal });
   const lines: string[] = []; const waiting: Array<(l: string | null) => void> = [];
   let closed = false;
   // S2-94: while no prompt is waiting (e.g. `aka login` waiting for the browser), the reader is paused and does not read
@@ -28,7 +37,12 @@ export function lineReader(input: NodeJS.ReadableStream, output: NodeJS.Writable
     const rows = Math.floor(total / cols) + 1;
     output.write(`\x1b[${rows}A\r\x1b[J${shown.text}${wrapLine(l, cols, shown.width)}\n`);
   };
-  rl.on('line', (l) => { const w = waiting.shift(); if (w) { rewrap(l); w(l); } else lines.push(l); });
+  rl.on('line', (l) => {
+    // a secret is never drawn again, nor offered by ↑
+    if (hidden) { const h = (rl as unknown as { history?: string[] }).history; if (h) h.length = 0; }
+    const w = waiting.shift();
+    if (w) { if (!hidden) rewrap(l); w(l); } else lines.push(l);
+  });
   rl.on('close', () => { closed = true; for (const w of waiting.splice(0)) w(null); });
   rl.pause();
   raw(false);
@@ -55,5 +69,19 @@ export function lineReader(input: NodeJS.ReadableStream, output: NodeJS.Writable
     if (!closed) { rl.pause(); raw(false); }
     return lines.splice(0);
   };
-  return { rl, ask, drain };
+  // a terminal: one line, with the rest of a paste (a value has one line, so the caller refuses more). Piped: all of it.
+  const askHidden = async (prompt: string): Promise<string | null> => {
+    if (terminal) {
+      const p = ask(prompt); // the prompt itself is drawn
+      hidden = true;
+      try {
+        const l = await p;
+        if (l === null) return null;
+        return [l, ...(await drain())].join('\n');
+      } finally { hidden = false; output.write('\n'); }
+    }
+    if (!closed) { rl.resume(); await new Promise<void>((r) => rl.once('close', () => r())); }
+    return lines.length ? lines.splice(0).join('\n') : null;
+  };
+  return { rl, ask, askHidden, drain };
 }

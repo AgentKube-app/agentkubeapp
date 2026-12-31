@@ -29,6 +29,18 @@ const byName = (n: string): ToolEntry => { const t = TOOLS.find((x) => x.name ==
 const run = (n: string, input: Record<string, unknown>, site: ReturnType<typeof stubSite>) => runTool(byName(n), input, 'live', { base: BASE, secret: SECRET, fetch: site.fetch });
 const textOf = (r: Awaited<ReturnType<typeof run>>) => (r.result.content[0] as { text: string }).text;
 
+describe('list_mcp_servers: what a server needs first', () => {
+  const list = async (more: object) => textOf(await runTool(byName('list_mcp_servers'), {}, 'live', { base: BASE, publicUrl: PUBLIC, secret: SECRET, fetch: stubSite({ 'GET /api/actions': { body: { servers: [{ name: 'crm', target: 'https://crm.example/mcp', status: 'error', tools: [], ...more }] } } }).fetch }));
+  const signIn = { state: 'needed', label: 'Sign-in needed', text: 'Some of its tools need you to sign in to Crm.', company: 'Crm', can: { allowed: true, title: 'Sign in' } };
+  const keyNeeded = { label: 'Key needed', text: 'crm needs a key.', name: 'CRM_KEY', can: { allowed: true, title: 'Add key' } };
+  it('the sentence and the link, or who may; nothing for a public server', async () => {
+    expect(await list({ signIn })).toContain(`${signIn.text}\n[Sign in to Crm](${PUBLIC}/mcp/sign-in?server=crm)`);
+    expect(await list({ keyNeeded })).toContain(`crm needs a key.\n[Add key](${PUBLIC}/console/settings/mcp)`);
+    const no = await list({ keyNeeded: { ...keyNeeded, can: { allowed: false, title: 'Add value · needs Owner or Admin (you are Builder)' } } }); expect(no).toContain('crm needs a key.\nAdd value · needs Owner or Admin'); expect(no).not.toContain('](');
+    expect(await list({ status: 'ok' })).not.toContain('](');
+  });
+});
+
 describe('build-more: each tool\'s command, scope and hint', () => {
   const want: Array<[string, string, string, 'read' | 'write' | 'destructive']> = [
     ['list_knowledge_sources', 'knowledge', 'agents:read', 'read'],

@@ -56,6 +56,8 @@ export interface AppIo {
   out: (text: string) => void;
   err: (text: string) => void;
   ask: (prompt: string) => Promise<string | null>;
+  /** As `ask` for a secret: what is typed is never drawn, echoed or kept in the history. */
+  askHidden: (prompt: string) => Promise<string | null>;
   onInterrupt: (fn: () => void) => () => void;
   columns: number;
   /** Lines shown under the input line instead of the status bar (the chat's settings bar, §9.1); null puts the status bar back. */
@@ -148,6 +150,7 @@ export function runApp(o: AppOptions): Promise<number> {
   let buf: string[] = []; let cur = 0;
   let running = false;
   let asking: ((l: string | null) => void) | null = null;
+  let secret: { typed: string[]; done: (l: string | null) => void } | null = null;
   const interrupts: Array<() => void> = [];
   let done!: (code: number) => void;
   const finished = new Promise<number>((r) => (done = r));
@@ -346,6 +349,11 @@ export function runApp(o: AppOptions): Promise<number> {
       write(prompt);
       return new Promise((res) => { asking = (l) => { asking = null; res(l); }; syncMenu(); });
     },
+    askHidden: (prompt) => {
+      if (closed) return Promise.resolve(null);
+      write(prompt);
+      return new Promise((res) => { secret = { typed: [], done: (l) => { secret = null; write('\n'); res(l); } }; });
+    },
     onInterrupt: (fn) => { interrupts.push(fn); return () => { const i = interrupts.lastIndexOf(fn); if (i >= 0) interrupts.splice(i, 1); }; },
     get columns() { return size().cols; },
     setStatus,
@@ -386,6 +394,17 @@ export function runApp(o: AppOptions): Promise<number> {
     if (name === 'paste-start') { pasting = true; return; }
     // a pasted line opens no menu (until it is edited)
     if (name === 'paste-end') { pasting = false; dismissed = buf.join(''); syncMenu(); return; }
+    // a secret has its own buffer, which nothing draws
+    if (secret) {
+      const s = secret;
+      if ((name === 'return' || name === 'enter') && !pasting) s.done(s.typed.join(''));
+      else if (name === 'return' || name === 'enter') s.typed.push('\n');
+      else if (name === 'escape' || (key.ctrl && (name === 'c' || (name === 'd' && !s.typed.length)))) s.done(null);
+      else if (name === 'backspace') s.typed.pop();
+      else if (key.ctrl && name === 'u') s.typed = [];
+      else if (str && !key.ctrl && !key.meta && str >= ' ' && str !== '\x7f') s.typed.push(...str);
+      return;
+    }
     if (pasting && !picking && (name === 'return' || name === 'enter')) { buf.splice(cur, 0, '\n'); cur++; return; }
     // the results scroll with PageUp/PageDown (a page less one row); End while scrolled up follows the live output again.
     // ↑ ↓ stay the input's history (and move in the menu and pick lists).

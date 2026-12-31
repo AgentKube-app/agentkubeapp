@@ -42,6 +42,73 @@ no restart). A key vault is not read yet.
 **Settings** › **Secrets & Credentials** lists every `${VAR}` your agents, tools, MCP servers and channels use, and
 whether your gateway has a value for it. It never shows a value. `aka gateway secrets` prints the same list.
 
+**Add value** saves a value from that page. It is locked in your browser with a key only your gateway can open, passed on
+locked, and written by the gateway to its `/data/.env`. AgentKube.app never sees or stores it. **Change value** replaces it.
+From a terminal, the value is typed hidden, or piped:
+
+```bash
+aka gateway secrets set STRIPE_API_KEY
+```
+
+- Only names your files use can be saved, by an **Owner** or **Admin**. The audit log records the name, the gateway, the
+  person and the time, never the value.
+- The gateway must be online, on version 0.5.0 or later. Until then, set the value by hand in `/data/.env`.
+- A value given to the container with `-e` wins over the saved one. The page says so.
+- This protects the value while it is stored and passed on. It does not protect it from someone who controls the page
+  itself: if you need that, set the value by hand on the gateway.
+- Names that change how the gateway or its tools run can't be saved here (`LD_PRELOAD`, `BASH_ENV`, `SSL_CERT_FILE`,
+  `GIT_SSH_COMMAND` and others like them). A line you write by hand in `/data/.env` still works.
+- An AI app is never given a value. It gets the missing names and a link to this page.
+
+### Keys of MCP servers
+
+`.mcp.json` is kept in your repository, so it holds a key's name and your gateway holds the value. When you add a server,
+give its name and address. If it refuses without a key and offers no sign-in, its row says **Key needed**: press **Add key**,
+say which header the key goes in (`Authorization: Bearer`, or `x-api-key`) when the server doesn't, and add the value in the box
+that opens. The file gets `${MY_CRM_KEY}`. If you know the header already, press **Add a header (optional)** in the form and leave
+**This is a secret** ticked. Untick it for a header that is not a secret
+(`X-Region: eu`): it is written as you typed it. From a terminal:
+
+```bash
+aka mcp add my-crm --url https://mcp.example.com/mcp --header "Authorization: Bearer"
+aka gateway secrets set MY_CRM_KEY
+aka mcp add maps --url https://maps.example.com/mcp --header "X-Region: eu" --not-secret
+```
+
+- A header's value is at most 8,192 characters. A key of a well-known format is refused in a plain header, in the web
+  address and in `.mcp.json`.
+- The key can only be sent to the address the server has when you save the value. The box shows it: "Can only be sent to
+  https://mcp.example.com". Your gateway and AgentKube.app both keep that address, and a new value does not change it.
+- When the server's address in `.mcp.json` changes, the key is not sent there. An Owner or Admin sees the old and the new
+  address in **Secrets & Credentials** and presses **Confirm address**, or runs
+  `aka gateway secrets set MY_CRM_KEY --confirm-address`. It then holds for all your gateways. An API key or an AI app can't
+  confirm it.
+- A value you set by hand (`-e` or `/data/.env`) has no address yet, so confirm its first address the same way.
+- Servers at different addresses can't share one key name. Give each its own.
+- The key is taken out of a server's answers before they leave your gateway. A value shorter than 8 characters is not.
+- A server whose key is still written in `.mcp.json` keeps working. Its row in **Settings** › **MCP** says how to move it.
+
+### Signing in to an MCP server's company
+
+Some MCP servers let you sign in instead of giving a key. AgentKube.app finds that out itself when the server is added or
+connected, and only then shows **Sign in** on its row in **Settings** › **MCP**, and in a chat when a tool needs it. A public
+server shows nothing more.
+
+- An **Owner** or **Admin** signs in, on the company's own page. The sign-in is for the whole organization: every agent uses
+  it.
+- Your gateway makes the sign-in's one-time secret, keeps the sign-in in its private file on `/data`, renews it, and adds it
+  only to calls to that server's address. AgentKube.app never sees it. It keeps who signed in, when, and on which gateway.
+- Only reading is asked for, as far as the company's published permissions say which those are.
+- **Sign out** deletes it on the gateway and cancels it at the company, if the company offers that. A changed address in
+  `.mcp.json` ends it too.
+- A website visitor's chat never uses it.
+- The gateway must be online, on version 0.5.0 or later. The audit log records every sign-in and sign-out.
+
+```bash
+aka mcp sign-in producthunt
+aka mcp sign-out producthunt
+```
+
 What tool code can read:
 
 - An **HTTP tool** never runs code of yours: the gateway puts the `${VAR}` values into the request itself.

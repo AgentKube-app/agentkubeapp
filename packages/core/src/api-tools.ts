@@ -3,13 +3,14 @@
 // call it, as Settings › MCP and Settings › Skills do.
 import type { Client } from './client.js';
 import { ApiError } from './client.js';
+import type { McpKeyView, McpSignInView } from '@agentkubeapp/spec';
 import * as R from './http/routes.js';
 
 export interface ToolEntry { name: string; path?: string; tool?: { name?: string; description?: string; kind?: string; needs?: string[]; hosts?: string[]; [k: string]: unknown }; usedBy?: string[]; diagnostics?: unknown[]; inProject?: string | null; [k: string]: unknown }
 export interface SkillEntry { name: string; path?: string; description?: string; usedBy?: string[]; diagnostics?: Array<{ level?: string; message?: string }>; inProject?: string | null; changed?: string | null; [k: string]: unknown }
 /** `state` and `count`: the MCP screen's words for the row ("connected" / "needs attention", "N tools"), from the server
  *  (on `?view=1` and Reconnect's answer). */
-export interface McpServer { name: string; kind?: string; target?: string; status?: string; error?: string; tools?: Array<{ name: string; description?: string }>; state?: string; count?: string }
+export interface McpServer { name: string; /** Only on a server whose company offers a sign-in: its state, words, and whether the caller may. */ signIn?: McpSignInView; /** Only on a server that needs a key: its name, its header when the server says it, and whether the caller may add it. */ keyNeeded?: McpKeyView; kind?: string; target?: string; status?: string; error?: string; tools?: Array<{ name: string; description?: string }>; state?: string; count?: string; /** Its key is still written in .mcp.json: how to move it. */ keyNote?: string }
 export interface ToolTest { ok: boolean; result?: unknown; error?: string; ms?: number; [k: string]: unknown }
 /** Whether the caller may use a control, and the console's title (its faded title when not). */
 export interface ToolsAllowed { allowed: boolean; title: string }
@@ -55,7 +56,14 @@ export const mcpServers = (c: Client) => R.mcpServers<{ servers?: McpServer[]; [
 export const mcpView = (c: Client) => R.mcpServers<{ servers?: McpServer[]; demo?: { name: string; offered: boolean }; can?: { addServer: ToolsAllowed; addDemo: ToolsAllowed; reconnectAll: ToolsAllowed }; [k: string]: unknown }>(c, { view: true });
 /** POST /api/actions/reconnect: reconnects every MCP server. */
 export const reconnectMcp = (c: Client) => R.reconnectMcp<{ servers?: McpServer[]; message?: string }>(c);
-/** Add an MCP server's form, or Add the demo MCP. */
-export type McpServerInput = { name: string; kind: 'http' | 'stdio'; target: string; header?: string } | { demo: true };
+/** Sign in to an MCP server's company: open `url`, the company's own page, in the person's browser, then read mcpView again
+ *  (`signIn.state`). The sign-in is kept on the organization's gateway; no token is ever returned. Owners and Admins. */
+export const mcpSignIn = (c: Client, server: string) => R.mcpSignIn<{ url: string; server: string; company: string }>(c, server);
+/** Sign out: the gateway deletes the sign-in and ends it at the company. */
+export const mcpSignOut = (c: Client, server: string) => R.mcpSignOut<{ ok: boolean; server: string; /** The company confirmed that it ended it; `message` says it when not. */ revoked?: boolean; message: string }>(c, server);
+/** Add an MCP server's form, or Add the demo MCP. `header`: a secret one is its name alone or with a scheme
+ *  (`Authorization: Bearer`), and its value is added on the gateway next (setGatewaySecret); `secret: false` says it is not a
+ *  secret, and it is written as it is (`X-Region: eu`). */
+export type McpServerInput = { name: string; kind: 'http' | 'stdio'; target: string; header?: string; secret?: boolean } | { demo: true };
 /** POST /api/actions/servers: one more entry in .mcp.json (the server makes it and writes it; connect with reconnectMcp). */
 export const addMcpServer = (c: Client, input: McpServerInput) => R.addMcpServer<{ ok: boolean; name: string; server: Record<string, unknown>; path: string; message: string }>(c, input);

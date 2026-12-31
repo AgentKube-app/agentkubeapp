@@ -5,7 +5,7 @@ import { enc, encPath, type CallOptions, type Transport } from './transport.js';
 import type { SkillBrowseAnswer, SkillBrowseRequest, SkillImportAnswer, SkillImportRequest, SkillSourcesAnswer, AgentChatView } from './types.js';
 import type {
   AlmConnectAnswer, AlmDisconnectAnswer, AlmIdentity, AlmIdentityLinkAnswer, AlmIdentityUnlinkAnswer, AlmProvidersAnswer, AuditAnswer, AuditExportFormat, AuditQuery, EnvironmentProtectedAnswer, EnvironmentProtectedBody,
-  GatewayChangeAnswer, GatewayChangeBody, GatewayDeployAnswer, GatewayDeploysAnswer, ProjectRoleBody, StartDeployAnswer, StartDeployBody, TelemetryEventsBody,
+  GatewayChangeAnswer, GatewayChangeBody, GatewayDeployAnswer, GatewayDeploysAnswer, ProjectRoleBody, SealedValue, StartDeployAnswer, StartDeployBody, TelemetryEventsBody,
 } from '@agentkubeapp/spec';
 
 // ---- sign-in, access and keys -----------------------------------------------------------------------------------------
@@ -238,6 +238,9 @@ export const gatewayPairing = <T = unknown>(t: Transport, body: unknown, o: { re
 /** The keys-and-secrets scan. */
 export const GATEWAY_SECRETS_PATH = '/api/connector/secrets';
 export const gatewaySecrets = <T = unknown>(t: Transport) => t.call<T>('GET', GATEWAY_SECRETS_PATH);
+/** Save a key's value: only ever locked for the gateway (secrets.ts), never as text. Or, without a value, confirm the address
+ *  the key may be sent to. */
+export const setGatewaySecret = <T = unknown>(t: Transport, body: { name: string; sealed: SealedValue; gateway: string; address?: string } | { name: string; address: string }) => t.call<T>('POST', GATEWAY_SECRETS_PATH, body);
 export const gatewaySandbox = <T = unknown>(t: Transport) => t.call<T>('GET', '/api/connector/sandbox');
 export const setGatewaySandbox = <T = unknown>(t: Transport, config: unknown) => t.call<T>('PUT', '/api/connector/sandbox', config);
 /** Disconnect one gateway. */
@@ -405,6 +408,9 @@ export const saveTool = <T = unknown>(t: Transport, form: unknown) => t.call<T>(
 export const testTool = <T = unknown>(t: Transport, name: string, args: Record<string, unknown>) => t.call<T>('POST', `/api/tools/${enc(name)}/test`, { args });
 export const mcpServers = <T = unknown>(t: Transport, q: { view?: boolean } = {}) => t.call<T>('GET', `/api/actions${q.view ? '?view=1' : ''}`);
 export const reconnectMcp = <T = unknown>(t: Transport) => t.call<T>('POST', '/api/actions/reconnect', {});
+/** Sign in to an MCP server's company (the answer's `url` is the company's own page), and sign out of it. */
+export const mcpSignIn = <T = unknown>(t: Transport, server: string) => t.call<T>('POST', `/api/actions/servers/${enc(server)}/sign-in`, {});
+export const mcpSignOut = <T = unknown>(t: Transport, server: string) => t.call<T>('DELETE', `/api/actions/servers/${enc(server)}/sign-in`);
 /** Add server / Add the demo MCP. */
 export const addMcpServer = <T = unknown>(t: Transport, body: unknown) => t.call<T>('POST', '/api/actions/servers', body);
 

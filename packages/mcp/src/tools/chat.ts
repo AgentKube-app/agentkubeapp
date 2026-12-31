@@ -7,7 +7,7 @@
 // route per action: the CLI's, the SDK's and the door's are the same core call).
 import { z } from 'zod/v3';
 import { agentChatWaitingText, runAgentChatTool, startAgentChat, words, type AgentChatHistory, type AgentChatLinked, type AgentChatWaiting } from '@agentkubeapp/core';
-import { conversationLink, heldTextOf } from '../held.js';
+import { conversationLink, heldTextOf, signInTextOf } from '../held.js';
 import { openChatTextOf } from '../open-chat.js';
 import { leadOf, reminderOf, teamTextOf, type TeamAnswer } from '../team.js';
 import { tool, type ToolEntry } from '../tool.js';
@@ -257,6 +257,8 @@ export const CHAT_TOOLS: ToolEntry[] = [
       const r = (d ?? {}) as { waiting?: Partial<AgentChatWaiting>; running?: unknown; earlier?: string; output?: unknown; unsaved?: boolean };
       if (r.waiting) return `${waitingTextOf(r.waiting.title ?? i.tool, i.conversation, r.waiting, o.consoleOpen && o.publicUrl ? conversationLink(o.publicUrl, i.conversation, (i as { project?: string }).project?.trim()) : undefined)}\n${JSON.stringify({ action: r.waiting.action, inboxItem: r.waiting.inboxItem })}`;
       if (r.running) return words('agentChat.toolRunning', 'sdk', { tool: i.tool, id: i.conversation });
+      const signIn = signInTextOf((d as { signIn?: unknown } | undefined)?.signIn);
+      if (signIn) return signIn;
       return `${r.earlier ? `${words('agentChat.toolEarlier', 'sdk', { when: r.earlier })}\n` : ''}${TOOL_OUTPUT_LABEL}\n${str(r.output ?? '')}\n\nNote from AgentKube.app: ${/\(files not kept: /.test(str(r.output ?? '')) ? `${words('agentChat.fileTooLarge', 'sdk')} ` : ''}${saveNextOf(i.conversation, r.unsaved)}`;
     } }),
   // `aka conversation <id> knowledge "<q>" --top <n> --json`: the conversation's agent's knowledge only
