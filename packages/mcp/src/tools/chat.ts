@@ -42,9 +42,9 @@ export const howToOf = (conversation: string, position?: string, loaded?: boolea
 ].join('\n');
 
 /** What `run_agent_tool` says while the tool waits for an approval: it runs on AgentKube.app after the approval. `link`: the
- *  conversation in the console, for held packages. */
-export const waitingTextOf = (title: string, conversation: string, w: Pick<AgentChatWaiting, 'packages' | 'approver' | 'held'> = {}, link?: string): string =>
-  heldTextOf(w, conversation, link) ?? agentChatWaitingText({ title, ...w }, conversation, 'app');
+ *  conversation in the console, for held packages; `inChat`: no console, so the person decides them in the chat. */
+export const waitingTextOf = (title: string, conversation: string, w: Partial<Pick<AgentChatWaiting, 'packages' | 'approver' | 'held' | 'inboxItem'>> = {}, link?: string, inChat?: boolean): string =>
+  heldTextOf(w, conversation, link, inChat) ?? agentChatWaitingText({ title, ...w }, conversation, 'app');
 /** The reminder under every tool answer: the app saves the conversation, nothing else does. */
 const saveNextOf = (conversation: string, unsaved?: boolean): string => `${unsaved ? `${words('agentChat.unsaved', 'sdk')} ` : ''}${words('agentChat.saveNext', 'sdk', { id: conversation })}`;
 
@@ -255,7 +255,7 @@ export const CHAT_TOOLS: ToolEntry[] = [
     slow: (i) => words('agentChat.toolRunning', 'sdk', { tool: i.tool, id: i.conversation }),
     text: (d, i, o) => {
       const r = (d ?? {}) as { waiting?: Partial<AgentChatWaiting>; running?: unknown; earlier?: string; output?: unknown; unsaved?: boolean };
-      if (r.waiting) return `${waitingTextOf(r.waiting.title ?? i.tool, i.conversation, r.waiting, o.consoleOpen && o.publicUrl ? conversationLink(o.publicUrl, i.conversation, (i as { project?: string }).project?.trim()) : undefined)}\n${JSON.stringify({ action: r.waiting.action, inboxItem: r.waiting.inboxItem })}`;
+      if (r.waiting) return `${waitingTextOf(r.waiting.title ?? i.tool, i.conversation, r.waiting, o.consoleOpen && o.publicUrl ? conversationLink(o.publicUrl, i.conversation, (i as { project?: string }).project?.trim()) : undefined, !o.consoleOpen)}\n${JSON.stringify({ action: r.waiting.action, inboxItem: r.waiting.inboxItem })}`;
       if (r.running) return words('agentChat.toolRunning', 'sdk', { tool: i.tool, id: i.conversation });
       const signIn = signInTextOf((d as { signIn?: unknown } | undefined)?.signIn);
       if (signIn) return signIn;

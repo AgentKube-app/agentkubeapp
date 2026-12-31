@@ -98,11 +98,31 @@ describe('run_agent_tool waits for held packages', () => {
     }
   });
 
-  it('an organization without the console: who has to approve and that it waits, no link', async () => {
+  it('an organization without the console: the person is asked in the chat, with every advisory; no link', async () => {
     const r = await call('run_agent_tool', RUN, { access: [] });
-    expect(r.text).toContain('You need to approve this before it works: image-size 1.2.1');
-    expect(r.text).toContain('It waits in the Inbox on AgentKube.app.');
+    expect(r.text.split('\n').slice(0, 5)).toEqual([
+      'You need to approve this before it works: image-size 1.2.1, postcss 8.4.49 and tar 7.5.24 have high security advisories.',
+      '- image-size 1.2.1: GHSA-a (high), GHSA-b (high)',
+      '- postcss 8.4.49: GHSA-c (high)',
+      '- tar 7.5.24: GHSA-d (high), GHSA-e (high), GHSA-f (high)',
+      words('heldApproval.app.askPerson', 'sdk', { item: 'i-7' }),
+    ]);
+    expect(r.text).toContain('Call approve_inbox_item with id "i-7" only after they say yes to exactly this.');
+    expect(r.text).not.toContain('do not call approve_inbox_item');
     expect(r.text).not.toContain('http');
+    expect(r.sent[0].body).not.toHaveProperty('press');
+    expect(r.result.structuredContent!.waiting).toEqual({ ...WAITING, message: r.text });
+  });
+  it('without the console, someone who may not approve: who has to, and the app is told not to', async () => {
+    const r = await call('run_agent_tool', RUN, { access: [], waiting: { ...WAITING, approver: { you: false, who: 'Owner' } } });
+    expect(r.text).toContain('Owner needs to approve this before it works');
+    expect(r.text).toContain('do not call approve_inbox_item for it');
+    expect(r.text).not.toContain('Ask the person in this chat');
+  });
+  it('the console opened by staff: the link again, not the question in the chat', async () => {
+    const r = await call('run_agent_tool', RUN, { access: ['console'] });
+    expect(r.text).toContain(`Open it to decide: ${LINK}`);
+    expect(r.text).toContain('do not call approve_inbox_item for it');
   });
 
   it('an older gateway that does not say the packages: today\'s words; a listed app\'s card shows the title', async () => {

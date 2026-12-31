@@ -48,13 +48,20 @@ const severityOf = (held: Held): string => {
 };
 const nameOf = (p: Held[number]): string => `${p.name} ${p.version}`;
 
-/** What an AI app says for held packages: which, who has to approve, where (`link`), and that the app cannot. Undefined
- *  when the server did not say the packages or the approver (the other waiting words then stand). */
-export function heldTextOf(w: Waiting, conversation: string, link?: string): string | undefined {
+/** What an AI app says for held packages: which, who has to approve, where (`link`), and that the app cannot. `inChat`: the
+ *  organization has no console, so a person who may approve is asked in the chat, and the app sends their decision on the
+ *  Inbox item. Undefined when the server did not say the packages or the approver (the other waiting words then stand). */
+export function heldTextOf(w: Waiting, conversation: string, link?: string, inChat = false): string | undefined {
   if (!w.held?.length || !w.approver) return undefined;
   const names = w.held.map(nameOf);
   const packages = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
   const what = words(names.length > 1 ? 'heldApproval.app.have' : w.held[0].advisories?.length === 1 ? 'heldApproval.app.hasOne' : 'heldApproval.app.has', 'sdk', { packages, severity: severityOf(w.held) });
+  if (inChat && w.approver.you && w.inboxItem) return [
+    words('heldApproval.app.approveYou', 'sdk', { what }),
+    ...w.held.map((p) => words('heldApproval.app.advisoriesOf', 'sdk', { package: nameOf(p), advisories: (p.advisories ?? []).map((a) => `${a.id} (${a.severity})`).join(', ') || severityOf([p]) })),
+    words('heldApproval.app.askPerson', 'sdk', { item: w.inboxItem }),
+    words('agentChat.afterApprovalInApp', 'sdk', { id: conversation }),
+  ].join('\n');
   return [
     w.approver.you ? words('heldApproval.app.approveYou', 'sdk', { what }) : words('heldApproval.app.approveOther', 'sdk', { who: w.approver.who, what }),
     ...(w.approver.you && link ? [words('heldApproval.app.open', 'sdk', { link }), words('heldApproval.app.linkOpens', 'sdk')] : [words('heldApproval.app.inInbox', 'sdk')]),

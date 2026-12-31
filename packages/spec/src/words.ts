@@ -404,6 +404,8 @@ const AGENTS_CHAT_FILES = {
   'heldApproval.app.open': { text: 'Open it to decide: {link}' },
   'heldApproval.app.linkOpens': { text: 'The link opens this conversation with the approval card. The AI app cannot approve it for you.' },
   'heldApproval.app.notByApp': { text: 'Only a person can approve this: do not call approve_inbox_item for it. Wait for the person.' },
+  'heldApproval.app.advisoriesOf': { text: '- {package}: {advisories}' },
+  'heldApproval.app.askPerson': { text: 'Ask the person in this chat before you do anything else: show them these packages and their advisories, and ask whether to approve installing these exact versions on their gateway. Call approve_inbox_item with id "{item}" only after they say yes to exactly this. If they say no, call request_changes with the same id. Never decide for them.' },
   'heldApproval.app.pressInput': { text: 'Set by the AgentKube.app card when a person presses Approve. Leave it out.' },
   'heldApproval.app.card.badge': { text: 'Waiting for you' },
   'heldApproval.app.card.askOne': { text: 'Install 1 package for {tool}?' },
