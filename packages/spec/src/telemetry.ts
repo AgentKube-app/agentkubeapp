@@ -15,7 +15,7 @@
 // Declarations, the feature table and the small pure rules every side must read the same way (the tag's form, a request's
 // feature, the outcome and speed buckets). No recording, storing or sending lives here.
 
-/** The header every surface sends on every call: `<surface>/<version>`, e.g. `cli/0.3.0`. */
+/** The header every surface sends on every call: `<surface>/<version>`, e.g. `cli/0.4.0`. */
 export const TELEMETRY_CLIENT_HEADER = 'x-agentkubeapp-client';
 
 /** Where a call came from. `unknown`: no tag, or one this server does not know. */

@@ -12,7 +12,7 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 
 ### Start
 
-- [CLI quick start: build your own agentic environment](start/cli-quickstart.md): the `aka` 0.3.0 CLI from
+- [CLI quick start: build your own agentic environment](start/cli-quickstart.md): the `aka` 0.4.0 CLI from
   an empty account to a working setup: Entra single sign-on, teams and groups, a self-hosted gateway, three example
   agents, keys, change control and the audit log
 - [Getting started](start/getting-started.md): sign up, build your first agent, try it, go live
@@ -42,6 +42,8 @@ New here? Start with **[Getting started](start/getting-started.md)**. It takes a
 - [Go live](guides/go-live.md): the site widget and the hosted chat page
 - [Deploy](guides/deploy.md): Docker, Podman, Cloud Run, App Service
 - [A2A (Agent2Agent)](guides/a2a.md): let other organizations' agents talk to yours over the open A2A protocol, and call theirs from a step
+- [Use AgentKube.app from your AI app (MCP)](mcp.md): Claude, Claude Code, Codex, ChatGPT, GitHub Copilot and
+  Copilot Studio; sign-up, sign-in, permissions, tools, and chatting with an agent in your AI app
 - [Webhooks](guides/webhooks.md): signed events to your systems (conversation waiting, decided, resolved, file ready)
 - [Keys and secrets](guides/keys-and-secrets.md): model keys, tool secrets, runtime secrets
 - [Cloudflare Workers](guides/cloudflare-workers.md): the SDK's edge entry (`@agentkubeapp/core/fetch`) in a Worker

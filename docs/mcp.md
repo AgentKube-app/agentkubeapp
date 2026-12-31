@@ -11,9 +11,25 @@ The AI app acts as you, with your role. It never gets more than your role allows
 | Sign-in | Your AgentKube.app account (or your organization's SSO) in the browser. No key to copy. |
 | Install page | [agentkube.app/mcp/install](https://agentkube.app/mcp/install) |
 
+## New here? Sign up for AI apps first
+
+To use AgentKube.app only from an AI app, sign up **before** you connect the app:
+
+1. Open [agentkube.app/signup/developer?for=ai-apps](https://agentkube.app/signup/developer?for=ai-apps) and create your account. It is a developer account: there is no approval to wait for, and AI apps are already on.
+2. The setup page opens. It has four parts:
+   1. **Your organization:** its name. You can change it.
+   2. **GitHub:** create a new repository, then **Link it**. At GitHub, choose **Only select repositories** and pick only the new one. Your agents are saved there.
+   3. **Your gateway:** your agents' tools run on it, on your computer (Mac or Linux). Open a terminal, run `curl -fsSL https://agentkube.app/setup/install.sh | sh`, and paste the key from the page when it asks. The key is valid for 15 minutes and works once; the page gives you a new one. The gateway needs Docker: if you don't have it, the script asks before it installs it. If the page asks you to verify your email, do that first.
+   4. **Your AI app:** connect it with the steps on the page, or with the ones below.
+3. Come back to the page at [agentkube.app/setup](https://agentkube.app/setup) at any time.
+
+The console, the `aka` command line and the SDK are off for this account. To have them turned on, write to hello@agentkube.app.
+
+Don't create the account from your AI app's sign-in window: that makes an ordinary account, which waits for approval and has AI apps off.
+
 ## Before you start: an Owner turns on AI apps
 
-AI apps are off until an Owner of your organization turns them on.
+In every other account, AI apps are off until an Owner of the organization turns them on.
 
 - **Console:** Settings › Models and providers › Connected apps, turn on **AI apps allowed**.
 - **CLI:** `aka org apps allowed on`
@@ -40,7 +56,7 @@ Then:
 
 ## Connect Claude (web and desktop)
 
-1. In Claude: Settings › Connectors › **Add custom connector**.
+1. In Claude: Customize › Connectors › **Add custom connector**.
 2. Name **AgentKube.app**, URL `https://agentkube.app/mcp`, then **Connect**.
 3. Sign in to AgentKube.app in the browser and choose **Allow**.
 
@@ -130,7 +146,7 @@ The consent screen lists what the app asks for. The Owner chooses which of these
 
 An organization whose Owner already chose a list keeps it: new scopes stay off there until an Owner ticks them. An app never approves a conversation's step (Run / Skip): that stays with you in AgentKube.app.
 
-Saving files and Inbox decisions ask you first. Everything an app does shows in the Audit log, with From set to the app's name.
+Saving files and Inbox decisions ask you first. For the changes the Audit log records, From shows the app's name.
 
 ## Tools
 
@@ -311,7 +327,7 @@ Each tool runs the `aka` command shown, as you.
 | <a id="run_agent_tool"></a>`run_agent_tool` | `aka conversation <id> tool <tool> --args <json> [--max-file-mb <n>] [--message "…"] [--position <position>] [--step <n>]` (only that agent's tools; an approval waits in the Inbox) | `agents:write` |
 | <a id="search_agent_knowledge"></a>`search_agent_knowledge` | `aka conversation <id> knowledge "…" [--top <n>]` | `agents:read` |
 
-The builder tools never apply a change by themselves: the app shows what was proposed and applies it only with `apply_build_proposal`. Deleting, resetting, disconnecting and changing members wait for approval in the Inbox.
+The builder tools never apply a change by themselves: the app shows what was proposed and applies it only with `apply_build_proposal`. These wait for approval in the Inbox: deleting an agent, a conversation or its unsaved files, resetting a conversation, publishing an agent, connecting or disconnecting a project's repository, turning a project's approval off, and changing members, groups or a project's team.
 
 A change that needs an approval in the Inbox is not run when an app asks for it: it waits in the Inbox on AgentKube.app. After **Approve**, the next tool call (or `check_approvals`) runs it, as you, and says what happened; after **Request changes**, it says your note.
 
@@ -331,15 +347,19 @@ Your AI app is told to build only on AgentKube.app: it writes, runs and tests no
 
 The CLI does the same: `aka agent new <name> --in-chat` prints the guide and the session, and `aka agent <name> edit --session <id> --propose <file…>` sends files and prints the `next` list (`--yes` applies them).
 
-## Chat with an agent in Claude
+## Chat with an agent in your AI app
 
-You can chat with one of your agents right in Claude. Claude's own model plays the agent, on your Claude plan, so your organization's model credits are not used. AgentKube.app gives the agent's setup, runs its tools, searches its knowledge and keeps the conversation.
+You can chat with one of your agents right in your AI app. The steps below say Claude; every connected app has the same tools. The app's own model plays the agent, on your plan for that app, so your organization's model credits are not used. AgentKube.app gives the agent's setup, runs its tools, searches its knowledge and keeps the conversation.
 
 1. Pick the agent. In Claude Code, type `/` and choose **Chat with \<agent\>** from AgentKube.app's prompts (one per agent you can see). In any app you can also just ask: "Chat with my support agent from AgentKube.app". "Run", "ask" and "use" work the same: each starts the real, saved conversation.
 2. Claude calls `start_agent_chat`. The answer is the agent's setup (its steps, skills, tools and knowledge), labelled as written by your organization, and a conversation id.
 3. Claude answers as the agent. It calls `save_chat_turn` after each of your messages and each answer, so the conversation shows in Conversations on AgentKube.app. Only what Claude saves is kept there.
 4. When the agent needs one of its tools, Claude calls `run_agent_tool`; only that agent's tools run. The files a tool makes and each tool run show in the conversation on AgentKube.app. A long result comes in parts; Claude reads the rest with `run_agent_tool` and the tool `read_result`. What a tool needs installed is installed on your gateway, not on your computer. A tool or an install that needs an approval waits in the Inbox on AgentKube.app, and Claude tells you whether you or someone else has to approve it; after **Approve**, AgentKube.app runs it, and its result shows when Claude calls `reload_agent_chat` or you continue the conversation. For its knowledge, Claude calls `search_agent_knowledge`. A tool that takes longer than about 50 seconds goes on running: Claude is told it is still running and not to run it again, and gets its result with `reload_agent_chat`. The same call asked again before that gives the first run's result, not a second run. A tool can run for up to about 3 minutes.
 5. If Claude loses the setup in a long chat, it calls `reload_agent_chat` (it also lists the tool results since the last saved turn).
+
+**Packages held for a security advisory.** When a tool needs a package with a high or critical advisory, an Owner has to approve it. Your AI app names the packages, says who has to approve and, when that is you, gives you the link to the approval on AgentKube.app. The AI app can't approve it. Accounts made for AI apps can't approve these yet. Known malware is always refused.
+
+**What the agent remembers.** The setup includes what the agent remembers from earlier chats, and an answer can propose something new to remember. Nothing is kept until a person confirms it: in Settings › Memory, or by saying yes in the chat when your account has no console. `memory: false` in the agent's file turns this off.
 
 These tools use the conversations' own routes: the chat starts as a conversation whose model is your app's (`settings.model: "caller"`), its setup comes back in the conversation's context, each turn is saved as a message with its role, and the knowledge search is the knowledge test limited to the agent's sources.
 
@@ -348,6 +368,11 @@ These tools use the conversations' own routes: the chat starts as a conversation
 A job stays in one conversation: follow-ups, retries, the next task and work after the agent was changed (`reload_agent_chat` reads the new version). When you ask for an agent you already have a chat open with, in any app, `start_agent_chat` starts nothing: it names that chat, its app, when it was last saved and your last message, and Claude continues it with `reload_agent_chat`. When the open chat is with an agent whose team has the one you asked for, it names that chat, and the agent starts there with `parent`. A chat counts as open when you started it, it has not ended and it was saved in the last 24 hours.
 
 For a second chat, say so ("start a new chat"): Claude then sends `new: true`. It is for an unrelated job or work in parallel. A team's workers and reviewers get their own linked chats, as described below.
+
+### Continue a conversation somewhere else
+
+- **In another AI app:** paste "Continue AgentKube.app conversation \<id\>" there. The app loads the setup and the saved conversation with `reload_agent_chat` and goes on from its last saved turn. The app it left is told where the conversation is now.
+- **On AgentKube.app:** continue it from Conversations in the console, or with `aka conversation <id> continue`. From then on your organization's model answers, on its model credits.
 
 ### A team in your chat
 
@@ -373,7 +398,7 @@ When Claude saves the manager's answer while workers have not reported back, the
 
 `run_agent`, `rerun_test` and `test_model` are different: they run on AgentKube.app with your organization's model, which uses model credits (the `agents:run` scope). Your AI app calls them only when you ask for exactly that.
 
-This works only while you chat in Claude. The website widget, Slack, schedules and other people's chats still run on AgentKube.app with your organization's model.
+This works only while you chat in your AI app. The website widget, Slack, schedules and other people's chats still run on AgentKube.app with your organization's model.
 
 ## Revoke an app
 

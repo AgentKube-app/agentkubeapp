@@ -8,5 +8,6 @@ The full field-by-field reference behind the [documentation](../README.md):
 - [`reference/runtime-api.md`](reference/runtime-api.md): AgentKubeApp's HTTP API (`/api/*`)
 - [`reference/deploy.md`](reference/deploy.md): deploy targets and the files rendered for them
 - [`reference/providers.md`](reference/providers.md): model providers and `providers.yaml`
+- [`../mcp.md`](../mcp.md): the MCP server for AI apps, its permissions and every tool
 
 Start with the [docs home](../README.md) for getting started, concepts and guides.

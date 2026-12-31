@@ -126,6 +126,18 @@ const agents = await aka.agents();
 console.log(agents.map((a) => a.name));
 ```
 
+`checkAgent(client, name)` checks one agent: what its steps use that does not exist. It answers an `AgentCheck`,
+`{ agent, ok, missing: { skills, tools, knowledge, mcp } }`: the skills, tools and knowledge sources its agent file names
+that are not there, and the MCP servers it uses that are missing or not connected. `ok` is `true` when nothing is
+missing. It only reads. The same check is `aka agent <name> check` in the CLI and the MCP tool `check_agent`.
+
+```ts
+import { checkAgent } from '@agentkubeapp/core';
+
+const check = await checkAgent(aka.client, 'support');
+if (!check.ok) console.log(check.missing.skills, check.missing.tools, check.missing.knowledge, check.missing.mcp);
+```
+
 ## Run a message
 
 `run(agent, message, options?)` starts a new conversation, sends one message and waits for the turn to end.
@@ -180,6 +192,38 @@ Other events include `files`, `approval_needed`, `error`, `stopped` and `done`. 
 waiting. To send files with a message, pass `files: [{ name, type, data }]`, with `data` in base64. A zip is
 kept as it is: AgentKube.app reads its list of files, never unpacks it, and refuses one that is damaged, locked with a
 password or unsafe to unpack. Public chats (the website widget and the hosted chat page) do not take zip files.
+
+### Chat with an agent in an AI app
+
+Here the caller's own model plays the agent: an AI app's, the CLI's or your code's. AgentKube.app gives the agent's
+setup, runs its tools, searches its knowledge and saves the conversation; no model is called on AgentKube.app for these
+calls. The conversation's model is `caller` (`settings.model: 'caller'`). Staying in one conversation, continuing it in
+another app and running a team are in [Run in your chat (and a team)](#run-in-your-chat-and-a-team).
+
+```ts
+import { startAgentChat, agentChatSetup, saveChatTurn, runAgentChatTool, searchAgentChatKnowledge } from '@agentkubeapp/core';
+
+const chat = await startAgentChat(aka.client, 'support');      // the conversation and the agent's setup
+// give chat.setup (steps, skills, tools, knowledge) and chat.note to your model
+await saveChatTurn(aka.client, chat.conversation, 'user', 'Where is order 1042?');
+
+const { hits } = await searchAgentChatKnowledge(aka.client, chat.conversation, 'order status', 3);
+const run = await runAgentChatTool(aka.client, chat.conversation, 'lookup_order', { order: '1042' });
+if ('waiting' in run) console.log('Waiting in the Inbox:', run.waiting.title); // a gated tool
+else if ('running' in run) console.log('Still running:', run.running.tool); // AI apps only: the first run goes on
+else console.log(run.ok, run.output);
+
+await saveChatTurn(aka.client, chat.conversation, 'assistant', 'Order 1042 shipped yesterday.');
+const again = await agentChatSetup(aka.client, chat.conversation); // again.pending: tools decided since the last turn
+```
+
+| Function | Route | What it does |
+|---|---|---|
+| `startAgentChat(client, agent, { parent?, task?, ifOpen? })` | `POST /api/sessions` | Start a conversation with model `caller`. Answers an `AgentChatStart`: `conversation` (its id), `agent` (`{ name, title, type }`), `setup` (`steps`, `skills` as `{ name, content }`, `tools` as `{ name, description, inputs }`, `knowledge` as `{ name, description? }`) and `note`. A team's setup, memory and the saved conversation come with it when the agent has them. |
+| `agentChatSetup(client, id)` | `GET /api/sessions/:id/context` | The agent's setup again (an `AgentChatSetup`), with `pending`: the tools decided since the last saved turn, each `{ tool, state, output?, note? }` (run after an approval, or changes asked). |
+| `saveChatTurn(client, id, role, text, options?)` | `POST /api/sessions/:id/messages` | Save one turn, `role` `'user'` or `'assistant'`. Answers `{ ok: true }` and what there is to know about the turn (`proposed` memories, a `review`); no model is called. |
+| `runAgentChatTool(client, id, tool, args, options?)` | `POST /api/sessions/:id/tools/:tool` | Run one of the agent's tools. Answers `{ ok, output }`, or `{ waiting: { action, inboxItem, title } }` when the tool needs an approval: it waits in the Inbox and runs after Approve; read the result later in `agentChatSetup`'s `pending`. `maxFileMb` in the options is the largest file it may make, when over 10 MB. An AI app is told `{ running: { tool } }` when the tool takes longer than the app waits. |
+| `searchAgentChatKnowledge(client, id, query, top?)` | `POST /api/knowledge/test` | Search the conversation's agent's knowledge sources, under its access rule. Answers `{ hits }`, each `{ source, text, score }`; `top` limits how many. |
 
 ## Sign a widget user
 
@@ -253,6 +297,18 @@ email and `decision` is `'approved'` or `'changes'`:
 const { items } = await aka.inbox('me@example.com');
 await aka.decide(String(items[0].id), 'me@example.com', 'approved', 'Checked the order.');
 ```
+
+### AI-app approvals in the Inbox
+
+When an AI app asks for something that needs an approval (deleting an agent, for example), it waits in the Inbox too, as
+one item. A person approves it or asks for changes there, with the same `inbox` and `decide` as above; then the app
+runs it and says what happened.
+
+`appActionInfo(client, id)` (`GET /api/inbox/:id`) reads one such item and its `state`, for whoever may
+decide it; for any other Inbox item it answers `undefined`.
+
+The package also exports `parkAppAction`, `appActionsList` and `postAppActionResult`. They are for AgentKube.app's MCP
+server, which asks for the action and reports its result: called from your own code, they answer 403.
 
 ## Read a conversation
 
@@ -812,6 +868,49 @@ await connectProjectRepository(aka.client, 'support', { github: { owner: 'acme',
   `account`, and `github` holds what the console shows under the list: `add.url` (GitHub's page to share another
   repository; then ask again), `other` (the page to use another GitHub organization, Owner only) and each account's
   `problem`, if any. `projectRepo(client, slug)` gives `line.problem` when GitHub took the project's repository away.
+
+### Re-check agent access every
+
+How long AgentKube.app remembers that a person may use an agent (console chats, widget, SDK, CLI, AI apps) before it
+checks again: every call (`0`), or 5, 15 (the default) or 60 minutes. Removing a member, changing a role, making an agent
+private or changing project access takes effect at once. The console's **Settings** › **Organization** and
+`aka org access-check` show and change the same setting.
+
+```ts
+import { accessView, setAccessCheckEvery, ACCESS_CHECK_MINUTES, ACCESS_CHECK_DEFAULT } from '@agentkubeapp/core';
+
+const view = await accessView(aka.client);
+console.log(view.access_check_minutes ?? ACCESS_CHECK_DEFAULT); // 0, 5, 15 or 60
+await setAccessCheckEvery(aka.client, 5);                        // Owner or Admin
+```
+
+- `accessView(client)`: `GET /api/access`; the setting is `access_check_minutes`.
+- `setAccessCheckEvery(client, minutes)`: `PUT /api/access/agent-check`, an Owner or Admin. `minutes` is one of
+  `ACCESS_CHECK_MINUTES` (`0`, `5`, `15`, `60`; `isAccessCheckMinutes(v)` tells); it answers the access view again.
+
+### Connected apps
+
+AI apps (Claude, Claude Code, Codex, ChatGPT, GitHub Copilot, Microsoft Copilot Studio) sign in as a person and act with
+that person's role, narrowed by the scopes they asked for. The console's **Settings** › **Models and providers** › **Connected apps** and `aka org apps` call the same
+routes.
+
+```ts
+import { connectedApps, revokeConnectedApp, aiAppsAllowed, setAiAppsAllowed } from '@agentkubeapp/core';
+
+const { apps } = await connectedApps(aka.client);           // { all: true }: everyone's (Owner or Admin)
+for (const a of apps) console.log(a.app, a.scopes, a.last_used);
+await revokeConnectedApp(aka.client, apps[0].id);           // it stops working right away
+
+const { allowed, scopes_allowed } = await aiAppsAllowed(aka.client);
+await setAiAppsAllowed(aka.client, true, ['agents:read', 'account:read']); // Owner
+```
+
+| Function | Route | What it does |
+|---|---|---|
+| `connectedApps(client, { all? })` | `GET /api/oauth/apps` | Your connected apps (`all`: everyone's in the organization, an Owner or Admin). Answers `{ apps, mcp_url?, allowed, scopes_allowed, … }`; each app is `{ id, app, client_id, client_host?, scopes, connected, last_used, email?, role? }`. |
+| `revokeConnectedApp(client, id)` | `DELETE /api/oauth/apps/:id` | The app stops working right away (your own; an Owner or Admin: anyone's). Answers `{ revoked: { id, app, email } }`. |
+| `aiAppsAllowed(client)` | `GET /api/org/ai-apps` | Whether people may connect AI apps: `{ allowed, scopes_allowed, set_by?, set_at?, owners?, can_change?, connections?, people? }`. |
+| `setAiAppsAllowed(client, on, scopes?)` | `PUT /api/org/ai-apps` | An Owner turns AI apps on, with the scopes apps may ask for (`OAUTH_SCOPES`, `isOAuthScope(s)`), or off: every connection is revoked. Answers `{ allowed, scopes_allowed, removed?, people? }`. |
 
 ## Edge runtimes (Cloudflare Workers)
 

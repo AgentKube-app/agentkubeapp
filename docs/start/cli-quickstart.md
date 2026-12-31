@@ -1,19 +1,19 @@
-# Quick start with the CLI: AgentKube.app 0.3.0
+# Quick start with the CLI: AgentKube.app 0.4.0
 **Build your own agentic environment**
 
-This guide sets up AgentKube.app with the CLI `aka` 0.3.0 for a web portal that uses agents, from an empty account to a working setup. It covers:
+This guide sets up AgentKube.app with the CLI `aka` 0.4.0 for a web portal that uses agents, from an empty account to a working setup. It covers:
 - single sign-on with Microsoft Entra ID;
 - teams and groups fed from Entra groups;
 - a self-hosted gateway;
 - three example agents with their tools: one that builds a React app and shows a live preview, one that makes a short video, and one that makes a LinkedIn carousel;
 - API keys;
-- change control and the audit log, which are new in 0.3.0.
+- change control and the audit log.
 
 The names below are generic; replace them with your own.
 
 ## Contents
 
-- [What's new in 0.3.0 for this guide](#whats-new-in-030-for-this-guide)
+- [What's new in 0.4.0 for this guide](#whats-new-in-040-for-this-guide)
 - [Before you start](#before-you-start)
 - [How the pieces connect](#how-the-pieces-connect)
 - [Phase A. Prerequisites and images](#phase-a-prerequisites-and-images)
@@ -34,21 +34,18 @@ The names below are generic; replace them with your own.
 
 ---
 
-## What's new in 0.3.0 for this guide
+## What's new in 0.4.0 for this guide
 
-| Area | 0.3.0 |
+| Area | 0.4.0 |
 |---|---|
-| Gateway pairing | `aka gateway add` gives you the pairing code and the `docker run` command from the CLI. You no longer need the console for this. |
-| Gateway in the cloud | `aka gateway add --target aci` (Azure Container Instances) or `--target cloudrun` (Google Cloud Run) prints the install and update commands. |
-| Teams from Entra | `aka teams add <id> --members-from entra:<group id>` creates a team fed from an Entra group in one command. |
-| Groups from Entra | `aka groups create <name> --role <role> --members-from entra:<group id>` links an organization group to an Entra group. `aka groups sync` syncs it now. |
-| Project roles from Entra | `aka project <name> team add entra:<group id> <role>` gives an Entra group a role on one project. |
-| SSO joins | `aka sso set --default-role none` lets people join through SSO with only the roles their groups give. |
-| Release manager | The new `release-manager` role, which can be limited to some environments (`--env prod`). |
-| Protected environments | `prod`, `production`, `prd` and `live` are protected by name. Other environments can be protected in their environment file. |
-| Deploy through GitHub | `aka alm connect github`, `aka gateway add --via github`, `aka gateway deploy` and `aka github link`. |
-| Audit log | `aka audit` with filters, a **From** column (Console, CLI or SDK) and `aka audit export --out audit.xlsx`. |
-| Console naming | **Settings › Execution & Gateway** (was "Engine and gateway"). |
+| New files | `aka files save <path> --file <local> --new` creates a file that isn't in the repository yet (6.3). |
+| Check an agent | `aka agent <name> check` lists the skills, tools, knowledge and MCP servers its steps use but that don't exist or aren't connected (6.4). |
+| Files you send | `/attach` and `aka conversation <id> files send <file>` take video, sound and zip files. Files over 10 MB, up to 200 MB, work when one of the agent's tools asks for that size and your gateway is 0.4.0 (6A.1). |
+| Held packages | When a tool needs a package that is held for a security advisory, an Owner is asked in the chat, as well as in the Inbox (5.1). |
+| More than one gateway | Each new gateway gets its own container, volume and port names, so a second one doesn't replace the first. `aka gateway add --replace-code <code>` swaps an unused pairing code for a new one and keeps the names (2.2). |
+| Audit log | **From** also names the AI app a change came from, and changes saved to GitHub name their commit (8.4). |
+
+Everything else in the release is in the [release notes](../../release-notes/0.4.0.md).
 
 > [!NOTE]
 > **Two ways to type the same command.** Both use the same `aka`.
@@ -169,7 +166,7 @@ AgentKube.app publishes its images on Docker Hub, mirrored on `ghcr.io/agentkube
 
 The CLI image is used by the offline check in 6.1, and by the CLI in Docker if you choose that (1.1, option D):
 ```bash
-docker pull agentkubeapp/cli:0.3.0
+docker pull agentkubeapp/cli:0.4.0
 ```
 The gateway has three flavours:
 
@@ -181,10 +178,10 @@ The gateway has three flavours:
 
 **standard** is recommended unless you need the extra tools. This guide uses **dev**, because the React app agent needs npm to build the app. `aka gateway install` (Phase 2) pulls its own image (`agentkubeapp/gateway:dev`); the pinned tags below are for a pinned install (2.1), the gateway started by hand (2.3) and the offline check (6.1).
 ```bash
-docker pull agentkubeapp/gateway:0.3.0-dev
+docker pull agentkubeapp/gateway:0.4.0-dev
 ```
 ```bash
-docker pull agentkubeapp/gateway:0.3.0
+docker pull agentkubeapp/gateway:0.4.0
 ```
 The helper images used by this guide:
 ```bash
@@ -221,7 +218,7 @@ aka gateway switch standard
 ```
 With the CLI in Docker (option D), or for a gateway on another machine, `aka gateway update` and `aka gateway switch` can't run Docker, so they only print the commands to run where the gateway runs (pull, `docker rm -f`, then start it again without `AGENTKUBEAPP_PAIR`). The printed pull uses `agentkubeapp/gateway:latest`; to stay pinned, run 2.2 and 2.3 again with the new tag and without `-e AGENTKUBEAPP_PAIR=<CODE>`.
 
-Gateways and `aka` from 0.2.1 keep working against 0.3.0. Commands that are new in 0.3.0 give a clear message until you update.
+Update both: some features need the 0.4.0 gateway, such as files over 10 MB. The [release notes](../../release-notes/0.4.0.md#update-your-gateway) list them.
 
 ---
 
@@ -319,20 +316,20 @@ Pick one option. A, B and C put the `aka` command (also called `agentkubeapp`) o
 | **C. From the source code** | You want to build it from the public repository |
 | **D. Docker container** | You'd rather not install Node.js. `aka gateway install`, `update` and `switch` can't run Docker from there, so you start and update the gateway by hand (2.2–2.3) |
 
-**A. One-line installer**, pinned to 0.3.0:
+**A. One-line installer**, pinned to 0.4.0:
 ```bash
-curl -fsSL https://agentkube.app/install.sh | AKA_VERSION=0.3.0 sh
+curl -fsSL https://agentkube.app/install.sh | AKA_VERSION=0.4.0 sh
 ```
 It takes three steps and never needs `sudo`:
 1. Checks for Node.js 20 or later and npm. It never installs Node.js.
-2. Installs `agentkubeapp@0.3.0` from npm into a folder you own, `~/.npm-global` (or `$NPM_PREFIX`). Your npm settings aren't changed; npm's output goes to `~/.agentkubeapp/install.log`.
+2. Installs `agentkubeapp@0.4.0` from npm into a folder you own, `~/.npm-global` (or `$NPM_PREFIX`). Your npm settings aren't changed; npm's output goes to `~/.agentkubeapp/install.log`.
 3. Adds that folder's `bin` to your PATH in your shell profile, once, and offers Tab completion.
 
 Open a new terminal afterwards. Without `AKA_VERSION` it installs the latest release.
 
 **B. npm** (Node.js 20 or later):
 ```bash
-npm install -g agentkubeapp@0.3.0
+npm install -g agentkubeapp@0.4.0
 ```
 This uses your global npm folder; if that folder needs `sudo`, use option A instead, which installs into a folder you own.
 
@@ -347,7 +344,7 @@ The script installs the dependencies, builds the packages and links `aka` into `
 
 **D. Docker container** (from `~/project`):
 ```bash
-docker run -it --name docker-aka -p 127.0.0.1:14002:14002 -e AGENTKUBEAPP_CALLBACK_PORT=14002 -v docker-aka-home:/home/aka -v "$PWD/ops/agentkube:/work" -w /work --entrypoint bash agentkubeapp/cli:0.3.0
+docker run -it --name docker-aka -p 127.0.0.1:14002:14002 -e AGENTKUBEAPP_CALLBACK_PORT=14002 -v docker-aka-home:/home/aka -v "$PWD/ops/agentkube:/work" -w /work --entrypoint bash agentkubeapp/cli:0.4.0
 ```
 - `exit` leaves it, and `docker start -ai docker-aka` comes back.
 - The sign-in is kept in the `docker-aka-home` volume.
@@ -460,9 +457,9 @@ It takes four steps:
 
 Its settings are kept in `~/.agentkubeapp/gateway/`, so `aka gateway status`, `logs`, `start`, `stop`, `update` and `switch` find it again.
 
-**What it doesn't do: pin the version.** It pulls `agentkubeapp/gateway:dev`, the latest dev release, not `0.3.0-dev`. To pin, pull the tag (A.2) and give it as a local image. It then pulls nothing and reads the sandbox profile from that image:
+**What it doesn't do: pin the version.** It pulls `agentkubeapp/gateway:dev`, the latest dev release, not `0.4.0-dev`. To pin, pull the tag (A.2) and give it as a local image. It then pulls nothing and reads the sandbox profile from that image:
 ```bash
-aka gateway install --image dev --sandbox --port 14003 --image-tag agentkubeapp/gateway:0.3.0-dev
+aka gateway install --image dev --sandbox --port 14003 --image-tag agentkubeapp/gateway:0.4.0-dev
 ```
 A pinned install is updated by installing again with the new tag (A.3); `aka gateway update` doesn't pull it, and `aka gateway switch` isn't available for it.
 
@@ -477,18 +474,18 @@ aka gateway add --image dev --sandbox --port 14003
 ```
 It prints a one-time pairing code and the `docker run` command for the gateway's machine. Docker isn't needed where `aka` runs.
 
-Keep the code for 2.3. With `--sandbox --port 14003`, the printed commands already save the sandbox profile and bind port 14003 to this machine only. The commands below are the same, with the image pinned to `0.3.0-dev` (the printed ones use `agentkubeapp/gateway:dev`) and the profile kept in `ops/agentkube/`. Run only one of them: the code works once.
+Keep the code for 2.3. With `--sandbox --port 14003`, the printed commands already save the sandbox profile and bind port 14003 to this machine only. The commands below are the same, with the image pinned to `0.4.0-dev` (the printed ones use `agentkubeapp/gateway:dev`) and the profile kept in `ops/agentkube/`. Run only one of them: the code works once.
 
 (In the console, the same is under **Settings › Execution & Gateway › Pair a gateway**. Don't run the console's copied command either; use 2.3.)
 
 Save the sandbox profile (from `~/project`):
 ```bash
-docker run --rm --entrypoint cat agentkubeapp/gateway:0.3.0-dev /usr/share/agentkubeapp/seccomp.json > ops/agentkube/agentkube-seccomp.json
+docker run --rm --entrypoint cat agentkubeapp/gateway:0.4.0-dev /usr/share/agentkubeapp/seccomp.json > ops/agentkube/agentkube-seccomp.json
 ```
 
 ### 2.3 Start the gateway by hand (from `~/project`; replace `<CODE>`)
 ```bash
-docker run -d --name agentkubeapp-gateway --restart unless-stopped --security-opt seccomp="$PWD/ops/agentkube/agentkube-seccomp.json" -e AGENTKUBEAPP_URL=https://agentkube.app -e AGENTKUBEAPP_PAIR=<CODE> -p 127.0.0.1:14003:8800 -e AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:14003 -v agentkubeapp-gateway:/data agentkubeapp/gateway:0.3.0-dev
+docker run -d --name agentkubeapp-gateway --restart unless-stopped --security-opt seccomp="$PWD/ops/agentkube/agentkube-seccomp.json" -e AGENTKUBEAPP_URL=https://agentkube.app -e AGENTKUBEAPP_PAIR=<CODE> -p 127.0.0.1:14003:8800 -e AGENTKUBEAPP_PREVIEW_LOCAL=http://localhost:14003 -v agentkubeapp-gateway:/data agentkubeapp/gateway:0.4.0-dev
 ```
 - 14003 is the port on your machine, bound to localhost only. 8800 stays inside the container.
 - The port serves local previews only.
@@ -693,7 +690,7 @@ The example tools need **no secrets**, so nothing goes in the gateway's `/data/.
 | `html-to-image-carousel` | Chromium | In the image |
 
 ### 5.1 Packages waiting for approval (in your terminal)
-If a package waits for your approval before it is installed, it shows in the Inbox and the agent's turn carries on once you approve it:
+If a package is held for a security advisory, an Owner has to approve it before it is installed. An Owner in the chat is asked there; it also shows in the Inbox, and the agent's turn carries on once it is approved:
 ```bash
 aka inbox
 ```
@@ -730,10 +727,10 @@ The agent and tool definitions are Markdown files in the repository:
 ### 6.1 Validate offline (from `~/project`, no network)
 Both runs should end with `0 error(s)`:
 ```bash
-docker run --rm --network none -v "$PWD/ops/agentkube:/work:ro" -w /work --entrypoint node agentkubeapp/cli:0.3.0 validate.mjs
+docker run --rm --network none -v "$PWD/ops/agentkube:/work:ro" -w /work --entrypoint node agentkubeapp/cli:0.4.0 validate.mjs
 ```
 ```bash
-docker run --rm --network none -v "$PWD/ops/agentkube:/work:ro" -w /work --entrypoint node agentkubeapp/gateway:0.3.0-dev validate.mjs
+docker run --rm --network none -v "$PWD/ops/agentkube:/work:ro" -w /work --entrypoint node agentkubeapp/gateway:0.4.0-dev validate.mjs
 ```
 
 ### 6.2 Create the three agents (in your terminal)
@@ -765,9 +762,9 @@ aka agent linkedin-carousel show
 ```
 
 ### 6.3 Save the tools (in your terminal)
-Save the tools first, because the agents use them. Each save shows the change and asks first.
+Save the tools first, because the agents use them. `--new` creates a file that isn't in the repository yet; to change one that is, leave `--new` out. Each save shows the change and asks first.
 ```bash
-for f in tools/short-video/TOOL.md tools/short-video/render.py tools/html-to-image-carousel/TOOL.md; do aka files save "$f" --file "$f"; done
+for f in tools/short-video/TOOL.md tools/short-video/render.py tools/html-to-image-carousel/TOOL.md; do aka files save "$f" --file "$f" --new; done
 ```
 `aka tools` should list `short-video` and `html-to-image-carousel`, and the gateway's `app-preview-write` and `app-preview-run`:
 ```bash
@@ -786,6 +783,10 @@ aka agent short-video steps
 ```
 ```bash
 aka agent linkedin-carousel steps
+```
+Check that everything the steps use exists (the same for the other two):
+```bash
+aka agent short-video check
 ```
 
 ### 6.5 Run the tools on your gateway (in your terminal)
@@ -837,7 +838,7 @@ aka agent short-video run "Topic: our new release. Key message: setup in one aft
 ```bash
 aka agent linkedin-carousel run "A carousel on what's new in our latest release"
 ```
-There is no command to reopen a past conversation in the chat. `aka conversation <id>` shows it (6A.2), and an approval in the Inbox (6A.4) carries it on by itself.
+A conversation that started here can't be reopened in the chat. `aka conversation <id>` shows it (6A.2), and an approval in the Inbox (6A.4) carries it on by itself. A conversation that started in an AI app can go on here: `aka conversation <id> continue`.
 
 ### 6A.2 See your conversations
 The Conversations list, with the console's filters:
@@ -1024,7 +1025,7 @@ A refused deploy says why. On a protected environment these rules apply:
 An Owner or Admin can override with `--override --reason "<text>"`, and the override is recorded.
 
 ### 8.4 The audit log (in your terminal)
-The log records sign-ins, invitations, role and group changes, group syncs, SSO changes, gateway changes, deploys, overrides and protection changes. It shows **Who** (with their role), **What**, and **From** (Console, CLI or SDK).
+The log records sign-ins, invitations, role and group changes, group syncs, SSO changes, gateway changes, deploys, overrides and protection changes. It shows **Who** (with their role), **What**, and **From** (Console, CLI, SDK or the AI app's name).
 ```bash
 aka audit
 ```
@@ -1277,5 +1278,5 @@ If admin consent says a permission isn't found yet, wait a minute and run the sc
 - **A team or group stays empty:** check that its Entra group is allowed (`aka sso groups`), that admin consent covers `GroupMember.Read.All`, then run `aka teams sync` or `aka groups sync`.
 - **Graph `Authorization_RequestDenied` when reading a user's groups with an app-only token:** use the token's `groups` claim (`groupMembershipClaims=SecurityGroup`), or grant the least-privilege Graph application permission for `transitiveMemberOf`.
 - **No MFA prompt at sign-in:** expected when the browser profile is already signed in to a work account (single sign-on plus Security Defaults). It is not a missing control.
-- **A command that is new in 0.3.0 says it isn't supported:** the CLI or the gateway is still on 0.2.1. Update the CLI to 0.3.0 (`aka --version` shows it; with the CLI in Docker, recreate the container with `agentkubeapp/cli:0.3.0`), and update the gateway (A.3).
+- **A command in this guide isn't known or isn't supported:** the CLI or the gateway is still on an earlier version. Update the CLI to 0.4.0 (`aka --version` shows it; with the CLI in Docker, recreate the container with `agentkubeapp/cli:0.4.0`), and update the gateway (A.3).
 - **A deploy is refused:** the message says why (see 8.3). `aka gateway deploys <gateway>` shows the last ones, and `aka audit` shows who tried.
