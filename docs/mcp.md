@@ -25,7 +25,9 @@ To use AgentKube.app only from an AI app, sign up **before** you connect the app
 
 The console, the `aka` command line and the SDK are off for this account. To have them turned on, write to hello@agentkube.app.
 
-Don't create the account from your AI app's sign-in window: that makes an ordinary account, which waits for approval and has AI apps off.
+You can also start in your AI app: connect it, and create your account in the sign-in window it opens. You get the same account and the same setup page, and its last step is to allow the app. That works for 30 minutes after you started; later, connect the app again. The page opens at the first step that is not done yet.
+
+You can leave the gateway for later: choose **Do this later** on the setup page. You can still connect your AI app and build agents, but the tools that run on the gateway, like MCP servers and reading web pages, won't work until you set it up at [agentkube.app/setup](https://agentkube.app/setup).
 
 ## Before you start: an Owner turns on AI apps
 

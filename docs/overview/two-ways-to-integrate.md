@@ -19,6 +19,12 @@
   </tr>
 </table>
 
+## How to make your application agentic
+
+**[Follow the CLI quick start: build your own agentic environment →](../start/cli-quickstart.md)**
+
+It takes a web portal from an empty account to a working setup, step by step: single sign-on, teams, your gateway, three example agents with their tools, and the API keys your application uses.
+
 ---
 
 [Back to the README](../../README.md) · [Real-world use cases](use-cases.md) · [Two ways to integrate](two-ways-to-integrate.md) · [Why it's different](why-different.md)
